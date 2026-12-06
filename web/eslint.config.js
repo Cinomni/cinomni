@@ -1,4 +1,4 @@
-// ESLint 9 flat config for the SPA. Kept deliberately small: TypeScript itself (npm run typecheck)
+// ESLint flat config for the SPA. Kept deliberately small: TypeScript itself (npm run typecheck)
 // is the type authority, so this layer only catches what the compiler does not.
 import js from '@eslint/js'
 import globals from 'globals'
