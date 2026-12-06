@@ -40,10 +40,15 @@ updates:
         patterns: ['*']
         update-types: [minor, patch]
 
-  # No packages.lock.json in the repository, so Dependabot reads the PackageReference entries of
-  # every project it finds under the root, in src/ and tests/ alike.
+  # No packages.lock.json in the repository, so Dependabot reads the PackageReference entries of the
+  # projects it finds. /src, not /: the NuGet updater looks for a solution or project in the
+  # configured directory only, not below it. At the root it found none, so it kept
+  # .config/dotnet-tools.json current and never a package. From /src it reads Cinomni.slnx, which
+  # lists every project under src/ and tests/, and it walks up to the root for
+  # .config/dotnet-tools.json and global.json, so dotnet-ef moves in the same group as EF Core.
+  # poc/ is outside the solution and is not watched.
   - package-ecosystem: nuget
-    directory: /
+    directory: /src
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
