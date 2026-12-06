@@ -158,10 +158,11 @@ jobs:
 
   backend-integration:
     name: backend-integration
-    # Pinned, not ubuntu-latest: the restore drill needs postgresql-client-16, which the Ubuntu
-    # 24.04 (noble) archive ships and 26.04 (resolute) does not. Noble is also the base of the
-    # application image, which installs the same package from the same archive, so the drill runs
-    # the very client a release ships. Move this when the runtime image moves, and not before.
+    # Pinned, not ubuntu-latest: the restore drill needs postgresql-client-16. The Ubuntu 24.04
+    # (noble) runner image already carries it, from the PostgreSQL apt repository; on 26.04
+    # (resolute) it is neither installed nor in the distribution archive, and the install step
+    # fails. What the drill needs is the major version the application image ships (16, on the same
+    # noble base), not the same build. Revisit when the runtime image moves off noble.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
