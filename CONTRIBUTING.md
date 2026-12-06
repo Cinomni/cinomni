@@ -411,7 +411,7 @@ different compose project name, so use `CINOMNI_PSQL='docker exec -i cinomni-pos
 ### Node and SDK pins
 
 `global.json` pins the .NET SDK feature band (`10.0.300`, `rollForward: latestFeature`), which keeps
-`dotnet-ef 10.0.10` (`rollForward: false` in `.config/dotnet-tools.json`) resolvable. `web/.nvmrc`
+the `dotnet-ef` version in `.config/dotnet-tools.json` (`rollForward: false`) resolvable. `web/.nvmrc`
 pins Node 22. Both apply to your machine as well as to CI, on purpose.
 
 ### Dependency updates
