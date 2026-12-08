@@ -59,6 +59,25 @@ updates:
         patterns: ['*']
         update-types: [minor, patch]
 
+  # The application image's bases: aspnet, sdk and node, pinned by digest in the root Dockerfile. One
+  # group, because the runtime and the SDK are released together. No majors: a .NET major moves with
+  # the projects' TargetFramework (an aspnet:11.0 image builds and then cannot start a net10.0
+  # application), and Node with web/.nvmrc. The app-image job in image.yml builds and starts the
+  # result; the table in DEPLOYMENT.md section 12 has to move with it.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+    groups:
+      app-image:
+        patterns: ['*']
+
   # The Debian base image of the libtorrent sidecar, pinned by digest in its Dockerfile.
   - package-ecosystem: docker
     directory: /sidecar/torrent

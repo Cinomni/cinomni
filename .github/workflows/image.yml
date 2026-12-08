@@ -1,12 +1,15 @@
-# Sidecar image build.
+# Image builds: the torrent sidecar and the application.
 #
-# sidecar/torrent/Dockerfile is the only image in the repository today, and building it is a real
-# gate: the build generates the gRPC stubs from proto/torrent.proto, so a broken, renamed or moved
-# proto fails here instead of at "docker compose -f docker-compose.sidecar.yml up".
+# Building the sidecar is a real gate: the build generates the gRPC stubs from proto/torrent.proto, so
+# a broken, renamed or moved proto fails here instead of at
+# "docker compose -f docker-compose.sidecar.yml up".
 #
-# The image is built, never pushed: nothing is published, no registry credential exists and
-# permissions stay read-only. Packaging the application image and deciding where images are
-# published are separate pieces of work.
+# The application image is built and started against PostgreSQL when its Dockerfile or a dependency
+# manifest changes. Otherwise only release.yml builds it, and a base image or package that breaks it
+# would first show up while publishing a release.
+#
+# Both are built, never pushed: nothing is published, no registry credential exists and permissions
+# stay read-only. release.yml is what publishes.
 #
 # Building an image executes what its dependency chain says to execute, so the chain is pinned:
 # the base image by digest and the Python packages by version and hash, installed with
@@ -26,12 +29,22 @@ on:
     paths:
       - 'sidecar/**'
       - 'docker-compose.sidecar.yml'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'src/**/*.csproj'
+      - 'web/package.json'
+      - 'web/package-lock.json'
       - '.github/workflows/image.yml'
   push:
     branches: [main]
     paths:
       - 'sidecar/**'
       - 'docker-compose.sidecar.yml'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'src/**/*.csproj'
+      - 'web/package.json'
+      - 'web/package-lock.json'
       - '.github/workflows/image.yml'
   workflow_dispatch:
 
@@ -79,3 +92,56 @@ jobs:
           load: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  app-image:
+    name: app-image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # No layer cache: the apt layer is not pinned, so a fresh build is what shows the packages a
+      # release would get today.
+      - name: Build the application image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: runtime
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: cinomni:ci
+
+      # What DEPLOYMENT.md section 12 records, read from the image that was just built.
+      - name: Report the versions in the image
+        run: |
+          docker run --rm --entrypoint sh cinomni:ci -c '
+            . /etc/os-release && echo "$PRETTY_NAME"
+            id
+            dotnet --list-runtimes
+            dpkg-query -W ffmpeg curl postgresql-client-16 libpq5 postgresql-client-common
+            ffmpeg -hide_banner -version | grep -o -e "--enable-gpl" -e "--enable-libx264"'
+
+      # The liveness probe answers only after every module's migrations have been applied, so this
+      # covers the runtime, the published assemblies and the database client. The credentials are
+      # the development ones in docker-compose.dev.yml.
+      - name: Start the application against PostgreSQL
+        run: |
+          docker compose -f docker-compose.dev.yml up -d --wait
+          docker run -d --name cinomni-ci --network host \
+            -e ConnectionStrings__Cinomni='Host=localhost;Port=5442;Database=cinomni;Username=cinomni;Password=cinomni_dev' \
+            cinomni:ci
+          curl --fail --silent --show-error --output /dev/null \
+            --retry 60 --retry-delay 2 --retry-all-errors --retry-max-time 180 \
+            http://127.0.0.1:8080/health/live
+          curl --fail --silent --show-error http://127.0.0.1:8080/ | grep -q '<div id="root">'
+
+      - name: Application logs
+        if: always()
+        run: docker logs cinomni-ci
