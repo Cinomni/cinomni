@@ -416,6 +416,9 @@ pins Node 22. Both apply to your machine as well as to CI, on purpose.
 
 ### Dependency updates
 
+NuGet versions live in `src/Directory.Packages.props`, for `src/` and `tests/` alike. A project file names
+the package without a version: `<PackageReference Include="AngleSharp" />`.
+
 `.github/dependabot.yml` keeps GitHub Actions, npm, NuGet, pip and the sidecar base image current.
 Actions are pinned by commit SHA, so Dependabot is what stops those pins going stale. A dependency
 bump still needs its licence and provenance recorded (see *Clean-room implementation* in §9).

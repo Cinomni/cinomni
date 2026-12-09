@@ -40,9 +40,9 @@ updates:
         patterns: ['*']
         update-types: [minor, patch]
 
-  # No packages.lock.json in the repository, so Dependabot reads the PackageReference entries of the
-  # projects it finds. /src, not /: the NuGet updater looks for a solution or project in the
-  # configured directory only, not below it. At the root it found none, so it kept
+  # No packages.lock.json in the repository, so Dependabot reads the projects it finds and moves their
+  # versions in src/Directory.Packages.props. /src, not /: the NuGet updater looks for a solution or
+  # project in the configured directory only, not below it. At the root it found none, so it kept
   # .config/dotnet-tools.json current and never a package. From /src it reads Cinomni.slnx, which
   # lists every project under src/ and tests/, and it walks up to the root for
   # .config/dotnet-tools.json and global.json, so dotnet-ef moves in the same group as EF Core.
@@ -60,8 +60,7 @@ updates:
         update-types: [minor, patch]
     # The packages that follow the .NET major. They move together with TargetFramework, the SDK and the
     # base images, not one pull request at a time: each of those alone passes CI and leaves EF Core's
-    # tool and libraries, or the Extensions packages, on different majors. Resolving them across every
-    # project also ran the job into its 55-minute limit.
+    # tool and libraries, or the Extensions packages, on different majors.
     ignore:
       - dependency-name: 'dotnet-ef'
         update-types: ['version-update:semver-major']

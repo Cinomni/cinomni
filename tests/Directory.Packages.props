@@ -1,0 +1,4 @@
+<Project>
+  <!-- One list of package versions for the solution; NuGet does not find src/'s from here on its own. -->
+  <Import Project="..\src\Directory.Packages.props" />
+</Project>
