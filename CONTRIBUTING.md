@@ -411,10 +411,13 @@ different compose project name, so use `CINOMNI_PSQL='docker exec -i cinomni-pos
 ### Node and SDK pins
 
 `global.json` pins the .NET SDK feature band (`10.0.300`, `rollForward: latestFeature`), which keeps
-`dotnet-ef 10.0.10` (`rollForward: false` in `.config/dotnet-tools.json`) resolvable. `web/.nvmrc`
+the `dotnet-ef` version in `.config/dotnet-tools.json` (`rollForward: false`) resolvable. `web/.nvmrc`
 pins Node 22. Both apply to your machine as well as to CI, on purpose.
 
 ### Dependency updates
+
+NuGet versions live in `src/Directory.Packages.props`, for `src/` and `tests/` alike. A project file names
+the package without a version: `<PackageReference Include="AngleSharp" />`.
 
 `.github/dependabot.yml` keeps GitHub Actions, npm, NuGet, pip and the sidecar base image current.
 Actions are pinned by commit SHA, so Dependabot is what stops those pins going stale. A dependency

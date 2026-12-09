@@ -40,10 +40,15 @@ updates:
         patterns: ['*']
         update-types: [minor, patch]
 
-  # No packages.lock.json in the repository, so Dependabot reads the PackageReference entries of
-  # every project it finds under the root, in src/ and tests/ alike.
+  # No packages.lock.json in the repository, so Dependabot reads the projects it finds and moves their
+  # versions in src/Directory.Packages.props. /src, not /: the NuGet updater looks for a solution or
+  # project in the configured directory only, not below it. At the root it found none, so it kept
+  # .config/dotnet-tools.json current and never a package. From /src it reads Cinomni.slnx, which
+  # lists every project under src/ and tests/, and it walks up to the root for
+  # .config/dotnet-tools.json and global.json, so dotnet-ef moves in the same group as EF Core.
+  # poc/ is outside the solution and is not watched.
   - package-ecosystem: nuget
-    directory: /
+    directory: /src
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
@@ -53,15 +58,58 @@ updates:
       dotnet-dependencies:
         patterns: ['*']
         update-types: [minor, patch]
+    # The packages that follow the .NET major. They move together with TargetFramework, the SDK and the
+    # base images, not one pull request at a time: each of those alone passes CI and leaves EF Core's
+    # tool and libraries, or the Extensions packages, on different majors.
+    ignore:
+      - dependency-name: 'dotnet-ef'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'Microsoft.AspNetCore.*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'Microsoft.EntityFrameworkCore*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'Microsoft.Extensions.*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'Npgsql.EntityFrameworkCore.PostgreSQL'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'EFCore.NamingConventions'
+        update-types: ['version-update:semver-major']
 
-  # The Debian base image of the libtorrent sidecar, pinned by digest in its Dockerfile.
+  # The application image's bases: aspnet, sdk and node, pinned by digest in the root Dockerfile. One
+  # group, because the runtime and the SDK are released together. No majors: a .NET major moves with
+  # the projects' TargetFramework (an aspnet:11.0 image builds and then cannot start a net10.0
+  # application), and Node with web/.nvmrc. The app-image job in image.yml builds and starts the
+  # result; the table in DEPLOYMENT.md section 12 has to move with it.
   - package-ecosystem: docker
-    directory: /sidecar/torrent
+    directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
     commit-message:
       prefix: chore
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+    groups:
+      app-image:
+        patterns: ['*']
+
+  # The Debian base of the libtorrent sidecar and the indexer egress proxy, pinned by digest in their
+  # Dockerfiles. Grouped, and not only to move both at once: an ungrouped update is remembered by its
+  # tag, so once a `bookworm-slim` pull request was closed without merging, Dependabot answered "already
+  # exists" to every later digest of that tag. Merge these rather than closing them.
+  - package-ecosystem: docker
+    directories:
+      - /sidecar/torrent
+      - /sidecar/indexer-egress
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore
+    groups:
+      sidecar-base:
+        patterns: ['*']
 
   # The sidecar's Python dependencies. They are pinned with hashes, and they sit on the code path
   # that parses hostile torrent metadata off the network, so they need an update channel more than

@@ -11,7 +11,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1 — the web client. `tsc -b && vite build` emits web/dist.
 # ---------------------------------------------------------------------------
-FROM node:22-bookworm-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3 AS web
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS web
 
 WORKDIR /src/web
 
@@ -29,7 +29,7 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 # Stage 2 — the backend. Publishes the composition root and everything it references.
 # ---------------------------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:ed034a8bf0b24ded0cbbac07e17825d8e9ebfe21e308191d0f7421eaf5ad4664 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS build
 
 WORKDIR /src
 
@@ -63,7 +63,7 @@ RUN dotnet publish src/Host/Cinomni.Host/Cinomni.Host.csproj \
 # ---------------------------------------------------------------------------
 # Stage 3 — the runtime.
 # ---------------------------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:1fa23fc4872d95fd71c2833ebe65d7e84a43b2d51a31d119516852f13d9505a7 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime
 
 # ffmpeg carries both ffmpeg and ffprobe — the two binaries Playback and Import launch by argv, and the
 # reason the application cannot run on a bare runtime image. curl exists only so the HEALTHCHECK below

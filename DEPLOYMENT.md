@@ -794,9 +794,9 @@ revision. A fork or modified image must use a URL to its **own corresponding sou
 the build scripts, and keep that URL available to its network users. A link to upstream `main`
 does not satisfy this for a modified build.
 
-**No workflow builds the application image today**: `.github/workflows/image.yml` builds and tests
-the torrent sidecar only. Until one exists, a stamped image is one somebody built with the command
-above.
+The release workflow (`.github/workflows/release.yml`) passes all four when it publishes a version
+tag. `.github/workflows/image.yml` also builds the application image, to check that it builds and
+starts; that one is unstamped and is never published.
 
 ---
 
@@ -1529,19 +1529,20 @@ Deliberately, and matching the MVP scope in [ROADMAP.md](./ROADMAP.md):
 
 Every base image is pinned by digest, so a rebuild always starts from the same bytes. **The layers built
 on top are not pinned**: `apt-get install` and `pip install` take whatever the archives serve on the day,
-so the package versions in the tables below are what one build on 2026-07-29 produced, not a guarantee
+so the package versions in the tables below are what one build on 2026-12-08 produced, not a guarantee
 about yours. Read them as provenance, not as a lockfile. Pinning those layers (exact versions and
 hashes) is open work.
 
-The base images, verified by pulling each one on 2026-07-29 and reading it, not from memory:
+The base images, verified by reading each one and not from memory: `aspnet`, `sdk` and `node` on
+2026-12-08, `postgres` and `debian` on 2026-12-09, the rest on 2026-07-29:
 
 | Image | Digest | Provenance | Licence |
 |---|---|---|---|
-| `mcr.microsoft.com/dotnet/aspnet:10.0` | `sha256:1fa23fc4872d95fd71c2833ebe65d7e84a43b2d51a31d119516852f13d9505a7` | Microsoft Container Registry. .NET 10.0.10 runtime on **Ubuntu 24.04 LTS (noble)**, not Debian. Provides the non-root `app` account, uid/gid 1654. | .NET: MIT. Ubuntu base: the distribution's own package licences. |
-| `mcr.microsoft.com/dotnet/sdk:10.0` | `sha256:ed034a8bf0b24ded0cbbac07e17825d8e9ebfe21e308191d0f7421eaf5ad4664` | Microsoft Container Registry. .NET SDK 10.0.302 on Ubuntu 24.04 LTS. Build stage only; nothing from it ships. | MIT (.NET). |
-| `node:22-bookworm-slim` | `sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3` | Docker Official Image. Build stage only. | Node.js: MIT. Debian base: the distribution's own package licences. |
-| `postgres:16` | `sha256:33f923b05f64ca54ac4401c01126a6b92afe839a0aa0a52bc5aeb5cc958e5f20` | Docker Official Image. | PostgreSQL Licence (permissive, BSD-like). |
-| `debian:bookworm-slim` | `sha256:7b140f374b289a7c2befc338f42ebe6441b7ea838a042bbd5acbfca6ec875818` | Docker Official Image. Base of the sidecar image. | The distribution's own package licences. |
+| `mcr.microsoft.com/dotnet/aspnet:10.0` | `sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7` | Microsoft Container Registry. .NET 10.0.16 runtime on **Ubuntu 24.04 LTS (noble)**, not Debian. Provides the non-root `app` account, uid/gid 1654. | .NET: MIT. Ubuntu base: the distribution's own package licences. |
+| `mcr.microsoft.com/dotnet/sdk:10.0` | `sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd` | Microsoft Container Registry. .NET SDK 10.0.405 on Ubuntu 24.04 LTS. Build stage only; nothing from it ships. | MIT (.NET). |
+| `node:22-bookworm-slim` | `sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb` | Docker Official Image. Node.js 22.23.5. Build stage only. | Node.js: MIT. Debian base: the distribution's own package licences. |
+| `postgres:16` | `sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a` | Docker Official Image. PostgreSQL 16.16 on Debian 13 (trixie). | PostgreSQL Licence (permissive, BSD-like). |
+| `debian:bookworm-slim` | `sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e` | Docker Official Image. Base of the torrent sidecar and indexer egress images. | The distribution's own package licences. |
 | `ghcr.io/flaresolverr/flaresolverr:v3.4.5` | `sha256:4f4e5f759aa3a9a64305e99188ea1db1ec2944a5e7d290d2b089af5f2f6f48e4` | FlareSolverr upstream image, run unmodified on the isolated browser network. | MIT (FlareSolverr); bundled Chromium and packages retain their own licences. |
 | `qmcgaw/gluetun:v3.41.2` | `sha256:280809bc6900ed06d6529ad246499103efb31fd80c6327cbfaf90de0b17c3a99` | Docker Hub, from [github.com/qdm12/gluetun](https://github.com/qdm12/gluetun). **Only used by the VPN overlay** (section 8); the default topology never pulls it. Unmodified and run as-is: it is a dependency the way libtorrent is a dependency, and no Cinomni code, configuration or wording is taken from it. Digest resolved from the registry on 2026-07-29 and verified to carry `linux/amd64`. | MIT (the image's own `org.opencontainers.image.licenses` label). It bundles OpenVPN and WireGuard tooling under their own licences, run as processes inside that image. |
 
@@ -1551,8 +1552,8 @@ day's archive served, and a rebuild may get newer ones:
 | Package | Version | Why | Licence |
 |---|---|---|---|
 | `ffmpeg` | `7:6.1.1-3ubuntu5` | Provides both `ffmpeg` and `ffprobe`, which Playback and Import launch as child processes. | This build reports `--enable-gpl --enable-libx264`, so the binaries are **GPL-2.0-or-later**. Cinomni does not link against FFmpeg (it starts it as a separate process and passes an argument vector), so each component retains its own licence when shipped together. |
-| `curl` | `8.5.0-2ubuntu10.11` | The only HTTP client in the runtime image; it exists so the container `HEALTHCHECK` has something to probe `/health/live` with. | curl licence (MIT/X-derivative). |
-| `postgresql-client-16` | `16.14-0ubuntu0.24.04.1` (with `libpq5` and `postgresql-client-common`; about 4.8 MB installed) | `pg_dump`, `pg_restore` and `psql`. The scheduled backup runs inside this container, so an image without them is an installation that cannot copy its own database. The major version tracks the `postgres` image in `docker-compose.yml`: a restore needs client and server to match. | PostgreSQL Licence (permissive, BSD-like). |
+| `curl` | `8.5.0-2ubuntu10.16` | The only HTTP client in the runtime image; it exists so the container `HEALTHCHECK` has something to probe `/health/live` with. | curl licence (MIT/X-derivative). |
+| `postgresql-client-16` | `16.16-0ubuntu0.24.04.1` (with `libpq5` and `postgresql-client-common`; about 4.8 MB installed) | `pg_dump`, `pg_restore` and `psql`. The scheduled backup runs inside this container, so an image without them is an installation that cannot copy its own database. The major version tracks the `postgres` image in `docker-compose.yml`: a restore needs client and server to match. | PostgreSQL Licence (permissive, BSD-like). |
 
 Packages installed only into the `runtime-hwaccel` target (section 9's `docker-compose.hwaccel.yml`,
 never the base `runtime` layer). Unlike the table above, **these have not been verified by pulling and
@@ -1600,6 +1601,9 @@ docker pull --platform linux/amd64 mcr.microsoft.com/dotnet/aspnet:10.0
 docker image inspect mcr.microsoft.com/dotnet/aspnet:10.0 --format '{{index .RepoDigests 0}}'
 ```
 
-Put the new digest in the `FROM` line, rebuild, and update the table above. Note the codename and the
+Dependabot proposes new digests every week for the application image's three bases and for the Debian
+base of the sidecars. `postgres` in `docker-compose.yml` is moved by hand. Either way, put the new digest
+in place, rebuild, and update the table above; the `app-image` job in
+`.github/workflows/image.yml` prints the versions in the image it built. Note the codename and the
 package versions from the image you actually pulled; this table was written that way and must stay
 that way.
