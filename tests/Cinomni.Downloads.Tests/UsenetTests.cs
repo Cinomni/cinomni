@@ -226,7 +226,7 @@ public sealed class UsenetTests
     public async Task A_missing_article_is_a_refusal_and_not_an_outage()
     {
         await using var server = new FakeNntpServer();
-        await using var client = await NntpClient.ConnectAsync(server.Options, CancellationToken.None, Brief);
+        await using var client = await NntpClient.ConnectAsync(server.Options, CancellationToken.None, Generous);
 
         // Exactly this type: an outage is retried and a missing article never comes back.
         await Within(Assert.ThrowsAsync<InvalidOperationException>(
