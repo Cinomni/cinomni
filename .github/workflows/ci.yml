@@ -231,6 +231,11 @@ jobs:
       #
       # Coverage is collected and published, and nothing reads it: no threshold is enforced here,
       # so a drop in coverage does not fail this job. Treat the artifact as information, not a gate.
+      # SingleHit records whether a line ran, not how many times. Counting every pass made the subtitle
+      # sync tests, which run numeric loops millions of times, about 25 times slower, and that one
+      # project kept this job waiting for about 15 minutes.
+      #
+      # One TRX per test project: with a fixed LogFileName each project overwrote the previous one's.
       - name: Test
         env:
           # This job has PostgreSQL and the client, so a restore drill that does not run is a broken
@@ -242,9 +247,10 @@ jobs:
           Backup__PgRestorePath: ${{ env.PG_RESTORE }}
         run: |
           dotnet test src/Cinomni.slnx -c Release --no-build \
-            --logger 'trx;LogFileName=integration.trx' \
+            --logger 'trx;LogFilePrefix=integration' \
             --results-directory ./TestResults \
-            --collect:"XPlat Code Coverage"
+            --collect:"XPlat Code Coverage" \
+            -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.SingleHit=true
 
       - name: PostgreSQL logs
         if: always()
