@@ -1,4 +1,4 @@
-# Image builds: the torrent sidecar and the application.
+# Image builds: the torrent sidecar, the indexer egress proxy and the application.
 #
 # Building the sidecar is a real gate: the build generates the gRPC stubs from proto/torrent.proto, so
 # a broken, renamed or moved proto fails here instead of at
@@ -8,7 +8,7 @@
 # manifest changes. Otherwise only release.yml builds it, and a base image or package that breaks it
 # would first show up while publishing a release.
 #
-# Both are built, never pushed: nothing is published, no registry credential exists and permissions
+# All are built, never pushed: nothing is published, no registry credential exists and permissions
 # stay read-only. release.yml is what publishes.
 #
 # Building an image executes what its dependency chain says to execute, so the chain is pinned:
@@ -16,7 +16,7 @@
 # --require-hashes (see sidecar/torrent/Dockerfile and requirements.txt). Dependabot keeps both
 # moving.
 #
-# The sidecar's own unit tests run as a build stage (`--target test`) rather than as a Python job:
+# The sidecars' own unit tests run as a build stage (`--target test`) rather than as a Python job:
 # the image already carries the interpreter they need, and the runtime stage deliberately does not
 # carry the tests. Building that target is what keeps them executed somewhere automatic. There is
 # still no Python lint step and no image scan: both belong with the work that decides how images are
@@ -92,6 +92,16 @@ jobs:
           load: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # The test stage sits on the same base as the runtime stage, which adds only metadata to it.
+      - name: Run the indexer egress unit tests
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./sidecar/indexer-egress
+          target: test
+          platforms: linux/amd64
+          push: false
+          load: false
 
   app-image:
     name: app-image
