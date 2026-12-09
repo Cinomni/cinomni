@@ -13,12 +13,24 @@ using static Cinomni.Downloads.Tests.YencWire;
 namespace Cinomni.Downloads.Tests;
 
 /// <summary>
+/// Keeps the classes that run a Usenet tick from running at the same time. Only one tick runs per
+/// process, and a second one returns without doing anything (UsenetDownloadService.Gate is static), so
+/// a tick in one class would leave another class's download where it was and fail its assertion.
+/// Other test classes still run in parallel with these.
+/// </summary>
+[CollectionDefinition(UsenetDownloadServiceTests.Ticks)]
+public sealed class UsenetTickCollection;
+
+/// <summary>
 /// One Usenet download advanced tick by tick, against a real PostgreSQL instance and a loopback NNTP
 /// server. What is asserted is what the operator sees: a download that a bad minute on the server does
 /// not kill, one that a missing article does, and a staging folder that holds the file and nothing else.
 /// </summary>
+[Collection(Ticks)]
 public sealed class UsenetDownloadServiceTests : IAsyncLifetime
 {
+    internal const string Ticks = "usenet-ticks";
+
     private readonly DirectoryInfo _staging = Directory.CreateTempSubdirectory("cinomni-usenet-");
     private readonly FakeNntpServer _server = new();
     private ServiceProvider _provider = null!;
