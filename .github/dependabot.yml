@@ -58,6 +58,23 @@ updates:
       dotnet-dependencies:
         patterns: ['*']
         update-types: [minor, patch]
+    # The packages that follow the .NET major. They move together with TargetFramework, the SDK and the
+    # base images, not one pull request at a time: each of those alone passes CI and leaves EF Core's
+    # tool and libraries, or the Extensions packages, on different majors. Resolving them across every
+    # project also ran the job into its 55-minute limit.
+    ignore:
+      - dependency-name: 'dotnet-ef'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'Microsoft.AspNetCore.*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'Microsoft.EntityFrameworkCore*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'Microsoft.Extensions.*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'Npgsql.EntityFrameworkCore.PostgreSQL'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'EFCore.NamingConventions'
+        update-types: ['version-update:semver-major']
 
   # The application image's bases: aspnet, sdk and node, pinned by digest in the root Dockerfile. One
   # group, because the runtime and the SDK are released together. No majors: a .NET major moves with
@@ -78,14 +95,22 @@ updates:
       app-image:
         patterns: ['*']
 
-  # The Debian base image of the libtorrent sidecar, pinned by digest in its Dockerfile.
+  # The Debian base of the libtorrent sidecar and the indexer egress proxy, pinned by digest in their
+  # Dockerfiles. Grouped, and not only to move both at once: an ungrouped update is remembered by its
+  # tag, so once a `bookworm-slim` pull request was closed without merging, Dependabot answered "already
+  # exists" to every later digest of that tag. Merge these rather than closing them.
   - package-ecosystem: docker
-    directory: /sidecar/torrent
+    directories:
+      - /sidecar/torrent
+      - /sidecar/indexer-egress
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
     commit-message:
       prefix: chore
+    groups:
+      sidecar-base:
+        patterns: ['*']
 
   # The sidecar's Python dependencies. They are pinned with hashes, and they sit on the code path
   # that parses hostile torrent metadata off the network, so they need an update channel more than

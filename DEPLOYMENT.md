@@ -1534,15 +1534,15 @@ about yours. Read them as provenance, not as a lockfile. Pinning those layers (e
 hashes) is open work.
 
 The base images, verified by reading each one and not from memory: `aspnet`, `sdk` and `node` on
-2026-12-08, the rest on 2026-07-29:
+2026-12-08, `postgres` and `debian` on 2026-12-09, the rest on 2026-07-29:
 
 | Image | Digest | Provenance | Licence |
 |---|---|---|---|
 | `mcr.microsoft.com/dotnet/aspnet:10.0` | `sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7` | Microsoft Container Registry. .NET 10.0.16 runtime on **Ubuntu 24.04 LTS (noble)**, not Debian. Provides the non-root `app` account, uid/gid 1654. | .NET: MIT. Ubuntu base: the distribution's own package licences. |
 | `mcr.microsoft.com/dotnet/sdk:10.0` | `sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd` | Microsoft Container Registry. .NET SDK 10.0.405 on Ubuntu 24.04 LTS. Build stage only; nothing from it ships. | MIT (.NET). |
 | `node:22-bookworm-slim` | `sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb` | Docker Official Image. Node.js 22.23.5. Build stage only. | Node.js: MIT. Debian base: the distribution's own package licences. |
-| `postgres:16` | `sha256:33f923b05f64ca54ac4401c01126a6b92afe839a0aa0a52bc5aeb5cc958e5f20` | Docker Official Image. | PostgreSQL Licence (permissive, BSD-like). |
-| `debian:bookworm-slim` | `sha256:7b140f374b289a7c2befc338f42ebe6441b7ea838a042bbd5acbfca6ec875818` | Docker Official Image. Base of the sidecar image. | The distribution's own package licences. |
+| `postgres:16` | `sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a` | Docker Official Image. PostgreSQL 16.16 on Debian 13 (trixie). | PostgreSQL Licence (permissive, BSD-like). |
+| `debian:bookworm-slim` | `sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e` | Docker Official Image. Base of the torrent sidecar and indexer egress images. | The distribution's own package licences. |
 | `ghcr.io/flaresolverr/flaresolverr:v3.4.5` | `sha256:4f4e5f759aa3a9a64305e99188ea1db1ec2944a5e7d290d2b089af5f2f6f48e4` | FlareSolverr upstream image, run unmodified on the isolated browser network. | MIT (FlareSolverr); bundled Chromium and packages retain their own licences. |
 | `qmcgaw/gluetun:v3.41.2` | `sha256:280809bc6900ed06d6529ad246499103efb31fd80c6327cbfaf90de0b17c3a99` | Docker Hub, from [github.com/qdm12/gluetun](https://github.com/qdm12/gluetun). **Only used by the VPN overlay** (section 8); the default topology never pulls it. Unmodified and run as-is: it is a dependency the way libtorrent is a dependency, and no Cinomni code, configuration or wording is taken from it. Digest resolved from the registry on 2026-07-29 and verified to carry `linux/amd64`. | MIT (the image's own `org.opencontainers.image.licenses` label). It bundles OpenVPN and WireGuard tooling under their own licences, run as processes inside that image. |
 
@@ -1601,8 +1601,9 @@ docker pull --platform linux/amd64 mcr.microsoft.com/dotnet/aspnet:10.0
 docker image inspect mcr.microsoft.com/dotnet/aspnet:10.0 --format '{{index .RepoDigests 0}}'
 ```
 
-Dependabot proposes new digests for the application image's three bases every week. Either way, put the
-new digest in the `FROM` line, rebuild, and update the table above; the `app-image` job in
+Dependabot proposes new digests every week for the application image's three bases and for the Debian
+base of the sidecars. `postgres` in `docker-compose.yml` is moved by hand. Either way, put the new digest
+in place, rebuild, and update the table above; the `app-image` job in
 `.github/workflows/image.yml` prints the versions in the image it built. Note the codename and the
 package versions from the image you actually pulled; this table was written that way and must stay
 that way.
