@@ -16,6 +16,7 @@ namespace Cinomni.Downloads.Tests;
 /// and its NZB is not taken from the indexer: an indexer may count every NZB fetched against a daily
 /// limit, and without a server nothing fetched could be used.
 /// </summary>
+[Collection(UsenetDownloadServiceTests.Ticks)]
 public sealed class UsenetWithoutServerTests : IAsyncLifetime
 {
     private readonly DirectoryInfo _staging = Directory.CreateTempSubdirectory("cinomni-usenet-none-");
