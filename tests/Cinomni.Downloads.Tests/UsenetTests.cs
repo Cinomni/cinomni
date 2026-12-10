@@ -11,6 +11,13 @@ public sealed class UsenetTests
     /// <summary>How long a session may wait for a server that has gone quiet, where a test cannot wait a minute.</summary>
     private static readonly TimeSpan Brief = TimeSpan.FromMilliseconds(300);
 
+    /// <summary>
+    /// For a test that needs the session to open before it tests the limit. The client has one limit,
+    /// for signing in and for each article alike, and on a loaded runner signing in alone has taken
+    /// longer than <see cref="Brief"/>. Still well inside the ten seconds <c>Within</c> allows.
+    /// </summary>
+    private static readonly TimeSpan Settled = TimeSpan.FromSeconds(3);
+
     /// <summary>For a test that must be stopped by something other than the clock, even on a slow machine.</summary>
     private static readonly TimeSpan Generous = TimeSpan.FromSeconds(30);
 
@@ -183,7 +190,7 @@ public sealed class UsenetTests
     public async Task A_server_that_stops_answering_is_given_up_on()
     {
         await using var server = new FakeNntpServer { Behavior = _ => ConnectionBehavior.Stall };
-        await using var client = await NntpClient.ConnectAsync(server.Options, CancellationToken.None, Brief);
+        await using var client = await NntpClient.ConnectAsync(server.Options, CancellationToken.None, Settled);
 
         await Within(Assert.ThrowsAsync<NntpUnavailableException>(
             () => client.ArticleAsync("part@example", CancellationToken.None)));
@@ -195,7 +202,7 @@ public sealed class UsenetTests
         // Every line arrives well inside the timeout, so a limit on each read would wait for ever. The
         // limit is on the article.
         await using var server = new FakeNntpServer { Behavior = _ => ConnectionBehavior.Trickle };
-        await using var client = await NntpClient.ConnectAsync(server.Options, CancellationToken.None, Brief);
+        await using var client = await NntpClient.ConnectAsync(server.Options, CancellationToken.None, Settled);
 
         await Within(Assert.ThrowsAsync<NntpUnavailableException>(
             () => client.ArticleAsync("part@example", CancellationToken.None)));
