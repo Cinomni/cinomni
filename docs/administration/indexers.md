@@ -49,6 +49,20 @@ Under **Indexer definitions**, **Upload indexer definition** accepts a JSON docu
 you can paste a sample response the site would return and preview what the definition extracts; this
 never contacts the real site. Then add an indexer with protocol **Definition** and select it.
 
+A search request's URL template can use three placeholders, each percent-encoded where it lands:
+
+| Placeholder | Becomes |
+|---|---|
+| `{{term}}` | The title. For an episode or a season, the numbering follows it (`S02E05`, `S02`). |
+| `{{category}}` | The request's own `categoryMap` entry for the kind searched, or nothing. |
+| `{{year}}` | The title's year (for a series, the year it first aired), or nothing when it is not known. |
+
+The year is never added to the term on its own: put `{{year}}` where the site expects it, for example
+`/search?q={{term}}%20{{year}}`, and only in a request for the kinds it helps (usually `Movie`). It may not
+go anywhere it would decide the host: not in the address of an absolute template, and not where a
+missing year would leave a path starting `//` (`/{{year}}/search`). A definition that does is refused
+when it is uploaded or validated, rather than finding nothing on every search.
+
 ## Sites behind a browser challenge
 
 Some sites put a browser check in front of their pages. For those, Cinomni can use **FlareSolverr**, an

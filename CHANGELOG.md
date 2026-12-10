@@ -24,6 +24,14 @@ under the rules in *Versioning* below.
 - **DEPLOYMENT.md section 9 records the first run on real GPUs.** An Intel Arc A380 passed VAAPI and
   QSV, and an NVIDIA GeForce RTX 2070 passed NVENC: each encoded H.264 and HEVC and decoded both. The
   section also says what Docker inside an unprivileged LXC container needs before NVENC can work.
+- **An indexer definition can send the year.** A search URL template may use `{{year}}` beside
+  `{{term}}` and `{{category}}`. Until now a definition could only send the title, so a general site
+  asked for "Arrival" returned every release with that word in it. The year is substituted where the
+  template puts it and is never added to the term on its own; with no year known it substitutes
+  nothing. A template that puts it where it would decide the host (in the address, or as
+  `/{{year}}/search`, which becomes `//search` without one) is refused when it is uploaded. Definitions
+  you already have keep parsing as they did. A manual search with an empty term is no longer sent to a
+  definition-backed site: it asked the site for nothing, and next to an unknown year it could do the same.
 
 ### Fixed
 
@@ -40,6 +48,10 @@ under the rules in *Versioning* below.
   title already has is never replaced, one another title holds is left with it, and a value that is
   not shaped like that provider's ids is not stored. A title you already have gets them the next time
   its metadata is refreshed.
+- **A definition search for a kind spelt in another case keeps its category.** The request was
+  chosen ignoring case, but `{{category}}` was looked up with the exact spelling, so a manual search
+  for `movie` sent no category where one for `Movie` sent the request's own. Monitoring always uses the
+  exact spelling, so automatic searches were not affected.
 
 ## [0.1.0-alpha.4] - 2026-10-28
 
