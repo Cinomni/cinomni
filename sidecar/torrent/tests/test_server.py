@@ -202,7 +202,7 @@ class ResumeTrackerTests(unittest.TestCase):
 class ResumeTests(unittest.TestCase):
     def test_resuming_puts_the_torrent_back_under_the_sessions_queue(self):
         handle = mock.Mock()
-        engine = SimpleNamespace(_lock=server.threading.Lock(), _handles={"h": handle})
+        engine = SimpleNamespace(_lock=server.threading.Lock(), _handles={"h": handle}, _seed_only=set())
 
         self.assertTrue(server.TorrentEngine.resume(engine, "h"))
 
@@ -210,6 +210,39 @@ class ResumeTests(unittest.TestCase):
         # every later checkpoint, and so into every re-add.
         handle.set_flags.assert_called_once_with(server.lt.torrent_flags.auto_managed)
         handle.resume.assert_called_once_with()
+
+    def test_resuming_a_torrent_added_back_only_to_seed_keeps_it_out_of_the_queue(self):
+        handle = mock.Mock()
+        engine = SimpleNamespace(_lock=server.threading.Lock(), _handles={"h": handle}, _seed_only={"h"})
+
+        self.assertTrue(server.TorrentEngine.resume(engine, "h"))
+
+        # The queue clears upload mode on its own after a while, and the torrent would then fetch
+        # whatever is missing from disk.
+        handle.set_flags.assert_not_called()
+        handle.resume.assert_called_once_with()
+
+
+class SeedOnlyTests(unittest.TestCase):
+    def test_a_torrent_added_back_only_to_seed_never_requests_a_piece(self):
+        flags = server.lt.torrent_flags
+        params = SimpleNamespace(flags=flags.auto_managed | flags.paused)
+
+        server._apply_seed_only(params, True)
+
+        self.assertTrue(params.flags & flags.upload_mode)
+        self.assertFalse(params.flags & flags.auto_managed)
+        self.assertFalse(params.flags & flags.paused)
+
+    def test_a_download_re_added_from_a_seed_only_checkpoint_can_download_again(self):
+        # A checkpoint taken while seeding seed-only carries upload mode in its flags.
+        flags = server.lt.torrent_flags
+        params = SimpleNamespace(flags=flags.upload_mode | flags.auto_managed)
+
+        server._apply_seed_only(params, False)
+
+        self.assertFalse(params.flags & flags.upload_mode)
+        self.assertTrue(params.flags & flags.auto_managed)
 
 
 def _bare_engine(policy=server.netguard.POLICY_BLOCK, device="tun0"):
@@ -220,6 +253,7 @@ def _bare_engine(policy=server.netguard.POLICY_BLOCK, device="tun0"):
     engine._download_session = mock.Mock()
     engine._seed_session = mock.Mock()
     engine._handles = {}
+    engine._seed_only = set()
     engine._resume = {}
     engine._resume_ready = {}
     engine._lock = server.threading.Lock()

@@ -53,7 +53,7 @@ public sealed class SidecarTorrentEngine(
 
     public async Task<TorrentAdded> AddAsync(TorrentAddRequest request, CancellationToken cancellationToken = default)
     {
-        var grpcRequest = new AddTorrentRequest { SavePath = request.SavePath };
+        var grpcRequest = new AddTorrentRequest { SavePath = request.SavePath, SeedOnly = request.SeedOnly };
         if (request.ResumeData is { Length: > 0 } resume)
         {
             grpcRequest.ResumeData = ByteString.CopyFrom(resume);
