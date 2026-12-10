@@ -14,6 +14,10 @@ namespace Cinomni.Playback.Planning;
 /// which picture subtitle was burned in, and the channel count the audio was folded to. All read as
 /// "not done" on a plan persisted before they existed.
 /// </para>
+/// <para>
+/// <see cref="DolbyVisionDevice"/> is the Vulkan device, by its index in FFmpeg's listing, that read a
+/// Dolby Vision source's colour from its metadata; null when no such conversion was planned.
+/// </para>
 /// </summary>
 public sealed record PlaybackPlan(
     PlaybackMethod Method,
@@ -28,7 +32,8 @@ public sealed record PlaybackPlan(
     VideoOutputCodec? OutputCodec = null,
     bool ToneMapped = false,
     int? BurnInSubtitleIndex = null,
-    int? AudioChannels = null)
+    int? AudioChannels = null,
+    int? DolbyVisionDevice = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

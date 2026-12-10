@@ -16,7 +16,8 @@ namespace Cinomni.Playback.Encoding;
 /// an actual encode; <see cref="StartSeconds"/> starts the output that far into the file.
 /// </para>
 /// <para>
-/// The rest is also the plan's: whether HDR is brought to SDR (<see cref="ToneMap"/>), which picture
+/// The rest is also the plan's: whether HDR is brought to SDR (<see cref="ToneMap"/>), and for Dolby
+/// Vision on which Vulkan device (<see cref="DolbyVisionDevice"/>), which picture
 /// subtitle is burned in, how many audio channels are kept, whether the segments are fragmented MP4
 /// (HEVC in a browser needs it), and the operator's encoder tuning at the time the session opened.
 /// </para>
@@ -36,6 +37,15 @@ public sealed record TranscodeRequest(
     double StartSeconds = 0)
 {
     public bool ToneMap { get; init; }
+
+    /// <summary>
+    /// The index, in FFmpeg's own Vulkan listing, of the device that reads a Dolby Vision source's colour
+    /// from its metadata and brings it to SDR (libplacebo); null for no such conversion. It takes the place
+    /// of the HDR10 curve <see cref="ToneMap"/> otherwise asks for. A VAAPI encode keeps the filters'
+    /// device for its own upload, so there libplacebo opens the GPU by itself and the index serves the
+    /// software retry.
+    /// </summary>
+    public int? DolbyVisionDevice { get; init; }
 
     /// <summary>The absolute index of a picture subtitle stream to burn into the video; null for none.</summary>
     public int? BurnInSubtitleIndex { get; init; }

@@ -20,6 +20,14 @@ public sealed class HardwareCapabilityProbeOptions
     /// </summary>
     public string NvidiaDevicePath { get; set; } = "/dev/nvidiactl";
 
+    /// <summary>
+    /// Which Vulkan device converts Dolby Vision colour: empty to let the probe choose (a GPU before a
+    /// CPU implementation such as llvmpipe), a number to name an index in FFmpeg's own listing, or text
+    /// to name the first device whose name contains it. It is only ever matched against that listing:
+    /// the argv names the matching index, never this text.
+    /// </summary>
+    public string VulkanDevice { get; set; } = string.Empty;
+
     /// <summary>Hard cap on how long one probe invocation (<c>-hwaccels</c> or <c>-encoders</c>) may run.</summary>
     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
 }

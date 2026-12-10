@@ -212,4 +212,165 @@ public sealed class FfmpegMediaEncoderTests
         Assert.Equal("scale_cuda=format=yuv420p", After(args, "-vf"));
         Assert.Null(FfmpegCommand.DecodeTest(EncoderBackend.Software, VideoOutputCodec.H264, "/tmp/sample.mp4", DevicePath));
     }
+
+    private const string Fit1080 = "w=iw:h='min(ih,1080)':force_original_aspect_ratio=decrease:force_divisible_by=2";
+
+    private static TranscodeRequest DolbyVision(EncoderBackend backend = EncoderBackend.Software, bool accelerateDecode = false) =>
+        Request(backend, accelerateDecode, maxHeight: 1080) with { ToneMap = true, DolbyVisionDevice = 1 };
+
+    [Fact]
+    public void A_dolby_vision_source_is_converted_by_libplacebo_on_the_vulkan_device_the_probe_chose()
+    {
+        var args = Args(DolbyVision());
+
+        Assert.Equal("vulkan=dv:1", After(args, "-init_hw_device"));
+        Assert.Equal("dv", After(args, "-filter_hw_device"));
+        var chain = After(args, "-vf");
+        Assert.Equal(
+            $"libplacebo={Fit1080}:format=yuv420p:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv"
+                + ":tonemapping=hable:peak_detect=0:apply_dolbyvision=1",
+            chain);
+        // One filter: no HDR10 curve, and no scaler ahead of it — libplacebo reads the colour, then sizes.
+        Assert.DoesNotContain(",", chain.Replace("'min(ih,1080)'", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Equal("libx264", After(args, "-c:v"));
+    }
+
+    [Theory]
+    [InlineData(ToneMapAlgorithm.Hable, "hable")]
+    [InlineData(ToneMapAlgorithm.Reinhard, "reinhard")]
+    [InlineData(ToneMapAlgorithm.Mobius, "mobius")]
+    [InlineData(ToneMapAlgorithm.Bt2390, "bt.2390")]
+    public void The_operator_s_curve_is_libplacebo_s_curve_of_the_same_name(ToneMapAlgorithm algorithm, string expected)
+    {
+        Assert.Contains(
+            $":tonemapping={expected}:",
+            FfmpegCommand.DolbyVisionChain(null, 1080, EncoderBackend.Software, algorithm),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Dolby_vision_beside_vaapi_leaves_the_filters_device_to_vaapi_and_uploads_the_converted_frame()
+    {
+        var args = Args(DolbyVision(EncoderBackend.Vaapi, accelerateDecode: true));
+
+        // libplacebo opens the GPU itself here: the one filter device is the one VAAPI uploads to.
+        Assert.Equal($"vaapi=va:{DevicePath}", After(args, "-init_hw_device"));
+        Assert.Single(args, a => a == "-init_hw_device");
+        Assert.Equal("va", After(args, "-filter_hw_device"));
+        // Decoded on the GPU, but the frame comes down: libplacebo reads it from system memory.
+        Assert.Equal("vaapi", After(args, "-hwaccel"));
+        Assert.DoesNotContain("-hwaccel_output_format", args);
+        var chain = After(args, "-vf");
+        Assert.StartsWith("libplacebo=", chain, StringComparison.Ordinal);
+        Assert.Contains(":format=nv12:", chain, StringComparison.Ordinal);
+        Assert.EndsWith(",hwupload", chain, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Dolby_vision_never_rides_the_device_pipeline_even_with_hardware_decode()
+    {
+        var request = DolbyVision(EncoderBackend.Nvenc, accelerateDecode: true);
+
+        var args = Args(request);
+
+        Assert.False(FfmpegCommand.UsesDevicePipeline(request, EncoderBackend.Nvenc));
+        Assert.False(FfmpegCommand.UsesDevicePipeline(request with { ToneMap = false }, EncoderBackend.Nvenc));
+        Assert.Equal("cuda", After(args, "-hwaccel"));
+        Assert.DoesNotContain("-hwaccel_output_format", args);
+        Assert.Equal("vulkan=dv:1", After(args, "-init_hw_device"));
+        Assert.Contains(":format=yuv420p:", After(args, "-vf"), StringComparison.Ordinal);
+        Assert.Equal("h264_nvenc", After(args, "-c:v"));
+    }
+
+    [Theory]
+    [InlineData(EncoderBackend.Qsv)]
+    [InlineData(EncoderBackend.Amf)]
+    public void Dolby_vision_hands_nv12_to_the_encoders_that_take_it_from_system_memory(EncoderBackend backend)
+    {
+        var args = Args(DolbyVision(backend));
+
+        Assert.Equal("vulkan=dv:1", After(args, "-init_hw_device"));
+        Assert.Contains(":format=nv12:", After(args, "-vf"), StringComparison.Ordinal);
+        Assert.DoesNotContain("hwupload", After(args, "-vf"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_software_retry_of_a_dolby_vision_plan_keeps_its_colour_conversion()
+    {
+        // A VAAPI attempt that never wrote a manifest is retried once in software: the same picture,
+        // on the probe's own Vulkan device, and nothing of VAAPI's left in the argv.
+        var args = Args(DolbyVision(EncoderBackend.Vaapi, accelerateDecode: true), EncoderBackend.Software);
+
+        Assert.Equal("vulkan=dv:1", After(args, "-init_hw_device"));
+        Assert.DoesNotContain("-hwaccel", args);
+        var chain = After(args, "-vf");
+        Assert.StartsWith("libplacebo=", chain, StringComparison.Ordinal);
+        Assert.Contains(":format=yuv420p:", chain, StringComparison.Ordinal);
+        Assert.DoesNotContain("hwupload", chain, StringComparison.Ordinal);
+        Assert.Equal("libx264", After(args, "-c:v"));
+    }
+
+    [Fact]
+    public void A_subtitle_burned_into_dolby_vision_is_drawn_on_the_converted_picture_not_the_base_layer()
+    {
+        var request = DolbyVision() with { BurnInSubtitleIndex = 21 };
+
+        var args = Args(request);
+
+        var converted = FfmpegCommand.DolbyVisionChain(null, null, EncoderBackend.Software, ToneMapAlgorithm.Hable);
+        Assert.Equal(
+            $"[0:v:0]{converted}[dv];[dv][0:21]overlay=eof_action=pass,scale={Fit1080},format=yuv420p[v]",
+            After(args, "-filter_complex"));
+        Assert.Equal("vulkan=dv:1", After(args, "-init_hw_device"));
+    }
+
+    [Fact]
+    public void Without_a_vulkan_device_an_hdr_source_keeps_the_hdr10_curve()
+    {
+        var args = Args(Request(maxHeight: 1080) with { ToneMap = true });
+
+        Assert.DoesNotContain("-init_hw_device", args);
+        Assert.Contains(FfmpegCommand.ToneMapChain(ToneMapAlgorithm.Hable), After(args, "-vf"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_remux_of_a_dolby_vision_source_converts_nothing()
+    {
+        var args = Args(Request(videoCodec: "copy") with { DolbyVisionDevice = 0 });
+
+        Assert.DoesNotContain("-init_hw_device", args);
+        Assert.Equal("copy", After(args, "-c:v"));
+    }
+
+    [Fact]
+    public void The_colour_test_names_only_an_index_and_converts_an_hdr_picture_as_a_transcode_would()
+    {
+        var args = FfmpegCommand.ColourTest(2);
+
+        Assert.Equal("vulkan=dv:2", After(args, "-init_hw_device"));
+        Assert.Contains("smpte2084", After(args, "-i"), StringComparison.Ordinal);
+        Assert.StartsWith("libplacebo=", After(args, "-vf"), StringComparison.Ordinal);
+        Assert.Contains(":apply_dolbyvision=1", After(args, "-vf"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_vaapi_colour_test_encodes_on_vaapi_with_libplacebo_opening_the_gpu_itself()
+    {
+        var args = FfmpegCommand.ColourVaapiTest(DevicePath);
+
+        Assert.Equal($"vaapi=va:{DevicePath}", After(args, "-init_hw_device"));
+        Assert.Single(args, a => a == "-init_hw_device");
+        Assert.EndsWith(",hwupload", After(args, "-vf"), StringComparison.Ordinal);
+        Assert.Equal("h264_vaapi", After(args, "-c:v"));
+    }
+
+    [Fact]
+    public void The_vulkan_listing_is_asked_at_the_level_that_prints_the_devices_and_libplacebo_s_version()
+    {
+        var args = FfmpegCommand.VulkanListing();
+
+        Assert.Equal("verbose", After(args, "-loglevel"));
+        Assert.StartsWith("vulkan=", After(args, "-init_hw_device"), StringComparison.Ordinal);
+        Assert.StartsWith("libplacebo", After(args, "-vf"), StringComparison.Ordinal);
+    }
 }

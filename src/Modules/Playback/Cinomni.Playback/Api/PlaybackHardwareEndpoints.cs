@@ -62,6 +62,7 @@ public static class PlaybackHardwareEndpoints
         softwareHevc = capabilities.SoftwareHevc,
         toneMapping = capabilities.ToneMapping,
         subtitleOverlay = capabilities.SubtitleOverlay,
+        dolbyVision = DolbyVisionDto(capabilities),
         tests = (capabilities.Report?.Tests ?? []).Select(test => new
         {
             backend = test.Backend.ToString(),
@@ -71,4 +72,25 @@ public static class PlaybackHardwareEndpoints
             failure = test.Failure,
         }),
     };
+
+    /// <summary>
+    /// Whether Dolby Vision colour is read from a file's metadata, on which Vulkan device, and — when it
+    /// is not — why: the reason the operator acts on.
+    /// </summary>
+    private static object DolbyVisionDto(HardwareCapabilities capabilities)
+    {
+        var report = capabilities.Report?.DolbyVision ?? DolbyVisionProbeReport.NotProbed;
+        var capability = capabilities.DolbyVision;
+        return new
+        {
+            supported = capability is not null,
+            device = capability?.Device.Name,
+            softwareDevice = capability?.Device.IsSoftware ?? false,
+            withVaapi = capability?.WithVaapi ?? false,
+            libplacebo = report.Libplacebo,
+            unavailable = capability is null ? report.Unavailable ?? "Not available." : null,
+            devices = report.Devices.Select(device => new { index = device.Index, name = device.Name, kind = device.Kind }),
+            tests = report.Tests.Select(test => new { target = test.Target, passed = test.Passed, failure = test.Failure }),
+        };
+    }
 }

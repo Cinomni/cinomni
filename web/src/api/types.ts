@@ -709,6 +709,21 @@ export interface HardwareProbeTest {
   passed: boolean
   failure: string | null
 }
+/**
+ * Whether Dolby Vision colour is read from a file's own metadata (libplacebo on Vulkan), on which device,
+ * and — when it is not — the reason the operator can act on.
+ */
+export interface DolbyVisionReport {
+  supported: boolean
+  device: string | null
+  /** The device is a CPU implementation (llvmpipe): the colour is right, the conversion slow. */
+  softwareDevice: boolean
+  withVaapi: boolean
+  libplacebo: string | null
+  unavailable: string | null
+  devices: { index: number; name: string; kind: string }[]
+  tests: { target: string; passed: boolean; failure: string | null }[]
+}
 /** What this host can transcode with, as the last hardware probe found it. */
 export interface HardwareReport {
   platform: string | null
@@ -719,6 +734,7 @@ export interface HardwareReport {
   softwareHevc: boolean
   toneMapping: boolean
   subtitleOverlay: boolean
+  dolbyVision: DolbyVisionReport
   tests: HardwareProbeTest[]
 }
 export interface RequestPlaybackBody {

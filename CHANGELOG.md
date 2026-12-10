@@ -10,6 +10,17 @@ under the rules in *Versioning* below.
 
 ## Unreleased
 
+**Upgrade notes:**
+
+- **The image moved to Ubuntu 26.04 and FFmpeg 8.0.1.** Every encoder, decoder and filter comes from the
+  new FFmpeg, and the GPU drivers in the `-hwaccel` image are 26.04's. After pulling the new image, open
+  the Console and press *Run hardware test* (or restart), so the hardware the server uses is the hardware
+  the new build actually passed. The GPU results recorded in DEPLOYMENT.md section 9 were measured on the
+  24.04 image and have not been repeated on this one.
+- With `docker-compose.nvidia.yml`, the container now also asks the NVIDIA toolkit for the `graphics`
+  capability, which brings the driver's Vulkan implementation; recreate the container so it applies.
+- The runtime image grows from about 1.07 GB to about 1.40 GB: most of it is Mesa's Vulkan drivers.
+
 ### Added
 
 - **The VPN drop drill can be run without a VPN subscription, and it has passed.**
@@ -28,6 +39,27 @@ under the rules in *Versioning* below.
   The runs also read the tunnel image's ruleset on a live stack. The control port is open on the local
   side only. gluetun restarts its own tunnel about 20 seconds after the interface goes down.
 
+- **Dolby Vision colour is read from the file's own metadata.** Profile 5 no longer converts with the
+  wrong colours. The hardware test now looks for FFmpeg's `libplacebo` filter and a Vulkan device,
+  tries a GPU before the CPU, and converts a generated HDR picture on it. When that passes, every Dolby
+  Vision source in a conversion, whatever its profile, has its colour read from its metadata and brought
+  to SDR in one pass, and the plan names the device. A file whose profile could not be read is no longer
+  guessed at. Beside a VAAPI encoder that shape is tested separately; where it fails, the conversion runs
+  on the CPU encoder and the plan says why. A picture subtitle is drawn on the converted picture, not on
+  the base layer. `Playback:HardwareAcceleration:VulkanDevice` can name the device, and the Console's
+  *Transcoding hardware* panel shows *Dolby Vision colour*, the device, and the reason when it is not
+  available. On a GPU the conversion keeps up easily; a CPU-only host converts it well below real time.
+
+### Changed
+
+- **The runtime image is built on Ubuntu 26.04** (`aspnet:10.0-resolute`), with FFmpeg 8.0.1, libplacebo
+  7.360 and Mesa's Vulkan drivers. Ubuntu 24.04's libplacebo (6.338) drew Dolby Vision with blocks and
+  stripes that changed from run to run; 26.04's draws it right, so only libplacebo 7.360 or newer is used
+  for it.
+- **`pg_dump`, `pg_restore` and `psql` 16 come from PostgreSQL's own apt repository**, since Ubuntu 26.04
+  packages only PostgreSQL 18's client and a restore needs the server's major version. The repository's
+  key is checked against its full fingerprint during the build and trusted for that repository alone.
+
 ### Fixed
 
 - **A download held while the VPN tunnel was down could stay paused for ever after the tunnel came
@@ -38,6 +70,7 @@ under the rules in *Versioning* below.
   now one past the highest, so the release lands and the download carries on from where it stopped. An
   acquisition and an import number their history the same way and had the same weakness, so a change
   to either could fail the same way and not be saved. They are fixed too.
+
 
 ## [0.1.0-alpha.5] - 2026-12-10
 

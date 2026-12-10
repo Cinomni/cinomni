@@ -305,6 +305,8 @@ internal static class ModuleConfiguration
                 options.DevicePath = Text(section.GetSection("HardwareAcceleration"), "DevicePath") ?? options.DevicePath;
                 options.NvidiaDevicePath =
                     Text(section.GetSection("HardwareAcceleration"), "NvidiaDevicePath") ?? options.NvidiaDevicePath;
+                options.VulkanDevice =
+                    Text(section.GetSection("HardwareAcceleration"), "VulkanDevice") ?? options.VulkanDevice;
             });
     }
 

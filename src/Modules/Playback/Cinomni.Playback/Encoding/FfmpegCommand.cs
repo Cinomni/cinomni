@@ -16,11 +16,27 @@ namespace Cinomni.Playback.Encoding;
 /// do, so either one decodes in software (or downloads, for backends that decode to system memory
 /// anyway) and filters there, then hands the result to the encoder — uploading it first for VAAPI.
 /// </para>
+/// <para>
+/// Dolby Vision is the one conversion that runs on a Vulkan device: libplacebo reads the colour from the
+/// file's own metadata (the RPU), which no system-memory filter can, and brings it to SDR in the same pass.
+/// </para>
 /// </summary>
 public static class FfmpegCommand
 {
     public const string ManifestName = "manifest.m3u8";
     public const string InitSegmentName = "init.mp4";
+
+    /// <summary>The name the argv gives the Vulkan device a Dolby Vision conversion runs on.</summary>
+    private const string VulkanDeviceName = "dv";
+
+    /// <summary>
+    /// A frame like an HDR source's — 10-bit, BT.2020, PQ — for the libplacebo tests. A generated
+    /// picture carries no Dolby Vision metadata, so what the test proves is that libplacebo starts and
+    /// converts on that device; the version check proves the metadata is read right.
+    /// </summary>
+    private const string HdrTestPicture =
+        "testsrc2=s=320x240:r=25:d=0.12,format=yuv420p10le,"
+        + "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv";
 
     /// <summary>The FFmpeg encoder for a backend and an output codec — a closed switch, never a string from outside.</summary>
     public static string EncoderName(EncoderBackend backend, VideoOutputCodec codec) => (backend, codec) switch
@@ -45,6 +61,7 @@ public static class FfmpegCommand
     public static bool UsesDevicePipeline(TranscodeRequest request, EncoderBackend backend) =>
         request.AccelerateDecode
         && !request.ToneMap
+        && request.DolbyVisionDevice is null
         && request.BurnInSubtitleIndex is null
         && backend is EncoderBackend.Vaapi or EncoderBackend.Nvenc;
 
@@ -59,6 +76,12 @@ public static class FfmpegCommand
         if (!copy)
         {
             args.AddRange(InputOptions(backend, device, request.AccelerateDecode, vaapiDevicePath));
+            if (request.DolbyVisionDevice is { } vulkan && backend != EncoderBackend.Vaapi)
+            {
+                // VAAPI keeps the filters' device for the upload to its encoder, so there libplacebo opens
+                // the GPU itself. Everywhere else the probe's device is named, by its index only.
+                args.AddRange(VulkanDevice(vulkan));
+            }
         }
 
         args.Add("-nostdin");
@@ -136,21 +159,7 @@ public static class FfmpegCommand
             return;
         }
 
-        var chain = devicePipeline
-            ? DeviceChain(request, backend)
-            : SoftwareChain(request, backend);
-
-        if (request.BurnInSubtitleIndex is { } subtitle)
-        {
-            // The subtitle is drawn over the picture before anything else, at the source's own size, so it
-            // scales and tone-maps with the frame it belongs to.
-            var index = subtitle.ToString(CultureInfo.InvariantCulture);
-            args.AddRange(["-filter_complex", $"[0:v:0][0:{index}]overlay=eof_action=pass,{chain}[v]", "-map", "[v]"]);
-        }
-        else
-        {
-            args.AddRange(["-map", "0:v:0", "-vf", chain]);
-        }
+        args.AddRange(VideoFilters(request, backend, devicePipeline));
 
         var codec = request.OutputCodec;
         args.AddRange(["-c:v", EncoderName(backend, codec)]);
@@ -163,6 +172,35 @@ public static class FfmpegCommand
 
         // A keyframe at every segment boundary, so every segment starts cleanly and a seek lands on one.
         args.AddRange(["-force_key_frames", $"expr:gte(t,n_forced*{segmentSeconds.ToString(CultureInfo.InvariantCulture)})"]);
+    }
+
+    /// <summary>The video stream's mapping and filters: a plain chain, or a graph when a picture subtitle is burned in.</summary>
+    private static string[] VideoFilters(TranscodeRequest request, EncoderBackend backend, bool devicePipeline)
+    {
+        var chain = devicePipeline ? DeviceChain(request, backend) : SoftwareChain(request, backend);
+        if (request.BurnInSubtitleIndex is not { } subtitle)
+        {
+            return ["-map", "0:v:0", "-vf", chain];
+        }
+
+        var index = subtitle.ToString(CultureInfo.InvariantCulture);
+        if (request.DolbyVisionDevice is null)
+        {
+            // The subtitle is drawn over the picture before anything else, at the source's own size, so it
+            // scales and tone-maps with the frame it belongs to.
+            return ["-filter_complex", $"[0:v:0][0:{index}]overlay=eof_action=pass,{chain}[v]", "-map", "[v]"];
+        }
+
+        // Dolby Vision's colour is read before anything is drawn on the picture: a subtitle drawn into the
+        // base layer would be reshaped with it and come out the wrong colour. So the frame is converted at
+        // its own size, the subtitle drawn on the SDR picture, and the result scaled.
+        var converted = DolbyVisionChain(null, null, EncoderBackend.Software, request.Tuning.ToneMapAlgorithm);
+        return
+        [
+            "-filter_complex",
+            $"[0:v:0]{converted}[dv];[dv][0:{index}]overlay=eof_action=pass,{EncoderChain(request, backend)}[v]",
+            "-map", "[v]",
+        ];
     }
 
     /// <summary>Filters for frames that never leave the device: its own scaler, which also converts 10-bit to 8-bit.</summary>
@@ -181,18 +219,27 @@ public static class FfmpegCommand
     /// </summary>
     private static string SoftwareChain(TranscodeRequest request, EncoderBackend backend)
     {
+        if (request.DolbyVisionDevice is not null)
+        {
+            // libplacebo sizes the picture in the same pass, after the colour is read: the reshaping is not
+            // linear, so it is applied to the decoded samples and not to an average of them.
+            var dolbyVision = DolbyVisionChain(request.MaxWidth, request.MaxHeight, backend, request.Tuning.ToneMapAlgorithm);
+            return backend == EncoderBackend.Vaapi ? dolbyVision + ",hwupload" : dolbyVision;
+        }
+
+        if (!request.ToneMap)
+        {
+            return EncoderChain(request, backend);
+        }
+
         var filters = new List<string>();
         if (ScaleOptions(request.MaxWidth, request.MaxHeight) is { } scale)
         {
             filters.Add($"scale={scale}");
         }
 
-        if (request.ToneMap)
-        {
-            filters.Add(ToneMapChain(request.Tuning.ToneMapAlgorithm));
-        }
-
-        filters.Add(backend is EncoderBackend.Vaapi or EncoderBackend.Qsv or EncoderBackend.Amf ? "format=nv12" : "format=yuv420p");
+        filters.Add(ToneMapChain(request.Tuning.ToneMapAlgorithm));
+        filters.Add($"format={PixelFormat(backend)}");
         if (backend == EncoderBackend.Vaapi)
         {
             filters.Add("hwupload");
@@ -200,6 +247,90 @@ public static class FfmpegCommand
 
         return string.Join(',', filters);
     }
+
+    /// <summary>The filters that hand an SDR frame in system memory to the encoder: its size, its pixel format, and the upload VAAPI needs.</summary>
+    private static string EncoderChain(TranscodeRequest request, EncoderBackend backend)
+    {
+        var filters = new List<string>();
+        if (ScaleOptions(request.MaxWidth, request.MaxHeight) is { } scale)
+        {
+            filters.Add($"scale={scale}");
+        }
+
+        filters.Add($"format={PixelFormat(backend)}");
+        if (backend == EncoderBackend.Vaapi)
+        {
+            filters.Add("hwupload");
+        }
+
+        return string.Join(',', filters);
+    }
+
+    /// <summary>The pixel format an encoder takes from system memory: NV12 for the GPU encoders, planar 4:2:0 for the rest.</summary>
+    private static string PixelFormat(EncoderBackend backend) =>
+        backend is EncoderBackend.Vaapi or EncoderBackend.Qsv or EncoderBackend.Amf ? "nv12" : "yuv420p";
+
+    /// <summary>
+    /// Dolby Vision to SDR BT.709 in one libplacebo pass: the colour is read from the frame's own metadata
+    /// (the reshaping and the colour space the RPU carries), brought into SDR with the chosen curve, sized
+    /// to fit the box, and written in the encoder's pixel format. Peak detection is off because the RPU
+    /// already carries the scene's brightness; the rest are libplacebo's defaults, which cost little on a
+    /// GPU. The output is tagged limited-range BT.709 so the encoder and the browser read it as such.
+    /// </summary>
+    public static string DolbyVisionChain(int? maxWidth, int? maxHeight, EncoderBackend backend, ToneMapAlgorithm algorithm)
+    {
+        var curve = algorithm switch
+        {
+            ToneMapAlgorithm.Reinhard => "reinhard",
+            ToneMapAlgorithm.Mobius => "mobius",
+            ToneMapAlgorithm.Bt2390 => "bt.2390",
+            _ => "hable",
+        };
+        var size = ScaleOptions(maxWidth, maxHeight) is { } box ? box + ":" : string.Empty;
+        return $"libplacebo={size}format={PixelFormat(backend)}:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv"
+            + $":tonemapping={curve}:peak_detect=0:apply_dolbyvision=1";
+    }
+
+    /// <summary>The input options that open Vulkan device <paramref name="index"/> of FFmpeg's listing for the filters.</summary>
+    private static string[] VulkanDevice(int index) =>
+        ["-init_hw_device", $"vulkan={VulkanDeviceName}:{index.ToString(CultureInfo.InvariantCulture)}", "-filter_hw_device", VulkanDeviceName];
+
+    /// <summary><c>ffmpeg -h filter=libplacebo</c>: whether the build's libplacebo filter can apply Dolby Vision metadata at all.</summary>
+    public static IReadOnlyList<string> LibplaceboHelp() => ["-hide_banner", "-h", "filter=libplacebo"];
+
+    /// <summary>
+    /// Opens Vulkan and starts libplacebo once, at the verbose level that makes FFmpeg list every Vulkan
+    /// device and libplacebo name its version. The listing is printed whether or not the rest works.
+    /// </summary>
+    public static IReadOnlyList<string> VulkanListing() =>
+    [
+        "-hide_banner", "-nostats", "-loglevel", "verbose", "-nostdin",
+        "-init_hw_device", "vulkan=probe", "-filter_hw_device", "probe",
+        "-f", "lavfi", "-i", "color=c=gray:s=64x64:r=25:d=0.04",
+        "-vf", "libplacebo=format=yuv420p", "-frames:v", "1", "-f", "null", "-",
+    ];
+
+    /// <summary>A probe test that converts a few HDR frames with libplacebo on Vulkan device <paramref name="index"/>, as a transcode would.</summary>
+    public static IReadOnlyList<string> ColourTest(int index) =>
+    [
+        "-hide_banner", "-nostats", "-loglevel", "error", "-nostdin", .. VulkanDevice(index),
+        "-f", "lavfi", "-i", HdrTestPicture,
+        "-vf", DolbyVisionChain(160, 120, EncoderBackend.Software, ToneMapAlgorithm.Hable),
+        "-frames:v", "3", "-f", "null", "-",
+    ];
+
+    /// <summary>
+    /// A probe test of the VAAPI shape of the conversion: libplacebo opening the GPU by itself while the
+    /// filters' device is VAAPI's, and the frame uploaded to and encoded by VAAPI.
+    /// </summary>
+    public static IReadOnlyList<string> ColourVaapiTest(string vaapiDevicePath) =>
+    [
+        "-hide_banner", "-nostats", "-loglevel", "error", "-nostdin",
+        "-init_hw_device", $"vaapi=va:{vaapiDevicePath}", "-filter_hw_device", "va",
+        "-f", "lavfi", "-i", HdrTestPicture,
+        "-vf", DolbyVisionChain(160, 120, EncoderBackend.Vaapi, ToneMapAlgorithm.Hable) + ",hwupload",
+        "-c:v", EncoderName(EncoderBackend.Vaapi, VideoOutputCodec.H264), "-frames:v", "3", "-f", "null", "-",
+    ];
 
     /// <summary>
     /// HDR (PQ or HLG) to SDR BT.709: linearise, bring the highlights down with the chosen curve, and

@@ -28,6 +28,16 @@ const NO_HARDWARE: HardwareReport = {
   softwareHevc: false,
   toneMapping: false,
   subtitleOverlay: false,
+  dolbyVision: {
+    supported: false,
+    device: null,
+    softwareDevice: false,
+    withVaapi: false,
+    libplacebo: null,
+    unavailable: 'The hardware test has not run yet.',
+    devices: [],
+    tests: [],
+  },
   tests: [],
 }
 
