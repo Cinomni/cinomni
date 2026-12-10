@@ -42,9 +42,9 @@ public sealed class DownloadService(
     /// <summary>
     /// States a restart has to re-establish with the engine: everything the sidecar was still working
     /// on when the process went away. A <see cref="DownloadState.Completed"/> or
-    /// <see cref="DownloadState.Seeding"/> task is deliberately excluded — its content is already
-    /// handed to Import and re-adding it would only restore seeding, which is a policy nicety and not
-    /// a recovery obligation.
+    /// <see cref="DownloadState.Seeding"/> task is not one of them: its content is already handed to
+    /// Import, and it goes back to the engine only to seed, by its own path
+    /// (<see cref="ResumeLostSeedingAsync"/>), which never lets the engine fetch a piece.
     /// </summary>
     private static readonly DownloadState[] RecoverableStates =
     [
@@ -1040,8 +1040,15 @@ public sealed class DownloadService(
                     var snapshot = await engine.GetStatusAsync(infoHash, cancellationToken);
                     if (snapshot is null)
                     {
-                        // Nothing left to checkpoint: the torrent is gone with the engine that held it.
-                        await EndLostSeedingAsync(new DownloadTaskId(entry.Id), cancellationToken);
+                        // The engine restarted without it (an upgrade recreates the sidecar): back to
+                        // seeding what is on disk, or closed when that cannot be done safely.
+                        await ResumeLostSeedingAsync(new DownloadTaskId(entry.Id), cancellationToken);
+                        continue;
+                    }
+
+                    if (CannotSeedWhatFinished(snapshot))
+                    {
+                        await EndUnfinishableSeedingAsync(new DownloadTaskId(entry.Id), infoHash, cancellationToken);
                         continue;
                     }
 
@@ -1104,11 +1111,134 @@ public sealed class DownloadService(
     }
 
     /// <summary>
-    /// A finished task whose torrent the engine no longer holds is closed, not re-added: seeding is
-    /// what the engine does with a torrent it still has, and a restart ends it. Re-adding a finished
-    /// torrent would re-download whatever of it had since been deleted from staging.
+    /// ⇠ the checkpoint pass, when the engine no longer holds a finished task's torrent: a recreated
+    /// sidecar (an upgrade, a restart) holds nothing. The torrent goes back to the engine <b>seed-only</b>,
+    /// from its checkpoint, so the engine never requests a piece of it and nothing deleted since it
+    /// finished is fetched again. Only when egress is verified — otherwise the task waits as it is and the
+    /// next pass asks again — and only when it has a checkpoint and every file it wants is still on disk
+    /// at its size; anything else closes it as <c>SeedingLost</c>, saying why. The seeding policy keeps
+    /// counting from the checkpoint's totals, so a torrent that had given back its share stops at once.
     /// </summary>
-    private async Task EndLostSeedingAsync(DownloadTaskId id, CancellationToken cancellationToken)
+    private async Task ResumeLostSeedingAsync(DownloadTaskId id, CancellationToken cancellationToken)
+    {
+        if (await ReadRecoveryRefusalAsync(cancellationToken) is not null)
+        {
+            return;
+        }
+
+        var task = await dbContext.Tasks
+            .Include(t => t.History)
+            .Include(t => t.Files)
+            .FirstOrDefaultAsync(t => t.Id == id.Value, cancellationToken);
+        if (task?.InfoHash is null || task.State is not (DownloadState.Completed or DownloadState.Seeding))
+        {
+            return;
+        }
+
+        var refusal = DownloadProtocols.IsUsenet(task.Protocol) ? "a Usenet download has nothing to seed"
+            : task.ResumeData is not { Length: > 0 } ? "there is no checkpoint to seed it from"
+            : ContentNotOnDisk(task);
+        if (refusal is not null)
+        {
+            await EndLostSeedingAsync(id, refusal, cancellationToken);
+            return;
+        }
+
+        TorrentAdded added;
+        try
+        {
+            added = await engine.AddAsync(
+                new TorrentAddRequest(task.DownloadUrl, task.SavePath, task.ResumeData, options.StagingPath, SeedOnly: true),
+                cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // No identifier in the message: an info-hash names what a household is transferring.
+            logger.LogWarning(ex, "A finished download could not be added back to the engine to seed; the next pass tries again.");
+            return;
+        }
+
+        if (!IsTheSameTorrent(task, added))
+        {
+            // As on the recovery path: the torrent's identity came from the persisted checkpoint alone.
+            logger.LogWarning(
+                "Refused to seed task {TaskId} again: the engine answered with a different torrent than the one it is bound to.",
+                task.Id);
+            await DiscardForeignAsync(added.InfoHash, cancellationToken);
+            await EndLostSeedingAsync(id, "its checkpoint no longer names the torrent it finished", cancellationToken);
+            return;
+        }
+
+        var historyBefore = task.History.Count;
+        try
+        {
+            task.ResumeSeeding(DateTimeOffset.UtcNow);
+            await PersistHistory(task, historyBefore, cancellationToken);
+        }
+        finally
+        {
+            // A removal or hold that committed while this ran is what the engine must agree with.
+            await EnforceRecordedStateAsync(task.Id, added.InfoHash, CancellationToken.None);
+        }
+
+        logger.LogInformation("A finished download went back to seeding after the engine restarted.");
+    }
+
+    /// <summary>
+    /// Whether a finished task's torrent can no longer be the one that finished: the engine reports an
+    /// error for it (a file it reads from is gone), or, past its file check, it is not complete. Seed-only
+    /// it would never fetch what is missing, so it would sit there for good.
+    /// </summary>
+    private static bool CannotSeedWhatFinished(TorrentSnapshot snapshot) =>
+        snapshot.Error is not null
+        || (!snapshot.IsFinished && snapshot.State is not ("checking_files" or "checking_resume_data" or "allocating"));
+
+    private async Task EndUnfinishableSeedingAsync(DownloadTaskId id, string infoHash, CancellationToken cancellationToken)
+    {
+        // Files kept: they are what the library was made from.
+        await engine.RemoveAsync(infoHash, deleteFiles: false, cancellationToken);
+        await EndLostSeedingAsync(id, "the files on disk no longer complete the torrent it finished", cancellationToken);
+    }
+
+    /// <summary>
+    /// Why the files on disk cannot be seeded as the torrent that finished, or null when they can: every
+    /// file it wanted is where it was written, at the size it had. An unknown layout, a path that leaves
+    /// the task's folder, a link, or a file gone or cut short all say no. Only file metadata is read.
+    /// </summary>
+    private static string? ContentNotOnDisk(DownloadTask task)
+    {
+        var wanted = task.Files.Where(f => f.Priority != FilePriorityLevel.Skip).ToList();
+        if (wanted.Count == 0)
+        {
+            return "the files it seeded are not known";
+        }
+
+        var root = Path.GetFullPath(task.SavePath);
+        var inside = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+        foreach (var file in wanted)
+        {
+            // The layout came from the swarm's own metadata: a path is held to the folder it was written in.
+            var path = Path.GetFullPath(Path.Combine(root, file.Path));
+            if (!path.StartsWith(inside, StringComparison.Ordinal))
+            {
+                return "a file it seeds lies outside its folder";
+            }
+
+            var info = new FileInfo(path);
+            if (!info.Exists || info.LinkTarget is not null || info.Length != file.Size)
+            {
+                return "a file it seeds is no longer on disk at its size";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Closes a finished task whose torrent the engine no longer holds and could not take back, saying
+    /// why on its history.
+    /// </summary>
+    private async Task EndLostSeedingAsync(DownloadTaskId id, string reason, CancellationToken cancellationToken)
     {
         var task = await LoadWithHistory(id, cancellationToken);
         if (task is null)
@@ -1117,7 +1247,7 @@ public sealed class DownloadService(
         }
 
         var historyBefore = task.History.Count;
-        if (task.EndSeedingLost(DateTimeOffset.UtcNow))
+        if (task.EndSeedingLost(DateTimeOffset.UtcNow, reason))
         {
             await PersistHistory(task, historyBefore, cancellationToken);
         }

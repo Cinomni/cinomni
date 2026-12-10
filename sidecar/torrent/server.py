@@ -391,6 +391,20 @@ def _clear_resume_peers(params):
             continue
 
 
+def _apply_seed_only(params, seed_only):
+    """Sets how a re-added torrent may use the network. Seed-only is libtorrent's upload mode, which
+    never requests a piece, taken out of the session's queue because the queue clears upload mode on
+    its own after a while (``optimistic_disk_retry``), and started at once. Anything else must be able
+    to download: a resume blob checkpointed while seeding seed-only carries upload mode with it, and a
+    download re-added from such a blob would otherwise sit for ever without fetching a byte."""
+    if seed_only:
+        params.flags |= lt.torrent_flags.upload_mode
+        params.flags &= ~lt.torrent_flags.auto_managed
+        params.flags &= ~lt.torrent_flags.paused
+    else:
+        params.flags &= ~lt.torrent_flags.upload_mode
+
+
 def _is_queued(status):
     """True when the session's own queue paused the torrent (paused while auto-managed): it is waiting
     for a slot. A manual pause clears auto_managed first (see `pause`), so it never reads as queued."""
@@ -420,6 +434,7 @@ class TorrentEngine:
         # second libtorrent session listening for nothing.
         self._seed_session = _local_session() if TEST_TORRENTS_ENABLED else None
         self._handles = {}  # info_hash -> torrent_handle (download session)
+        self._seed_only = set()  # info_hashes added back only to seed (see `_apply_seed_only`)
         self._resume = {}  # info_hash -> bytes (latest saved resume data)
         self._resume_ready = {}  # info_hash -> threading.Event
         self._lock = threading.Lock()
@@ -609,7 +624,7 @@ class TorrentEngine:
 
     # -- operations ---------------------------------------------------------------------
 
-    def add(self, source_kind, source_value, save_path, peers):
+    def add(self, source_kind, source_value, save_path, peers, seed_only=False):
         # Where this process writes is decided here and nowhere else. The caller's save path is
         # confined to the data root, and a resume blob's own embedded save path is overwritten with
         # the confined one rather than trusted: a `.fastresume` is a bencoded dictionary that names
@@ -624,6 +639,7 @@ class TorrentEngine:
         params = self._build_params(source_kind, source_value)
         params.save_path = confined
         _enforce_ip_filter(params)
+        _apply_seed_only(params, seed_only)
         if source_kind == "resume_data":
             _filter_resume_trackers(params)
             _clear_resume_web_seeds(params)
@@ -640,6 +656,10 @@ class TorrentEngine:
         info_hash = _info_hash(handle)
         with self._lock:
             self._handles[info_hash] = handle
+            if seed_only:
+                self._seed_only.add(info_hash)
+            else:
+                self._seed_only.discard(info_hash)
         _retry_if_errored(handle, confined)
 
         for peer in peers:
@@ -710,6 +730,7 @@ class TorrentEngine:
     def remove(self, info_hash, delete_files):
         with self._lock:
             handle = self._handles.pop(info_hash, None)
+            self._seed_only.discard(info_hash)
             # The last checkpoint went with the torrent: kept, it was a resume blob held in memory for
             # the life of the process, one per torrent ever removed.
             self._resume.pop(info_hash, None)
@@ -736,15 +757,18 @@ class TorrentEngine:
     def resume(self, info_hash):
         with self._lock:
             handle = self._handles.get(info_hash)
+            seed_only = info_hash in self._seed_only
         if handle is None:
             return False
         # The counterpart of `pause`, which clears auto_managed: without restoring it the torrent runs
         # outside the session's queue, and a later checkpoint would carry the manual flag forward into
-        # every re-add. The session-wide egress hold is separate and untouched by this.
-        try:
-            handle.set_flags(lt.torrent_flags.auto_managed)
-        except AttributeError:
-            pass
+        # every re-add. The session-wide egress hold is separate and untouched by this. Not for a
+        # torrent added back only to seed: the queue would take it out of upload mode and let it fetch.
+        if not seed_only:
+            try:
+                handle.set_flags(lt.torrent_flags.auto_managed)
+            except AttributeError:
+                pass
         handle.resume()
         return True
 
@@ -833,7 +857,8 @@ class TorrentServicer(pb_grpc.TorrentServiceServicer):
         if kind == "torrent_file" and len(value) > MAX_TORRENT_FILE_BYTES:
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "torrent file too large")
         try:
-            info_hash, name, resumed = self._engine.add(kind, value, request.save_path, request.peers)
+            info_hash, name, resumed = self._engine.add(
+                kind, value, request.save_path, request.peers, seed_only=request.seed_only)
         except ValueError as error:
             # The message is the constant refusal, never the path that was asked for: echoing it back
             # would put somebody else's directory layout into a log an operator shares.

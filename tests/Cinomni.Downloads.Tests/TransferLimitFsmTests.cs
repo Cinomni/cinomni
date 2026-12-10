@@ -203,6 +203,36 @@ public sealed class TransferLimitFsmTests
     }
 
     [Fact]
+    public void Lost_seeding_records_why_it_could_not_come_back()
+    {
+        var seeding = Seeding();
+
+        Assert.True(seeding.EndSeedingLost(Now, "a file it seeds is no longer on disk at its size"));
+
+        Assert.Equal("a file it seeds is no longer on disk at its size", seeding.History[^1].Note);
+    }
+
+    [Fact]
+    public void Only_a_finished_download_resumes_seeding_and_it_stays_where_it_was()
+    {
+        // The engine restarted under a finished download: it goes back to seeding, which is a line on
+        // its history and not a step backwards through the machine.
+        var seeding = Seeding();
+        Assert.True(seeding.ResumeSeeding(Now));
+        Assert.Equal(DownloadState.Seeding, seeding.State);
+        var line = seeding.History[^1];
+        Assert.Equal("SeedingResumed", line.Trigger);
+        Assert.Equal((DownloadState.Seeding, DownloadState.Seeding), (line.FromState, line.ToState));
+
+        var downloading = NewTask();
+        downloading.MarkDownloading(Now);
+        Assert.False(downloading.ResumeSeeding(Now));
+
+        Assert.True(seeding.EndSeedingLost(Now));
+        Assert.False(seeding.ResumeSeeding(Now)); // closed is closed
+    }
+
+    [Fact]
     public void New_downloads_seed_to_a_ratio_of_one_or_a_week_by_default()
     {
         var policy = new TransferOptions().DefaultSeedingPolicy;
