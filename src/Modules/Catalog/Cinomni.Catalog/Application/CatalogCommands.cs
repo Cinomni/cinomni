@@ -5,6 +5,7 @@ using Cinomni.Kernel.Results;
 using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Transactions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace Cinomni.Catalog.Application;
 
@@ -13,7 +14,8 @@ public sealed class CatalogCommands(
     IUnitOfWork unitOfWork,
     IEventBus eventBus,
     SeriesStructureService seriesStructure,
-    CollectionPlacementService placement)
+    CollectionPlacementService placement,
+    ILogger<CatalogCommands> logger)
     : ICatalogCommands
 {
     // Match the mapped Work column widths (CatalogDbContext) so an ACL copy never overflows the write.
@@ -28,33 +30,38 @@ public sealed class CatalogCommands(
 
     public async Task<Result> RemoveWorkAsync(WorkId workId, bool deleteFiles, CancellationToken cancellationToken = default)
     {
-        var work = await dbContext.Works
-            .Include(w => w.ExternalIdentifiers)
-            .FirstOrDefaultAsync(w => w.Id == workId.Value, cancellationToken);
-        if (work is null)
-        {
-            return Result.Failure(new Error("catalog.work_not_found", "No work with this id is in the catalog."));
-        }
+        var found = false;
 
-        work.Remove(DateTimeOffset.UtcNow);
-
-        // A list the work came from would otherwise add it straight back on its next run: the entry is
-        // kept, marked, and the list refresh leaves a removed title alone.
-        var entries = await dbContext.ImportListEntries
-            .Where(e => e.WorkId == work.Id)
-            .ToListAsync(cancellationToken);
-        foreach (var entry in entries)
-        {
-            entry.Outcome = TrendingListRefresh.Removed;
-        }
-
+        // Read under the row lock enrichment also takes (LockWorkAsync): an id a snapshot gave the work a
+        // moment ago is then among the ones removal strips, rather than left behind on a removed work.
         await unitOfWork.ExecuteAsync(async token =>
         {
+            var work = await LockWorkAsync(workId.Value, token);
+            found = work is not null;
+            if (work is null)
+            {
+                return;
+            }
+
+            work.Remove(DateTimeOffset.UtcNow);
+
+            // A list the work came from would otherwise add it straight back on its next run: the entry is
+            // kept, marked, and the list refresh leaves a removed title alone.
+            var entries = await dbContext.ImportListEntries
+                .Where(e => e.WorkId == work.Id)
+                .ToListAsync(token);
+            foreach (var entry in entries)
+            {
+                entry.Outcome = TrendingListRefresh.Removed;
+            }
+
             await dbContext.SaveChangesAsync(token);
             await eventBus.PublishAsync(new WorkRemoved(work.Id, work.Kind.ToString(), work.Title, deleteFiles), token);
         }, cancellationToken);
 
-        return Result.Success();
+        return found
+            ? Result.Success()
+            : Result.Failure(new Error("catalog.work_not_found", "No work with this id is in the catalog."));
     }
 
     public Task<Result<WorkId>> AddMovieAsync(
@@ -269,16 +276,9 @@ public sealed class CatalogCommands(
         IReadOnlyList<string>? genres = null,
         string? contentRating = null,
         string? overview = null,
+        IReadOnlyList<ExternalId>? externalIds = null,
         CancellationToken cancellationToken = default)
     {
-        var work = await dbContext.Works.FirstOrDefaultAsync(w => w.Id == workId, cancellationToken);
-
-        // Unknown work (inter-schema ref, no FK) or this snapshot already applied — nothing to do.
-        if (work is null || work.MetadataSnapshotId == snapshotId)
-        {
-            return;
-        }
-
         // Re-clamp at the ACL: a snapshot field can be wider than the Work column (title up to 1000,
         // language up to 200), so truncate to the column widths or a hostile/garbage value overflows the
         // write. Poster/backdrop share the snapshot's 1000-char cap, so they need no re-clamp.
@@ -288,25 +288,111 @@ public sealed class CatalogCommands(
             return; // never blank the title from a bad snapshot
         }
 
-        work.ApplyMetadata(
-            normalizedTitle, SortTitles.Normalize(normalizedTitle), Text.Truncate(originalLanguage, LanguageMaxLength),
-            year, runtimeMinutes, posterUrl, backdropUrl, snapshotId, status,
-            // Re-clamped and re-capped here like every other snapshot string: this is the boundary,
-            // and a field that was bounded on the way into Metadata is still untrusted on the way out.
-            [.. (genres ?? []).Select(genre => Text.Truncate(genre, LanguageMaxLength)).OfType<string>()
-                .Where(genre => genre.Length > 0).Take(MaxGenres)],
-            Text.Truncate(contentRating, LanguageMaxLength),
-            Text.Truncate(overview?.Trim(), OverviewMaxLength));
-
+        // Everything happens under the work's row lock, taken before the work is read: removal takes the
+        // same lock (RemoveWorkAsync), so a snapshot can never give ids to a work whose removal committed
+        // after this read — the removed work would then be what the next add of the title finds.
         // Enrichment is what brings the facts most rules read (genres arrive after the work does), so the
-        // work is re-placed in the same unit of work, after its own write has locked the row: it is never
-        // visible on its old shelf under new metadata, and a pin taken meanwhile is not overwritten.
+        // work is re-placed in the same unit of work: it is never visible on its old shelf under new
+        // metadata, and a pin taken meanwhile is not overwritten.
         // Enrichment is a Catalog-internal write; no integration event (nothing downstream depends on it yet).
         await unitOfWork.ExecuteAsync(async token =>
         {
+            var work = await LockWorkAsync(workId, token);
+
+            // Unknown or removed work (inter-schema ref, no FK; the query filter hides a removed one), or
+            // this snapshot already applied — nothing to do.
+            if (work is null || work.MetadataSnapshotId == snapshotId)
+            {
+                return;
+            }
+
+            work.ApplyMetadata(
+                normalizedTitle, SortTitles.Normalize(normalizedTitle), Text.Truncate(originalLanguage, LanguageMaxLength),
+                year, runtimeMinutes, posterUrl, backdropUrl, snapshotId, status,
+                // Re-clamped and re-capped here like every other snapshot string: this is the boundary,
+                // and a field that was bounded on the way into Metadata is still untrusted on the way out.
+                [.. (genres ?? []).Select(genre => Text.Truncate(genre, LanguageMaxLength)).OfType<string>()
+                    .Where(genre => genre.Length > 0).Take(MaxGenres)],
+                Text.Truncate(contentRating, LanguageMaxLength),
+                Text.Truncate(overview?.Trim(), OverviewMaxLength));
+
+            await AdoptExternalIdsAsync(work, externalIds, token);
             await dbContext.SaveChangesAsync(token);
             await placement.PlaceExistingAsync(work.Id, token);
         }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Locks the work's row, then reads it with its external ids. <b>Call it inside a unit of work.</b>
+    /// The lock comes first so the read is of the row as the last writer committed it: removal and
+    /// enrichment both go through here, and whichever runs second sees what the first did.
+    /// <para>
+    /// A tracking query hands back an instance the context already tracks without refreshing it, and a
+    /// command batch runs several commands in one scope, keeping what each committed unit of work wrote.
+    /// That instance is reloaded first, or a value another scope committed since would be invisible here,
+    /// and writing the same value back would then look like no change at all.
+    /// </para>
+    /// </summary>
+    private async Task<Work?> LockWorkAsync(Guid workId, CancellationToken cancellationToken)
+    {
+        await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM catalog.works WHERE id = {workId} FOR UPDATE", cancellationToken);
+
+        if (dbContext.ChangeTracker.Entries<Work>().FirstOrDefault(entry => entry.Entity.Id == workId) is { } tracked)
+        {
+            await tracked.ReloadAsync(cancellationToken);
+        }
+
+        return await dbContext.Works
+            .Include(w => w.ExternalIdentifiers)
+            .FirstOrDefaultAsync(w => w.Id == workId, cancellationToken);
+    }
+
+    /// <summary>
+    /// Adds the snapshot's cross-references the work does not have yet. An id the work already has from
+    /// that provider is kept even when the snapshot disagrees: ids are how a re-added title finds its
+    /// existing work, so a provider re-linking one is not a reason to move it. An id another work of the
+    /// same kind holds stays with that work, because the unique index would refuse it and a refused id
+    /// must not cost the rest of the enrichment. A value without the provider's shape is never stored.
+    /// <para>
+    /// Two enrichments racing for the same id can still both pass the check; the second write then
+    /// fails on the index and the command is retried, by which time the check sees the first.
+    /// </para>
+    /// </summary>
+    private async Task AdoptExternalIdsAsync(Work work, IReadOnlyList<ExternalId>? externalIds, CancellationToken cancellationToken)
+    {
+        // One id per provider: what the work has, plus what this snapshot gives it as it goes.
+        var providers = work.ExternalIdentifiers.Select(e => e.Provider).ToHashSet();
+        foreach (var candidate in externalIds ?? [])
+        {
+            var value = candidate.Value.Trim();
+            if (!ExternalIdShape.IsValid(candidate.Provider, value) || !providers.Add(candidate.Provider))
+            {
+                continue;
+            }
+
+            // The work has no id from this provider, so any row holding this one belongs to another work.
+            var heldElsewhere = await dbContext.ExternalIdentifiers.AnyAsync(
+                e => e.Provider == candidate.Provider && e.Value == value && e.Kind == work.Kind, cancellationToken);
+            if (heldElsewhere)
+            {
+                logger.LogInformation(
+                    "Work {WorkId} was not given {Provider} id {ExternalId}: another work of the same kind already holds it.",
+                    work.Id, candidate.Provider, value);
+                continue;
+            }
+
+            // Added through the set, not the loaded navigation: a child with its key already assigned that
+            // is discovered on a tracked parent is taken for an existing row, and saved as an UPDATE.
+            dbContext.ExternalIdentifiers.Add(new ExternalIdentifier
+            {
+                Id = Uuid7.New(),
+                WorkId = work.Id,
+                Provider = candidate.Provider,
+                Value = value,
+                Kind = work.Kind,
+            });
+        }
     }
 
     public async Task UpdateWorkArtworkAsync(

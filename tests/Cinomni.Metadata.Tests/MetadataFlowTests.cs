@@ -48,6 +48,23 @@ public sealed class MetadataFlowTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Refreshing_a_movie_gives_its_catalog_work_the_imdb_id_its_provider_publishes()
+    {
+        // A movie added from a search hit knows only the id it was found by; the IMDb id arrives with the
+        // snapshot, and the work is what Monitoring and Subtitles read it from.
+        _source.Result = _source.Result! with { ExternalIds = new(ImdbId: "tt0133093", TmdbId: ExternalId) };
+        var workId = await AddMovieAsync("placeholder", year: null);
+
+        await RefreshAsync(workId);
+        await DrainAsync();
+
+        Assert.Equal("tt0133093", (await GetSnapshotForWorkAsync(workId))!.ImdbId);
+        var ids = (await GetWorkAsync(workId))!.ExternalIds;
+        Assert.Contains(new ExternalId(MetadataProvider.Imdb, "tt0133093"), ids);
+        Assert.Single(ids, id => id.Provider == MetadataProvider.Tmdb);
+    }
+
+    [Fact]
     public async Task Refreshing_selects_and_persists_every_artwork_candidate()
     {
         var workId = await AddMovieAsync("placeholder", year: null);

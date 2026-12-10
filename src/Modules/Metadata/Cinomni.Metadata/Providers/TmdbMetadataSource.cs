@@ -142,8 +142,18 @@ public sealed class TmdbMetadataSource(
 
         return isSeries
             ? ParseRecord(externalId, root, raw, "name", "original_name", "first_air_date", await FetchSeriesDetailsAsync(externalId, root, cancellationToken))
-            : ParseRecord(externalId, root, raw, "title", "original_title", "release_date", series: null);
+            : ParseRecord(externalId, root, raw, "title", "original_title", "release_date", series: null)
+                with { ExternalIds = MovieExternalIds(externalId, root) };
     }
+
+    /// <summary>
+    /// A movie record names its IMDb id at the top level, where a series keeps it under
+    /// <c>external_ids</c>. TMDB sends null, or an empty string, for a film it has not linked; both mean
+    /// "not known". The value is not trusted to be an IMDb id here: Catalog checks the shape before
+    /// it stores one.
+    /// </summary>
+    private static ProviderExternalIds MovieExternalIds(string externalId, JsonElement movie) =>
+        new(ImdbId: ProviderJson.String(movie, "imdb_id")?.Trim() is { Length: > 0 } imdb ? imdb : null, TmdbId: externalId);
 
     private async Task<ProviderSeriesDetails> FetchSeriesDetailsAsync(string externalId, JsonElement show, CancellationToken cancellationToken)
     {

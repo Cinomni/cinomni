@@ -153,6 +153,11 @@ public sealed record ProviderSeriesDetails(
 /// blocks the unrated by default would hide most of a library on the day it is turned on.
 /// </para>
 /// </param>
+/// <param name="ExternalIds">
+/// The cross-references a movie record publishes about itself (TMDB names a film's IMDb id at the top
+/// level), or null. A series carries its own on <see cref="ProviderSeriesDetails.ExternalIds"/>, which
+/// wins when both are set; this member exists because a movie has no series block to put them in.
+/// </param>
 public sealed record ProviderMetadataResult(
     string ExternalId,
     string Title,
@@ -171,7 +176,8 @@ public sealed record ProviderMetadataResult(
     // Genre is descriptive, a classification is regulatory, and pairing them to save a slot would
     // suggest a relationship that is not there.
     IReadOnlyList<string>? Genres = null,
-    string? ContentRating = null);
+    string? ContentRating = null,
+    ProviderExternalIds? ExternalIds = null);
 
 /// <summary>
 /// Port to an external metadata provider. The production adapter fetches over an

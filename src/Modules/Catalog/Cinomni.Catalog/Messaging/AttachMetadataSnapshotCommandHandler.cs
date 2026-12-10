@@ -34,10 +34,27 @@ public sealed class AttachMetadataSnapshotCommandHandler(ICatalogCommands comman
             snapshot.Genres,
             snapshot.ContentRating,
             snapshot.Overview,
+            ExternalIdsOf(snapshot),
             cancellationToken);
 
         return Result.Success();
     }
+
+    /// <summary>
+    /// The cross-references the snapshot carries, in Catalog's vocabulary. Catalog decides which of them
+    /// the work may take (see <see cref="ICatalogCommands.AttachMetadataSnapshotAsync"/>).
+    /// </summary>
+    private static IReadOnlyList<ExternalId> ExternalIdsOf(MetadataSnapshot snapshot) =>
+    [
+        .. new (MetadataProvider Provider, string? Value)[]
+            {
+                (MetadataProvider.Imdb, snapshot.ImdbId),
+                (MetadataProvider.Tmdb, snapshot.TmdbId),
+                (MetadataProvider.Tvdb, snapshot.TvdbId),
+            }
+            .Where(id => !string.IsNullOrWhiteSpace(id.Value))
+            .Select(id => new ExternalId(id.Provider, id.Value!)),
+    ];
 
     /// <summary>
     /// Translates the provider-neutral series status into the catalog's own lifecycle — this is the ACL,

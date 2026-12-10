@@ -32,6 +32,14 @@ under the rules in *Versioning* below.
   session: -9` and QSV was never used. The image now installs `libmfx-gen1.2`. Tiger Lake and newer
   only: an older Intel GPU still fails the QSV test and uses VAAPI, as it did before. Pull the new
   `-hwaccel` image; nothing else changes.
+- **A movie knows its IMDb id.** TMDB publishes a film's IMDb id, and Cinomni read it only for a
+  series; and no metadata refresh ever copied a provider's ids onto the title. A movie added from a
+  search therefore only ever had its TMDB id: a Torznab indexer that searches by IMDb id was asked by
+  title alone, and OpenSubtitles could not match the film by it. A refresh now gives the title the
+  IMDb, TMDB and TheTVDB ids its metadata carries, when it has none from that provider yet. An id the
+  title already has is never replaced, one another title holds is left with it, and a value that is
+  not shaped like that provider's ids is not stored. A title you already have gets them the next time
+  its metadata is refreshed.
 
 ## [0.1.0-alpha.4] - 2026-10-28
 

@@ -99,7 +99,8 @@ public sealed class MetadataRefreshService(
             RawResponse.Clamp(result.RawJson), now,
             SeriesSnapshotBuilder.DetailsOf(result),
             result.Genres,
-            result.ContentRating);
+            result.ContentRating,
+            result.ExternalIds);
 
         for (var i = 0; i < candidates.Count; i++)
         {
