@@ -1,5 +1,6 @@
 ﻿using Cinomni.Kernel.Identifiers;
 using Cinomni.Metadata.Contracts;
+using Cinomni.Metadata.Providers;
 
 namespace Cinomni.Metadata.Persistence;
 
@@ -118,7 +119,8 @@ public sealed class MetadataSnapshotRecord
         DateTimeOffset now,
         SeriesSnapshotDetails? series = null,
         IReadOnlyList<string>? genres = null,
-        string? contentRating = null) => new()
+        string? contentRating = null,
+        ProviderExternalIds? externalIds = null) => new()
     {
         Id = Uuid7.New(),
         WorkId = workId,
@@ -136,9 +138,11 @@ public sealed class MetadataSnapshotRecord
         SeriesStatus = series?.Status,
         FirstAired = series?.FirstAired,
         LastAired = series?.LastAired,
-        TvdbId = Text.Truncate(series?.TvdbId, ShortText),
-        ImdbId = Text.Truncate(series?.ImdbId, ShortText),
-        TmdbId = Text.Truncate(series?.TmdbId, ShortText),
+        // A series publishes its cross-references in its series block; a movie has none, so its own
+        // record's are the fallback. Either way they are provider strings, clamped like every other.
+        TvdbId = Text.Truncate(series?.TvdbId ?? externalIds?.TvdbId, ShortText),
+        ImdbId = Text.Truncate(series?.ImdbId ?? externalIds?.ImdbId, ShortText),
+        TmdbId = Text.Truncate(series?.TmdbId ?? externalIds?.TmdbId, ShortText),
         SeasonOrder = Text.Truncate(series?.SeasonOrder, ShortText),
         // Clamped and bounded at the anti-corruption layer like every other provider string: a genre
         // list is untrusted input, and neither its length nor an entry's is ours to assume.

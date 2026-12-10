@@ -87,6 +87,12 @@ public interface ICatalogCommands
     /// <param name="genres">The provider's genre names; empty leaves whatever the work already has.</param>
     /// <param name="contentRating">The classification for the configured region, or null to leave it alone.</param>
     /// <param name="overview">The provider's synopsis; null or blank leaves whatever the work already has.</param>
+    /// <param name="externalIds">
+    /// The cross-references the snapshot carries. Each is added only when the work has no id from that
+    /// provider yet, no other work of the same kind holds it, and the value has the shape that
+    /// provider's ids have; anything else is left out without failing the enrichment. Null or empty
+    /// leaves the work's ids alone.
+    /// </param>
     Task AttachMetadataSnapshotAsync(
         Guid workId,
         Guid snapshotId,
@@ -100,6 +106,7 @@ public interface ICatalogCommands
         IReadOnlyList<string>? genres = null,
         string? contentRating = null,
         string? overview = null,
+        IReadOnlyList<ExternalId>? externalIds = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>
