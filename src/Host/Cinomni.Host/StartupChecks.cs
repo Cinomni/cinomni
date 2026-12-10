@@ -133,6 +133,13 @@ internal static class StartupChecks
             "Playback:TranscodeRoot",
             services.GetRequiredService<PlaybackOptions>().TranscodeRoot);
 
+        // A warning too: without it no copy can be prepared, and a file this server cannot convert as fast
+        // as it plays keeps failing the way it did before copies existed — explained, and nothing else lost.
+        WarnWhenRootNotWritable(
+            logger,
+            "Playback:PreparedRoot",
+            services.GetRequiredService<PlaybackOptions>().PreparedRoot);
+
         WarnWhenExecutableMissing(
             logger,
             "Import:Ffprobe:BinaryPath",

@@ -4,6 +4,7 @@ import { operationsApi } from '@/api/endpoints'
 import type { OperationsSetting, SettingSource } from '@/api/types'
 import { ApiError, errorMessage } from '@/lib/api'
 import { HardwarePanel } from './HardwarePanel'
+import { PreparedCopiesPanel } from './PreparedCopiesPanel'
 import { Alert } from '@/ui/Alert'
 import { Badge, type Tone } from '@/ui/Badge'
 import { Button } from '@/ui/Button'
@@ -183,6 +184,16 @@ const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
     hint: 'Surround above it is folded down when converting. Stereo suits phones, laptops and TVs without a receiver.',
   },
   'playback.audioBitrateKbps': { section: 'Playback', label: 'Audio bitrate (kbps)' },
+  'playback.preparedCopies': {
+    section: 'Playback',
+    label: 'Prepared copies',
+    hint: 'When a video cannot be converted as fast as it plays, prepare a copy that plays everywhere, in the background.',
+  },
+  'playback.preparedCopySpaceGb': {
+    section: 'Playback',
+    label: 'Prepared copy space (GB)',
+    hint: 'The most disk the copies may take together. The one played longest ago makes room first.',
+  },
   'playback.burnInImageSubtitles': {
     section: 'Playback',
     label: 'Burn in picture subtitles',
@@ -311,6 +322,7 @@ export function SettingsPage() {
               <Card as="section" key={section} id={sectionAnchor(section)} className="scroll-mt-8 space-y-4">
                 <h3 className="text-body font-semibold text-fg">{section}</h3>
                 {section === 'Playback' && <HardwarePanel />}
+                {section === 'Playback' && <PreparedCopiesPanel />}
                 <div className="space-y-4">
                   {rows.map((setting, index) => (
                     <div key={setting.key} className={index > 0 ? 'border-t border-line-soft pt-4' : undefined}>

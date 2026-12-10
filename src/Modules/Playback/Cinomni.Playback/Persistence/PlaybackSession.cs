@@ -41,6 +41,12 @@ public sealed class PlaybackSession
 
     public string? Container { get; init; }
 
+    /// <summary>
+    /// The prepared copy this Direct Play session serves instead of <see cref="FullPath"/>, or null. The
+    /// original stays the session's file: its subtitles and its sidecars are read from it.
+    /// </summary>
+    public Guid? PreparedCopyId { get; init; }
+
     public PlaybackState State { get; private set; }
 
     /// <summary>Why the session ended; null while it is open, and on sessions that ended before it was recorded.</summary>
@@ -114,7 +120,8 @@ public sealed class PlaybackSession
         long resumePositionTicks,
         string? playSessionId,
         DateTimeOffset now,
-        long runtimeTicks = 0) => new()
+        long runtimeTicks = 0,
+        Guid? preparedCopyId = null) => new()
     {
         Id = Uuid7.New(),
         UserId = userId,
@@ -123,6 +130,7 @@ public sealed class PlaybackSession
         VersionId = versionId,
         FullPath = Text.Truncate(fullPath, PathMaxLength)!,
         Container = Text.Truncate(container, ContainerMaxLength),
+        PreparedCopyId = plan.Method == PlaybackMethod.DirectPlay ? preparedCopyId : null,
         State = PlaybackState.Starting,
         Method = plan.Method,
         PlaySessionId = Text.Truncate(playSessionId, TokenMaxLength),

@@ -71,6 +71,7 @@ import type {
   PlaybackSessionDetail,
   PlaybackTicket,
   HardwareReport,
+  PreparedCopyReport,
   ProgressBody,
   RefreshMetadataRequest,
   ReleaseEvaluation,
@@ -357,6 +358,10 @@ export const playbackApi = {
   hardware: (signal?: AbortSignal) => api.get<HardwareReport>('/api/playback/hardware', signal),
   /** Runs the hardware probe again — real test encodes and decodes — and returns what it found. */
   probeHardware: () => api.post<HardwareReport>('/api/playback/hardware/probe'),
+  /** The copies prepared for files this server cannot convert as fast as they play (administrators). */
+  preparedCopies: (signal?: AbortSignal) => api.get<PreparedCopyReport>('/api/playback/prepared-copies', signal),
+  /** Removes a prepared copy that is not being made right now; the file converts live again until a new one is ready. */
+  removePreparedCopy: (id: string) => api.del<void>(`/api/playback/prepared-copies/${id}`),
   /** Records the subtitle track the viewer switched to (null: off), so the title remembers it. */
   chooseSubtitle: (sessionId: string, subtitleStreamIndex: number | null) =>
     api.put<void>(`/api/playback/sessions/${sessionId}/subtitle`, { subtitleStreamIndex }),

@@ -436,6 +436,48 @@ describe('PlayerPage', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 
+  it('PlayerPage_says_a_title_being_prepared_is_on_its_way_and_when', async () => {
+    // Arrange — this server cannot convert the file as fast as it plays; a copy is being made.
+    const message =
+      'This server cannot convert this 4K HDR video as fast as it plays, so it is preparing a copy that plays everywhere. It is being prepared now and should be ready in about 1 hour 10 minutes.'
+    vi.mocked(playbackApi.start).mockRejectedValue(new ApiError(409, 'playback.preparing', message))
+
+    // Act
+    renderWithProviders(<PlayerPage />)
+
+    // Assert
+    expect(await screen.findByText('This title is being prepared')).toBeInTheDocument()
+    expect(screen.getByText(message)).toBeInTheDocument()
+    expect(screen.queryByText("This title can't be played")).not.toBeInTheDocument()
+  })
+
+  it('PlayerPage_names_a_prepared_copy_as_such_and_says_why_it_plays', async () => {
+    // Arrange — Direct Play of a copy made ahead of time, not of the library file.
+    const reason = 'plays the copy prepared ahead of time instead of converting the file now: it ran at 0.65x real time'
+    vi.mocked(playbackApi.start).mockResolvedValue(
+      aTicket({
+        plan: {
+          method: 'DirectPlay',
+          transcodeReasons: ["video codec 'hevc' not supported", reason],
+          decisions: [],
+          backend: 'Software',
+          accelerationReasons: [],
+          decodeAccelerated: false,
+          preparedCopy: true,
+        },
+      }),
+    )
+
+    // Act
+    renderWithProviders(<PlayerPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Why a prepared copy?' }))
+
+    // Assert
+    expect(screen.getAllByText('Prepared copy').length).toBeGreaterThan(0)
+    expect(await screen.findByText(reason)).toBeInTheDocument()
+    expect(screen.queryByText(/plays as-is on this device/)).not.toBeInTheDocument()
+  })
+
   it('PlayerPage_shows_no_encoder_section_for_a_direct_play_that_never_encodes', async () => {
     // Direct Play re-encodes nothing, so an "Encoder" heading there would be a claim about work
     // that never happened.

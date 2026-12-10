@@ -92,6 +92,45 @@ internal sealed class FfmpegProcess : IRunningTranscode
     public string Diagnostics => _stderr.ToString();
 
     /// <summary>
+    /// Lowers the process to the lowest CPU priority and makes it the first thing the system stops when
+    /// memory runs out. Lowering both needs no privilege. Best effort: a process already gone, or a
+    /// platform that will not say, is left as it is — it is still bounded and still stoppable.
+    /// </summary>
+    public void Deprioritize()
+    {
+        try
+        {
+            _process.PriorityClass = ProcessPriorityClass.Idle;
+        }
+        catch (Exception failure) when (failure is InvalidOperationException or Win32Exception or PlatformNotSupportedException)
+        {
+            // Gone already, or not allowed here: the conversion still runs, only at its normal priority.
+        }
+
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        try
+        {
+            // Raising a process's own score is allowed to its owner; 1000 is "kill this first".
+            File.WriteAllText($"/proc/{_process.Id}/oom_score_adj", "1000");
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            // The process exited, or /proc is not ours to write: the memory limit still bounds it.
+        }
+    }
+
+    /// <summary>Waits for the process to exit on its own and its stderr to be read to the end.</summary>
+    public async Task WaitForExitAsync(CancellationToken cancellationToken)
+    {
+        await _process.WaitForExitAsync(cancellationToken);
+        await _drain.WaitAsync(cancellationToken);
+    }
+
+    /// <summary>
     /// Starts the process described by <paramref name="startInfo"/>, which must redirect stderr and
     /// only stderr. Throws what <see cref="Process.Start()"/> throws — a missing binary is a
     /// <see cref="Win32Exception"/> — so the caller reports a transcode that could not start.

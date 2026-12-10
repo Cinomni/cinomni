@@ -103,6 +103,11 @@ services:
       Downloads__Sidecar__StagingPath: /data/downloads
       Import__LibraryRoot: /data/library
       Playback__TranscodeRoot: /data/transcodes
+      # Copies prepared ahead of time for files this machine cannot convert as fast as they play. They
+      # are film-sized and kept until their space is needed, so they live on the media disk, inside the
+      # /data mount, and not on the transcode volume. The budget is a setting (Console → Settings →
+      # Playback → Prepared copy space).
+      Playback__PreparedRoot: /data/prepared
       # How many streams may be converted at once, on the node and per account. Each is an FFmpeg
       # process and a converted copy on the transcode volume; see DEPLOYMENT.md, "Resource limits".
       Playback__MaxConcurrentTranscodes: "${CINOMNI_MAX_TRANSCODES:-4}"

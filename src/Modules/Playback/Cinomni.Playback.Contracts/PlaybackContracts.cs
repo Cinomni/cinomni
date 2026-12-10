@@ -160,6 +160,10 @@ public sealed record PlaybackDecision(string Property, string Expected, string A
 /// <see cref="AudioChannels"/> (the channel count the audio was folded to). <see cref="StreamCrop"/> is the
 /// picture a conversion cropped the frame to, when the file carries black bars inside it.
 /// </para>
+/// <para>
+/// <see cref="PreparedCopy"/> is true when the session plays a copy prepared ahead of time instead of the
+/// library file, because this server cannot convert that file as fast as it plays.
+/// </para>
 public sealed record PlaybackPlanView(
     PlaybackMethod Method,
     IReadOnlyList<PlaybackDecision> Decisions,
@@ -174,7 +178,8 @@ public sealed record PlaybackPlanView(
     bool ToneMapped = false,
     int? BurnInSubtitleIndex = null,
     int? AudioChannels = null,
-    StreamCropView? StreamCrop = null);
+    StreamCropView? StreamCrop = null,
+    bool PreparedCopy = false);
 
 /// <summary>The audio/subtitle tracks the session will play (by stream index).</summary>
 public sealed record StreamSelectionView(int? AudioStreamIndex, int? SubtitleStreamIndex);

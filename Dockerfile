@@ -141,7 +141,7 @@ COPY scripts/cinomni-restore.sh ./scripts/cinomni-restore.sh
 # URLs, indexer addresses, password verifiers, session token hashes — so it is created 0700 and the
 # files inside are written 0600. docker-compose.yml puts it on a volume of its own so it is not mixed
 # into whatever the media directory is shared with.
-RUN mkdir -p /data/library /data/downloads /data/transcodes /data/backups \
+RUN mkdir -p /data/library /data/downloads /data/transcodes /data/prepared /data/backups \
     && chown -R "$APP_UID:$APP_UID" /data \
     && chmod 700 /data/backups
 

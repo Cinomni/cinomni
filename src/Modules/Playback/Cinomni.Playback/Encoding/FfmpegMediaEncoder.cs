@@ -117,6 +117,10 @@ public sealed class FfmpegMediaEncoder(
         }
 
         var process = FfmpegProcess.Start(startInfo);
+        if (request.Background)
+        {
+            process.Deprioritize();
+        }
 
         // The client streams segments as FFmpeg writes them (JIT). We only wait for the manifest to
         // appear so the caller can hand back a playable URL; the process keeps running and the caller

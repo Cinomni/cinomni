@@ -112,7 +112,13 @@ export function PlayerPage() {
           <LoadingBlock size="lg" label={preferences ? 'Switching the stream' : 'Starting playback'} />
         ) : isError || !ticket ? (
           <PlaybackFailure
-            title={isBusy(error) ? 'No stream is free right now' : "This title can't be played"}
+            title={
+              isBusy(error)
+                ? 'No stream is free right now'
+                : isPreparing(error)
+                  ? 'This title is being prepared'
+                  : "This title can't be played"
+            }
             message={errorMessage(error, 'The session could not be started.')}
             backHref={backHref}
             backLabel={backLabel}
@@ -169,6 +175,11 @@ function StreamFailure({
 /** A refusal because the server is converting as much as it may: a "not now", not a broken title. */
 function isBusy(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'playback.transcode_limit'
+}
+
+/** The server cannot convert this file as fast as it plays and is preparing a copy; the message says when. */
+function isPreparing(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'playback.preparing'
 }
 
 function PlaybackFailure({
@@ -257,9 +268,11 @@ function PlayerHeader({
             onClick={() => setShowPlan((v) => !v)}
             aria-expanded={showPlan}
             aria-controls={planPanelId}
-            aria-label={`Why ${plan.method}?`}
+            aria-label={`Why ${plan.preparedCopy ? 'a prepared copy' : plan.method}?`}
           >
-            <Badge tone={plan.method === 'DirectPlay' ? 'success' : 'info'}>{plan.method}</Badge>
+            <Badge tone={plan.method === 'DirectPlay' ? 'success' : 'info'}>
+              {plan.preparedCopy ? 'Prepared copy' : plan.method}
+            </Badge>
           </button>
         )}
       </div>
@@ -269,7 +282,7 @@ function PlayerHeader({
           id={planPanelId}
           className="absolute right-4 top-full z-10 mt-1 w-80 rounded-panel border border-line bg-surface p-4 text-sm shadow-[var(--shadow-lift)]"
         >
-          <p className="mb-2 font-medium">Why {plan.method}?</p>
+          <p className="mb-2 font-medium">Why {plan.preparedCopy ? 'a prepared copy' : plan.method}?</p>
           {plan.transcodeReasons.length > 0 ? (
             <ul className="list-inside list-disc space-y-1 text-muted">
               {plan.transcodeReasons.map((reason) => (

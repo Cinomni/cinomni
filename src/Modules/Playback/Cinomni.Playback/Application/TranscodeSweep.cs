@@ -33,6 +33,7 @@ public sealed class TranscodeSweep(
     ActiveTranscodes transcodes,
     TranscodeWorkspace workspace,
     OrphanedTranscodeTerminator orphans,
+    PreparedCopies copies,
     ILogger<TranscodeSweep> logger)
 {
     internal const string RestartReason = "The server restarted while this stream was being converted.";
@@ -144,12 +145,33 @@ public sealed class TranscodeSweep(
                     $"Converted at {speed:0.00}x real time; a stream needs at least {EncodeSpeed.MinimumSpeed:0.0}x to keep playing.");
 
                 await transcodes.EndAsync(sessionId);
+                PlaybackSession? failed = null;
                 await updates.ApplyAsync(sessionId, session =>
-                    session.FailTooSlow(reason, DateTimeOffset.UtcNow) is { } jobs
-                        ? [.. jobs.Select(job => new TranscodeFailed(job.Id, reason))]
-                        : null, cancellationToken);
+                {
+                    if (session.FailTooSlow(reason, DateTimeOffset.UtcNow) is not { } jobs)
+                    {
+                        return null;
+                    }
+
+                    failed = session;
+                    return [.. jobs.Select(job => new TranscodeFailed(job.Id, reason))];
+                }, cancellationToken);
                 logger.LogWarning(
                     "Ended the transcode of session {SessionId}: it converted at {Speed:0.00}x real time.", sessionId, speed);
+
+                // What this server cannot convert as fast as it plays, it can still convert ahead of time.
+                if (failed is { Method: PlaybackMethod.Transcode } session
+                    && await copies.RequestAsync(
+                        session.VersionId, session.AssetId, session.AudioStreamIndex, session.UserId,
+                        string.Create(
+                            System.Globalization.CultureInfo.InvariantCulture,
+                            $"converting it here ran at {speed:0.00}x real time, and playing it needs {EncodeSpeed.MinimumSpeed:0.0}x"),
+                        TimeSpan.FromTicks(session.DurationTicks).TotalSeconds,
+                        speed,
+                        cancellationToken))
+                {
+                    logger.LogInformation("Asked for a prepared copy of the file session {SessionId} could not keep up with.", sessionId);
+                }
             });
         }
     }

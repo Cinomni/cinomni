@@ -21,7 +21,7 @@ One image, built from the repository root by [`Dockerfile`](./Dockerfile):
 | Runs as | uid/gid **1654**, the non-root account the .NET base image provides. Never root. Every capability is dropped, and the container filesystem is read-only apart from `/data` and a temporary filesystem for scratch, so the application never rewrites its own code or the bundle it serves. |
 | Listens on | port **8080**, plain HTTP. There is no TLS inside the image. |
 | Serves | `/api/**` (the API), `/health` (the probe), and every other path from `index.html` so a deep link survives a reload. |
-| Storage | `/data/library`, `/data/downloads`, `/data/transcodes`, `/data/backups`. |
+| Storage | `/data/library`, `/data/downloads`, `/data/transcodes`, `/data/prepared`, `/data/backups`. |
 | Database | PostgreSQL 16, a separate container. Cinomni applies every schema migration itself, on startup. |
 
 The libtorrent sidecar is a second image, built from `sidecar/torrent/`. It runs as the same uid
@@ -259,8 +259,10 @@ list.
 
 `CINOMNI_CPUS` (4.0), `CINOMNI_MEMORY` (2g), `SIDECAR_CPUS` (2.0), `SIDECAR_MEMORY` (1g). These are
 Compose v2 `deploy.resources.limits`; older tooling ignores them silently. The application defaults
-are sized for 1080p: converting 4K HDR on the CPU needs more of both (8–16 CPUs and `6g`), or a
-hardware backend (section 9, "HDR and Dolby Vision").
+are sized for 1080p: converting 4K HDR on the CPU *live* needs more of both (8–16 CPUs and `6g`), or a
+hardware backend. At the defaults such a file still plays: the first stream that falls behind has a copy
+prepared in the background, and the file plays from that copy once it is ready (section 9, "HDR and
+Dolby Vision").
 
 `CINOMNI_MAX_TRANSCODES` (4) and `CINOMNI_MAX_TRANSCODES_PER_ACCOUNT` (2) bound how many streams are
 converted at once: transcodes and remuxes alike, since each is an FFmpeg process and a converted copy
@@ -386,6 +388,7 @@ What lives where:
 | `/data/library/.recycle` | Where a superseded file is set aside when a better release replaces it. **Nothing ever empties it**: deleting a household's only copy of something is not a decision Cinomni automates. Review it yourself. Nothing in it is ever overwritten: a second copy of the same name set aside at the same moment gets a numbered name. | It is your safety net. |
 | `/data/downloads` | Torrent staging. Files stay here while seeding. | No. |
 | `/data/transcodes` | Just-in-time HLS output, on its own volume to keep the churn off the media disk. A stream's directory goes when the stream ends; after a restart, a conversion that had finished is picked up again and anything half-done is removed. | No, it is scratch. |
+| `/data/prepared` | Prepared copies: a file this machine cannot convert as fast as it plays, converted ahead of time (section 9, "HDR and Dolby Vision"). Inside the data mount, so on the media disk; bounded by `playback.preparedCopySpaceGb`. | No. A lost copy is prepared again the next time it is needed. |
 | `/data/backups` | Database dumps Cinomni takes itself, on a volume of its own. **A credential store** (section 6). | It *is* the backup. Copy it off this machine. |
 | `cinomni-pgdata` volume | The database: catalog, monitoring, decisions, progress, accounts. | **Yes**, and Cinomni does this one for you. Section 6. |
 
@@ -457,6 +460,7 @@ Reproducible (losing it costs time, not information):
 | Parsed release names | Recomputed from the release. |
 | `/data/downloads` | Torrent staging. Re-downloadable. |
 | `/data/transcodes` | HLS cache. Pure scratch. |
+| `/data/prepared` | Prepared copies. Made again when they are next needed. |
 | Provider API keys | They are in your `.env`, never in the database. Back that file up separately, and treat it as the secret it is. |
 
 **The media is your job.** Cinomni will not copy tens of terabytes anywhere, and pretending otherwise
@@ -1165,6 +1169,8 @@ is clamped to it.
 | `playback.toneMapAlgorithm` (*Tone mapping curve*) | `Playback:Transcoding:ToneMapAlgorithm` | `hable`, `reinhard`, `mobius`, `bt2390` | `hable` | The curve that brings HDR highlights into SDR's range. |
 | `playback.maxAudioChannels` (*Maximum audio channels*) | `Playback:Transcoding:MaxAudioChannels` | `original`, `6`, `2` | `original` | Surround above it is folded down in a transcode. It does not cause a conversion by itself. |
 | `playback.audioBitrateKbps` (*Audio bitrate*) | `Playback:Transcoding:AudioBitrateKbps` | `64`–`640` | `192` | The bitrate of re-encoded audio. Copied audio is untouched. |
+| `playback.preparedCopies` (*Prepared copies*) | `Playback:PreparedCopies:Enabled` | `true`, `false` | `true` | When a CPU conversion cannot keep up, prepare a copy of the file that every browser plays, in the background ("HDR and Dolby Vision" below). `false`: a stream that falls behind only stops and says why, nothing new is made, and copies already made still play. |
+| `playback.preparedCopySpaceGb` (*Prepared copy space*) | `Playback:PreparedCopies:SpaceGigabytes` | `5`–`100000` | `100` | The most disk the prepared copies may take together, in GB. The copy played longest ago makes room first; one played in the last 12 hours never does. |
 | `playback.burnInImageSubtitles` (*Burn in picture subtitles*) | `Playback:Transcoding:BurnInImageSubtitles` | `true`, `false` | `true` | Whether a picture subtitle (PGS, VobSub) the viewer picks is drawn into the video. Off, such a subtitle cannot be shown in a browser at all. See "Picture subtitles and HEVC output". |
 
 A few settings are deployment-only, read once at start, and are **not** in the Console:
@@ -1177,6 +1183,7 @@ A few settings are deployment-only, read once at start, and are **not** in the C
 | `Playback:HardwareAcceleration:NvidiaDevicePath` | `/dev/nvidiactl` | Linux only: the node whose presence says an NVIDIA GPU was granted to the container. Without it NVENC is not even tested. |
 | `Playback:HardwareAcceleration:VulkanDevice` | empty | The Vulkan device that reads Dolby Vision colour ("HDR and Dolby Vision" in section 9). Empty lets the hardware test choose, a GPU before a CPU device; a number names an index in FFmpeg's own listing, other text the first device whose name contains it. One that matches nothing turns Dolby Vision colour off and the Console says so. |
 | `Playback:TranscodeRoot` | `/data/transcodes` | Where conversions are written ("Resource limits" in section 3). |
+| `Playback:PreparedRoot` | `/data/prepared` | Where prepared copies are kept ("HDR and Dolby Vision" below). It must not overlap the transcode root, the library, the download staging area or the backup root: Cinomni deletes copies there on its own initiative, so start-up refuses an overlap. |
 
 ### The hardware test
 
@@ -1396,14 +1403,15 @@ A transcode moves each frame one of two ways, and the choice decides what it cos
   on Windows). On the CPU it is right but slow: in this image, with llvmpipe, the 4K profile 5 sample
   converted to 1080p H.264 at about 0.13× real time with 4 CPUs and 0.43× with 24, and the 1080p colour
   pattern at 0.31× and 0.71×, where decoding the 4K sample alone ran at about 4.9× (4 CPUs). It is the
-  llvmpipe conversion that costs, not the decode. A CPU-only host converts it well below real time.
+  llvmpipe conversion that costs, not the decode. A CPU-only host converts it well below real time, so
+  such a file plays from a prepared copy (below), which reads its colour the same way.
 - **Without that device** (a native FFmpeg with no libplacebo, an older libplacebo, or no Vulkan
   driver) a file whose profile was read as 5 is converted without the HDR10 curve (that was the green or
   purple cast) and without its own colour either, and the plan says so. Profiles 7 and 8 carry an HDR10
   (or HLG) base layer and tone-map from it; a file whose profile could not be read is tone-mapped as
   HDR10, right for 7 and 8 and wrong for an unread 5. The import records the stream as `DoVi` without
   the profile; playback reads the profile from the file header when it plans a conversion.
-- **4K HDR on the CPU does not keep up at the defaults.** Measured on the packaged container with
+- **4K HDR on the CPU does not keep up live at the defaults.** Measured on the packaged container with
   `CINOMNI_CPUS=4.0` and `CINOMNI_MEMORY=2g`, a 4K HEVC 10-bit Dolby Vision source decoded in
   software at about 0.73× real time on its own, and at about 0.65× with scaling, tone mapping and x264
   encoding added. That is slower than playback, so the viewer buffers. A software decode of 4K HEVC also
@@ -1415,9 +1423,41 @@ A transcode moves each frame one of two ways, and the choice decides what it cos
   the decode alone is below real time at the default limits. So Cinomni measures every conversion from
   the playlist it writes: one that stays below 0.9× real time for a whole minute, after a 30-second
   warm-up, is ended, its transcode job records the speed, and the player tells the viewer the video
-  could not be converted fast enough and which of the settings above to change. A conversion the system
-  kills (exit code 137, almost always the memory limit) is reported the same way, naming
-  `CINOMNI_MEMORY`.
+  could not be converted fast enough. A conversion the system kills (exit code 137, almost always the
+  memory limit) is reported the same way, naming `CINOMNI_MEMORY`.
+- **Then a copy is prepared, and the file plays at the default limits.** A stream that is ended for
+  falling behind asks for a *prepared copy* of its file and audio track: the same picture converted
+  again in the background, without a viewer waiting on it, into something every browser plays as it
+  is (H.264 and AAC in an MP4, SDR, no taller than `playback.softwareMaxResolution`, 1080 lines by
+  default; sound above 5.1 folded to 5.1). The viewer is told when it should be ready, from the speed
+  the stream was converted at and the copies queued ahead of it. Until then, a request that would
+  convert that file on the CPU again is answered with the same estimate (`409 playback.preparing`)
+  instead of starting a conversion that would fail the same way. Once it is ready, the file plays at
+  once: the session is direct play of the copy, and its plan says which copy and why it exists. Text
+  subtitles play over it as they do over any file. A viewer who picks a picture subtitle still gets a
+  live conversion, because a copy has none drawn into it.
+  - **Nothing a viewer is watching waits for it.** One copy is made at a time, FFmpeg runs at the
+    lowest CPU priority, and it is the first process the system stops when memory runs out.
+  - **It survives being stopped.** The picture is converted in six-second pieces and every finished
+    piece is kept, so a restart, a stop for memory or `playback.preparedCopies` being turned off
+    loses at most the piece in progress, and the next pass carries on from there. The sound is
+    encoded from the source in one pass at the end, when the pieces are joined, so the joins leave no
+    seam in it. A pass that fails without moving forward five times gives the copy up; the next
+    stream of that file that falls behind asks again.
+  - **It takes disk, within a budget.** Copies live under `/data/prepared` (`Playback:PreparedRoot`),
+    inside the data mount and so on the media disk by default. A copy of a two-hour film is a few
+    gigabytes. Before a copy starts, room is made for twice its estimated size (the pieces and the
+    joined file exist together for a moment) within `playback.preparedCopySpaceGb` (100 GB by
+    default) and with 2 GB of the volume always left free, by removing the copies played longest ago.
+    A copy played in the last 12 hours is never removed for room, and nothing is removed for a copy
+    that would not fit even then: it fails and says which setting to raise. A copy is also removed when
+    its file leaves the library, and when it is next asked for if its file has changed since.
+  - **You can see them.** Console → Settings → Playback lists every copy: queued, being prepared (how
+    far, how fast, when it should be ready), ready (its size, when it was last played) or failed (why),
+    with the space they take. A copy that is not being prepared right now can be removed there.
+  - **What it costs is time.** At the measured 0.65× a two-hour film takes about three hours to
+    prepare on the default limits. More CPU (`CINOMNI_CPUS`) or a hardware backend still shortens
+    that, and lets the file play live without a copy.
 
 ### Picture subtitles and HEVC output
 

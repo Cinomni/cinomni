@@ -20,6 +20,10 @@ namespace Cinomni.Playback.Planning;
 /// <see cref="DolbyVisionDevice"/> is the Vulkan device, by its index in FFmpeg's listing, that read a
 /// Dolby Vision source's colour from its metadata; null when no such conversion was planned.
 /// </para>
+/// <para>
+/// <see cref="PreparedCopy"/> marks a Direct Play of a prepared copy instead of the library file: the
+/// decisions say which copy and why it was made.
+/// </para>
 /// </summary>
 public sealed record PlaybackPlan(
     PlaybackMethod Method,
@@ -36,7 +40,8 @@ public sealed record PlaybackPlan(
     int? BurnInSubtitleIndex = null,
     int? AudioChannels = null,
     int? DolbyVisionDevice = null,
-    FrameCrop? StreamCrop = null)
+    FrameCrop? StreamCrop = null,
+    bool PreparedCopy = false)
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -47,7 +52,8 @@ public sealed record PlaybackPlan(
     public PlaybackPlanView ToView() =>
         new(Method, Decisions, TranscodeReasons, Backend, AccelerationReasons, DecodeAccelerated,
             TargetMaxWidth, TargetMaxHeight, TargetBitrateKbps, OutputCodec, ToneMapped, BurnInSubtitleIndex, AudioChannels,
-            StreamCrop?.Picture is { } crop ? new StreamCropView(crop.X, crop.Y, crop.Width, crop.Height) : null);
+            StreamCrop?.Picture is { } crop ? new StreamCropView(crop.X, crop.Y, crop.Width, crop.Height) : null,
+            PreparedCopy);
 
     public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
 
