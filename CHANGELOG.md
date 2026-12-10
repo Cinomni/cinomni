@@ -21,6 +21,17 @@ under the rules in *Versioning* below.
   being fetched as a torrent, and its NZB is not taken from the indexer. A server that stops answering is waited out for 15 minutes before the
   download fails, no call to it can wait for ever or read more than a part may hold, and the working
   files are removed once the download finishes or fails.
+- **DEPLOYMENT.md section 9 records the first run on real GPUs.** An Intel Arc A380 passed VAAPI and
+  QSV, and an NVIDIA GeForce RTX 2070 passed NVENC: each encoded H.264 and HEVC and decoded both. The
+  section also says what Docker inside an unprivileged LXC container needs before NVENC can work.
+
+### Fixed
+
+- **Quick Sync (QSV) works on an Intel GPU.** The `-hwaccel` image had Intel's VAAPI driver and the
+  oneVPL dispatcher, but no runtime behind them, so every QSV test failed with `Error creating a MFX
+  session: -9` and QSV was never used. The image now installs `libmfx-gen1.2`. Tiger Lake and newer
+  only: an older Intel GPU still fails the QSV test and uses VAAPI, as it did before. Pull the new
+  `-hwaccel` image; nothing else changes.
 
 ## [0.1.0-alpha.4] - 2026-10-28
 

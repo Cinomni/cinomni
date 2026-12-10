@@ -1176,7 +1176,7 @@ start.
 | Where the server runs | GPU | How | Backend | Notes |
 |---|---|---|---|---|
 | Linux, Docker (the supported deployment) | AMD | `docker-compose.hwaccel.yml`, `CINOMNI_RENDER_GID` set | VAAPI, through Mesa's `radeonsi` driver (`mesa-va-drivers`) | HEVC encode depends on the GPU generation; the test says which. QSV is Intel-only: if the build lists it, its test fails here, harmlessly. |
-| Linux, Docker | Intel | `docker-compose.hwaccel.yml`, `CINOMNI_RENDER_GID` set | VAAPI or QSV, through Intel's `iHD` driver (`intel-media-va-driver-non-free`, Broadwell and newer) | Both run on the same render node. `auto` takes VAAPI first, which FFmpeg itself recommends on Linux; set *Preferred hardware* to `qsv` to use QSV instead, when it passed. |
+| Linux, Docker | Intel | `docker-compose.hwaccel.yml`, `CINOMNI_RENDER_GID` set | VAAPI through Intel's `iHD` driver (`intel-media-va-driver-non-free`, Broadwell and newer); QSV through Intel's oneVPL runtime on top of it (`libmfx-gen1.2`, Tiger Lake and newer, Arc included) | Both run on the same render node. `auto` takes VAAPI first, which FFmpeg itself recommends on Linux; set *Preferred hardware* to `qsv` to use QSV instead, when it passed. Before Tiger Lake QSV fails its test, harmlessly, and VAAPI serves. |
 | Linux, Docker | NVIDIA | `docker-compose.nvidia.yml`, with nvidia-container-toolkit installed on the host | NVENC; decode through CUDA (NVDEC) | No image rebuild. The container must actually be granted the GPU, or `/dev/nvidiactl` is absent and NVENC is not tested. |
 | Windows, native (outside the MVP; see below) | AMD | The Host run natively with an FFmpeg build that has AMF | AMF; decode through D3D11VA | Needs a current AMD driver. |
 | Windows, native | Intel | Same, with a build that has QSV | QSV | Needs a current Intel graphics driver. |
@@ -1185,9 +1185,9 @@ start.
 
 ### `docker-compose.hwaccel.yml`: VAAPI and QSV
 
-Builds the `runtime-hwaccel` target (the base image plus `mesa-va-drivers` and
-`intel-media-va-driver-non-free`) instead of the base `runtime` one, and passes `/dev/dri` through as
-a device. Two things it needs from you that it cannot default safely:
+Builds the `runtime-hwaccel` target (the base image plus `mesa-va-drivers`,
+`intel-media-va-driver-non-free` and `libmfx-gen1.2`) instead of the base `runtime` one, and passes
+`/dev/dri` through as a device. Two things it needs from you that it cannot default safely:
 
 - **`CINOMNI_RENDER_GID`**, in `.env`, no default. The container runs as a fixed non-root uid
   (`CINOMNI_UID`) that belongs to no group on the host's render device by default; without the host's
@@ -1210,6 +1210,14 @@ it. Confirm the daemon actually sees the GPU before applying it:
 ```bash
 docker run --rm --gpus all ubuntu:24.04 nvidia-smi
 ```
+
+Docker inside an unprivileged LXC container (Proxmox, for one) needs two things more. The container
+must be given the NVIDIA device nodes (`/dev/nvidia0`, `/dev/nvidiactl`, `/dev/nvidia-uvm`,
+`/dev/nvidia-uvm-tools`) and the driver's user-space libraries at exactly the host's driver version,
+which NVIDIA's own installer puts there with `--no-kernel-modules`. And the toolkit cannot write a
+cgroup from there: set `no-cgroups = true` in `/etc/nvidia-container-runtime/config.toml`, or the
+check above fails with `nvidia-container-cli: mount error: failed to add device rules: unable to find
+any existing device filters attached to the cgroup`.
 
 ### Running the server natively on Windows
 
@@ -1343,24 +1351,36 @@ should pass both.
   instead, explained on `PlaybackPlan.DecodeAccelerated`, never silent). Section 11 records this as
   a standing limitation of what a driver package can be relied on to cover, not specific to either
   overlay.
-- **QSV on hardware the `intel-media-va-driver-non-free` package does not cover**, or any Intel
-  generation before Broadwell (2014). The test reports nothing usable rather than a broken state, and
-  a session plans and runs in software exactly as it would with no overlay applied.
+- **QSV before Tiger Lake.** The image carries the oneVPL runtime (`libmfx-gen1.2`), not the legacy
+  Media SDK one those generations need, so their QSV test fails and VAAPI serves them. Nor anything at
+  all on an Intel generation before Broadwell (2014). The test reports nothing usable rather than a
+  broken state, and a session plans and runs in software exactly as it would with no overlay applied.
 - **Anything for a GPU neither overlay targets.** No overlay here reaches into a container that was
   not asked for one: `docker-compose.hwaccel.yml` never touches `deploy.resources`, and
   `docker-compose.nvidia.yml` never touches `/dev/dri`.
 - **Anything on Docker Desktop.** See the table above: software only there.
 
-### Not verified against real hardware
+### What it has been run on
 
-Neither overlay, nor the native Windows backends, has been run against a real VAAPI, QSV, AMF or
-NVDEC/NVENC device in this project's CI: there is no such hardware in the environment they were
-written in. They are built from FFmpeg's own documented hardware pipelines, encode-only and
-full-hardware alike (<https://trac.ffmpeg.org/wiki/Hardware/VAAPI>), from Ubuntu's package contents,
-and from the toolkit's own documented Compose integration, not from an observed outcome, on the same
-footing the VPN overlay's drop drill (section 8) started from before anyone ran it. The hardware test
-exists so that this matters less: a backend that does not behave as documented here fails its test
-and is not used. If a GPU still does not do what you expect, the Console's test details, the startup
+CI has no GPU, so everything below was run by hand, on one Proxmox host with two cards, from Docker
+inside an unprivileged LXC container, against the `-hwaccel` image with both overlays applied:
+
+| Date | GPU and driver | Backend | Encode H.264 / HEVC | Decode H.264 / HEVC |
+|---|---|---|---|---|
+| 2026-12-09 | Intel Arc A380 (DG2), `iHD` 24.1.0 | VAAPI | Passed / Passed | Passed / Passed |
+| 2026-12-09 | Intel Arc A380 (DG2), `iHD` 24.1.0 + `libmfx-gen1.2` 23.2.3 | QSV | Passed / Passed | Passed / Passed |
+| 2026-12-09 | NVIDIA GeForce RTX 2070 (Turing), driver 595.91.07 | NVENC | Passed / Passed | Passed / Passed (CUDA) |
+
+The same A380 had failed every QSV test before `libmfx-gen1.2` was in the image, with
+`Error creating a MFX session: -9`: the image carried the oneVPL dispatcher and no runtime behind it.
+
+Nothing else has been run on real hardware: no AMD GPU, no Intel generation before Arc, no other
+NVIDIA generation, and none of the native Windows backends. Those rest on FFmpeg's own documented
+hardware pipelines, encode-only and full-hardware alike
+(<https://trac.ffmpeg.org/wiki/Hardware/VAAPI>), on Ubuntu's package contents and on the toolkit's
+own documented Compose integration, not on an observed outcome. The hardware test exists so that this
+matters less: a backend that does not behave as documented here fails its test and is not used. If
+a GPU still does not do what you expect, the Console's test details, the startup
 log's `Hardware transcoding:` line, and a session's `PlaybackPlan.AccelerationReasons` /
 `PlaybackPlan.DecodeAccelerated` / `TranscodeJob.FellBackToSoftware` are where to look first. All
 are designed so the failure mode is "this installation transcodes in software," never a failed start
@@ -1556,14 +1576,15 @@ day's archive served, and a rebuild may get newer ones:
 | `postgresql-client-16` | `16.16-0ubuntu0.24.04.1` (with `libpq5` and `postgresql-client-common`; about 4.8 MB installed) | `pg_dump`, `pg_restore` and `psql`. The scheduled backup runs inside this container, so an image without them is an installation that cannot copy its own database. The major version tracks the `postgres` image in `docker-compose.yml`: a restore needs client and server to match. | PostgreSQL Licence (permissive, BSD-like). |
 
 Packages installed only into the `runtime-hwaccel` target (section 9's `docker-compose.hwaccel.yml`,
-never the base `runtime` layer). Unlike the table above, **these have not been verified by pulling and
-reading a real build**: there was no VAAPI/QSV hardware available to build and test against, so the
-version column says so honestly rather than reporting a number nobody observed:
+never the base `runtime` layer), read off a build on 2026-12-09, the one section 9 ran on an Arc A380.
+The base image already carries `libva2` and `libvpl2` (the oneVPL dispatcher) as dependencies of
+`ffmpeg`:
 
 | Package | Version | Why | Licence |
 |---|---|---|---|
-| `mesa-va-drivers` | *(not yet verified: no build has been run to record it)* | The open VAAPI backend for AMD GPUs and older Intel iGPUs (the i965 driver). | MIT/X11-style (the Mesa project's own licence). |
-| `intel-media-va-driver-non-free` | *(not yet verified: no build has been run to record it)* | Intel's iHD VAAPI driver for Broadwell (2014) and newer, the backend ffmpeg's `h264_qsv` path uses on Linux today. Ubuntu's `multiverse` component; "non-free" names its redistribution terms, not a licence Cinomni's own code takes on. | BSD-3-Clause (the driver's own upstream licence) plus proprietary Intel firmware blobs it may pull in as a dependency; read the package's own copyright file before redistributing a built image. |
+| `mesa-va-drivers` | `25.2.8-0ubuntu0.24.04.5` | The open VAAPI backend for AMD GPUs and older Intel iGPUs (the i965 driver). | MIT/X11-style (the Mesa project's own licence); individual files carry others, listed in the package's copyright file. |
+| `intel-media-va-driver-non-free` | `24.1.0+ds1-1` | Intel's iHD VAAPI driver for Broadwell (2014) and newer; QSV runs on top of it. Ubuntu's `multiverse` component; "non-free" names its redistribution terms, not a licence Cinomni's own code takes on. | Expat (MIT), per the package's copyright file; its bundled test framework is BSD-3-Clause. Read that file before redistributing a built image. |
+| `libmfx-gen1.2` | `23.2.3-1` (about 7.5 MB installed, no further dependencies) | Intel's oneVPL GPU runtime, which ffmpeg's `h264_qsv` and `hevc_qsv` open through `libvpl2` for Tiger Lake and newer, Arc included. Without it every QSV session fails with `MFX_ERR_UNSUPPORTED`. | MIT, per the package's copyright file. |
 
 NVENC needs no package here at all: the base `runtime` target's `ffmpeg` already carries `h264_nvenc`
 (only the BSD-licensed, header-only `ffnvcodec-headers` were needed to compile it in), and

@@ -7,8 +7,8 @@
 # WHAT THIS DOES, AND WHAT IT DOES NOT
 # ---------------------------------------------------------------------------
 # Runs the `-hwaccel` image (the Dockerfile's `runtime-hwaccel` target) instead of the base one, the
-# same image plus the VAAPI userspace drivers, and passes the host's render node through as a device. Nothing
-# about the application changes: the probe that runs at every start
+# same image plus the VAAPI drivers and Intel's QSV runtime, and passes the host's render node through
+# as a device. Nothing about the application changes: the probe that runs at every start
 # (StartupChecks.ReportHardwareCapabilitiesAsync) decides on its own whether VAAPI or QSV is actually
 # usable from there, exactly as it does without this overlay. Applying it makes hardware transcoding
 # POSSIBLE; it does not force it — the planner still falls back to software for any request the
@@ -41,13 +41,15 @@
 #    open() on it still fails with EACCES.
 #
 # ---------------------------------------------------------------------------
-# NOT VERIFIED AGAINST REAL HARDWARE
+# WHAT IT HAS BEEN RUN ON
 # ---------------------------------------------------------------------------
-# This overlay has not been run against a real VAAPI or QSV device — there is no such hardware in the
-# environment it was written in. It is built from FFmpeg's own documented VAAPI pipelines, encode-only
-# and full-hardware alike (https://trac.ffmpeg.org/wiki/Hardware/VAAPI), and Ubuntu's package
-# contents, the same way the VPN overlay's drop drill (DEPLOYMENT.md section 8) started as a written
-# procedure before it was ever run. If it does not work as written, three things to read in order:
+# One Intel Arc A380, on 2026-12-09: VAAPI and QSV each encoded H.264 and HEVC and decoded both on the
+# device (DEPLOYMENT.md section 9, "What it has been run on"). No AMD GPU and no Intel generation
+# before Arc has been tried; on those it rests on FFmpeg's own documented pipelines
+# (https://trac.ffmpeg.org/wiki/Hardware/VAAPI) and Ubuntu's package contents, and the test decides.
+# QSV on Intel generations before Tiger Lake would need the legacy Media SDK runtime (libmfx1), which
+# this image does not carry: those GPUs use VAAPI.
+# If it does not work as written, three things to read in order:
 # `AvailableBackends` staying empty in the startup log, `PlaybackPlan.DecodeAccelerated` on a session
 # whose source should have had a hardware decoder, and a transcode job showing
 # `FellBackToSoftware: true` despite a plan naming a backend. All three are designed to degrade to
