@@ -38,6 +38,22 @@ public sealed class ImportJobFsmTests
     }
 
     [Fact]
+    public void A_history_loaded_out_of_order_still_numbers_the_next_line_after_the_highest()
+    {
+        // EF Core loads an Include'd collection in no particular order.
+        var job = NewJob();
+        job.BeginMatching(Now);
+        job.RecordMatch("/data/staging/Movie.2024/movie.mkv", 1000, "hash-1", Now);
+        job.History.Reverse();
+
+        job.Approve(Now);
+
+        var seqs = job.History.Select(h => h.Seq).ToList();
+        Assert.Equal(seqs.Count, seqs.Distinct().Count());
+        Assert.Equal(seqs.Count - 1, seqs.Max());
+    }
+
+    [Fact]
     public void Happy_path_reaches_registered_with_asset_and_media_info()
     {
         var job = NewJob();

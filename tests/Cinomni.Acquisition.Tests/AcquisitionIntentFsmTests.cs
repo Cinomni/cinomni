@@ -35,6 +35,22 @@ public sealed class AcquisitionIntentFsmTests
     }
 
     [Fact]
+    public void A_history_loaded_out_of_order_still_numbers_the_next_line_after_the_highest()
+    {
+        // Arrange — EF Core loads an Include'd collection in no particular order.
+        var intent = Searching();
+        intent.History.Reverse();
+
+        // Act
+        intent.SelectCandidate(Guid.NewGuid(), "g1", "magnet:?xt=urn:btih:g1", T0);
+
+        // Assert — the new line follows the highest seq, never one that already exists.
+        var seqs = intent.History.Select(h => h.Seq).ToList();
+        Assert.Equal(seqs.Count, seqs.Distinct().Count());
+        Assert.Equal(seqs.Count - 1, seqs.Max());
+    }
+
+    [Fact]
     public void Selecting_a_candidate_opens_an_attempt_and_goes_downloading()
     {
         // Arrange

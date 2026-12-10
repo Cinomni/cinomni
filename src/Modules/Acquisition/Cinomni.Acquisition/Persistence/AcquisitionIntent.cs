@@ -311,9 +311,17 @@ public sealed class AcquisitionIntent
         RecordTransition(to, trigger, now, note);
     }
 
+    /// <summary>
+    /// The seq of the next history line: one past the highest loaded, never one past the last in the list.
+    /// EF Core loads an included collection in no particular order, and two lines written at the same
+    /// moment came back out of order — numbering after the last row then reused a seq that existed, the
+    /// save failed on the key every time, and the change it carried never landed.
+    /// </summary>
+    private int NextSeq() => History.Count == 0 ? 0 : History.Max(h => h.Seq) + 1;
+
     private void RecordTransition(IntentState to, string trigger, DateTimeOffset now, string? note)
     {
-        var seq = History.Count == 0 ? 0 : History[^1].Seq + 1;
+        var seq = NextSeq();
         History.Add(new AcquisitionHistoryRecord
         {
             IntentId = Id,
