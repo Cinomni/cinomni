@@ -10,6 +10,35 @@ under the rules in *Versioning* below.
 
 ## Unreleased
 
+### Added
+
+- **The VPN drop drill can be run without a VPN subscription, and it has passed.**
+  `scripts/vpn-drill/` builds, next to the stack from your checkout, a WireGuard peer hosted on the same
+  machine, a household router that a leak would really take, and a local tracker and seeder. Nothing
+  leaves the machine. The pinned tunnel image runs unmodified apart from its default route, its
+  internet checks and its self-restart, and the README says why. DEPLOYMENT.md section 8 records two
+  runs. The first stopped at step 4 and found the defect under *Fixed*. The second ran all six steps
+  with the tunnel's interface, its route and its container dropped in turn, two downloads in flight:
+  - every drop held them;
+  - every restore released them;
+  - the negative control let go of what `block` had held;
+  - removing the overlay freed them with nothing to repair by hand;
+  - a router that carries a leak counted nothing reaching the swarm over the household's address.
+
+  The runs also read the tunnel image's ruleset on a live stack. The control port is open on the local
+  side only. gluetun restarts its own tunnel about 20 seconds after the interface goes down.
+
+### Fixed
+
+- **A download held while the VPN tunnel was down could stay paused for ever after the tunnel came
+  back.** Releasing it writes a line on its history, numbered after the last line read. Those lines were
+  not always read in order, so the number could be one already taken. The save then failed on every
+  check. The download stayed held, a manual resume was refused under the default policy, and Cinomni
+  went on reporting the tunnel as verified. Two downloads held at once were enough. The next number is
+  now one past the highest, so the release lands and the download carries on from where it stopped. An
+  acquisition and an import number their history the same way and had the same weakness, so a change
+  to either could fail the same way and not be saved. They are fixed too.
+
 ## [0.1.0-alpha.5] - 2026-12-10
 
 **Usenet for a release that is already a video, Quick Sync on Intel, a film's IMDb id, and a picture

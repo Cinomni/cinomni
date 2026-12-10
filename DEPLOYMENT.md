@@ -826,8 +826,12 @@ Four layers, and each one is useless without the others:
    explicitly listed exception and which stays loaded when the tunnel goes away. A kill-switch that
    dies with the tunnel is not a kill-switch. Cinomni configures exactly one exception, port 50051,
    so the application can reach the sidecar, and configures no VPN-side input port at all. That the
-   exception applies only to the local side is the tunnel image's documented behaviour rather than
-   something Cinomni observed; step 3 of the drill below is where you confirm it on your own stack.
+   exception applies only to the local side is the tunnel image's documented behaviour, and on the
+   pinned gluetun it was also observed: the first run of the drill below read the ruleset on a running
+   stack (the rule names the local interface, `eth0`, only) and saw a connection to 50051 from the
+   tunnel's far side dropped. That image also accepts everything arriving on `eth0` from its own
+   Docker subnet, so anything on `edge` can reach any port in the namespace, not only 50051; the
+   tunnel side reaches none. Step 3 of the drill is where you confirm it on your own stack.
    What Cinomni does enforce itself is the credential on that port, which this topology requires.
 3. **libtorrent bound to the tunnel device by name**: both `listen_interfaces` and
    `outgoing_interfaces`, because either alone leaves a direction unbound. Binding by device rather
@@ -961,9 +965,35 @@ Everything above is tested automatically except the one thing that matters most:
 actually dropping. Nothing in CI can create one. Run this against your own installation, on a copy of
 your data, before you trust it, and again after any change to the overlay or the tunnel image.
 
-> **This drill has never been run.** It is written from the design and from the automated coverage,
-> not from an observed outcome. The log at the end of this section is empty on purpose; the first
-> person to run it fills in the first row.
+> **It has been run twice. The first run found a defect, and the second, after the fix, passed every
+> step.** Both ran on 2026-12-10 against a WireGuard peer hosted on the same machine, with a local
+> swarm, through the pinned gluetun image on Docker Desktop's WSL2 kernel (`scripts/vpn-drill/` builds
+> that world; its README says how).
+>
+> The first run stopped at step 4. The interface drop was held correctly, but when the tunnel came back
+> the downloads were never released. Every check failed to write the release with a duplicate key on
+> `downloads.download_history`, so they stayed **Paused** for good. A download's next history line was
+> numbered from the last row as loaded, and the rows had not been loaded in order. The same numbering
+> was used for acquisitions and imports. It now counts from the highest number instead.
+>
+> The second run, on that fix, went through all six steps with all three drops, two downloads in flight
+> and `block`. Each drop held both downloads within 15 to 45 seconds. Each restore released them
+> within 36 to 71 seconds, and they transferred again at once. The negative control released what
+> `block` had held and then held nothing, and the way out released them on the direct connection.
+> No download failed and no
+> acquisition searched again. Nothing reached the tracker or the seeder over the household's address:
+> the router in front of the tunnel counted zero such packets on every drop. The log at the end has
+> the details.
+>
+> **What a self-hosted peer proves, and what it does not.** It is a real tunnel: the pinned image's
+> own WireGuard client in the kernel, its packet filter, its routing table and its health check, the
+> sidecar bound to that device, and Cinomni's hold and release, against an interface that really goes
+> away. The household connection is a router that really carries a leak, so "nothing left over your
+> own address" was a measurement and not an assumption: a probe sent that way reached the swarm
+> under the household's address. What it does not cover is anything specific to a provider: picking a
+> server from gluetun's list, the provider's DNS, port forwarding, IPv6 on the provider's side, the MTU
+> of a real internet path, OpenVPN, or a production Linux host instead of Docker Desktop. Run the
+> drill on your own installation all the same.
 
 1. **Arrange.** Start with the overlay, `CINOMNI_TUNNEL_LOSS_POLICY=block`, and a download in flight
    with visible peers. Record what the swarm sees:
@@ -986,9 +1016,18 @@ your data, before you trust it, and again after any change to the overlay or the
    # tunnel it removes the underlay route the handshake uses instead.
    docker compose stop vpn                                                     # the whole container goes
    ```
+   The tunnel image may undo the first two by itself. gluetun restarts its tunnel when its own health
+   check fails (`HEALTH_RESTART_VPN=on`, the default): with the interface down it did so 19 seconds
+   later, which can come before Cinomni's next check. Set `HEALTH_RESTART_VPN=off` for the drill and
+   restore by hand: bring the interface up and put back the route it lost (`ip link set tun0 up`, then
+   `ip route replace default dev tun0 table 51820`), put the route back, or start the container.
 3. **Assert, for each of the three:**
    - torrent traffic stops. Watch the transfer rate in the interface, and confirm from outside that
-     no BitTorrent connection is leaving over your own address;
+     no BitTorrent connection is leaving over your own address. If you count packets at your router,
+     expect one kind: when the interface goes down, the tunnel's socket closes and the provider's
+     in-flight packets are answered with ICMP "port unreachable" from your own address to the
+     provider's endpoint. That is the underlay talking to a server that already knows your address,
+     not the swarm;
    - the tunnel container's filter is still loaded, and the one exception Cinomni asks for is on the
      local side only. Whatever your image's equivalent of the two commands below is, the policy must
      still be "drop" after the tunnel is gone (the classic regression is a tunnel process that
@@ -1009,7 +1048,10 @@ your data, before you trust it, and again after any change to the overlay or the
    - a manual resume is refused with `409 downloads.network_held`.
 4. **Restore** the tunnel each time and confirm the downloads resume by themselves, from where they
    stopped (no full recheck, no re-download), and that a "tunnel is carrying traffic again"
-   notification arrives.
+   notification arrives. A drop that takes the engine with it, the container going, is the one
+   exception to "from where they stopped": the sidecar exits two minutes into it and the downloads are
+   re-established from their last checkpoint, at most 30 seconds older, so the pieces of those last
+   seconds are fetched again.
 5. **The negative control.** A drill that only ever passes proves nothing. Deliberately weaken the
    installation once: set `CINOMNI_TUNNEL_LOSS_POLICY=ignore`, restart, and drop the tunnel again.
    The health surface must still report `verified: false`, the startup log must carry the warning
@@ -1017,7 +1059,11 @@ your data, before you trust it, and again after any change to the overlay or the
    really configurable; if the surface reports `verified: true`, the detector is broken and every
    `block` result above was luck. Downloads held by the previous step must also be **released** by
    this one, within a poll: weakening the policy has to be able to let go of what the strong one
-   took, or the drill itself would strand the installation. Put the policy back afterwards.
+   took, or the drill itself would strand the installation. Put the policy back afterwards. "Must not
+   stop" is about Cinomni: under `ignore` it does not pause them. Whether bytes then move is the other
+   layers' business. With the interface down they did not, because the tunnel's filter and the device
+   binding do not depend on Cinomni's policy. With only the route gone they kept moving through the
+   tunnel, because libtorrent is bound to the device and not to a route.
 6. **The way out.** Once, drop the tunnel under `block`, confirm the downloads are held, then restart
    without the overlay (`docker compose -f docker-compose.yml up -d`, which leaves
    `Downloads__Tunnel__Device` unset), which is the documented route back to a direct connection. Within one
@@ -1027,7 +1073,27 @@ your data, before you trust it, and again after any change to the overlay or the
 
 | Date | Provider and protocol | Tunnel image digest | Outcome |
 |---|---|---|---|
-| _(never run)_ | | | |
+| 2026-12-10 | Self-hosted WireGuard peer (gluetun `custom`, kernel WireGuard), local tracker and seeder, two downloads, `block`; Docker Desktop 29.9.2, WSL2 kernel 6.18 | `sha256:280809bc6900ed06d6529ad246499103efb31fd80c6327cbfaf90de0b17c3a99` | **Failed at step 4, and found a defect.** Interface drop: steps 1 to 3 passed. Held 3 s after the drop (`default-route-not-via-tunnel`), 409 on resume, no failure, no re-search, nothing to the swarm over the household address. gluetun put the tunnel back after 19 s and Cinomni reported it verified, but the release failed on every check (duplicate key on `downloads.download_history`) and both downloads stayed held. The route and container drops and steps 5 and 6 were not run. |
+| 2026-12-10, after the fix | The same, with `HEALTH_RESTART_VPN=off` so each drop lasted until restored by hand | `sha256:280809bc6900ed06d6529ad246499103efb31fd80c6327cbfaf90de0b17c3a99` | **Passed, steps 1 to 6.** Step 1: the swarm saw only 11.70.0.2, the tunnel. Interface: held after 15 s, 409, released 36 s after the restore. Route: held after 20 s (`default-route-not-via-tunnel`), 409, released after 41 s. Container: held after 45 s (`sidecar-unreachable`), 409; the sidecar exited after 120 s as designed and Docker could not restart it until the tunnel was back; released 71 s after the restore, from a checkpoint ~3 MiB behind. Filter on "drop" after every drop; 50051 dropped from the tunnel side. 0 packets to the tracker or seeder over the household address; the only household-path packets were ICMP port-unreachable to the WireGuard endpoint while the interface was down. Negative control: held under `block`, restarted under `ignore` with the interface still down; both startup logs named `Ignore`, the surface stayed `verified: false`, the holds were released 5 s after the restart and nothing was held for a fresh drop. Way out: held, restarted without the overlay; `configured: false` and released 4 s after the start, transferring on the direct connection. Seven hold-and-release cycles per download (the interface drop was repeated twice to classify those ICMP packets); no download failed, both acquisitions stayed `Downloading`. |
+
+The ruleset read during those runs, on the pinned image. It was the same with the tunnel up, with its
+interface down and with its route deleted:
+
+```text
+$ docker compose exec vpn iptables -S INPUT          # the drill's edge network was 10.250.70.0/24
+-P INPUT DROP
+-A INPUT -i lo -j ACCEPT
+-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A INPUT -d 10.250.70.0/24 -i eth0 -j ACCEPT
+-A INPUT -i eth0 -p tcp -m tcp --dport 50051 -j ACCEPT
+-A INPUT -i eth0 -p udp -m udp --dport 50051 -j ACCEPT
+$ docker compose exec vpn ip6tables -S INPUT
+-P INPUT DROP
+-A INPUT -i lo -j ACCEPT
+-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A INPUT -i eth0 -p tcp -m tcp --dport 50051 -j ACCEPT
+-A INPUT -i eth0 -p udp -m udp --dport 50051 -j ACCEPT
+```
 
 ---
 
