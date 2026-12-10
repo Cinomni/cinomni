@@ -88,6 +88,10 @@ namespace Cinomni.Playback.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("valid_samples");
 
+                    b.Property<DateTimeOffset?>("WantedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("wanted_at");
+
                     b.HasKey("VersionId")
                         .HasName("pk_picture_areas");
 
@@ -208,6 +212,10 @@ namespace Cinomni.Playback.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("position_ticks");
 
+                    b.Property<Guid?>("PreparedCopyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("prepared_copy_id");
+
                     b.Property<int>("ProgressSeq")
                         .HasColumnType("integer")
                         .HasColumnName("progress_seq");
@@ -257,6 +265,125 @@ namespace Cinomni.Playback.Persistence.Migrations
                         .HasDatabaseName("ix_playback_sessions_user_asset");
 
                     b.ToTable("playback_sessions", "playback");
+                });
+
+            modelBuilder.Entity("Cinomni.Playback.Persistence.PreparedCopy", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AssetId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("asset_id");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<int>("AudioKey")
+                        .HasColumnType("integer")
+                        .HasColumnName("audio_key");
+
+                    b.Property<DateTimeOffset?>("ClaimedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("claimed_at");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at");
+
+                    b.Property<string>("Diagnostics")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("diagnostics");
+
+                    b.Property<double>("DurationSeconds")
+                        .HasColumnType("double precision")
+                        .HasColumnName("duration_seconds");
+
+                    b.Property<string>("Failure")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("failure");
+
+                    b.Property<DateTimeOffset?>("LastPlayedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_played_at");
+
+                    b.Property<string>("PlanJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("plan_json");
+
+                    b.Property<double>("PreparedSeconds")
+                        .HasColumnType("double precision")
+                        .HasColumnName("prepared_seconds");
+
+                    b.Property<int?>("ProcessId")
+                        .HasColumnType("integer")
+                        .HasColumnName("process_id");
+
+                    b.Property<DateTimeOffset?>("ProcessStartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("process_started_at");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("reason");
+
+                    b.Property<DateTimeOffset>("RequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("requested_at");
+
+                    b.Property<Guid>("RequestedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("requested_by");
+
+                    b.Property<long?>("SizeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("size_bytes");
+
+                    b.Property<long?>("SourceSize")
+                        .HasColumnType("bigint")
+                        .HasColumnName("source_size");
+
+                    b.Property<double?>("Speed")
+                        .HasColumnType("double precision")
+                        .HasColumnName("speed");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("state");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.Property<Guid>("VersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("version_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_prepared_copies");
+
+                    b.HasIndex("RequestedAt")
+                        .HasDatabaseName("ix_prepared_copies_queued")
+                        .HasFilter("state = 'Queued'");
+
+                    b.HasIndex("VersionId", "AudioKey")
+                        .IsUnique()
+                        .HasDatabaseName("ux_prepared_copies_version_audio");
+
+                    b.ToTable("prepared_copies", "playback");
                 });
 
             modelBuilder.Entity("Cinomni.Playback.Persistence.TranscodeJob", b =>

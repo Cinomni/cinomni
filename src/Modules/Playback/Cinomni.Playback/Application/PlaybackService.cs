@@ -43,7 +43,8 @@ public sealed class PlaybackService(
     ActiveTranscodes transcodes,
     SessionCloser closer,
     PlaybackOptions options,
-    IVideoRangeProbe videoRange,
+    PlaybackSourceReader sources,
+    PreparedCopies copies,
     HardwareCapabilitiesCache hardware,
     ILiveOptions<TranscodingOptions> transcoding,
     ILogger<PlaybackService> logger) : IPlaybackSessionCommands
@@ -93,8 +94,35 @@ public sealed class PlaybackService(
             && !PlaybackTracks.CanDisplay(chosenStream)
                 ? chosen
                 : (int?)null;
-        var source = await BuildSourceAsync(version, audioIndex, imageSubtitle, cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        var video = VideoOf(version);
+        // Read before planning: a conversion crops black bars the file carries out of the stream itself.
+        var pictureArea = await ReadPictureAreaAsync(version.Id.Value, cancellationToken);
+        var source = await sources.ReadAsync(
+            version, audioIndex, imageSubtitle, PictureAreaRules.Usable(pictureArea.Row, video?.Width, video?.Height),
+            cancellationToken);
         var plan = planner.Plan(source, capability, quality);
+
+        // A file this server cannot convert as fast as it plays may have a copy made for it ahead of time.
+        // Ready, it is played as it is instead of converting; still being made, the viewer is told when.
+        PreparedCopy? copy = null;
+        if (plan.Method == PlaybackMethod.Transcode && plan.BurnInSubtitleIndex is null && PreparedCopyPlans.Plays(capability))
+        {
+            copy = await copies.ReadyAsync(version.Id.Value, audioIndex, version.Size, cancellationToken);
+            if (copy is not null)
+            {
+                plan = PreparedCopyPlans.ForSession(
+                    plan, copy.CompletedAt ?? DateTimeOffset.UtcNow, copy.Reason, viewerChoseQuality: quality is not null,
+                    streamCrop: copy.PlanJson is { } converted ? PlaybackPlan.FromJson(converted).StreamCrop : null);
+            }
+            else if (plan.Backend == EncoderBackend.Software
+                && copies.Enabled
+                && await copies.ProgressAsync(version.Id.Value, audioIndex, cancellationToken) is { } preparing)
+            {
+                return Result<PlaybackTicket>.Failure(
+                    new Error(PlaybackErrors.Preparing, PlaybackFailureExplainer.Preparing(plan, preparing)));
+            }
+        }
         var resumePosition = preferences?.StartPositionTicks is { } start
             ? Math.Max(0, start)
             : progress is { Played: false } ? progress.PositionTicks : 0;
@@ -106,18 +134,24 @@ public sealed class PlaybackService(
         var streamOffset = plan.Method == PlaybackMethod.Transcode && !NearTheEnd(resumePosition, durationTicks)
             ? resumePosition
             : 0;
-        var now = DateTimeOffset.UtcNow;
 
         var session = PlaybackSession.Create(
             userId, assetId, asset.Asset.WorkId, version.Id.Value, version.FullPath, ContainerOf(version.FullPath),
-            plan, audioIndex, subtitleIndex, resumePosition, playSessionId: null, now, durationTicks ?? 0);
+            plan, audioIndex, subtitleIndex, resumePosition, playSessionId: null, now, durationTicks ?? 0, copy?.Id);
         session.Begin(now);
 
         var events = new List<IDomainEvent> { new PlaybackStarted(session.Id, userId, assetId, plan.Method.ToString()) };
-        var video = VideoOf(version);
         var canBurnIn = transcoding.Current.BurnInImageSubtitles && hardware.Current.SubtitleOverlay;
-        var pictureArea = await PictureAreaAsync(
-            assetId, version.Id.Value, video, plan.BurnInSubtitleIndex, now, cancellationToken);
+        // A row that could not be read costs the crop, never the film: the frame is shown whole.
+        var crop = pictureArea.Read
+            ? PictureAreaRules.Present(
+                pictureArea.Row,
+                video?.Width,
+                video?.Height,
+                plan.BurnInSubtitleIndex,
+                croppedInStream: plan.StreamCrop is not null,
+                reencodes: plan.Method == PlaybackMethod.Transcode)
+            : new PictureCropView(PictureCrop.None, null);
         var media = new PlaybackMediaView(
             PlaybackTracks.Audio(version),
             PlaybackTracks.Subtitles(version, canBurnIn),
@@ -126,7 +160,8 @@ public sealed class PlaybackService(
             streamOffset,
             durationTicks,
             plan.BurnInSubtitleIndex,
-            pictureArea);
+            crop.Area,
+            crop.Crop);
         var ticket = new PlaybackTicket(
             new PlaybackSessionId(session.Id), plan.Method, plan.ToView(),
             new StreamSelectionView(audioIndex, subtitleIndex), resumePosition, media);
@@ -134,6 +169,12 @@ public sealed class PlaybackService(
         if (!PlaybackMetrics.IsEncoded(plan.Method))
         {
             await PersistAsync(session, events, cancellationToken);
+            await WantPictureAreaAsync(pictureArea, assetId, version.Id.Value, now, cancellationToken);
+            if (copy is not null)
+            {
+                await copies.MarkPlayedAsync(copy.Id, cancellationToken);
+            }
+
             return Result<PlaybackTicket>.Success(ticket);
         }
 
@@ -156,7 +197,13 @@ public sealed class PlaybackService(
             }
 
             await PersistAsync(session, events, cancellationToken);
-            return failure is { } error ? Result<PlaybackTicket>.Failure(error) : Result<PlaybackTicket>.Success(ticket);
+            if (failure is { } error)
+            {
+                return Result<PlaybackTicket>.Failure(error);
+            }
+
+            await WantPictureAreaAsync(pictureArea, assetId, version.Id.Value, now, cancellationToken);
+            return Result<PlaybackTicket>.Success(ticket);
         }
         catch
         {
@@ -305,14 +352,17 @@ public sealed class PlaybackService(
                     TimeSpan.FromTicks(streamOffsetTicks).TotalSeconds)
                 {
                     ToneMap = plan.ToneMapped,
+                    DolbyVisionDevice = plan.DolbyVisionDevice,
                     BurnInSubtitleIndex = plan.BurnInSubtitleIndex,
                     AudioChannels = plan.AudioChannels,
                     // A browser plays HEVC only from fragmented MP4 — a conversion to it, or a copy of it.
                     Fmp4Segments = hevcOut || (copy && string.Equals(source.VideoCodec, "hevc", StringComparison.OrdinalIgnoreCase)),
                     Tuning = EncodeTuning.From(transcoding.Current),
+                    // Never on a copy: there is no frame to crop when the video is not decoded.
+                    Crop = copy ? null : plan.StreamCrop,
                 },
                 cancellationToken);
-            if (!transcodes.Attach(session.Id, output.Process))
+            if (!transcodes.Attach(session.Id, output.Process, reencodes: !copy))
             {
                 // The slot was ended while FFmpeg was starting (the host is stopping, or the start took
                 // longer than the idle timeout): this process has no owner but us.
@@ -444,88 +494,48 @@ public sealed class PlaybackService(
         asset.Versions.FirstOrDefault(v => v.Id == asset.Asset.PrimaryVersionId) ?? asset.Versions[0];
 
     /// <summary>
-    /// The picture area this stream is cropped to, or null to show the frame whole. A file never looked at
-    /// is queued for <see cref="PictureAreaWorker"/> and plays whole until it has been. Never fails the
-    /// session: a database hiccup here costs the crop, not the film.
+    /// What is known about black bars in the file, read once per session. Never fails the session: a
+    /// database hiccup here costs the crop, not the film, and comes back as not <c>Read</c>.
     /// </summary>
-    private async Task<PictureAreaView?> PictureAreaAsync(
-        Guid assetId,
-        Guid versionId,
-        MediaStreamSummary? video,
-        int? burnedInSubtitle,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
+    private async Task<(PictureArea? Row, bool Read)> ReadPictureAreaAsync(Guid versionId, CancellationToken cancellationToken)
     {
         try
         {
             var row = await dbContext.PictureAreas.AsNoTracking()
                 .FirstOrDefaultAsync(r => r.VersionId == versionId, cancellationToken);
-            if (row is null)
-            {
-                await PictureAreaRequests.RequestAsync(dbContext, versionId, assetId, now, cancellationToken);
-            }
-
-            return PictureAreaRules.ForTicket(row, video?.Width, video?.Height, burnedInSubtitle);
+            return (row, true);
         }
         catch (Exception ex) when (ex is DbException or InvalidOperationException)
         {
             logger.LogWarning(ex, "Could not read the picture area of version {VersionId}; it plays whole.", versionId);
-            return null;
+            return (null, false);
         }
     }
-
-    private static MediaStreamSummary? VideoOf(MediaVersionSummary version) =>
-        version.Streams.FirstOrDefault(s => s.Type == MediaStreamType.Video);
 
     /// <summary>
-    /// The planner's view of the file, with the audio that will actually play: only the selected track's
-    /// codec has to be one the client decodes — another track it cannot play is never sent to it.
+    /// Puts a file not looked at yet at the front of <see cref="PictureAreaWorker"/>'s queue, once its
+    /// session has actually started: a request refused for want of a slot, or one whose conversion would
+    /// not start, is nobody watching. Never fails the session, which is already under way.
     /// </summary>
-    private async Task<PlaybackSource> BuildSourceAsync(
-        MediaVersionSummary version, int? audioIndex, int? imageSubtitle, CancellationToken cancellationToken)
+    private async Task WantPictureAreaAsync(
+        (PictureArea? Row, bool Read) pictureArea, Guid assetId, Guid versionId, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var video = VideoOf(version);
-        var selected = version.Streams.FirstOrDefault(s => s.Type == MediaStreamType.Audio && s.StreamIndex == audioIndex);
-        IReadOnlyList<string> audioCodecs = selected?.Codec is { } codec ? [codec] : [];
-
-        // Library knows the range of anything Import read since it started reading it; for the rest the
-        // file's own header is asked once, and the answer kept. A Dolby Vision file is asked for its
-        // profile even when the range is already known: Library does not store the profile, and profile 5
-        // must not be tone-mapped as if it had an HDR10 base layer.
-        var range = video?.VideoRangeType;
-        int? dolbyVisionProfile = null;
-        if (video is not null && (range is null || range == VideoRangeType.DoVi))
+        if (!pictureArea.Read || pictureArea.Row is { State: not PictureAreaOutcome.Pending })
         {
-            if (range is null)
-            {
-                range = await videoRange.ProbeAsync(version.Id.Value, version.FullPath, cancellationToken);
-            }
-
-            if (range == VideoRangeType.DoVi)
-            {
-                dolbyVisionProfile = await videoRange.DolbyVisionProfileAsync(
-                    version.Id.Value, version.FullPath, cancellationToken);
-            }
+            return;
         }
 
-        return new PlaybackSource(
-            ContainerOf(version.FullPath), video?.Codec, video?.Height, audioCodecs, video?.Width, version.Bitrate,
-            SelectedAudioIsDefault: audioIndex == PlaybackTracks.DefaultAudio(version),
-            VideoRange: range,
-            AudioChannels: selected?.Channels,
-            ImageSubtitleIndex: imageSubtitle,
-            DolbyVisionProfile: dolbyVisionProfile);
+        try
+        {
+            await PictureAreaRequests.WantAsync(dbContext, versionId, assetId, now, cancellationToken);
+        }
+        catch (Exception ex) when (ex is DbException or InvalidOperationException)
+        {
+            logger.LogWarning(ex, "Could not queue the picture area of version {VersionId}; it is asked for at the next start.", versionId);
+        }
     }
 
-    /// <summary>Maps a file extension to the ffprobe-style container name the client capabilities use.</summary>
-    private static string ContainerOf(string path) => Path.GetExtension(path).ToLowerInvariant() switch
-    {
-        ".mkv" => "matroska",
-        ".mp4" or ".m4v" => "mp4",
-        ".webm" => "webm",
-        ".mov" => "mov",
-        ".avi" => "avi",
-        ".ts" => "mpegts",
-        var other => other.TrimStart('.'),
-    };
+    private static MediaStreamSummary? VideoOf(MediaVersionSummary version) => PlaybackSourceReader.VideoOf(version);
+
+    private static string ContainerOf(string path) => PlaybackSourceReader.ContainerOf(path);
 }

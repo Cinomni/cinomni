@@ -43,7 +43,11 @@ services:
       # "video" mounts the encoder and decoder libraries (libnvidia-encode, libnvcuvid), but FFmpeg's
       # NVENC and its CUDA decode/scale path both open a CUDA context first, and libcuda only comes with
       # "compute". Without it every NVENC test fails with "Cannot load libcuda.so.1".
-      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+      # "graphics" mounts the driver's Vulkan implementation and the ICD file that tells the Vulkan loader
+      # where it is. Dolby Vision colour is read by libplacebo on a Vulkan device; without "graphics" the
+      # GPU is invisible to Vulkan, the hardware test can only find the image's CPU device (llvmpipe), and
+      # a Dolby Vision conversion runs far below real time. Nothing else uses it.
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility,graphics
     deploy:
       resources:
         reservations:

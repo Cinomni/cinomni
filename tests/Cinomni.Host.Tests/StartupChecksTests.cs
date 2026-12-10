@@ -587,7 +587,12 @@ public sealed class StartupChecksTests : IDisposable
     {
         services.AddSingleton(new ImportOptions { LibraryRoot = libraryRoot });
         services.AddSingleton(new SidecarOptions { StagingPath = stagingPath });
-        services.AddSingleton(new PlaybackOptions { TranscodeRoot = transcodeRoot });
+        // Beside the transcode root, so the prepared copy root stays inside this test's own directory.
+        services.AddSingleton(new PlaybackOptions
+        {
+            TranscodeRoot = transcodeRoot,
+            PreparedRoot = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(transcodeRoot))!, "prepared"),
+        });
         services.AddSingleton(new FfprobeOptions { BinaryPath = ffprobePath });
         services.AddSingleton(new FfmpegEncoderOptions());
         // No tunnel, which is the packaged default and what every installation without one has.

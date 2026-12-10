@@ -80,6 +80,7 @@ public static class CinomniApi
         endpoints.MapLibraryEndpoints();
         endpoints.MapPlaybackEndpoints();
         endpoints.MapPlaybackHardwareEndpoints();
+        endpoints.MapPreparedCopyEndpoints();
         endpoints.MapSubtitleEndpoints();
         endpoints.MapRequestEndpoints();
         endpoints.MapNotificationEndpoints();

@@ -100,8 +100,10 @@ public sealed class ActiveTranscodes(
     /// <summary>
     /// Hands the admitted session its running process. False when the slot is already gone — ended
     /// while FFmpeg was starting — and then the caller still owns the process and must stop it.
+    /// <paramref name="reencodes"/> is false for a remux, which copies the video into new segments
+    /// without decoding it (see <see cref="Reencoding"/>).
     /// </summary>
-    public bool Attach(Guid sessionId, IRunningTranscode process)
+    public bool Attach(Guid sessionId, IRunningTranscode process, bool reencodes = true)
     {
         lock (_gate)
         {
@@ -113,6 +115,7 @@ public sealed class ActiveTranscodes(
             entry.Process = process;
             entry.LastSeen = clock.GetUtcNow();
             entry.Speed = new EncodeSpeed(entry.LastSeen);
+            entry.Reencodes = reencodes;
             return true;
         }
     }
@@ -255,6 +258,20 @@ public sealed class ActiveTranscodes(
     }
 
     /// <summary>
+    /// The sessions of <see cref="Converting"/> whose FFmpeg decodes and encodes the video: a real load on
+    /// the CPU or GPU. A remux only copies the video into new segments, which costs next to nothing.
+    /// </summary>
+    public IReadOnlyList<Guid> Reencoding()
+    {
+        lock (_gate)
+        {
+            return [.. _entries
+                .Where(pair => pair.Value is { Speed: not null, ExitRecorded: false, Reencodes: true, Process.HasExited: false })
+                .Select(pair => pair.Key)];
+        }
+    }
+
+    /// <summary>
     /// Feeds a reading of how much video a session's playlist lists, and returns the speed over the
     /// window that just closed: null while warming up, between windows, or once the session is no
     /// longer converting here.
@@ -378,5 +395,8 @@ public sealed class ActiveTranscodes(
 
         /// <summary>Set when a process is attached; an adopted stream has none, because nothing is converting.</summary>
         public EncodeSpeed? Speed { get; set; }
+
+        /// <summary>Whether the attached process decodes and encodes the video, rather than copying it into new segments.</summary>
+        public bool Reencodes { get; set; }
     }
 }

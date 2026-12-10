@@ -20,9 +20,10 @@ can only reach the internet through the tunnel and stops when it drops. See
 
 ### Does it support Usenet?
 
-A Newznab release whose NZB is already a video file, yes, once `Downloads__Usenet__Host` names a
-server. Packed releases (rar, par2) are refused: unpacking and repair are not built. Usenet does not
-use the torrent VPN. See [Downloads](administration/downloads.md#usenet).
+Yes, once `Downloads__Usenet__Host` names a server. A release that is a video, or a rar, 7z or zip
+archive of one, is downloaded, checked and repaired with its par2 files, and unpacked; a
+password-protected archive is refused. Usenet does not use the torrent VPN. See
+[Downloads](administration/downloads.md#usenet).
 
 ### Are there apps for phones or TVs?
 

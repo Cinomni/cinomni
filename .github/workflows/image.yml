@@ -137,7 +137,7 @@ jobs:
             . /etc/os-release && echo "$PRETTY_NAME"
             id
             dotnet --list-runtimes
-            dpkg-query -W ffmpeg curl postgresql-client-16 libpq5 postgresql-client-common
+            dpkg-query -W ffmpeg "libplacebo*" mesa-vulkan-drivers curl postgresql-client-16 libpq5 postgresql-client-common
             ffmpeg -hide_banner -version | grep -o -e "--enable-gpl" -e "--enable-libx264"'
 
       # The liveness probe answers only after every module's migrations have been applied, so this

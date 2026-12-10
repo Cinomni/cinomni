@@ -1,5 +1,6 @@
 using Cinomni.Library.Contracts;
 using Cinomni.Playback.Contracts;
+using Cinomni.Playback.Encoding;
 
 namespace Cinomni.Playback.Planning;
 
@@ -14,6 +15,8 @@ namespace Cinomni.Playback.Planning;
 /// <see cref="AudioChannels"/> the selected track's channel count, and
 /// <see cref="ImageSubtitleIndex"/> the stream index of a picture subtitle (PGS, VobSub) the viewer
 /// chose — one the browser cannot draw, so it can only be seen burned into the video.
+/// <see cref="PictureArea"/> is the picture inside black bars the file carries, in the frame's own
+/// pixels, when they were found in a frame of the size this file has; a conversion crops to it.
 /// </para>
 /// </summary>
 public sealed record PlaybackSource(
@@ -27,7 +30,8 @@ public sealed record PlaybackSource(
     VideoRangeType? VideoRange = null,
     int? AudioChannels = null,
     int? ImageSubtitleIndex = null,
-    int? DolbyVisionProfile = null)
+    int? DolbyVisionProfile = null,
+    PixelRect? PictureArea = null)
 {
     public bool IsHdr => VideoRange is VideoRangeType.Hdr10 or VideoRangeType.Hdr10Plus or VideoRangeType.Hlg or VideoRangeType.DoVi;
 }

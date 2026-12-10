@@ -112,7 +112,13 @@ export function PlayerPage() {
           <LoadingBlock size="lg" label={preferences ? 'Switching the stream' : 'Starting playback'} />
         ) : isError || !ticket ? (
           <PlaybackFailure
-            title={isBusy(error) ? 'No stream is free right now' : "This title can't be played"}
+            title={
+              isBusy(error)
+                ? 'No stream is free right now'
+                : isPreparing(error)
+                  ? 'This title is being prepared'
+                  : "This title can't be played"
+            }
             message={errorMessage(error, 'The session could not be started.')}
             backHref={backHref}
             backLabel={backLabel}
@@ -171,6 +177,11 @@ function isBusy(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'playback.transcode_limit'
 }
 
+/** The server cannot convert this file as fast as it plays and is preparing a copy; the message says when. */
+function isPreparing(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'playback.preparing'
+}
+
 function PlaybackFailure({
   title,
   message,
@@ -207,14 +218,15 @@ const OUTPUT_CODEC_LABEL: Readonly<Record<string, string>> = { H264: 'H.264', He
 const AUDIO_CHANNELS_LABEL: Readonly<Record<number, string>> = { 1: 'Mono', 2: 'Stereo', 6: '5.1', 8: '7.1' }
 
 /**
- * What else a conversion produces — codec, tone mapping, burned-in subtitles, folded audio — as
+ * What else a conversion produces — codec, tone mapping, cropped bars, burned-in subtitles, folded audio — as
  * label/value rows. Sessions planned before these were recorded carry none of them and add no rows.
  */
 function producedRows(ticket: PlaybackTicket): { term: string; value: string }[] {
-  const { outputCodec, toneMapped, burnInSubtitleIndex, audioChannels } = ticket.plan
+  const { outputCodec, toneMapped, burnInSubtitleIndex, audioChannels, streamCrop } = ticket.plan
   const rows: { term: string; value: string }[] = []
   if (outputCodec) rows.push({ term: 'Video codec', value: OUTPUT_CODEC_LABEL[outputCodec] ?? outputCodec })
   if (toneMapped) rows.push({ term: 'Dynamic range', value: 'HDR → SDR' })
+  if (streamCrop) rows.push({ term: 'Black bars', value: 'Cropped out' })
   if (burnInSubtitleIndex !== undefined && burnInSubtitleIndex !== null) {
     rows.push({ term: 'Subtitles', value: 'Burned in' })
   }
@@ -256,9 +268,11 @@ function PlayerHeader({
             onClick={() => setShowPlan((v) => !v)}
             aria-expanded={showPlan}
             aria-controls={planPanelId}
-            aria-label={`Why ${plan.method}?`}
+            aria-label={`Why ${plan.preparedCopy ? 'a prepared copy' : plan.method}?`}
           >
-            <Badge tone={plan.method === 'DirectPlay' ? 'success' : 'info'}>{plan.method}</Badge>
+            <Badge tone={plan.method === 'DirectPlay' ? 'success' : 'info'}>
+              {plan.preparedCopy ? 'Prepared copy' : plan.method}
+            </Badge>
           </button>
         )}
       </div>
@@ -268,7 +282,7 @@ function PlayerHeader({
           id={planPanelId}
           className="absolute right-4 top-full z-10 mt-1 w-80 rounded-panel border border-line bg-surface p-4 text-sm shadow-[var(--shadow-lift)]"
         >
-          <p className="mb-2 font-medium">Why {plan.method}?</p>
+          <p className="mb-2 font-medium">Why {plan.preparedCopy ? 'a prepared copy' : plan.method}?</p>
           {plan.transcodeReasons.length > 0 ? (
             <ul className="list-inside list-disc space-y-1 text-muted">
               {plan.transcodeReasons.map((reason) => (

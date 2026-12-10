@@ -16,6 +16,9 @@ vi.mock('@/api/endpoints', () => ({
   playbackApi: {
     hardware: vi.fn(),
     probeHardware: vi.fn(),
+    // And the prepared copies, covered in PreparedCopiesPanel.test.
+    preparedCopies: vi.fn(),
+    removePreparedCopy: vi.fn(),
   },
 }))
 
@@ -28,6 +31,16 @@ const NO_HARDWARE: HardwareReport = {
   softwareHevc: false,
   toneMapping: false,
   subtitleOverlay: false,
+  dolbyVision: {
+    supported: false,
+    device: null,
+    softwareDevice: false,
+    withVaapi: false,
+    libplacebo: null,
+    unavailable: 'The hardware test has not run yet.',
+    devices: [],
+    tests: [],
+  },
   tests: [],
 }
 
@@ -74,6 +87,7 @@ beforeEach(() => {
   vi.mocked(operationsApi.settings).mockReset()
   vi.mocked(operationsApi.updateSetting).mockReset()
   vi.mocked(playbackApi.hardware).mockResolvedValue(NO_HARDWARE)
+  vi.mocked(playbackApi.preparedCopies).mockResolvedValue({ enabled: true, spaceBytes: 0, usedBytes: 0, copies: [] })
 })
 
 describe('SettingsPage', () => {

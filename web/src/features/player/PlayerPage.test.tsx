@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { catalogApi, libraryApi, playbackApi } from '@/api/endpoints'
 import type { MediaAssetDetail, PlaybackTicket } from '@/api/types'
@@ -117,10 +117,22 @@ describe('PlayerPage headings and controls', () => {
     renderWithProviders(<PlayerPage />)
 
     // Assert — both live in the stage with the picture, which is also what goes full screen.
-    const stage = (await screen.findByLabelText('Video player')).parentElement
-    const heading = screen.getByRole('heading', { level: 1 })
-    expect(stage).toContainElement(heading)
-    expect(stage).toContainElement(screen.getByRole('link', { name: 'Source code (AGPLv3+)' }))
+    const video = await screen.findByLabelText('Video player')
+    const wentFullScreen: Element[] = []
+    const requestFullscreen = vi.fn(function (this: Element) {
+      wentFullScreen.push(this)
+      return Promise.resolve()
+    })
+    Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', { configurable: true, value: requestFullscreen })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Full screen' }))
+      const [stage] = wentFullScreen
+      expect(stage).toContainElement(video)
+      expect(stage).toContainElement(screen.getByRole('heading', { level: 1 }))
+      expect(stage).toContainElement(screen.getByRole('link', { name: 'Source code (AGPLv3+)' }))
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'requestFullscreen')
+    }
   })
 
   it('PlayerPage_hides_the_title_bar_with_the_controls_while_the_film_plays_untouched', async () => {
@@ -422,6 +434,48 @@ describe('PlayerPage', () => {
     expect(screen.getByText('The server is converting as many streams as it can right now.')).toBeInTheDocument()
     expect(screen.queryByText("This title can't be played")).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  it('PlayerPage_says_a_title_being_prepared_is_on_its_way_and_when', async () => {
+    // Arrange — this server cannot convert the file as fast as it plays; a copy is being made.
+    const message =
+      'This server cannot convert this 4K HDR video as fast as it plays, so it is preparing a copy that plays everywhere. It is being prepared now and should be ready in about 1 hour 10 minutes.'
+    vi.mocked(playbackApi.start).mockRejectedValue(new ApiError(409, 'playback.preparing', message))
+
+    // Act
+    renderWithProviders(<PlayerPage />)
+
+    // Assert
+    expect(await screen.findByText('This title is being prepared')).toBeInTheDocument()
+    expect(screen.getByText(message)).toBeInTheDocument()
+    expect(screen.queryByText("This title can't be played")).not.toBeInTheDocument()
+  })
+
+  it('PlayerPage_names_a_prepared_copy_as_such_and_says_why_it_plays', async () => {
+    // Arrange — Direct Play of a copy made ahead of time, not of the library file.
+    const reason = 'plays the copy prepared ahead of time instead of converting the file now: it ran at 0.65x real time'
+    vi.mocked(playbackApi.start).mockResolvedValue(
+      aTicket({
+        plan: {
+          method: 'DirectPlay',
+          transcodeReasons: ["video codec 'hevc' not supported", reason],
+          decisions: [],
+          backend: 'Software',
+          accelerationReasons: [],
+          decodeAccelerated: false,
+          preparedCopy: true,
+        },
+      }),
+    )
+
+    // Act
+    renderWithProviders(<PlayerPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Why a prepared copy?' }))
+
+    // Assert
+    expect(screen.getAllByText('Prepared copy').length).toBeGreaterThan(0)
+    expect(await screen.findByText(reason)).toBeInTheDocument()
+    expect(screen.queryByText(/plays as-is on this device/)).not.toBeInTheDocument()
   })
 
   it('PlayerPage_shows_no_encoder_section_for_a_direct_play_that_never_encodes', async () => {

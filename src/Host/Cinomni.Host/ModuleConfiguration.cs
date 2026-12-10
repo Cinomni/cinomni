@@ -213,6 +213,9 @@ internal static class ModuleConfiguration
         options.UseTls = section.GetValue<bool?>("UseTls") ?? options.UseTls;
         options.Username = Text(section, "Username") ?? options.Username;
         options.Password = Text(section, "Password") ?? options.Password;
+        options.Par2Path = Text(section, "Par2Path")?.Trim() ?? options.Par2Path;
+        options.UnarPath = Text(section, "UnarPath")?.Trim() ?? options.UnarPath;
+        options.LsarPath = Text(section, "LsarPath")?.Trim() ?? options.LsarPath;
     }
 
     /// <summary>
@@ -281,6 +284,7 @@ internal static class ModuleConfiguration
             configurePlayback: options =>
             {
                 options.TranscodeRoot = Text(section, "TranscodeRoot") ?? options.TranscodeRoot;
+                options.PreparedRoot = Text(section, "PreparedRoot") ?? options.PreparedRoot;
                 options.MaxConcurrentTranscodes = Number(section, "MaxConcurrentTranscodes", options.MaxConcurrentTranscodes);
                 options.MaxTranscodesPerAccount = Number(section, "MaxTranscodesPerAccount", options.MaxTranscodesPerAccount);
                 options.TranscodeIdleTimeout = Duration(section, "TranscodeIdleTimeout", options.TranscodeIdleTimeout);
@@ -305,6 +309,8 @@ internal static class ModuleConfiguration
                 options.DevicePath = Text(section.GetSection("HardwareAcceleration"), "DevicePath") ?? options.DevicePath;
                 options.NvidiaDevicePath =
                     Text(section.GetSection("HardwareAcceleration"), "NvidiaDevicePath") ?? options.NvidiaDevicePath;
+                options.VulkanDevice =
+                    Text(section.GetSection("HardwareAcceleration"), "VulkanDevice") ?? options.VulkanDevice;
             });
     }
 

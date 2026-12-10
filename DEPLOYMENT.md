@@ -21,7 +21,7 @@ One image, built from the repository root by [`Dockerfile`](./Dockerfile):
 | Runs as | uid/gid **1654**, the non-root account the .NET base image provides. Never root. Every capability is dropped, and the container filesystem is read-only apart from `/data` and a temporary filesystem for scratch, so the application never rewrites its own code or the bundle it serves. |
 | Listens on | port **8080**, plain HTTP. There is no TLS inside the image. |
 | Serves | `/api/**` (the API), `/health` (the probe), and every other path from `index.html` so a deep link survives a reload. |
-| Storage | `/data/library`, `/data/downloads`, `/data/transcodes`, `/data/backups`. |
+| Storage | `/data/library`, `/data/downloads`, `/data/transcodes`, `/data/prepared`, `/data/backups`. |
 | Database | PostgreSQL 16, a separate container. Cinomni applies every schema migration itself, on startup. |
 
 The libtorrent sidecar is a second image, built from `sidecar/torrent/`. It runs as the same uid
@@ -259,8 +259,10 @@ list.
 
 `CINOMNI_CPUS` (4.0), `CINOMNI_MEMORY` (2g), `SIDECAR_CPUS` (2.0), `SIDECAR_MEMORY` (1g). These are
 Compose v2 `deploy.resources.limits`; older tooling ignores them silently. The application defaults
-are sized for 1080p: converting 4K HDR on the CPU needs more of both (8–16 CPUs and `6g`), or a
-hardware backend (section 9, "HDR and Dolby Vision").
+are sized for 1080p: converting 4K HDR on the CPU *live* needs more of both (8–16 CPUs and `6g`), or a
+hardware backend. At the defaults such a file still plays: the first stream that falls behind has a copy
+prepared in the background, and the file plays from that copy once it is ready (section 9, "HDR and
+Dolby Vision").
 
 `CINOMNI_MAX_TRANSCODES` (4) and `CINOMNI_MAX_TRANSCODES_PER_ACCOUNT` (2) bound how many streams are
 converted at once: transcodes and remuxes alike, since each is an FFmpeg process and a converted copy
@@ -386,6 +388,7 @@ What lives where:
 | `/data/library/.recycle` | Where a superseded file is set aside when a better release replaces it. **Nothing ever empties it**: deleting a household's only copy of something is not a decision Cinomni automates. Review it yourself. Nothing in it is ever overwritten: a second copy of the same name set aside at the same moment gets a numbered name. | It is your safety net. |
 | `/data/downloads` | Torrent staging. Files stay here while seeding. | No. |
 | `/data/transcodes` | Just-in-time HLS output, on its own volume to keep the churn off the media disk. A stream's directory goes when the stream ends; after a restart, a conversion that had finished is picked up again and anything half-done is removed. | No, it is scratch. |
+| `/data/prepared` | Prepared copies: a file this machine cannot convert as fast as it plays, converted ahead of time (section 9, "HDR and Dolby Vision"). Inside the data mount, so on the media disk; bounded by `playback.preparedCopySpaceGb`. | No. A lost copy is prepared again the next time it is needed. |
 | `/data/backups` | Database dumps Cinomni takes itself, on a volume of its own. **A credential store** (section 6). | It *is* the backup. Copy it off this machine. |
 | `cinomni-pgdata` volume | The database: catalog, monitoring, decisions, progress, accounts. | **Yes**, and Cinomni does this one for you. Section 6. |
 
@@ -457,6 +460,7 @@ Reproducible (losing it costs time, not information):
 | Parsed release names | Recomputed from the release. |
 | `/data/downloads` | Torrent staging. Re-downloadable. |
 | `/data/transcodes` | HLS cache. Pure scratch. |
+| `/data/prepared` | Prepared copies. Made again when they are next needed. |
 | Provider API keys | They are in your `.env`, never in the database. Back that file up separately, and treat it as the secret it is. |
 
 **The media is your job.** Cinomni will not copy tens of terabytes anywhere, and pretending otherwise
@@ -826,8 +830,12 @@ Four layers, and each one is useless without the others:
    explicitly listed exception and which stays loaded when the tunnel goes away. A kill-switch that
    dies with the tunnel is not a kill-switch. Cinomni configures exactly one exception, port 50051,
    so the application can reach the sidecar, and configures no VPN-side input port at all. That the
-   exception applies only to the local side is the tunnel image's documented behaviour rather than
-   something Cinomni observed; step 3 of the drill below is where you confirm it on your own stack.
+   exception applies only to the local side is the tunnel image's documented behaviour, and on the
+   pinned gluetun it was also observed: the first run of the drill below read the ruleset on a running
+   stack (the rule names the local interface, `eth0`, only) and saw a connection to 50051 from the
+   tunnel's far side dropped. That image also accepts everything arriving on `eth0` from its own
+   Docker subnet, so anything on `edge` can reach any port in the namespace, not only 50051; the
+   tunnel side reaches none. Step 3 of the drill is where you confirm it on your own stack.
    What Cinomni does enforce itself is the credential on that port, which this topology requires.
 3. **libtorrent bound to the tunnel device by name**: both `listen_interfaces` and
    `outgoing_interfaces`, because either alone leaves a direction unbound. Binding by device rather
@@ -961,9 +969,35 @@ Everything above is tested automatically except the one thing that matters most:
 actually dropping. Nothing in CI can create one. Run this against your own installation, on a copy of
 your data, before you trust it, and again after any change to the overlay or the tunnel image.
 
-> **This drill has never been run.** It is written from the design and from the automated coverage,
-> not from an observed outcome. The log at the end of this section is empty on purpose; the first
-> person to run it fills in the first row.
+> **It has been run twice. The first run found a defect, and the second, after the fix, passed every
+> step.** Both ran on 2026-12-10 against a WireGuard peer hosted on the same machine, with a local
+> swarm, through the pinned gluetun image on Docker Desktop's WSL2 kernel (`scripts/vpn-drill/` builds
+> that world; its README says how).
+>
+> The first run stopped at step 4. The interface drop was held correctly, but when the tunnel came back
+> the downloads were never released. Every check failed to write the release with a duplicate key on
+> `downloads.download_history`, so they stayed **Paused** for good. A download's next history line was
+> numbered from the last row as loaded, and the rows had not been loaded in order. The same numbering
+> was used for acquisitions and imports. It now counts from the highest number instead.
+>
+> The second run, on that fix, went through all six steps with all three drops, two downloads in flight
+> and `block`. Each drop held both downloads within 15 to 45 seconds. Each restore released them
+> within 36 to 71 seconds, and they transferred again at once. The negative control released what
+> `block` had held and then held nothing, and the way out released them on the direct connection.
+> No download failed and no
+> acquisition searched again. Nothing reached the tracker or the seeder over the household's address:
+> the router in front of the tunnel counted zero such packets on every drop. The log at the end has
+> the details.
+>
+> **What a self-hosted peer proves, and what it does not.** It is a real tunnel: the pinned image's
+> own WireGuard client in the kernel, its packet filter, its routing table and its health check, the
+> sidecar bound to that device, and Cinomni's hold and release, against an interface that really goes
+> away. The household connection is a router that really carries a leak, so "nothing left over your
+> own address" was a measurement and not an assumption: a probe sent that way reached the swarm
+> under the household's address. What it does not cover is anything specific to a provider: picking a
+> server from gluetun's list, the provider's DNS, port forwarding, IPv6 on the provider's side, the MTU
+> of a real internet path, OpenVPN, or a production Linux host instead of Docker Desktop. Run the
+> drill on your own installation all the same.
 
 1. **Arrange.** Start with the overlay, `CINOMNI_TUNNEL_LOSS_POLICY=block`, and a download in flight
    with visible peers. Record what the swarm sees:
@@ -986,9 +1020,18 @@ your data, before you trust it, and again after any change to the overlay or the
    # tunnel it removes the underlay route the handshake uses instead.
    docker compose stop vpn                                                     # the whole container goes
    ```
+   The tunnel image may undo the first two by itself. gluetun restarts its tunnel when its own health
+   check fails (`HEALTH_RESTART_VPN=on`, the default): with the interface down it did so 19 seconds
+   later, which can come before Cinomni's next check. Set `HEALTH_RESTART_VPN=off` for the drill and
+   restore by hand: bring the interface up and put back the route it lost (`ip link set tun0 up`, then
+   `ip route replace default dev tun0 table 51820`), put the route back, or start the container.
 3. **Assert, for each of the three:**
    - torrent traffic stops. Watch the transfer rate in the interface, and confirm from outside that
-     no BitTorrent connection is leaving over your own address;
+     no BitTorrent connection is leaving over your own address. If you count packets at your router,
+     expect one kind: when the interface goes down, the tunnel's socket closes and the provider's
+     in-flight packets are answered with ICMP "port unreachable" from your own address to the
+     provider's endpoint. That is the underlay talking to a server that already knows your address,
+     not the swarm;
    - the tunnel container's filter is still loaded, and the one exception Cinomni asks for is on the
      local side only. Whatever your image's equivalent of the two commands below is, the policy must
      still be "drop" after the tunnel is gone (the classic regression is a tunnel process that
@@ -1009,7 +1052,10 @@ your data, before you trust it, and again after any change to the overlay or the
    - a manual resume is refused with `409 downloads.network_held`.
 4. **Restore** the tunnel each time and confirm the downloads resume by themselves, from where they
    stopped (no full recheck, no re-download), and that a "tunnel is carrying traffic again"
-   notification arrives.
+   notification arrives. A drop that takes the engine with it, the container going, is the one
+   exception to "from where they stopped": the sidecar exits two minutes into it and the downloads are
+   re-established from their last checkpoint, at most 30 seconds older, so the pieces of those last
+   seconds are fetched again.
 5. **The negative control.** A drill that only ever passes proves nothing. Deliberately weaken the
    installation once: set `CINOMNI_TUNNEL_LOSS_POLICY=ignore`, restart, and drop the tunnel again.
    The health surface must still report `verified: false`, the startup log must carry the warning
@@ -1017,7 +1063,11 @@ your data, before you trust it, and again after any change to the overlay or the
    really configurable; if the surface reports `verified: true`, the detector is broken and every
    `block` result above was luck. Downloads held by the previous step must also be **released** by
    this one, within a poll: weakening the policy has to be able to let go of what the strong one
-   took, or the drill itself would strand the installation. Put the policy back afterwards.
+   took, or the drill itself would strand the installation. Put the policy back afterwards. "Must not
+   stop" is about Cinomni: under `ignore` it does not pause them. Whether bytes then move is the other
+   layers' business. With the interface down they did not, because the tunnel's filter and the device
+   binding do not depend on Cinomni's policy. With only the route gone they kept moving through the
+   tunnel, because libtorrent is bound to the device and not to a route.
 6. **The way out.** Once, drop the tunnel under `block`, confirm the downloads are held, then restart
    without the overlay (`docker compose -f docker-compose.yml up -d`, which leaves
    `Downloads__Tunnel__Device` unset), which is the documented route back to a direct connection. Within one
@@ -1027,7 +1077,27 @@ your data, before you trust it, and again after any change to the overlay or the
 
 | Date | Provider and protocol | Tunnel image digest | Outcome |
 |---|---|---|---|
-| _(never run)_ | | | |
+| 2026-12-10 | Self-hosted WireGuard peer (gluetun `custom`, kernel WireGuard), local tracker and seeder, two downloads, `block`; Docker Desktop 29.9.2, WSL2 kernel 6.18 | `sha256:280809bc6900ed06d6529ad246499103efb31fd80c6327cbfaf90de0b17c3a99` | **Failed at step 4, and found a defect.** Interface drop: steps 1 to 3 passed. Held 3 s after the drop (`default-route-not-via-tunnel`), 409 on resume, no failure, no re-search, nothing to the swarm over the household address. gluetun put the tunnel back after 19 s and Cinomni reported it verified, but the release failed on every check (duplicate key on `downloads.download_history`) and both downloads stayed held. The route and container drops and steps 5 and 6 were not run. |
+| 2026-12-10, after the fix | The same, with `HEALTH_RESTART_VPN=off` so each drop lasted until restored by hand | `sha256:280809bc6900ed06d6529ad246499103efb31fd80c6327cbfaf90de0b17c3a99` | **Passed, steps 1 to 6.** Step 1: the swarm saw only 11.70.0.2, the tunnel. Interface: held after 15 s, 409, released 36 s after the restore. Route: held after 20 s (`default-route-not-via-tunnel`), 409, released after 41 s. Container: held after 45 s (`sidecar-unreachable`), 409; the sidecar exited after 120 s as designed and Docker could not restart it until the tunnel was back; released 71 s after the restore, from a checkpoint ~3 MiB behind. Filter on "drop" after every drop; 50051 dropped from the tunnel side. 0 packets to the tracker or seeder over the household address; the only household-path packets were ICMP port-unreachable to the WireGuard endpoint while the interface was down. Negative control: held under `block`, restarted under `ignore` with the interface still down; both startup logs named `Ignore`, the surface stayed `verified: false`, the holds were released 5 s after the restart and nothing was held for a fresh drop. Way out: held, restarted without the overlay; `configured: false` and released 4 s after the start, transferring on the direct connection. Seven hold-and-release cycles per download (the interface drop was repeated twice to classify those ICMP packets); no download failed, both acquisitions stayed `Downloading`. |
+
+The ruleset read during those runs, on the pinned image. It was the same with the tunnel up, with its
+interface down and with its route deleted:
+
+```text
+$ docker compose exec vpn iptables -S INPUT          # the drill's edge network was 10.250.70.0/24
+-P INPUT DROP
+-A INPUT -i lo -j ACCEPT
+-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A INPUT -d 10.250.70.0/24 -i eth0 -j ACCEPT
+-A INPUT -i eth0 -p tcp -m tcp --dport 50051 -j ACCEPT
+-A INPUT -i eth0 -p udp -m udp --dport 50051 -j ACCEPT
+$ docker compose exec vpn ip6tables -S INPUT
+-P INPUT DROP
+-A INPUT -i lo -j ACCEPT
+-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A INPUT -i eth0 -p tcp -m tcp --dport 50051 -j ACCEPT
+-A INPUT -i eth0 -p udp -m udp --dport 50051 -j ACCEPT
+```
 
 ---
 
@@ -1099,6 +1169,8 @@ is clamped to it.
 | `playback.toneMapAlgorithm` (*Tone mapping curve*) | `Playback:Transcoding:ToneMapAlgorithm` | `hable`, `reinhard`, `mobius`, `bt2390` | `hable` | The curve that brings HDR highlights into SDR's range. |
 | `playback.maxAudioChannels` (*Maximum audio channels*) | `Playback:Transcoding:MaxAudioChannels` | `original`, `6`, `2` | `original` | Surround above it is folded down in a transcode. It does not cause a conversion by itself. |
 | `playback.audioBitrateKbps` (*Audio bitrate*) | `Playback:Transcoding:AudioBitrateKbps` | `64`–`640` | `192` | The bitrate of re-encoded audio. Copied audio is untouched. |
+| `playback.preparedCopies` (*Prepared copies*) | `Playback:PreparedCopies:Enabled` | `true`, `false` | `true` | When a CPU conversion cannot keep up, prepare a copy of the file that every browser plays, in the background ("HDR and Dolby Vision" below). `false`: a stream that falls behind only stops and says why, nothing new is made, and copies already made still play. |
+| `playback.preparedCopySpaceGb` (*Prepared copy space*) | `Playback:PreparedCopies:SpaceGigabytes` | `5`–`100000` | `100` | The most disk the prepared copies may take together, in GB. The copy played longest ago makes room first; one played in the last 12 hours never does. |
 | `playback.burnInImageSubtitles` (*Burn in picture subtitles*) | `Playback:Transcoding:BurnInImageSubtitles` | `true`, `false` | `true` | Whether a picture subtitle (PGS, VobSub) the viewer picks is drawn into the video. Off, such a subtitle cannot be shown in a browser at all. See "Picture subtitles and HEVC output". |
 
 A few settings are deployment-only, read once at start, and are **not** in the Console:
@@ -1109,7 +1181,9 @@ A few settings are deployment-only, read once at start, and are **not** in the C
 | `Playback:Ffmpeg:ProbeBinaryPath` | `Import:Ffprobe:BinaryPath`, else `ffprobe` | The ffprobe Playback uses. Unset, it is the one Import uses. |
 | `Playback:HardwareAcceleration:DevicePath` | `/dev/dri/renderD128` | Linux only: the render node VAAPI and QSV are tested and run on. |
 | `Playback:HardwareAcceleration:NvidiaDevicePath` | `/dev/nvidiactl` | Linux only: the node whose presence says an NVIDIA GPU was granted to the container. Without it NVENC is not even tested. |
+| `Playback:HardwareAcceleration:VulkanDevice` | empty | The Vulkan device that reads Dolby Vision colour ("HDR and Dolby Vision" in section 9). Empty lets the hardware test choose, a GPU before a CPU device; a number names an index in FFmpeg's own listing, other text the first device whose name contains it. One that matches nothing turns Dolby Vision colour off and the Console says so. |
 | `Playback:TranscodeRoot` | `/data/transcodes` | Where conversions are written ("Resource limits" in section 3). |
+| `Playback:PreparedRoot` | `/data/prepared` | Where prepared copies are kept ("HDR and Dolby Vision" below). It must not overlap the transcode root, the library, the download staging area or the backup root: Cinomni deletes copies there on its own initiative, so start-up refuses an overlap. |
 
 ### The hardware test
 
@@ -1208,7 +1282,7 @@ toolkit itself has to already be installed and configured on the host; the overl
 it. Confirm the daemon actually sees the GPU before applying it:
 
 ```bash
-docker run --rm --gpus all ubuntu:24.04 nvidia-smi
+docker run --rm --gpus all ubuntu:26.04 nvidia-smi
 ```
 
 Docker inside an unprivileged LXC container (Proxmox, for one) needs two things more. The container
@@ -1299,15 +1373,45 @@ A transcode moves each frame one of two ways, and the choice decides what it cos
   Console panel's *HDR tone mapping* badge is the quickest check.
 - **Tone mapping runs only in a transcode.** An HDR file a device plays directly, or after a remux,
   reaches it untouched: an HDR screen shows it as intended.
-- **Dolby Vision profile 5** carries no HDR10 base layer (its colour lives in Dolby's own format,
-  which the `zscale` path does not interpret). A conversion no longer applies that curve to a file
-  whose profile was read as 5: that was the green or purple cast. This image's FFmpeg (`apt install
-  ffmpeg`) cannot interpret that colour, so the conversion does not claim to correct it, and the plan
-  says so. **Profiles 7 and 8** carry an HDR10 (or HLG) base layer and tone-map as before. A Dolby
-  Vision file whose profile could not be read is still tone-mapped as HDR10, which is right for 7 and
-  8 and wrong for an unread 5. The import records the stream as `DoVi` without the profile; playback
-  reads the profile from the file header when it plans a conversion.
-- **4K HDR on the CPU does not keep up at the defaults.** Measured on the packaged container with
+- **Dolby Vision colour is read from the file's own metadata.** Profile 5 carries no HDR10 base
+  layer: its colour lives in Dolby's own format, described by the metadata (the RPU) on every frame,
+  which the `zscale` path does not interpret. FFmpeg's `libplacebo` filter does, on a Vulkan device.
+  When the hardware test proves it (below), every Dolby Vision source in a conversion, whatever its
+  profile, is read from that metadata and brought to SDR BT.709 in one pass, and the plan says so and
+  names the device. That also ends the guess for a file whose profile could not be read. HDR10 and HLG
+  keep the `zscale` curve.
+- **What the hardware test asks for Dolby Vision**, in order, each "no" written in the Console's
+  *Transcoding hardware* panel: a `libplacebo` filter that applies Dolby Vision metadata; a Vulkan device
+  FFmpeg can list; libplacebo **7.360 or newer**; and a real conversion of a generated HDR picture on
+  the device, which is the actual gate. A GPU is tried before a CPU device, and
+  `Playback:HardwareAcceleration:VulkanDevice` can name one. The image carries Mesa's Vulkan drivers,
+  so it always has llvmpipe on the CPU, and an Intel or AMD GPU passed to the container through
+  `/dev/dri` is found by Mesa's own drivers. An NVIDIA GPU brings its Vulkan driver through the
+  container toolkit, which is why `docker-compose.nvidia.yml` asks for the `graphics` capability. Beside
+  a VAAPI encoder the conversion is tried a second time in the shape it runs there (libplacebo opening
+  the GPU itself, the frame uploaded to VAAPI); where that fails, a Dolby Vision conversion runs on the
+  CPU encoder instead, and the plan says why.
+- **Why the image moved to Ubuntu 26.04 for this.** On two real profile 5 samples (Dolby's colour
+  pattern and the 4K *Sol Levante* from Dolby's own repository), libplacebo 6.338 (Ubuntu 24.04's, the
+  image before) and 7.349 (Debian 13) drew the right colours with blocks and stripes over them,
+  different on every run of the same frame, with Mesa 25.2 and Mesa 26.3 alike. Ubuntu 26.04's
+  libplacebo 7.360 with FFmpeg 8.0.1, and 7.387 with FFmpeg 9.1, drew both samples clean: neutral greys,
+  no blocks, and the same bytes on each of three runs. An older libplacebo is not used for Dolby Vision
+  at all.
+- **Speed.** On a GPU the conversion is cheap: libplacebo brought a generated 4K 10-bit picture to 1080p
+  at about 4.4× real time on an AMD Radeon RX 7800 XT and 1.25× on an AMD integrated GPU (FFmpeg 9.0.2
+  on Windows). On the CPU it is right but slow: in this image, with llvmpipe, the 4K profile 5 sample
+  converted to 1080p H.264 at about 0.13× real time with 4 CPUs and 0.43× with 24, and the 1080p colour
+  pattern at 0.31× and 0.71×, where decoding the 4K sample alone ran at about 4.9× (4 CPUs). It is the
+  llvmpipe conversion that costs, not the decode. A CPU-only host converts it well below real time, so
+  such a file plays from a prepared copy (below), which reads its colour the same way.
+- **Without that device** (a native FFmpeg with no libplacebo, an older libplacebo, or no Vulkan
+  driver) a file whose profile was read as 5 is converted without the HDR10 curve (that was the green or
+  purple cast) and without its own colour either, and the plan says so. Profiles 7 and 8 carry an HDR10
+  (or HLG) base layer and tone-map from it; a file whose profile could not be read is tone-mapped as
+  HDR10, right for 7 and 8 and wrong for an unread 5. The import records the stream as `DoVi` without
+  the profile; playback reads the profile from the file header when it plans a conversion.
+- **4K HDR on the CPU does not keep up live at the defaults.** Measured on the packaged container with
   `CINOMNI_CPUS=4.0` and `CINOMNI_MEMORY=2g`, a 4K HEVC 10-bit Dolby Vision source decoded in
   software at about 0.73× real time on its own, and at about 0.65× with scaling, tone mapping and x264
   encoding added. That is slower than playback, so the viewer buffers. A software decode of 4K HEVC also
@@ -1319,9 +1423,41 @@ A transcode moves each frame one of two ways, and the choice decides what it cos
   the decode alone is below real time at the default limits. So Cinomni measures every conversion from
   the playlist it writes: one that stays below 0.9× real time for a whole minute, after a 30-second
   warm-up, is ended, its transcode job records the speed, and the player tells the viewer the video
-  could not be converted fast enough and which of the settings above to change. A conversion the system
-  kills (exit code 137, almost always the memory limit) is reported the same way, naming
-  `CINOMNI_MEMORY`.
+  could not be converted fast enough. A conversion the system kills (exit code 137, almost always the
+  memory limit) is reported the same way, naming `CINOMNI_MEMORY`.
+- **Then a copy is prepared, and the file plays at the default limits.** A stream that is ended for
+  falling behind asks for a *prepared copy* of its file and audio track: the same picture converted
+  again in the background, without a viewer waiting on it, into something every browser plays as it
+  is (H.264 and AAC in an MP4, SDR, no taller than `playback.softwareMaxResolution`, 1080 lines by
+  default; sound above 5.1 folded to 5.1). The viewer is told when it should be ready, from the speed
+  the stream was converted at and the copies queued ahead of it. Until then, a request that would
+  convert that file on the CPU again is answered with the same estimate (`409 playback.preparing`)
+  instead of starting a conversion that would fail the same way. Once it is ready, the file plays at
+  once: the session is direct play of the copy, and its plan says which copy and why it exists. Text
+  subtitles play over it as they do over any file. A viewer who picks a picture subtitle still gets a
+  live conversion, because a copy has none drawn into it.
+  - **Nothing a viewer is watching waits for it.** One copy is made at a time, FFmpeg runs at the
+    lowest CPU priority, and it is the first process the system stops when memory runs out.
+  - **It survives being stopped.** The picture is converted in six-second pieces and every finished
+    piece is kept, so a restart, a stop for memory or `playback.preparedCopies` being turned off
+    loses at most the piece in progress, and the next pass carries on from there. The sound is
+    encoded from the source in one pass at the end, when the pieces are joined, so the joins leave no
+    seam in it. A pass that fails without moving forward five times gives the copy up; the next
+    stream of that file that falls behind asks again.
+  - **It takes disk, within a budget.** Copies live under `/data/prepared` (`Playback:PreparedRoot`),
+    inside the data mount and so on the media disk by default. A copy of a two-hour film is a few
+    gigabytes. Before a copy starts, room is made for twice its estimated size (the pieces and the
+    joined file exist together for a moment) within `playback.preparedCopySpaceGb` (100 GB by
+    default) and with 2 GB of the volume always left free, by removing the copies played longest ago.
+    A copy played in the last 12 hours is never removed for room, and nothing is removed for a copy
+    that would not fit even then: it fails and says which setting to raise. A copy is also removed when
+    its file leaves the library, and when it is next asked for if its file has changed since.
+  - **You can see them.** Console → Settings → Playback lists every copy: queued, being prepared (how
+    far, how fast, when it should be ready), ready (its size, when it was last played) or failed (why),
+    with the space they take. A copy that is not being prepared right now can be removed there.
+  - **What it costs is time.** At the measured 0.65× a two-hour film takes about three hours to
+    prepare on the default limits. More CPU (`CINOMNI_CPUS`) or a hardware backend still shortens
+    that, and lets the file play live without a copy.
 
 ### Picture subtitles and HEVC output
 
@@ -1536,7 +1672,8 @@ Deliberately, and matching the MVP scope in [ROADMAP.md](./ROADMAP.md):
   guaranteed to provide for every codec. When it does not, the source decodes in software and feeds
   an otherwise-accelerated encode, and the plan says so (`PlaybackPlan.DecodeAccelerated`) rather than
   leaving it to be inferred. Direct Play and Remux never decode or encode at all.
-- **No Usenet repair or unpacking**, no multi-node or high availability, no Kubernetes, no native mobile or TV apps. A video-file NZB can be downloaded when `Downloads__Usenet__Host` is set; see docs/administration/downloads.md.
+- **Usenet is one server and the archives a release is commonly packed in.** With `Downloads__Usenet__Host` set, a release that is a video, or a rar, 7z or zip archive of one, is downloaded, verified and repaired with its par2 data, and unpacked; see docs/administration/downloads.md. A password-protected archive is refused, and so is one that holds a link or a path outside its own folder. There is no second server to fill gaps from.
+- **No multi-node or high availability**, no Kubernetes, no native mobile or TV apps.
 - **No supported Windows deployment.** Running the Host natively on Windows to reach a GPU is
   described in section 9 and is meant for playback only; it is outside the MVP, not verified in CI, and
   the torrent sidecar and the VPN overlay remain Linux-only.
@@ -1553,12 +1690,12 @@ so the package versions in the tables below are what one build on 2026-12-08 pro
 about yours. Read them as provenance, not as a lockfile. Pinning those layers (exact versions and
 hashes) is open work.
 
-The base images, verified by reading each one and not from memory: `aspnet`, `sdk` and `node` on
-2026-12-08, `postgres` and `debian` on 2026-12-09, the rest on 2026-07-29:
+The base images, verified by reading each one and not from memory: `aspnet` on 2026-12-10, `sdk` and
+`node` on 2026-12-08, `postgres` and `debian` on 2026-12-09, the rest on 2026-07-29:
 
 | Image | Digest | Provenance | Licence |
 |---|---|---|---|
-| `mcr.microsoft.com/dotnet/aspnet:10.0` | `sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7` | Microsoft Container Registry. .NET 10.0.16 runtime on **Ubuntu 24.04 LTS (noble)**, not Debian. Provides the non-root `app` account, uid/gid 1654. | .NET: MIT. Ubuntu base: the distribution's own package licences. |
+| `mcr.microsoft.com/dotnet/aspnet:10.0-resolute` | `sha256:f198eefd7be1ca040f297ebad00bd4b61537fb3e827971b0ae83e5be87bf99a6` | Microsoft Container Registry. .NET 10.0.16 runtime on **Ubuntu 26.04 LTS (resolute)**, not Debian. Provides the non-root `app` account, uid/gid 1654. Base of the runtime image and of the stage that checks the PostgreSQL repository's key. Moved from 24.04 for Dolby Vision (section 9, "HDR and Dolby Vision"). | .NET: MIT. Ubuntu base: the distribution's own package licences. |
 | `mcr.microsoft.com/dotnet/sdk:10.0` | `sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd` | Microsoft Container Registry. .NET SDK 10.0.405 on Ubuntu 24.04 LTS. Build stage only; nothing from it ships. | MIT (.NET). |
 | `node:22-bookworm-slim` | `sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb` | Docker Official Image. Node.js 22.23.5. Build stage only. | Node.js: MIT. Debian base: the distribution's own package licences. |
 | `postgres:16` | `sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a` | Docker Official Image. PostgreSQL 16.16 on Debian 13 (trixie). | PostgreSQL Licence (permissive, BSD-like). |
@@ -1566,25 +1703,32 @@ The base images, verified by reading each one and not from memory: `aspnet`, `sd
 | `ghcr.io/flaresolverr/flaresolverr:v3.4.5` | `sha256:4f4e5f759aa3a9a64305e99188ea1db1ec2944a5e7d290d2b089af5f2f6f48e4` | FlareSolverr upstream image, run unmodified on the isolated browser network. | MIT (FlareSolverr); bundled Chromium and packages retain their own licences. |
 | `qmcgaw/gluetun:v3.41.2` | `sha256:280809bc6900ed06d6529ad246499103efb31fd80c6327cbfaf90de0b17c3a99` | Docker Hub, from [github.com/qdm12/gluetun](https://github.com/qdm12/gluetun). **Only used by the VPN overlay** (section 8); the default topology never pulls it. Unmodified and run as-is: it is a dependency the way libtorrent is a dependency, and no Cinomni code, configuration or wording is taken from it. Digest resolved from the registry on 2026-07-29 and verified to carry `linux/amd64`. | MIT (the image's own `org.opencontainers.image.licenses` label). It bundles OpenVPN and WireGuard tooling under their own licences, run as processes inside that image. |
 
-Packages installed into the runtime layer, from the Ubuntu 24.04 archive; the versions are what that
-day's archive served, and a rebuild may get newer ones:
+Packages installed into the runtime layer, from the Ubuntu 26.04 archive except where a row says
+otherwise, read off a build on 2026-12-10; the versions are what that day's archives served, and a
+rebuild may get newer ones. The image's installed packages came to about 809 MB, against about 589 MB on
+Ubuntu 24.04, and the runtime image to 1.40 GB against 1.07 GB (the `-hwaccel` image: 1.47 GB against
+1.13 GB). `mesa-vulkan-drivers` is about 133 MB of that; the rest is FFmpeg 8 and the newer release:
 
 | Package | Version | Why | Licence |
 |---|---|---|---|
-| `ffmpeg` | `7:6.1.1-3ubuntu5` | Provides both `ffmpeg` and `ffprobe`, which Playback and Import launch as child processes. | This build reports `--enable-gpl --enable-libx264`, so the binaries are **GPL-2.0-or-later**. Cinomni does not link against FFmpeg (it starts it as a separate process and passes an argument vector), so each component retains its own licence when shipped together. |
-| `curl` | `8.5.0-2ubuntu10.16` | The only HTTP client in the runtime image; it exists so the container `HEALTHCHECK` has something to probe `/health/live` with. | curl licence (MIT/X-derivative). |
-| `postgresql-client-16` | `16.16-0ubuntu0.24.04.1` (with `libpq5` and `postgresql-client-common`; about 4.8 MB installed) | `pg_dump`, `pg_restore` and `psql`. The scheduled backup runs inside this container, so an image without them is an installation that cannot copy its own database. The major version tracks the `postgres` image in `docker-compose.yml`: a restore needs client and server to match. | PostgreSQL Licence (permissive, BSD-like). |
+| `ffmpeg` | `7:8.0.1-3ubuntu2` (FFmpeg 8.0.1; `libplacebo360` `7.360.0-3`) | Provides both `ffmpeg` and `ffprobe`, which Playback and Import launch as child processes. Its `libplacebo` filter reads Dolby Vision colour. | This build reports `--enable-gpl --enable-libx264`, so the binaries are **GPL-2.0-or-later**; libplacebo is LGPL-2.1-or-later. Cinomni does not link against FFmpeg (it starts it as a separate process and passes an argument vector), so each component retains its own licence when shipped together. |
+| `mesa-vulkan-drivers` | `26.2.4-1ubuntu1~26.04.1` (about 133 MB installed; `libvulkan1` `1.4.341.0-1` comes with `ffmpeg`) | Mesa's Vulkan drivers: llvmpipe, the CPU device every host has, and the Intel and AMD GPU drivers for a GPU passed to the container. libplacebo needs a Vulkan device to read Dolby Vision colour. | MIT/X11-style (the Mesa project's own licence); individual files carry others, listed in the package's copyright file. |
+| `curl` | `8.18.0-1ubuntu2.8` | The only HTTP client in the runtime image; it exists so the container `HEALTHCHECK` has something to probe `/health/live` with. | curl licence (MIT/X-derivative). |
+| `postgresql-client-16` | `16.16-1.pgdg26.04+1`, from **apt.postgresql.org** (`resolute-pgdg`), with Ubuntu's `libpq5` `18.7-0ubuntu0.26.04.1` and `postgresql-client-common` `290ubuntu1`; about 10 MB installed | `pg_dump`, `pg_restore` and `psql`. The scheduled backup runs inside this container, so an image without them is an installation that cannot copy its own database. The major version tracks the `postgres` image in `docker-compose.yml`: a restore needs client and server to match. Ubuntu 26.04 packages only PostgreSQL 18's client, so 16's comes from PostgreSQL's own repository. Its key is fetched in a separate build stage and refused unless it is a single primary key with fingerprint `B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8`; apt trusts it for that repository alone (`signed-by`), at pin priority 100, so a package Ubuntu also carries is still Ubuntu's. A dump and restore of a scratch database against a PostgreSQL 16.14 server was checked from this image. | PostgreSQL Licence (permissive, BSD-like). |
+| `par2` | `1.1.1-1` (par2cmdline) | Verifies a Usenet release against its par2 data and rebuilds the blocks the server did not have. Launched by argv as a child process; nothing links against it. | GPL-2.0-or-later, per the package's copyright file. Cinomni starts it as a separate program, so each keeps its own licence when shipped together. |
+| `unar` | `1.10.8+ds1-9build1` (with `par2`, 37 packages and about 25 MB installed on this base, most of it GNUstep base) | `lsar`, which lists an archive so it can be judged before anything is extracted, and `unar`, which extracts rar (RAR 5 and multi-volume included), 7z and zip. Launched by argv as child processes. | LGPL-2.1-or-later (`unar`, GNUstep base). The libraries it brings keep their own licences (`libobjc4` GPL-3 with the GCC runtime exception, `libwavpack1` BSD-3-Clause, GnuTLS LGPL-2.1-or-later), listed in each package's copyright file. |
 
 Packages installed only into the `runtime-hwaccel` target (section 9's `docker-compose.hwaccel.yml`,
-never the base `runtime` layer), read off a build on 2026-12-09, the one section 9 ran on an Arc A380.
-The base image already carries `libva2` and `libvpl2` (the oneVPL dispatcher) as dependencies of
-`ffmpeg`:
+never the base `runtime` layer), read off a build on 2026-12-10 on Ubuntu 26.04. Section 9's Arc A380
+run was on the Ubuntu 24.04 build of these packages and has not been repeated on these. The base image
+already carries `libva2` `2.23.0-1ubuntu1` and `libvpl2` `1:2.16.0-1` (the oneVPL dispatcher) as
+dependencies of `ffmpeg`:
 
 | Package | Version | Why | Licence |
 |---|---|---|---|
-| `mesa-va-drivers` | `25.2.8-0ubuntu0.24.04.5` | The open VAAPI backend for AMD GPUs and older Intel iGPUs (the i965 driver). | MIT/X11-style (the Mesa project's own licence); individual files carry others, listed in the package's copyright file. |
-| `intel-media-va-driver-non-free` | `24.1.0+ds1-1` | Intel's iHD VAAPI driver for Broadwell (2014) and newer; QSV runs on top of it. Ubuntu's `multiverse` component; "non-free" names its redistribution terms, not a licence Cinomni's own code takes on. | Expat (MIT), per the package's copyright file; its bundled test framework is BSD-3-Clause. Read that file before redistributing a built image. |
-| `libmfx-gen1.2` | `23.2.3-1` (about 7.5 MB installed, no further dependencies) | Intel's oneVPL GPU runtime, which ffmpeg's `h264_qsv` and `hevc_qsv` open through `libvpl2` for Tiger Lake and newer, Arc included. Without it every QSV session fails with `MFX_ERR_UNSUPPORTED`. | MIT, per the package's copyright file. |
+| `mesa-va-drivers` | `26.2.4-1ubuntu1~26.04.1` (now a transitional package; the drivers themselves are in `mesa-libgallium`, which `ffmpeg` already pulls in) | The open VAAPI backend for AMD GPUs (`radeonsi`). | MIT/X11-style (the Mesa project's own licence); individual files carry others, listed in the package's copyright file. |
+| `intel-media-va-driver-non-free` | `26.1.2+ds1-1` | Intel's iHD VAAPI driver for Broadwell (2014) and newer; QSV runs on top of it. Ubuntu's `multiverse` component; "non-free" names its redistribution terms, not a licence Cinomni's own code takes on. | Expat (MIT), per the package's copyright file; its bundled test framework is BSD-3-Clause. Read that file before redistributing a built image. |
+| `libmfx-gen1.2` | `26.1.2-1` (about 8.5 MB installed, no further dependencies) | Intel's oneVPL GPU runtime, which ffmpeg's `h264_qsv` and `hevc_qsv` open through `libvpl2` for Tiger Lake and newer, Arc included. Without it every QSV session fails with `MFX_ERR_UNSUPPORTED`. | MIT, per the package's copyright file. |
 
 NVENC needs no package here at all: the base `runtime` target's `ffmpeg` already carries `h264_nvenc`
 (only the BSD-licensed, header-only `ffnvcodec-headers` were needed to compile it in), and
@@ -1618,8 +1762,8 @@ A digest pin means a rebuild never silently changes base image, and also that se
 arrive on their own. Refresh deliberately:
 
 ```bash
-docker pull --platform linux/amd64 mcr.microsoft.com/dotnet/aspnet:10.0
-docker image inspect mcr.microsoft.com/dotnet/aspnet:10.0 --format '{{index .RepoDigests 0}}'
+docker pull --platform linux/amd64 mcr.microsoft.com/dotnet/aspnet:10.0-resolute
+docker image inspect mcr.microsoft.com/dotnet/aspnet:10.0-resolute --format '{{index .RepoDigests 0}}'
 ```
 
 Dependabot proposes new digests every week for the application image's three bases and for the Debian

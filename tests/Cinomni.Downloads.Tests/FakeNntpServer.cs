@@ -45,6 +45,7 @@ internal sealed class FakeNntpServer : IAsyncDisposable
     private readonly TcpListener listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource stop = new();
     private readonly Dictionary<string, IReadOnlyList<string>> articles = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> requested = new();
     private readonly Task accepting;
     private int connections;
 
@@ -63,6 +64,9 @@ internal sealed class FakeNntpServer : IAsyncDisposable
     public UsenetOptions Options => new() { Host = "127.0.0.1", Port = Port, UseTls = false };
 
     public void Add(string messageId, IReadOnlyList<string> body) => articles[messageId] = body;
+
+    /// <summary>Every article id a client asked for, in order, whether the server had it or not.</summary>
+    public IReadOnlyCollection<string> Requested => requested.ToArray();
 
     public async ValueTask DisposeAsync()
     {
@@ -175,6 +179,11 @@ internal sealed class FakeNntpServer : IAsyncDisposable
             }
 
             var id = command.StartsWith("ARTICLE <", StringComparison.Ordinal) ? command["ARTICLE <".Length..^1] : null;
+            if (id is not null)
+            {
+                requested.Enqueue(id);
+            }
+
             if (id is null || !articles.TryGetValue(id, out var body))
             {
                 await writer.WriteLineAsync(id is null ? "500 what" : "430 no such article");

@@ -61,6 +61,21 @@ public static class PlaybackModule
         services.AddLiveOptions(TranscodingSettingDefinitions.Bind);
 
         services.AddSingleton<IPlaybackPlanner, PlaybackPlanner>();
+
+        // Prepared copies: the operator's switch and space budget, read live, and the rows behind them.
+        foreach (var definition in PreparedCopySettingDefinitions.All)
+        {
+            services.AddSettingDefinition(definition);
+        }
+
+        services.AddLiveOptions(PreparedCopySettingDefinitions.Bind);
+        services.AddSingleton<PlaybackSourceReader>();
+        services.AddSingleton<PreparedCopyStore>();
+        // Joining a copy needs FFmpeg, which the adapters bring; without it a copy fails at its last step.
+        services.TryAddSingleton<IPreparedCopyAssembler, UnavailablePreparedCopyAssembler>();
+        services.AddScoped<PreparedCopies>();
+        services.AddScoped<PreparedCopyProcessor>();
+        services.AddScoped<PreparedCopyReports>();
         // The FFmpeg processes this node is running, with their slots and idle clocks: in memory, one
         // per process, because that is where a child process lives too.
         services.AddSingleton<ActiveTranscodes>();
@@ -83,6 +98,7 @@ public static class PlaybackModule
         // Subtitles as WebVTT, converted on first ask and kept (bounded) for the switches that follow.
         services.AddSingleton<SubtitleCache>();
         services.AddScoped<PlaybackSubtitles>();
+        services.AddScoped<SessionPictureCrop>();
         // Owns the transcode directories the purge has to reclaim before it deletes the rows naming
         // them. Stateless over the options, so one instance serves every sweep.
         services.AddSingleton<TranscodeWorkspace>();
@@ -128,6 +144,11 @@ public static class PlaybackModule
         services.AddSingleton<IPictureAreaDetector, FfmpegPictureAreaDetector>();
         // Samples files for black bars, one at a time and never while a conversion runs.
         services.AddHostedService<PictureAreaWorker>();
+
+        // Makes the copies of files this server cannot convert as fast as they play, one at a time and at
+        // the lowest priority, so a viewer's stream always comes first.
+        services.AddSingleton<IPreparedCopyAssembler, FfmpegPreparedCopyAssembler>();
+        services.AddHostedService<PreparedCopyWorker>();
 
         // Records how each FFmpeg ended, stops the ones nobody is watching, recovers what a previous
         // run left on disk, and stops everything on shutdown. A test host drives TranscodeSweep itself.

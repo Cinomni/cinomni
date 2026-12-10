@@ -264,6 +264,27 @@ public sealed class FfmpegHardwareCapabilityProbeTests
     }
 
     [Fact]
+    public void Summarize_reports_dolby_vision_colour_only_as_its_own_test_proved_it()
+    {
+        var device = new VulkanDevice(0, "Intel(R) Arc(tm) A380 Graphics (DG2)", "discrete");
+
+        var proved = FfmpegHardwareCapabilityProbe.Summarize([], ["libx264"], ["libplacebo"], new DolbyVisionCapability(device, WithVaapi: true));
+        var listedOnly = FfmpegHardwareCapabilityProbe.Summarize([], ["libx264"], ["libplacebo"]);
+
+        Assert.Equal(new DolbyVisionCapability(device, WithVaapi: true), proved.DolbyVision);
+        Assert.Null(listedOnly.DolbyVision);
+    }
+
+    [Fact]
+    public void A_capabilities_result_from_before_dolby_vision_was_probed_reads_dolby_vision_as_unavailable()
+    {
+        var capabilities = new HardwareCapabilities([EncoderBackend.Vaapi]);
+
+        Assert.Null(capabilities.DolbyVision);
+        Assert.NotNull(new HardwareProbeReport("ffmpeg", "linux", DateTimeOffset.UnixEpoch, [], []).DolbyVision.Unavailable);
+    }
+
+    [Fact]
     public void Summarize_without_tone_mapping_filters_says_so()
     {
         var capabilities = FfmpegHardwareCapabilityProbe.Summarize([], ["libx264"], ["tonemap"]);

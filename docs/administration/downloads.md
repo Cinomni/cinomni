@@ -47,16 +47,65 @@ NZB is taken from the indexer, so none of the indexer's NZB downloads is spent o
 | `Downloads__Usenet__Port` | `563` with TLS, `119` without, when unset. |
 | `Downloads__Usenet__UseTls` | `true` by default. |
 | `Downloads__Usenet__Username` / `__Password` | Optional sign-in. The password is not logged. |
+| `Downloads__Usenet__Par2Path` | `par2` by default. The program that verifies and repairs a release. |
+| `Downloads__Usenet__UnarPath` / `__LsarPath` | `unar` and `lsar` by default. The programs that extract an archive and list it first. |
+
+The three programs are in the packaged image. They are read from configuration when Cinomni starts,
+not from the console, so nothing sent to the server can point them at another program.
 
 Usenet leaves over this machine's own connection. It does not use the torrent tunnel, and a tunnel
-hold does not stop it. A packed release (rar or par2) is refused and not downloaded: unpacking and
-repair are not built.
+hold does not stop it.
+
+### What is fetched, and what happens next
+
+A release can be a video file, or an archive of one (rar, including multi-volume RAR 5, 7z or zip),
+usually with par2 files beside it. Cinomni fetches the video or the archive volumes and the small par2
+file that describes them. The par2 recovery volumes, usually most of the par2 data, are fetched only if
+something turns out to be missing, and then only as many as the repair needs. Pictures, nfo and sfv
+files are not fetched at all.
+
+Once everything is on disk, the download runs through these steps, each one written on its history so
+you can see what was decided:
+
+1. **Verify.** par2 checks every file. "par2 found every block of the release" means nothing is missing.
+2. **Fetch recovery**, if blocks are missing: the history says how many blocks par2 needs, how many
+   recovery files were chosen to cover them and how many blocks those hold ("par2 needs 12 more
+   blocks; fetching 2 recovery files holding 12 recovery blocks").
+3. **Repair.** par2 rebuilds the missing blocks: "par2 rebuilt 12 blocks using 2 recovery files".
+4. **Unpack.** The archive is listed first and judged from that listing, then extracted into a folder
+   of its own. Only the video files are kept; the archives, the par2 files and everything else are
+   removed, so Import finds the video and the NZB.
+
+A download that is verifying, repairing or unpacking still shows as downloading. One step of one
+download runs at a time, apart from the article fetching, and a restart picks up the step that was
+running and runs it again from its start.
+
+Pausing or removing a Usenet download stops a repair or an extraction running on it at once: the
+program is stopped, the release's files are put back, and only then is the download paused, or its
+files deleted. Resuming it runs the step it was paused in again from its start.
+
+### When a release is refused or fails
+
+| On the history | What it means |
+|---|---|
+| This release is packed, and unpacking it needs 'unar' … | The programs are missing. A packed release is refused before any of it is fetched. |
+| The Usenet server does not have part of this release, and the release carries no par2 data to rebuild it. | An article is gone and there is nothing to repair it with. |
+| 40 blocks of this release are missing or damaged, and it carries 12 recovery blocks, so par2 cannot repair it. | More is gone than the release can rebuild. Decided as soon as par2 says so, before the recovery volumes are fetched. |
+| After 2 recovery files, par2 still needs 3 more blocks, and the recovery files left hold 1 … | The recovery data fetched was not enough (some of it was damaged too), and what is left cannot make up the difference. |
+| Part of this release never arrived, and par2 is not available on this server to rebuild it. | par2 was there when the articles were fetched and is not now. |
+| Part of this release never arrived in a file its par2 data does not cover … | The hole is in a file the recovery set does not describe, so nothing can rebuild it. |
+| The archive is protected by a password … | Cinomni does not unpack protected archives. |
+| The archive holds a link … / names a file outside its own folder … / holds a device or a pipe … | The archive was built to write somewhere it should not. Nothing was extracted. |
+| The archive would unpack to … | It claims, or turns out, to be far larger than its packed size, or than the disk can take. An extraction that writes past the limit is stopped. |
+| The archive holds no video file this installation can import. | Nothing in it would be imported. |
+
+Every failure leaves only the NZB in the download's folder, and the goal looks for another release.
 
 A server that does not answer, or drops the connection, does not fail the download: it is tried again
 and carries on from the articles already fetched. If the server has stayed silent for 15 minutes, the
-download fails and the goal looks for another release. An article the server does not have fails it
-at once, because repair is not built and waiting would not bring the article back. The articles are
-kept in the download's folder until it finishes or fails, and are then removed.
+download fails and the goal looks for another release. Without par2 on this server (a native install
+without it), a release is not verified, and an article the server does not have fails the download at
+once.
 
 ## Egress: direct or through a VPN
 

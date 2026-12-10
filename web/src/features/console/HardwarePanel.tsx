@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { playbackApi } from '@/api/endpoints'
-import type { HardwareReport } from '@/api/types'
+import type { DolbyVisionReport, HardwareReport } from '@/api/types'
 import { errorMessage } from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
 import { Alert } from '@/ui/Alert'
@@ -95,9 +95,12 @@ function HardwareSummary({ report }: { report: HardwareReport }) {
 
       <div className="flex flex-wrap gap-2">
         <Capability ok={report.toneMapping} label="HDR tone mapping" />
+        <Capability ok={report.dolbyVision.supported} label="Dolby Vision colour" />
         <Capability ok={report.subtitleOverlay} label="Subtitle burn-in" />
         <Capability ok={report.softwareHevc} label="Software HEVC" />
       </div>
+
+      <DolbyVisionLine report={report.dolbyVision} />
 
       {(report.platform || report.ffmpegVersion) && (
         <p className="text-faint">
@@ -135,6 +138,29 @@ function HardwareSummary({ report }: { report: HardwareReport }) {
         </div>
       )}
     </div>
+  )
+}
+
+/**
+ * Where Dolby Vision colour is read, or why it is not. A profile 5 file converted without it keeps colours
+ * that are wrong, so the reason is the part an operator acts on.
+ */
+function DolbyVisionLine({ report }: { report: DolbyVisionReport }) {
+  if (report.supported) {
+    return (
+      <p className="text-muted">
+        Dolby Vision colour is read on {report.device ?? 'a Vulkan device'}
+        {report.softwareDevice ? ', a CPU device: the colour is right, but a conversion is far slower than real time' : ''}
+        {report.libplacebo ? ` (libplacebo ${report.libplacebo})` : ''}.
+      </p>
+    )
+  }
+
+  return (
+    <p className="text-muted">
+      Dolby Vision colour is not read: {report.unavailable ?? 'not available.'} A profile 5 file is converted with wrong
+      colours.
+    </p>
   )
 }
 

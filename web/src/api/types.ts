@@ -627,6 +627,10 @@ export interface PlaybackPlan {
   toneMapped?: boolean
   burnInSubtitleIndex?: number | null
   audioChannels?: number | null
+  /** The picture a conversion cropped black bars away to; null or absent when it kept the frame whole. */
+  streamCrop?: StreamCrop | null
+  /** True when the session plays a copy prepared ahead of time instead of the library file. */
+  preparedCopy?: boolean
 }
 export interface TrackSelection {
   audio: number | null
@@ -672,6 +676,24 @@ export interface PictureArea {
   width: number
   height: number
 }
+/**
+ * Where black bars a file carries inside its frame are taken away for one stream: by the player (to
+ * `pictureArea`), already in the stream by the conversion, nowhere, or not known yet (`Pending`: the
+ * player may ask again during the session).
+ */
+export type PictureCrop = 'None' | 'Player' | 'Stream' | 'Pending'
+/** A session's answer when the player asks again about the bars. */
+export interface PictureCropStatus {
+  pictureCrop: PictureCrop
+  pictureArea: PictureArea | null
+}
+/** The rectangle a conversion cropped the frame to, in the source frame's own pixels. */
+export interface StreamCrop {
+  x: number
+  y: number
+  width: number
+  height: number
+}
 export interface PlaybackMedia {
   audioTracks: AudioTrack[]
   subtitleTracks: SubtitleTrack[]
@@ -683,6 +705,8 @@ export interface PlaybackMedia {
   burnedInSubtitle?: number | null
   /** The picture inside bars the file carries, to crop to; absent or null shows the frame whole. */
   pictureArea?: PictureArea | null
+  /** Where the bars are taken away; absent from servers before it was sent, read from `pictureArea` then. */
+  pictureCrop?: PictureCrop
 }
 export interface PlaybackTicket {
   sessionId: string
@@ -709,6 +733,51 @@ export interface HardwareProbeTest {
   passed: boolean
   failure: string | null
 }
+/**
+ * Whether Dolby Vision colour is read from a file's own metadata (libplacebo on Vulkan), on which device,
+ * and — when it is not — the reason the operator can act on.
+ */
+export interface DolbyVisionReport {
+  supported: boolean
+  device: string | null
+  /** The device is a CPU implementation (llvmpipe): the colour is right, the conversion slow. */
+  softwareDevice: boolean
+  withVaapi: boolean
+  libplacebo: string | null
+  unavailable: string | null
+  devices: { index: number; name: string; kind: string }[]
+  tests: { target: string; passed: boolean; failure: string | null }[]
+}
+export type PreparedCopyState = 'Queued' | 'Preparing' | 'Ready' | 'Failed'
+/** One copy of a library file prepared ahead of time, because this server cannot convert it as fast as it plays. */
+export interface PreparedCopy {
+  id: string
+  assetId: string
+  /** The title the file belongs to; null when Library or Catalog no longer knows it. */
+  title: string | null
+  versionId: string
+  audioStreamIndex: number | null
+  state: PreparedCopyState
+  /** Why it was asked for, in words. */
+  reason: string
+  failure: string | null
+  durationSeconds: number
+  preparedSeconds: number
+  speed: number | null
+  /** How long until it should be ready, the copies ahead of it included; null unless queued or preparing. */
+  remainingSeconds: number | null
+  sizeBytes: number | null
+  requestedAt: string
+  completedAt: string | null
+  lastPlayedAt: string | null
+}
+/** The prepared copies and the space they may take (administrators). */
+export interface PreparedCopyReport {
+  enabled: boolean
+  spaceBytes: number
+  usedBytes: number
+  copies: PreparedCopy[]
+}
 /** What this host can transcode with, as the last hardware probe found it. */
 export interface HardwareReport {
   platform: string | null
@@ -719,6 +788,7 @@ export interface HardwareReport {
   softwareHevc: boolean
   toneMapping: boolean
   subtitleOverlay: boolean
+  dolbyVision: DolbyVisionReport
   tests: HardwareProbeTest[]
 }
 export interface RequestPlaybackBody {

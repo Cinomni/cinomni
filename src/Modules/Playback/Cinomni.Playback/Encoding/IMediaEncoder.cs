@@ -16,9 +16,11 @@ namespace Cinomni.Playback.Encoding;
 /// an actual encode; <see cref="StartSeconds"/> starts the output that far into the file.
 /// </para>
 /// <para>
-/// The rest is also the plan's: whether HDR is brought to SDR (<see cref="ToneMap"/>), which picture
+/// The rest is also the plan's: whether HDR is brought to SDR (<see cref="ToneMap"/>), and for Dolby
+/// Vision on which Vulkan device (<see cref="DolbyVisionDevice"/>), which picture
 /// subtitle is burned in, how many audio channels are kept, whether the segments are fragmented MP4
-/// (HEVC in a browser needs it), and the operator's encoder tuning at the time the session opened.
+/// (HEVC in a browser needs it), the picture to crop black bars away to, and the operator's encoder
+/// tuning at the time the session opened.
 /// </para>
 /// </summary>
 public sealed record TranscodeRequest(
@@ -37,6 +39,15 @@ public sealed record TranscodeRequest(
 {
     public bool ToneMap { get; init; }
 
+    /// <summary>
+    /// The index, in FFmpeg's own Vulkan listing, of the device that reads a Dolby Vision source's colour
+    /// from its metadata and brings it to SDR (libplacebo); null for no such conversion. It takes the place
+    /// of the HDR10 curve <see cref="ToneMap"/> otherwise asks for. A VAAPI encode keeps the filters'
+    /// device for its own upload, so there libplacebo opens the GPU by itself and the index serves the
+    /// software retry.
+    /// </summary>
+    public int? DolbyVisionDevice { get; init; }
+
     /// <summary>The absolute index of a picture subtitle stream to burn into the video; null for none.</summary>
     public int? BurnInSubtitleIndex { get; init; }
 
@@ -45,7 +56,36 @@ public sealed record TranscodeRequest(
 
     public bool Fmp4Segments { get; init; }
 
+    /// <summary>
+    /// The picture inside black bars the file carries, to crop the frame to before anything else, and the
+    /// frame it is scaled from; null keeps the frame whole. Its edges are on even pixels (see
+    /// <see cref="FfmpegCommand.EvenCrop"/>), and a crop keeps the frame in system memory, where FFmpeg's
+    /// <c>crop</c> filter works.
+    /// </summary>
+    public FrameCrop? Crop { get; init; }
+
     public EncodeTuning Tuning { get; init; } = EncodeTuning.Default;
+
+    /// <summary>
+    /// Video only: no audio is mapped. A prepared copy converts its picture in pieces and takes its sound
+    /// from the source in one pass at the end, so a pass that was interrupted leaves no seam in the sound.
+    /// </summary>
+    public bool VideoOnly { get; init; }
+
+    /// <summary>The number the first segment is given, so a pass that carries on never reuses a finished segment's name.</summary>
+    public int SegmentStartNumber { get; init; }
+
+    /// <summary>
+    /// Added to every output timestamp. A prepared copy gives every pass the same base plus where the
+    /// pass starts, so no pass begins below zero and the pieces join without a jump.
+    /// </summary>
+    public double TimestampOffsetSeconds { get; init; }
+
+    /// <summary>
+    /// Runs FFmpeg at the lowest CPU priority, and first in line if the system runs out of memory: work
+    /// nobody is watching yet must never take the CPU or the memory from a stream somebody is.
+    /// </summary>
+    public bool Background { get; init; }
 
     /// <summary>The codec an encode produces — read off the whitelisted software codec name.</summary>
     public VideoOutputCodec OutputCodec => VideoCodec == "libx265" ? VideoOutputCodec.Hevc : VideoOutputCodec.H264;

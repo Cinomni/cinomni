@@ -112,6 +112,36 @@ public sealed class ModuleConfigurationTests
         options.Validate();
     }
 
+    [Fact]
+    public void The_programs_that_finish_a_usenet_download_default_to_their_names_and_can_be_pointed_elsewhere()
+    {
+        var defaults = new UsenetOptions();
+        ModuleConfiguration.ApplyUsenet(Configuration(new Dictionary<string, string?>()), defaults);
+        Assert.Equal(("par2", "unar", "lsar"), (defaults.Par2Path, defaults.UnarPath, defaults.LsarPath));
+
+        var options = new UsenetOptions();
+        ModuleConfiguration.ApplyUsenet(
+            Configuration(new Dictionary<string, string?>
+            {
+                ["Downloads:Usenet:Par2Path"] = " /opt/par2/bin/par2 ",
+                ["Downloads:Usenet:UnarPath"] = "/opt/unar/unar",
+                ["Downloads:Usenet:LsarPath"] = "/opt/unar/lsar",
+            }),
+            options);
+
+        Assert.Equal(("/opt/par2/bin/par2", "/opt/unar/unar", "/opt/unar/lsar"), (options.Par2Path, options.UnarPath, options.LsarPath));
+        options.Validate();
+    }
+
+    [Fact]
+    public void A_usenet_program_that_names_nothing_is_refused_at_startup()
+    {
+        // Checked whether a server is set or not: the module reads them before Usenet is ever used.
+        var options = new UsenetOptions { UnarPath = " " };
+
+        Assert.Contains("UnarPath", Assert.Throws<InvalidOperationException>(options.Validate).Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
@@ -250,19 +280,37 @@ public sealed class ModuleConfigurationTests
         var configuration = Configuration(new Dictionary<string, string?>
         {
             ["Playback:TranscodeRoot"] = "/media/transcodes",
+            ["Playback:PreparedRoot"] = "/media/prepared",
             ["Playback:Ffmpeg:BinaryPath"] = "/usr/bin/ffmpeg",
             ["Playback:Ffmpeg:SegmentSeconds"] = "4",
         });
 
-        Assert.Equal(
-            "/media/transcodes",
-            Resolve<PlaybackOptions>(
-                services => services.AddConfiguredPlaybackAdapters(configuration, NoRetention)).TranscodeRoot);
+        var playback = Resolve<PlaybackOptions>(
+            services => services.AddConfiguredPlaybackAdapters(configuration, NoRetention));
+        Assert.Equal("/media/transcodes", playback.TranscodeRoot);
+        Assert.Equal("/media/prepared", playback.PreparedRoot);
 
         var ffmpeg = Resolve<FfmpegEncoderOptions>(
             services => services.AddConfiguredPlaybackAdapters(configuration, NoRetention));
         Assert.Equal("/usr/bin/ffmpeg", ffmpeg.BinaryPath);
         Assert.Equal(4, ffmpeg.SegmentSeconds);
+    }
+
+    [Theory]
+    [InlineData("/media/transcodes")]
+    [InlineData("/media/transcodes/prepared")]
+    [InlineData("/media")]
+    public void A_prepared_copy_root_that_shares_a_tree_with_the_transcode_root_is_refused(string preparedRoot)
+    {
+        var configuration = Configuration(new Dictionary<string, string?>
+        {
+            ["Playback:TranscodeRoot"] = "/media/transcodes",
+            ["Playback:PreparedRoot"] = preparedRoot,
+        });
+
+        var refused = Assert.Throws<InvalidOperationException>(() =>
+            Resolve<PlaybackOptions>(services => services.AddConfiguredPlaybackAdapters(configuration, NoRetention)));
+        Assert.Contains("Playback:PreparedRoot", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -332,6 +380,22 @@ public sealed class ModuleConfigurationTests
         var defaulted = Resolve<HardwareCapabilityProbeOptions>(services => services.AddConfiguredPlaybackAdapters(
             Configuration(new Dictionary<string, string?>()), NoRetention));
         Assert.Equal("/dev/dri/renderD128", defaulted.DevicePath);
+    }
+
+    [Fact]
+    public void The_vulkan_device_for_dolby_vision_comes_from_configuration_and_otherwise_lets_the_test_choose()
+    {
+        var configured = Resolve<HardwareCapabilityProbeOptions>(services => services.AddConfiguredPlaybackAdapters(
+            Configuration(new Dictionary<string, string?>
+            {
+                ["Playback:HardwareAcceleration:VulkanDevice"] = "Arc",
+            }),
+            NoRetention));
+        Assert.Equal("Arc", configured.VulkanDevice);
+
+        var defaulted = Resolve<HardwareCapabilityProbeOptions>(services => services.AddConfiguredPlaybackAdapters(
+            Configuration(new Dictionary<string, string?>()), NoRetention));
+        Assert.Equal(string.Empty, defaulted.VulkanDevice);
     }
 
     [Fact]

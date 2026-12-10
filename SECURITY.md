@@ -17,6 +17,7 @@ external systems**. Treat all of the following as hostile until validated:
 
 - Responses from indexers and metadata/subtitle providers (HTML, XML, JSON).
 - The BitTorrent swarm and the content it delivers.
+- A Usenet release: its NZB, its file names, its archives and its par2 data.
 - Media files handed to `ffprobe` / FFmpeg, and subtitle files written to disk.
 - Every value in an HTTP request from a client (paths, segment names, ids, capabilities).
 
@@ -98,7 +99,8 @@ traversal**, **command/argument injection** into external processes, **XXE** in 
   `Playback:Ffmpeg:BinaryPath`), read from configuration at startup; it is not a live setting, so the
   settings API cannot point it at another program.
 - Finding black bars a file carries inside its frame runs FFmpeg's `cropdetect` from Playback's own
-  worker (`FfmpegPictureAreaDetector`), one file at a time and never while a conversion runs. The argv
+  worker (`FfmpegPictureAreaDetector`), one file at a time and never while a conversion decodes and
+  encodes video (a remux, which only copies it, does not hold it back). The argv
   is a fixed vocabulary plus the library path Library holds (one argument, never inside a filter
   string) and a seek time the module formats itself. FFmpeg logs only errors, because its ordinary log
   quotes the path and a hostile file name could print a line of its own; the answer is read from the
@@ -106,7 +108,16 @@ traversal**, **command/argument injection** into external processes, **XXE** in 
   describing a rectangle inside the frame are believed. stderr is drained and dropped unread. Each sample
   has a timeout and the file a total budget, the process tree is killed past either, and only numbers and
   a fixed reason word are stored — never the path, never anything FFmpeg wrote. A missing FFmpeg, or a
-  file it cannot read, is a recorded outcome that shows the picture whole.
+  file it cannot read, is a recorded outcome that shows the picture whole. A conversion that crops the
+  bars out of the stream puts that stored rectangle into its filter chain as four integers the module
+  rounds to even pixels and formats itself (`crop=w:h:x:y`), and only when the verdict was made for a
+  frame of the size Library records for the file. A player whose session started before its file was
+  looked at, and plays it without converting it, may ask again
+  (`GET /api/playback/sessions/{id}/picture-area`): read-only, answered only to the session's own viewer
+  while they may still see the title (anyone else gets a 404), `no-store`, and the browser asks every
+  5 seconds for at most 3 minutes and 36 requests. A session that converts the file is never told to
+  ask, since its own conversion keeps the detector waiting until it ends. The browser treats the answer
+  as hostile too: a value that is not a plain fraction inside the frame shows the picture whole.
 - The subtitle file a pass re-times is a provider's download, so it is parsed as hostile: read only
   through the file store (one handle for the size check and the read, never more than 8 MiB read
   through it; a file that is itself a symbolic link is refused — the check covers the file, not the
@@ -133,6 +144,64 @@ traversal**, **command/argument injection** into external processes, **XXE** in 
   where .NET and the torrent engine parse a URL differently); a fetched `.torrent` is capped at
   8 MiB; the save path is pinned (`autoTMM=false`); and a torrent the household added to the client
   itself is never adopted, only one that already saves into the staging area.
+
+### Usenet archives and par2 data (par2, lsar, unar)
+- A Usenet release is the poster's: its NZB, its file names, its archives and its par2 data are all
+  hostile input. Downloads finishes one in its own worker (`UsenetPostProcessor`), never in the command
+  queue, one step of one download at a time, with its own copy of the process plumbing
+  (`ToolProcess`): argv only, no shell, stdin closed so a password prompt fails at once, both pipes
+  drained at the same time into bounded tails, a time limit that grows with the release and is capped
+  (4 h to verify, 12 h to repair, 8 h to extract, 2 min to list), and the process tree killed past it
+  or on cancellation. Every path handed to a program is absolute, and par2 gets `--` before them, so no
+  name a poster chose can be read as an option. The three binaries are configuration read at startup
+  (`Downloads:Usenet:Par2Path`, `UnarPath`, `LsarPath`), never live settings. Which of them the server
+  has is asked when the worker starts; a program found is remembered, one not found is asked about
+  again after five minutes, so a slow start is not taken for an absence for good.
+- **A pause or a removal stops the step first** (`UsenetStepGate`). The step runs under a token the
+  gate owns. Pausing or removing the download cancels it, which kills the program's process tree, and
+  waits (up to a minute) for the step to put the release's files back before the row changes or a file
+  is deleted; no new step starts on that download until the pause or removal is recorded. A step whose
+  download changed under it sets its result aside and tidies what it left.
+- **An archive is judged from its listing before a byte is extracted** (`ArchiveListing`). `lsar -ja
+  -nr` lists it (at most 8 MiB of output, refused if longer), and the archive is refused, with nothing
+  extracted, unless every entry is a relative path with no `..`, no drive and no control character,
+  at most 1,024 characters and 32 levels deep; is a plain file or folder (any `XADIs…` flag other than
+  directory and solid refuses it, as does a link destination or a POSIX file type other than regular
+  or directory); is not encrypted (nor the archive); and states its size. More than 10,000 entries
+  refuses it, and so does a total over the bound: twice the packed size plus 64 MiB, and never more
+  than the free space less 1 GiB. An archive with no video in it is refused too. The listing is the
+  only defence against a device or a pipe: .NET lists one on disk as an ordinary file and does not say
+  which it is.
+- **What the program writes is not trusted either.** `unar -D -nr -k skip -s` extracts into a fresh
+  folder inside the download's own (an interrupted extraction is deleted and started again, never
+  resumed), with no nested archive opened. While it runs, the folder and the free space are measured
+  twice a second, and the program is killed if the folder passes the bound, whatever the listing said,
+  or the disk falls below 256 MiB free. Afterwards the folder is walked without following anything: a
+  link or a reparse point anywhere, a path that resolves outside the folder, or a total over the bound
+  refuses the lot. Only video files not under a hidden name are moved into the download's folder;
+  everything else (the archives, the par2 data, the rest of the extraction) is deleted, links removed
+  rather than followed, before Import is told. The record of the videos kept, written so a stop just
+  before completion finishes the same way, is believed only line by line: a contained relative path to
+  a video under no hidden name, naming a plain file that is there. Anything else throws the record
+  away and the step runs again.
+- **par2 is read before it may write, and writes only among the release's files.** A repair writes
+  every file the recovery set names, and the set is the poster's. Before one runs, every file
+  description packet in every `.par2` file of the release is read (`ParityNames`, from the published
+  PAR 2.0 layout; every occurrence of the packet magic, including one that straddles the reader's
+  window, and not only the packets par2 would accept), and the repair runs only when each name is one
+  par2 may write: a single segment with no separator, no drive and no control character, valid UTF-8,
+  not starting with a dot (which covers `.`, `..` and every working file of the module), and not the
+  release's NZB. The repair then runs in a folder of its own inside the download's (`.cinomni-repair`)
+  holding the release's files and nothing else, with `-B` set to it; afterwards only plain files with
+  such names come back, and anything else par2 left there is deleted. A target line in its output that
+  does not have the exact shape par2 prints, or names anything but such a file, fails the download.
+- **An article that never arrived is a hole only par2 may fill.** A release with a hole is finished
+  only when par2 has verified the file the hole is in: if par2 is missing when the release is verified,
+  or the hole is in a file the recovery set does not describe, the download fails with that reason
+  rather than completing a damaged video.
+- A missing program is a recorded outcome, not an error: without `unar` and `lsar` a packed release is
+  refused before any of it is fetched, with a reason that names the program, and without `par2` a
+  release is not verified and a missing article fails the download.
 
 ### Filesystem
 - Confine every path to its allowed root with `PathGuard` (`Confine` / `SanitizeName`): reject

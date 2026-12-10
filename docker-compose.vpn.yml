@@ -52,7 +52,7 @@
 # libtorrent is a third-party dependency: Cinomni links to it, and takes no code, configuration or
 # wording from it. Its packet filter is layer 2 above and is on by default — Cinomni never turns it
 # off and this file has no setting that could. Point it at a provider with the VPN_* variables in
-# .env; DEPLOYMENT.md section 7 lists the ones Cinomni needs and defers the rest to gluetun's own
+# .env; DEPLOYMENT.md section 8 lists the ones Cinomni needs and defers the rest to gluetun's own
 # documentation. Refresh the pin the way DEPLOYMENT.md section 12 describes.
 #
 # Any other image works too, if you set CINOMNI_VPN_IMAGE and it satisfies the same contract: create
@@ -97,10 +97,11 @@ services:
       # The one port that may be reached from Cinomni's own network: the sidecar's control port.
       # The tunnel image's documented behaviour is that an input port is opened towards the local
       # network and that reaching a port from the VPN side is a separate mechanism this file does not
-      # use — so the exception is expected to be local-side only. That is the image's documentation
-      # and not an observation: nobody has read this ruleset on a running stack, and the drop drill in
-      # DEPLOYMENT.md section 7 is where it gets confirmed. Until then the credential below is what
-      # this topology actually relies on, which is why it has no default and no fallback.
+      # use — so the exception is expected to be local-side only. On the pinned image this was read on
+      # a running stack during the first drop drill (DEPLOYMENT.md section 8): the rule names the local
+      # interface only, and a connection to the port from the tunnel's far side was dropped. That is
+      # one image on one date, so the credential below is still what this topology relies on, which is
+      # why it has no default and no fallback.
       FIREWALL_INPUT_PORTS: "50051"
       # Only if your Compose network is on a subnet the tunnel container does not see as local, which
       # a custom `edge` subnet can cause. Empty is correct for the shipped topology.

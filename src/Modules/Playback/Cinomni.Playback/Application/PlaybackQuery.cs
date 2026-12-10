@@ -42,13 +42,39 @@ public sealed class PlaybackQuery(
             return null;
         }
 
+        var (copy, copyReady) = session.EndReason == PlaybackEndReason.TooSlow
+            ? await CopyOfAsync(session, cancellationToken)
+            : (null, false);
         var summary = new PlaybackSessionSummary(
             new PlaybackSessionId(session.Id), session.UserId, session.AssetId, session.State, session.Method,
-            session.PositionTicks, session.EndReason, PlaybackFailureExplainer.Explain(session));
+            session.PositionTicks, session.EndReason, PlaybackFailureExplainer.Explain(session, copy, copyReady));
         return new PlaybackSessionDetail(
             summary,
             session.Plan.ToView(),
             new StreamSelectionView(session.AudioStreamIndex, session.SubtitleStreamIndex));
+    }
+
+    /// <summary>Where the copy of the session's file and track stands: being prepared, ready, or neither.</summary>
+    private async Task<(PreparedCopyProgress? Progress, bool Ready)> CopyOfAsync(
+        PlaybackSession session, CancellationToken cancellationToken)
+    {
+        var audioKey = session.AudioStreamIndex ?? PreparedCopy.NoAudio;
+        var copy = await dbContext.PreparedCopies.AsNoTracking()
+            .FirstOrDefaultAsync(c => c.VersionId == session.VersionId && c.AudioKey == audioKey, cancellationToken);
+        if (copy is null || !(copy.IsInProgress || copy.State == PreparedCopyState.Ready))
+        {
+            return (null, false);
+        }
+
+        if (copy.State == PreparedCopyState.Ready)
+        {
+            return (null, true);
+        }
+
+        var queue = await dbContext.PreparedCopies.AsNoTracking()
+            .Where(c => c.State == PreparedCopyState.Queued || c.State == PreparedCopyState.Preparing)
+            .ToListAsync(cancellationToken);
+        return (PreparedCopyEstimate.Progress(copy, queue), false);
     }
 
     public async Task<PlaybackProgressView?> GetProgressAsync(Guid userId, Guid assetId, CancellationToken cancellationToken = default)

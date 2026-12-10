@@ -29,6 +29,7 @@ public sealed class DownloadService(
     TunnelOptions tunnel,
     TransferOptions transfers,
     TunnelWatchService watch,
+    UsenetStepGate usenetSteps,
     ILogger<DownloadService> logger,
     IReleaseFileSource? releaseFiles = null)
 {
@@ -459,10 +460,40 @@ public sealed class DownloadService(
         }
     }
 
+    /// <summary>
+    /// Pauses a download. A Usenet one has no engine to tell: the fetching tick and the finishing worker
+    /// leave a paused task alone, and a finishing step already running on it (a repair, an extraction)
+    /// is stopped first, its program killed, so a pause takes effect now and not hours later.
+    /// </summary>
     /// <exception cref="DownloadStateConflictException">The task is past the point a pause applies to.</exception>
-    public Task<bool> PauseAsync(DownloadTaskId id, CancellationToken cancellationToken = default) =>
-        ControlAsync(
-            id, task => task.EnsureCanPause(), engine.PauseAsync, (task, now) => task.Pause(now), cancellationToken);
+    public async Task<bool> PauseAsync(DownloadTaskId id, CancellationToken cancellationToken = default)
+    {
+        if (!await IsUsenetAsync(id, cancellationToken))
+        {
+            return await ControlAsync(
+                id, task => task.EnsureCanPause(), engine.PauseAsync, (task, now) => task.Pause(now), cancellationToken);
+        }
+
+        using var hold = await usenetSteps.HoldAsync(id.Value, cancellationToken);
+        var usenet = await LoadWithHistory(id, cancellationToken);
+        if (usenet is null)
+        {
+            return false;
+        }
+
+        usenet.EnsureCanPause();
+        var historyBefore = usenet.History.Count;
+        usenet.Pause(DateTimeOffset.UtcNow);
+        await PersistHistory(usenet, historyBefore, cancellationToken);
+        return true;
+    }
+
+    private async Task<bool> IsUsenetAsync(DownloadTaskId id, CancellationToken cancellationToken) =>
+        DownloadProtocols.IsUsenet(await dbContext.Tasks
+            .AsNoTracking()
+            .Where(t => t.Id == id.Value)
+            .Select(t => t.Protocol)
+            .FirstOrDefaultAsync(cancellationToken));
 
     /// <summary>
     /// Resumes a held task. <paramref name="force"/> is the override the <c>PauseAndAlert</c> policy
@@ -474,6 +505,17 @@ public sealed class DownloadService(
     public async Task<bool> ResumeAsync(DownloadTaskId id, bool force = false, CancellationToken cancellationToken = default)
     {
         var task = await LoadWithHistory(id, cancellationToken);
+        if (task is not null && DownloadProtocols.IsUsenet(task.Protocol))
+        {
+            // A Usenet download is never network-held, so there is nothing to override: it goes back to
+            // downloading, and the tick or the worker picks up the step it was paused in.
+            task.EnsureCanResume(force: false);
+            var before = task.History.Count;
+            task.Resume(DateTimeOffset.UtcNow);
+            await PersistHistory(task, before, cancellationToken);
+            return true;
+        }
+
         if (task?.InfoHash is not { } infoHash)
         {
             return false;
@@ -525,6 +567,12 @@ public sealed class DownloadService(
 
     public async Task<bool> RemoveAsync(DownloadTaskId id, bool deleteFiles, CancellationToken cancellationToken = default)
     {
+        // A Usenet download may have a repair or an extraction running on it. It is stopped, its program
+        // killed and its working files put back, before the row is read and anything is deleted, and no
+        // other step starts on it until the removal is recorded.
+        using var hold = await IsUsenetAsync(id, cancellationToken)
+            ? await usenetSteps.HoldAsync(id.Value, cancellationToken)
+            : null;
         var task = await dbContext.Tasks
             .Include(t => t.History)
             .Include(t => t.Claims)
@@ -540,7 +588,16 @@ public sealed class DownloadService(
         {
             if (deleteFiles && Directory.Exists(task.SavePath))
             {
-                Directory.Delete(task.SavePath, recursive: true);
+                try
+                {
+                    Directory.Delete(task.SavePath, recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // The removal still stands: the files are left for the operator, and the reason logged,
+                    // rather than a download that can be neither removed nor finished.
+                    logger.LogWarning(ex, "The files of a removed Usenet download could not all be deleted.");
+                }
             }
         }
         else if (infoHash is null)

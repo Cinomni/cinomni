@@ -54,7 +54,7 @@ right `/dev/dri/renderD…` node in the `cinomni` service's environment.
 ### NVIDIA
 
 1. Install and configure the NVIDIA Container Toolkit on the host, and check that Docker sees the GPU:
-   `docker run --rm --gpus all ubuntu:24.04 nvidia-smi`.
+   `docker run --rm --gpus all ubuntu:26.04 nvidia-smi`.
 2. Start with the overlay:
 
    ```bash
@@ -85,13 +85,22 @@ Run the test again after installing or updating a driver; no restart is needed.
 
 ## 4K and HDR
 
-- Converting 4K HDR on the CPU is slower than real time with the default resources. Give the container
-  8–16 CPUs and about 6 GB (`CINOMNI_CPUS`, `CINOMNI_MEMORY`), or use a GPU.
-- Tone mapping brings HDR10, HLG and Dolby Vision profiles 7 and 8 to SDR when converting. Profile 5
-  has no HDR10 base layer. The HDR10 curve is not applied to it: that curve was what painted it green
-  or purple. This image's FFmpeg cannot interpret profile 5's colour, so a conversion does not correct
-  it, and the plan says so. A Dolby Vision file whose profile could not be read is still tone-mapped
-  as HDR10.
+- Converting 4K HDR on the CPU is slower than real time with the default resources. The first time a
+  stream of such a file falls behind, Cinomni prepares a copy of it in the background that every browser
+  plays as it is, tells the viewer when it should be ready, and plays the copy from then on. Copies are
+  kept under `/data/prepared`, up to *Prepared copy space* (100 GB by default); the one played longest
+  ago makes room first. To play such files live instead, give the container 8–16 CPUs and about 6 GB
+  (`CINOMNI_CPUS`, `CINOMNI_MEMORY`), or use a GPU.
+- Tone mapping brings HDR10 and HLG to SDR when converting. Dolby Vision, profile 5 included, is read
+  from the file's own metadata and brought to SDR with its real colours, once the hardware test has
+  proved it on a Vulkan device. The *Transcoding hardware* panel shows *Dolby Vision colour*, the device,
+  and, when it is unavailable, why.
+- The image always has a CPU Vulkan device, so Dolby Vision colour is right everywhere, but a CPU-only
+  host converts it well below real time: such a file plays from a prepared copy, as above. An Intel or AMD GPU passed to the container is used for it
+  automatically; for an NVIDIA GPU, the NVIDIA overlay asks the toolkit for its Vulkan driver.
+- Where the test fails (a native install whose FFmpeg has no libplacebo 7.360 or newer, for instance),
+  profiles 7 and 8 tone-map from their HDR10 base layer, profile 5 is converted without its own colour
+  and the plan says so, and a file whose profile could not be read is tone-mapped as HDR10.
 - A device that plays the file directly receives it untouched, so an HDR screen shows real HDR.
 
 ## Everything else

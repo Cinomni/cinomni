@@ -3,6 +3,12 @@ using System.Text;
 
 namespace Cinomni.Playback.Encoding;
 
+/// <summary>
+/// The picture inside black bars a file carries, and the size of the frame it was found in: what a
+/// conversion crops to, and what it scales from, so the crop never yields more pixels than the frame would.
+/// </summary>
+public sealed record FrameCrop(PixelRect Picture, int FrameWidth, int FrameHeight);
+
 /// <summary>A rectangle in a video frame's own pixels.</summary>
 public readonly record struct PixelRect(int X, int Y, int Width, int Height)
 {

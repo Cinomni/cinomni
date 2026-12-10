@@ -89,7 +89,8 @@ the egress mode (it decides whether torrent traffic leaves over your own connect
 | Windows, Docker Desktop | any | Software only: the GPU is not passed to Linux containers |
 
 Console → Settings → Playback shows what passed the hardware test and lets you run it again. CPU-only
-4K/HDR transcoding needs more than the default `CINOMNI_CPUS=4.0` / `CINOMNI_MEMORY=2g`. Details,
+4K/HDR transcoding needs more than the default `CINOMNI_CPUS=4.0` / `CINOMNI_MEMORY=2g` to play live; at
+the defaults such a file plays from a copy prepared in the background the first time it falls behind. Details,
 every transcoding setting, and the native Windows setup are in section 9 of
 **[DEPLOYMENT.md](./DEPLOYMENT.md)**.
 

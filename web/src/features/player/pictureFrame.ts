@@ -1,4 +1,4 @@
-import type { PictureArea } from '@/api/types'
+import type { PictureArea, PictureCrop } from '@/api/types'
 
 export interface Size {
   width: number
@@ -33,6 +33,16 @@ export function narrowPictureArea(area: PictureArea | null | undefined): Picture
   if (left + width > 1 + EPSILON || top + height > 1 + EPSILON) return null
   if (width >= 1 - EPSILON && height >= 1 - EPSILON) return null
   return area
+}
+
+const PICTURE_CROPS: readonly PictureCrop[] = ['None', 'Player', 'Stream', 'Pending']
+
+/**
+ * Where the server says the bars are taken away. A server from before it said so sent only the area,
+ * which meant "the player crops to this"; anything unrecognised crops nothing.
+ */
+export function narrowPictureCrop(value: unknown, area: PictureArea | null | undefined): PictureCrop {
+  return PICTURE_CROPS.find((crop) => crop === value) ?? (area ? 'Player' : 'None')
 }
 
 /**

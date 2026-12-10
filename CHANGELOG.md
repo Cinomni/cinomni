@@ -10,6 +10,151 @@ under the rules in *Versioning* below.
 
 ## Unreleased
 
+**Upgrade notes:**
+
+- **The image moved to Ubuntu 26.04 and FFmpeg 8.0.1.** Every encoder, decoder and filter comes from the
+  new FFmpeg, and the GPU drivers in the `-hwaccel` image are 26.04's. After pulling the new image, open
+  the Console and press *Run hardware test* (or restart), so the hardware the server uses is the hardware
+  the new build actually passed. The GPU results recorded in DEPLOYMENT.md section 9 were measured on the
+  24.04 image and have not been repeated on this one.
+- With `docker-compose.nvidia.yml`, the container now also asks the NVIDIA toolkit for the `graphics`
+  capability, which brings the driver's Vulkan implementation; recreate the container so it applies.
+- The runtime image grows from about 1.07 GB to about 1.40 GB: most of it is Mesa's Vulkan drivers.
+
+- Playback adds a column to `playback.picture_areas` (when a viewer first played a file nobody had
+  looked at yet). The migration runs on the first start and changes no existing row.
+
+- Prepared copies are kept under `/data/prepared` (`Playback:PreparedRoot`). With the packaged
+  `docker-compose.yml` that is inside the data mount, next to the library, and the image creates it. A
+  compose file of your own needs `Playback__PreparedRoot` only if you want them somewhere else; start-up
+  refuses a path that overlaps the library, the download staging area, the transcode root or the
+  backups.
+
+- Pull the new image: it carries `par2` and `unar`, about 19 MB more. A native installation needs both
+  on PATH (or `Downloads__Usenet__Par2Path`, `__UnarPath` and `__LsarPath` set); without `unar` and
+  `lsar` a packed Usenet release is refused before it is fetched, as before, and the reason names the
+  missing program.
+- The downloads schema gains one nullable column (`usenet_phase`), added at startup.
+
+### Added
+
+- **The VPN drop drill can be run without a VPN subscription, and it has passed.**
+  `scripts/vpn-drill/` builds, next to the stack from your checkout, a WireGuard peer hosted on the same
+  machine, a household router that a leak would really take, and a local tracker and seeder. Nothing
+  leaves the machine. The pinned tunnel image runs unmodified apart from its default route, its
+  internet checks and its self-restart, and the README says why. DEPLOYMENT.md section 8 records two
+  runs. The first stopped at step 4 and found the defect under *Fixed*. The second ran all six steps
+  with the tunnel's interface, its route and its container dropped in turn, two downloads in flight:
+  - every drop held them;
+  - every restore released them;
+  - the negative control let go of what `block` had held;
+  - removing the overlay freed them with nothing to repair by hand;
+  - a router that carries a leak counted nothing reaching the swarm over the household's address.
+
+  The runs also read the tunnel image's ruleset on a live stack. The control port is open on the local
+  side only. gluetun restarts its own tunnel about 20 seconds after the interface goes down.
+
+- **Dolby Vision colour is read from the file's own metadata.** Profile 5 no longer converts with the
+  wrong colours. The hardware test now looks for FFmpeg's `libplacebo` filter and a Vulkan device,
+  tries a GPU before the CPU, and converts a generated HDR picture on it. When that passes, every Dolby
+  Vision source in a conversion, whatever its profile, has its colour read from its metadata and brought
+  to SDR in one pass, and the plan names the device. A file whose profile could not be read is no longer
+  guessed at. Beside a VAAPI encoder that shape is tested separately; where it fails, the conversion runs
+  on the CPU encoder and the plan says why. A picture subtitle is drawn on the converted picture, not on
+  the base layer. `Playback:HardwareAcceleration:VulkanDevice` can name the device, and the Console's
+  *Transcoding hardware* panel shows *Dolby Vision colour*, the device, and the reason when it is not
+  available. On a GPU the conversion keeps up easily; a CPU-only host converts it well below real time.
+
+- **A 4K HDR film plays on the CPU at the default limits.** A stream the server cannot convert as fast
+  as it plays still stops after a minute, but now it also asks for a *prepared copy*: the film is
+  converted again in the background, at the lowest CPU priority and one film at a time, into an MP4
+  that every browser plays as it is (H.264, AAC, SDR, 1080 lines by default). The viewer is told when it
+  should be ready, and so is anyone who presses play in the meantime, instead of a conversion that
+  would fail the same way. Once it is ready the film starts at once, and the plan says it is playing the
+  copy and why the copy exists. The picture is converted in six-second pieces that a restart or a stop
+  for memory does not lose, and the sound is added in one pass at the end. Copies live under
+  `/data/prepared`, within *Prepared copy space* (Console → Settings → Playback, 100 GB by default):
+  the copy played longest ago makes room first, never one played in the last 12 hours, and a copy whose
+  film leaves the library goes with it. Turning *Prepared copies* off stops new ones from being made;
+  the ones already made still play. Console → Settings → Playback lists every copy, how far along it is
+  and the space it takes, and can remove one. A viewer who picks a picture subtitle still gets a live
+  conversion, which a copy cannot replace. A new `playback.prepared_copies` table holds the copies.
+
+- **A packed Usenet release is repaired and unpacked.** A release posted as a rar (RAR 5 and
+  multi-volume included), 7z or zip archive, with par2 files beside it, is no longer refused. Cinomni
+  fetches the archive and the small par2 file that describes it, checks every file with par2, and
+  fetches the par2 recovery volumes only when blocks turn out to be missing, and only as many as the
+  repair needs. An article the server does not have is now a hole par2 fills; the download fails only
+  when the release carries less recovery data than that, and the reason says how many blocks were
+  missing and how many the release carried. The archive is then listed and judged before anything is
+  extracted, extracted into a folder of its own, and only the video is kept: Import sees a plain video
+  and the NZB, as before. A video cut into numbered pieces (`Film.mkv.001`) is joined. Each step
+  (verify, fetch recovery, repair, unpack) is written on the download's history with what was decided,
+  runs one download at a time outside the job queue, and runs again from its start after a restart.
+  A release with a hole is finished only once par2 has verified the file the hole is in.
+- **A Usenet download can be paused and resumed, and pausing or removing one stops its repair or
+  extraction at once.** The program is stopped and the release's files are put back before the
+  download is paused or its files are deleted; resuming runs the step again from its start.
+- **An archive built to do harm is refused before it is opened.** A password-protected archive, one
+  that holds a link, a device or a path outside its own folder, more than 10,000 entries, or more than
+  twice its packed size (or more than the disk can take) is refused with that reason, and nothing is
+  extracted. What is extracted is watched while it is written (and stopped if the disk runs low), and
+  checked again on disk before the video is moved. A par2 set is read before a repair, and repaired
+  only when every file it names is a plain file of the release; the repair runs in a folder holding the
+  release's files and nothing else, so it cannot touch the NZB or Cinomni's own working files.
+
+### Changed
+
+- **The runtime image is built on Ubuntu 26.04** (`aspnet:10.0-resolute`), with FFmpeg 8.0.1, libplacebo
+  7.360 and Mesa's Vulkan drivers. Ubuntu 24.04's libplacebo (6.338) drew Dolby Vision with blocks and
+  stripes that changed from run to run; 26.04's draws it right, so only libplacebo 7.360 or newer is used
+  for it.
+- **`pg_dump`, `pg_restore` and `psql` 16 come from PostgreSQL's own apt repository**, since Ubuntu 26.04
+  packages only PostgreSQL 18's client and a restore needs the server's major version. The repository's
+  key is checked against its full fingerprint during the build and trusted for that repository alone.
+
+- **A film's black bars stay cropped in more places.** The browser's own picture-in-picture window and
+  Safari's video full screen on an iPhone draw the bare video, bars included, whatever the page does.
+  - A stream that is converted anyway now has the bars cropped out of it as it is encoded, so it holds
+    only the film wherever it is shown, picture-in-picture and every full screen included. The player
+    is told not to crop it again. The picture comes out at the scale its whole frame would have had, so
+    a crop only ever takes pixels away. A burned-in picture subtitle still keeps the frame whole, since it
+    may sit in the bar. So does a hardware conversion whose frames stay on the GPU, whose scaler does
+    not crop; the player crops those as before. The plan says which it was.
+  - In Chrome and Edge, a film played as it is, or repackaged, goes to picture-in-picture with its crop:
+    the picture itself moves into a picture-in-picture window and keeps playing, with a play button and
+    a way back.
+  - On an iPhone, full screen for a cropped film fills the whole window, under the notch, instead of
+    handing the bare video to Safari. Escape, F and the button leave it. A film with nothing to crop
+    still uses Safari's own full screen.
+- **A film played before its bars were looked at can be cropped during that session.** Starting it puts
+  it at the front of the queue. When it plays as it is, or repackaged, the player asks again every few
+  seconds for up to three minutes and crops once the bars are found; a repackaged stream no longer holds
+  the search back, since it only copies the video. A stream converted when the session opens is shown
+  whole for that session: its own conversion keeps the search waiting, so the player is not told to
+  wait. The next time it plays, the crop is in the stream.
+
+**Known gaps:**
+
+- In Safari and Firefox, picture-in-picture of a film played as it is, or repackaged, still shows the
+  bars the file carries: neither browser lets a page put anything but the bare video in its window. A
+  converted stream is cropped in the stream itself and shows no bars there.
+
+- **A missing article no longer fails a Usenet download that par2 can repair.** It still fails at once,
+  with a reason that says so, when the release carries no par2 data.
+
+### Fixed
+
+- **A download held while the VPN tunnel was down could stay paused for ever after the tunnel came
+  back.** Releasing it writes a line on its history, numbered after the last line read. Those lines were
+  not always read in order, so the number could be one already taken. The save then failed on every
+  check. The download stayed held, a manual resume was refused under the default policy, and Cinomni
+  went on reporting the tunnel as verified. Two downloads held at once were enough. The next number is
+  now one past the highest, so the release lands and the download carries on from where it stopped. An
+  acquisition and an import number their history the same way and had the same weakness, so a change
+  to either could fail the same way and not be saved. They are fixed too.
+
+
 ## [0.1.0-alpha.5] - 2026-12-10
 
 **Usenet for a release that is already a video, Quick Sync on Intel, a film's IMDb id, and a picture

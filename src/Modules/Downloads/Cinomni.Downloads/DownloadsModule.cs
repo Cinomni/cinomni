@@ -15,6 +15,7 @@ using Cinomni.Operations;
 using Cinomni.Torrent.Grpc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
 namespace Cinomni.Downloads;
@@ -111,7 +112,15 @@ public static class DownloadsModule
         configureUsenet?.Invoke(usenet);
         usenet.Validate();
         services.AddSingleton(usenet);
+        services.TryAddSingleton<IUsenetTools, UsenetToolbox>();
+        // One per process: it is what lets a pause or a removal stop the step running on a download.
+        services.AddSingleton<UsenetStepGate>();
+        services.AddScoped<UsenetTaskStore>();
         services.AddScoped<UsenetDownloadService>();
+        services.AddScoped<UsenetPostProcessor>();
+        // Verifying, repairing and unpacking take minutes to hours, so they run in a loop of their own and
+        // never inside the command queue every module shares.
+        services.AddHostedService<UsenetPostProcessWorker>();
         services.AddCommand<AdvanceUsenetCommand>(DownloadCommandNames.AdvanceUsenet);
         services.AddScoped<ICommandHandler<AdvanceUsenetCommand>, AdvanceUsenetCommandHandler>();
         services.AddScheduledJob<AdvanceUsenetCommand>(

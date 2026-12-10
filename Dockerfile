@@ -61,13 +61,40 @@ RUN dotnet publish src/Host/Cinomni.Host/Cinomni.Host.csproj \
         -p:BuildDate="${CINOMNI_BUILD_DATE}"
 
 # ---------------------------------------------------------------------------
-# Stage 3 — the runtime.
+# Stage 3 — the PostgreSQL repository's signing key, checked before anything trusts it.
 # ---------------------------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime
+# Ubuntu 26.04 packages only PostgreSQL 18's client, and the backup needs 16's (see the runtime stage).
+# PostgreSQL's own apt repository (apt.postgresql.org, "PGDG") builds 16 for this release. Its key is
+# fetched here, in a stage of its own so gnupg never reaches the runtime image, and refused unless it is
+# exactly one primary key with the repository's published fingerprint. Only the binary keyring is copied
+# on, and apt trusts it for that one repository and nothing else (signed-by).
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-resolute@sha256:f198eefd7be1ca040f297ebad00bd4b61537fb3e827971b0ae83e5be87bf99a6 AS pgdg-key
+
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates curl gnupg \
+    && curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+        --output /tmp/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+    && test "$(gpg --show-keys --with-colons /tmp/pgdg.asc | grep -c '^pub:')" = 1 \
+    && test "$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10; exit }')" \
+        = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8" \
+    && gpg --dearmor --output /pgdg.gpg /tmp/pgdg.asc
+
+# ---------------------------------------------------------------------------
+# Stage 4 — the runtime.
+# ---------------------------------------------------------------------------
+# Ubuntu 26.04 ("resolute"). It moved from 24.04 for one reason: the libplacebo 24.04 carries (6.338) drew
+# Dolby Vision with blocks and stripes that changed from run to run, and 26.04's (7.360, with FFmpeg 8.0)
+# draws it right. DEPLOYMENT.md section 9, "HDR and Dolby Vision", has the measurements.
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-resolute@sha256:f198eefd7be1ca040f297ebad00bd4b61537fb3e827971b0ae83e5be87bf99a6 AS runtime
 
 # ffmpeg carries both ffmpeg and ffprobe — the two binaries Playback and Import launch by argv, and the
 # reason the application cannot run on a bare runtime image. curl exists only so the HEALTHCHECK below
 # has something to probe with: the runtime image ships no HTTP client at all.
+#
+# mesa-vulkan-drivers gives FFmpeg's libplacebo filter a Vulkan device, which is where Dolby Vision colour
+# is read from a file's own metadata: llvmpipe on the CPU everywhere, and Mesa's Intel and AMD drivers
+# for a GPU passed to the container. An NVIDIA GPU brings its own Vulkan driver through the container
+# toolkit (docker-compose.nvidia.yml). The hardware test proves a device works before any plan uses it.
 #
 # postgresql-client-16 carries pg_dump, pg_restore and psql. It ships here rather than being the
 # operator's problem because a backup this image cannot take is a backup nobody has: the scheduled job
@@ -75,9 +102,24 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:e4f02c02f087efd118ac2d279306df7
 # lives in one database volume must be able to write that copy without anything else being installed.
 # The major version is pinned to the server's on purpose — a client may dump an older server but a
 # restore needs the two to match, so this line moves when docker-compose.yml's postgres image does.
-# About 4.8 MB installed, and DEPLOYMENT.md records its provenance and licence.
-RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ffmpeg curl postgresql-client-16 \
+# It comes from PGDG (stage 3), pinned below Ubuntu's own archive (priority 100): only what Ubuntu does
+# not have is taken from it, and every library Ubuntu also carries stays Ubuntu's. DEPLOYMENT.md
+# section 12 records the provenance and licence of each package.
+#
+# par2 and unar finish a Usenet download that arrives packed: par2 (par2cmdline) verifies the release
+# and rebuilds the blocks the server did not have, lsar (from unar) lists an archive so it can be
+# judged before anything is extracted, and unar extracts it. Both are launched by argv as child
+# processes, like FFmpeg; nothing links against them. About 25 MB installed on this base with their
+# dependencies (GNUstep base, which unar is written against). Without them a packed release is refused
+# before it is fetched, naming the missing program.
+COPY --from=pgdg-key /pgdg.gpg /usr/share/keyrings/postgresql-pgdg.gpg
+RUN printf '%s\n' \
+        'deb [signed-by=/usr/share/keyrings/postgresql-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt resolute-pgdg main' \
+        > /etc/apt/sources.list.d/postgresql-pgdg.list \
+    && printf '%s\n' 'Package: *' 'Pin: origin apt.postgresql.org' 'Pin-Priority: 100' \
+        > /etc/apt/preferences.d/postgresql-pgdg \
+    && apt-get update \
+    && apt-get install --yes --no-install-recommends ffmpeg curl mesa-vulkan-drivers postgresql-client-16 par2 unar \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -106,7 +148,7 @@ COPY scripts/cinomni-restore.sh ./scripts/cinomni-restore.sh
 # URLs, indexer addresses, password verifiers, session token hashes — so it is created 0700 and the
 # files inside are written 0600. docker-compose.yml puts it on a volume of its own so it is not mixed
 # into whatever the media directory is shared with.
-RUN mkdir -p /data/library /data/downloads /data/transcodes /data/backups \
+RUN mkdir -p /data/library /data/downloads /data/transcodes /data/prepared /data/backups \
     && chown -R "$APP_UID:$APP_UID" /data \
     && chmod 700 /data/backups
 
@@ -133,11 +175,13 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
 ENTRYPOINT ["dotnet", "Cinomni.Host.dll"]
 
 # ---------------------------------------------------------------------------
-# Stage 4 — the hwaccel runtime variant. Built only by docker-compose.hwaccel.yml, never by default.
+# Stage 5 — the hwaccel runtime variant. Built only by docker-compose.hwaccel.yml, never by default.
 # ---------------------------------------------------------------------------
 # Adds the VAAPI/QSV userspace drivers on top of the same runtime image. The base `runtime` target
 # above stays free of GPU-vendor packages — the same "opt-in, never baked into the base image" rule
-# the VPN overlay follows for gluetun (section 8). NVENC needs no package here at all:
+# the VPN overlay follows for gluetun (section 8). Mesa's open Vulkan drivers are the one exception and
+# live in the base: llvmpipe, among them, is how a host with no GPU reads Dolby Vision colour at all, and
+# Ubuntu packages it together with the GPU drivers. NVENC needs no package here at all:
 # nvidia-container-toolkit injects the proprietary driver libraries into the container at start, and
 # ffmpeg's own h264_nvenc support only ever needed the BSD-licensed, header-only ffnvcodec headers
 # already present when the base image's ffmpeg was built — see docker-compose.nvidia.yml.

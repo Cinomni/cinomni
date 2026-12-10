@@ -21,6 +21,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="Fixtures\**\*.rar" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Modules\Downloads\Cinomni.Downloads\Cinomni.Downloads.csproj" />
     <ProjectReference Include="..\..\src\Modules\Downloads\Cinomni.Downloads.Contracts\Cinomni.Downloads.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Modules\Acquisition\Cinomni.Acquisition\Cinomni.Acquisition.csproj" />

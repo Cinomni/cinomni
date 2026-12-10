@@ -31,6 +31,24 @@ public sealed class DownloadTaskFsmTests
     }
 
     [Fact]
+    public void A_history_loaded_out_of_order_still_numbers_the_next_line_after_the_highest()
+    {
+        // EF Core loads an Include'd collection in no particular order. Two downloads written at the same
+        // moment came back as 1, 2, 3, 0, and numbering "after the last row" gave a seq that already
+        // existed: the save failed on the key, every time, and a held download was never released.
+        var task = NewTask();
+        task.MarkDownloading(Now);
+        Assert.True(task.HoldForNetwork("the tunnel is down", Now));
+        task.History.Reverse();
+
+        Assert.True(task.ReleaseNetworkHold(Now));
+
+        var seqs = task.History.Select(h => h.Seq).ToList();
+        Assert.Equal(seqs.Count, seqs.Distinct().Count());
+        Assert.Equal(seqs.Count - 1, seqs.Max());
+    }
+
+    [Fact]
     public void MarkDownloading_advances_once_and_sets_started()
     {
         var task = NewTask();

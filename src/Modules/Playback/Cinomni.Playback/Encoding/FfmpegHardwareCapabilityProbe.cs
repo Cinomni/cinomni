@@ -48,14 +48,19 @@ public sealed partial class FfmpegHardwareCapabilityProbe(
             var candidates = CandidateBackends(
                 hwaccels, encoders, Exists(options.DevicePath), Exists(options.NvidiaDevicePath), OperatingSystem.IsWindows());
             var tests = await RunTestsAsync(candidates, encoders, cancellationToken);
+            var vaapiEncodes = tests.Any(t => t is { Backend: EncoderBackend.Vaapi, Kind: ProbeTestKind.Encode, Codec: "h264", Passed: true });
+            var (dolbyVision, dolbyVisionReport) = await ProbeDolbyVisionAsync(filters, vaapiEncodes, cancellationToken);
 
             var report = new HardwareProbeReport(
                 version,
                 $"{RuntimeInformation.OSDescription} ({RuntimeInformation.OSArchitecture})",
                 DateTimeOffset.UtcNow,
                 hwaccels,
-                tests);
-            return Summarize(tests, encoders, filters) with { Report = report };
+                tests)
+            {
+                DolbyVision = dolbyVisionReport,
+            };
+            return Summarize(tests, encoders, filters, dolbyVision) with { Report = report };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -126,6 +131,88 @@ public sealed partial class FfmpegHardwareCapabilityProbe(
     }
 
     private static string CodecName(VideoOutputCodec codec) => codec == VideoOutputCodec.Hevc ? "hevc" : "h264";
+
+    /// <summary>
+    /// Whether this host can read Dolby Vision colour from a file's metadata, and on which Vulkan device.
+    /// It needs, in order: a libplacebo filter that applies Dolby Vision metadata, a Vulkan device, a
+    /// libplacebo at least <see cref="DolbyVisionSupport.MinimumLibplaceboApi"/>, and a real conversion
+    /// on the device — a GPU tried before a CPU implementation. Each "no" is kept in words for the
+    /// Console. With a VAAPI encoder, the shape of the conversion beside it is tried too.
+    /// </summary>
+    private async Task<(DolbyVisionCapability? Capability, DolbyVisionProbeReport Report)> ProbeDolbyVisionAsync(
+        IReadOnlyList<string> filters, bool vaapiEncodes, CancellationToken cancellationToken)
+    {
+        static (DolbyVisionCapability?, DolbyVisionProbeReport) No(
+            string? libplacebo, IReadOnlyList<VulkanDevice> devices, IReadOnlyList<ColourTestResult> tests, string why) =>
+            (null, new DolbyVisionProbeReport(libplacebo, devices, tests, why));
+
+        if (!filters.Contains("libplacebo", StringComparer.OrdinalIgnoreCase))
+        {
+            return No(null, [], [], "This FFmpeg build has no libplacebo filter.");
+        }
+
+        var help = await RunAsync(FfmpegCommand.LibplaceboHelp(), cancellationToken);
+        if (!help.Stdout.Contains("apply_dolbyvision", StringComparison.Ordinal))
+        {
+            return No(null, [], [], "This FFmpeg's libplacebo filter cannot apply Dolby Vision metadata.");
+        }
+
+        var listing = await RunAsync(FfmpegCommand.VulkanListing(), cancellationToken);
+        var devices = DolbyVisionSupport.ParseDevices(listing.Stderr);
+        var libplacebo = DolbyVisionSupport.ParseLibplacebo(listing.Stderr);
+        if (devices.Count == 0)
+        {
+            return No(libplacebo?.Version, [], [],
+                "FFmpeg found no Vulkan device: no Vulkan driver is installed, or no GPU was passed to the container.");
+        }
+
+        if (libplacebo is not { } placebo)
+        {
+            return No(null, devices, [], "libplacebo did not start on Vulkan: " + (Failure(listing, null) ?? "it said nothing"));
+        }
+
+        if (placebo.Api < DolbyVisionSupport.MinimumLibplaceboApi)
+        {
+            return No(placebo.Version, devices, [],
+                $"libplacebo v{placebo.Version} is older than v7.{DolbyVisionSupport.MinimumLibplaceboApi}: its Dolby Vision "
+                + "picture was seen to come out with blocks and stripes, so it is not used. A newer FFmpeg build is needed.");
+        }
+
+        var candidates = DolbyVisionSupport.Candidates(devices, options.VulkanDevice);
+        if (candidates.Count == 0)
+        {
+            return No(placebo.Version, devices, [],
+                $"No Vulkan device matches {DolbyVisionSupport.DeviceSetting} ('{options.VulkanDevice.Trim()}').");
+        }
+
+        var tests = new List<ColourTestResult>();
+        VulkanDevice? chosen = null;
+        foreach (var device in candidates)
+        {
+            var run = await RunAsync(FfmpegCommand.ColourTest(device.Index), cancellationToken);
+            tests.Add(new ColourTestResult($"{device.Index}: {device}", run.ExitCode == 0, Failure(run, null)));
+            if (run.ExitCode == 0)
+            {
+                chosen = device;
+                break;
+            }
+        }
+
+        if (chosen is null)
+        {
+            return No(placebo.Version, devices, tests, "libplacebo failed on every Vulkan device it was tried on.");
+        }
+
+        var withVaapi = false;
+        if (vaapiEncodes)
+        {
+            var run = await RunAsync(FfmpegCommand.ColourVaapiTest(options.DevicePath), cancellationToken);
+            withVaapi = run.ExitCode == 0;
+            tests.Add(new ColourTestResult("beside VAAPI", withVaapi, Failure(run, null)));
+        }
+
+        return (new DolbyVisionCapability(chosen, withVaapi), new DolbyVisionProbeReport(placebo.Version, devices, tests, null));
+    }
 
     /// <summary>The last thing FFmpeg complained about, with the sample's directory taken out; null when it succeeded.</summary>
     private static string? Failure(RunResult run, string? workspace)
@@ -363,10 +450,13 @@ public sealed partial class FfmpegHardwareCapabilityProbe(
     /// Pure: what the tests proved. A backend is available when its H.264 encode worked; it encodes HEVC
     /// when that test worked too; it decodes a codec when the device-pipeline decode of that codec worked.
     /// The build's software HEVC encoder and the filters tone mapping and burn-in need are read off its
-    /// own listings.
+    /// own listings. Dolby Vision colour is what its own tests proved, passed through.
     /// </summary>
     internal static HardwareCapabilities Summarize(
-        IReadOnlyList<ProbeTestResult> tests, IReadOnlyList<string> encoders, IReadOnlyList<string> filters)
+        IReadOnlyList<ProbeTestResult> tests,
+        IReadOnlyList<string> encoders,
+        IReadOnlyList<string> filters,
+        DolbyVisionCapability? dolbyVision = null)
     {
         var passed = tests.Where(t => t.Passed).ToList();
         var available = passed
@@ -393,6 +483,7 @@ public sealed partial class FfmpegHardwareCapabilityProbe(
             SoftwareHevc = Has(encoders, "libx265"),
             ToneMapping = Has(filters, "zscale") && Has(filters, "tonemap"),
             SubtitleOverlay = Has(filters, "overlay"),
+            DolbyVision = dolbyVision,
         };
     }
 }

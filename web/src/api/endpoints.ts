@@ -66,10 +66,12 @@ import type {
   MonitoringMode,
   NextUpEpisode,
   OperationsSetting,
+  PictureCropStatus,
   PlaybackProgressView,
   PlaybackSessionDetail,
   PlaybackTicket,
   HardwareReport,
+  PreparedCopyReport,
   ProgressBody,
   RefreshMetadataRequest,
   ReleaseEvaluation,
@@ -356,12 +358,19 @@ export const playbackApi = {
   hardware: (signal?: AbortSignal) => api.get<HardwareReport>('/api/playback/hardware', signal),
   /** Runs the hardware probe again — real test encodes and decodes — and returns what it found. */
   probeHardware: () => api.post<HardwareReport>('/api/playback/hardware/probe'),
+  /** The copies prepared for files this server cannot convert as fast as they play (administrators). */
+  preparedCopies: (signal?: AbortSignal) => api.get<PreparedCopyReport>('/api/playback/prepared-copies', signal),
+  /** Removes a prepared copy that is not being made right now; the file converts live again until a new one is ready. */
+  removePreparedCopy: (id: string) => api.del<void>(`/api/playback/prepared-copies/${id}`),
   /** Records the subtitle track the viewer switched to (null: off), so the title remembers it. */
   chooseSubtitle: (sessionId: string, subtitleStreamIndex: number | null) =>
     api.put<void>(`/api/playback/sessions/${sessionId}/subtitle`, { subtitleStreamIndex }),
   /** The stop sent as the page goes away: it must survive the unload and keep the token out of the URL. */
   stopOnUnload: (sessionId: string) => postOnUnload(`/api/playback/sessions/${sessionId}/stop`),
   session: (id: string) => api.get<PlaybackSessionDetail>(`/api/playback/sessions/${id}`),
+  /** Asked again during a session that started before its file's black bars were looked at. */
+  pictureArea: (sessionId: string, signal?: AbortSignal) =>
+    api.get<PictureCropStatus>(`/api/playback/sessions/${sessionId}/picture-area`, signal),
   resume: (assetId: string) => api.get<PlaybackProgressView | undefined>(`/api/playback/progress/${assetId}`),
   // Batch form: the watched flags of a whole season in one call. Repeated query parameter.
   progressFor: (assetIds: readonly string[]) => {

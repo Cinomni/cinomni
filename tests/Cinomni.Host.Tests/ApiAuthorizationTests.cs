@@ -106,6 +106,8 @@ public sealed class ApiAuthorizationTests
         "GET /api/playback/sessions/{id}/stream",
         "GET /api/playback/sessions/{id}/hls/{file}",
         "GET /api/playback/sessions/{id}/subtitles/{index}",
+        // The picture area of your own session's file, once it has been looked at: the player crops to it.
+        "GET /api/playback/sessions/{id}/picture-area",
         "PUT /api/playback/sessions/{id}/subtitle",
         "GET /api/playback/progress/{assetId}",
         // Both resolve the caller from the principal, so they can only ever return your own progress:
@@ -163,6 +165,21 @@ public sealed class ApiAuthorizationTests
         var routes = Surface().ToDictionary(route => route.Key, StringComparer.Ordinal);
 
         foreach (var key in new[] { "GET /api/playback/hardware/", "POST /api/playback/hardware/probe" })
+        {
+            Assert.True(routes.TryGetValue(key, out var route), $"{key} is not mapped");
+            Assert.True(route.RequiresAdministrator, $"{key} is open to any authenticated account");
+            Assert.DoesNotContain(key, UserFacing);
+        }
+    }
+
+    [Fact]
+    public void The_prepared_copies_and_their_removal_are_mapped_and_operator_only()
+    {
+        // The list names every file a copy was made of and the disk it takes; removing one costs hours of
+        // CPU to make again. Viewers only ever meet a copy as the stream they are given.
+        var routes = Surface().ToDictionary(route => route.Key, StringComparer.Ordinal);
+
+        foreach (var key in new[] { "GET /api/playback/prepared-copies/", "DELETE /api/playback/prepared-copies/{id}" })
         {
             Assert.True(routes.TryGetValue(key, out var route), $"{key} is not mapped");
             Assert.True(route.RequiresAdministrator, $"{key} is open to any authenticated account");

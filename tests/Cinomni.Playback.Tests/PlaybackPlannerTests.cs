@@ -336,6 +336,124 @@ public sealed class PlaybackPlannerTests
         Assert.Contains(plan.Decisions, d => d is { Property: "dynamicRange", Actual: "DoVi", Verdict: "fail" });
     }
 
+    private static readonly VulkanDevice Gpu = new(1, "AMD Radeon RX 7800 XT", "discrete");
+
+    private static PlaybackSource DolbyVisionFilm(int? profile) =>
+        new("matroska", "hevc", 2160, ["aac"], 3840, VideoRange: VideoRangeType.DoVi, DolbyVisionProfile: profile);
+
+    [Fact]
+    public void Dolby_vision_profile_5_is_read_from_its_metadata_where_the_probe_proved_a_vulkan_device()
+    {
+        _hardwareCapabilities.Publish(FullBuild with { DolbyVision = new DolbyVisionCapability(Gpu, WithVaapi: false) });
+
+        var plan = _planner.Plan(DolbyVisionFilm(profile: 5), Client(video: ["h264"]));
+
+        Assert.True(plan.ToneMapped);
+        Assert.Equal(1, plan.DolbyVisionDevice);
+        Assert.Contains(plan.Decisions, d => d is { Property: "dynamicRange", Actual: "DoVi", Verdict: "ok" });
+        Assert.Contains(plan.Decisions, d => d is { Property: "dolbyVisionColour", Actual: "profile 5", Verdict: "ok" });
+        Assert.Contains(plan.TranscodeReasons, r => r.Contains(
+            "its colour is interpreted from its metadata on AMD Radeon RX 7800 XT (discrete)", StringComparison.Ordinal));
+        Assert.DoesNotContain(plan.TranscodeReasons, r => r.Contains("cannot interpret", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(8)]
+    [InlineData(7)]
+    [InlineData(null)]
+    public void Every_dolby_vision_profile_and_an_unread_one_is_read_from_its_metadata_too(int? profile)
+    {
+        // An unread profile was taken for HDR10, which is right for 7 and 8 and wrong for 5: with the
+        // metadata read, nothing is guessed.
+        _hardwareCapabilities.Publish(FullBuild with { DolbyVision = new DolbyVisionCapability(Gpu, WithVaapi: false) });
+
+        var plan = _planner.Plan(DolbyVisionFilm(profile), Client(video: ["h264"]));
+
+        Assert.Equal(1, plan.DolbyVisionDevice);
+        Assert.Contains(plan.Decisions, d => d is { Property: "dolbyVisionColour", Verdict: "ok" }
+            && d.Actual == (profile is { } p ? $"profile {p}" : "profile not read"));
+    }
+
+    [Fact]
+    public void Hdr10_keeps_the_hdr10_curve_even_where_dolby_vision_could_be_read()
+    {
+        _hardwareCapabilities.Publish(FullBuild with { DolbyVision = new DolbyVisionCapability(Gpu, WithVaapi: false) });
+        var hdr10 = new PlaybackSource("matroska", "hevc", 2160, ["aac"], VideoRange: VideoRangeType.Hdr10);
+
+        var plan = _planner.Plan(hdr10, Client(video: ["h264"]));
+
+        Assert.True(plan.ToneMapped);
+        Assert.Null(plan.DolbyVisionDevice);
+        Assert.DoesNotContain(plan.Decisions, d => d.Property == "dolbyVisionColour");
+    }
+
+    [Fact]
+    public void A_cpu_vulkan_device_reads_the_colour_and_the_plan_says_it_is_slow()
+    {
+        var llvmpipe = new VulkanDevice(0, "llvmpipe (LLVM 20.1.2, 256 bits)", "software");
+        _hardwareCapabilities.Publish(FullBuild with { DolbyVision = new DolbyVisionCapability(llvmpipe, WithVaapi: false) });
+
+        var plan = _planner.Plan(DolbyVisionFilm(profile: 5), Client(video: ["h264"]));
+
+        Assert.Equal(0, plan.DolbyVisionDevice);
+        Assert.Contains(plan.TranscodeReasons, r => r.Contains("far slower than on a GPU", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Dolby_vision_with_tone_mapping_off_is_not_converted()
+    {
+        _hardwareCapabilities.Publish(FullBuild with { DolbyVision = new DolbyVisionCapability(Gpu, WithVaapi: false) });
+        _transcoding.Current = TranscodingOptions.Default with { ToneMapping = false };
+
+        var plan = _planner.Plan(DolbyVisionFilm(profile: 5), Client(video: ["h264"]));
+
+        Assert.False(plan.ToneMapped);
+        Assert.Null(plan.DolbyVisionDevice);
+        Assert.Contains(plan.TranscodeReasons, r => r.Contains("Tone mapping is off", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Dolby_vision_moves_to_the_cpu_encoder_where_it_could_not_be_read_beside_vaapi()
+    {
+        _hardwareCapabilities.Publish(new HardwareCapabilities([EncoderBackend.Vaapi])
+        {
+            ToneMapping = true,
+            DolbyVision = new DolbyVisionCapability(Gpu, WithVaapi: false),
+        });
+
+        var plan = _planner.Plan(DolbyVisionFilm(profile: 5), Client(video: ["h264"]));
+
+        Assert.Equal(EncoderBackend.Software, plan.Backend);
+        Assert.False(plan.DecodeAccelerated);
+        Assert.Equal(1, plan.DolbyVisionDevice);
+        Assert.Contains(plan.AccelerationReasons, r => r.Contains("beside a VAAPI encode", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Dolby_vision_stays_on_vaapi_where_the_probe_saw_it_work_there()
+    {
+        _hardwareCapabilities.Publish(new HardwareCapabilities([EncoderBackend.Vaapi])
+        {
+            ToneMapping = true,
+            DolbyVision = new DolbyVisionCapability(Gpu, WithVaapi: true),
+        });
+
+        var plan = _planner.Plan(DolbyVisionFilm(profile: 5), Client(video: ["h264"]));
+
+        Assert.Equal(EncoderBackend.Vaapi, plan.Backend);
+        Assert.Equal(1, plan.DolbyVisionDevice);
+    }
+
+    [Fact]
+    public void A_plan_persisted_before_dolby_vision_was_read_reads_back_as_no_such_conversion()
+    {
+        var plan = PlaybackPlan.FromJson("""{"method":"Transcode","decisions":[],"transcodeReasons":[],"backend":"Software","accelerationReasons":[],"decodeAccelerated":false,"toneMapped":true}""");
+
+        Assert.Null(plan.DolbyVisionDevice);
+        var withDevice = (plan with { DolbyVisionDevice = 2 }).ToJson();
+        Assert.Equal(2, PlaybackPlan.FromJson(withDevice).DolbyVisionDevice);
+    }
+
     [Fact]
     public void An_hdr_source_without_tone_mapping_filters_is_converted_and_the_washed_out_colours_explained()
     {
@@ -346,6 +464,134 @@ public sealed class PlaybackPlannerTests
 
         Assert.False(plan.ToneMapped);
         Assert.Contains(plan.TranscodeReasons, r => r.Contains("washed out", StringComparison.Ordinal));
+    }
+
+    private static readonly PixelRect Scope = new(0, 138, 1920, 804);
+
+    private static PlaybackSource Letterboxed(string videoCodec = "hevc", VideoRangeType? range = null, int? imageSubtitle = null) =>
+        new("matroska", videoCodec, 1080, ["aac"], 1920, VideoRange: range, ImageSubtitleIndex: imageSubtitle, PictureArea: Scope);
+
+    [Fact]
+    public void A_conversion_crops_black_bars_the_file_carries_out_of_the_stream()
+    {
+        var plan = _planner.Plan(Letterboxed(), Client(video: ["h264"]));
+
+        Assert.Equal(PlaybackMethod.Transcode, plan.Method);
+        Assert.Equal(new FrameCrop(Scope, 1920, 1080), plan.StreamCrop);
+        Assert.Contains(plan.Decisions, d => d is { Property: "pictureArea", Actual: "in the stream", Verdict: "ok" });
+        Assert.Contains(plan.TranscodeReasons, r => r.Contains("cropped out of the stream", StringComparison.Ordinal));
+        Assert.Equal(new StreamCropView(0, 138, 1920, 804), plan.ToView().StreamCrop);
+    }
+
+    [Fact]
+    public void A_crop_in_the_stream_lands_on_even_pixels()
+    {
+        var odd = Letterboxed() with { PictureArea = new PixelRect(1, 139, 1917, 801) };
+
+        var plan = _planner.Plan(odd, Client(video: ["h264"]));
+
+        Assert.Equal(new PixelRect(2, 140, 1916, 800), plan.StreamCrop?.Picture);
+    }
+
+    [Fact]
+    public void A_frame_of_unknown_size_is_not_cropped_in_the_stream()
+    {
+        // The crop is scaled from the frame; a frame of no known size gives nothing safe to scale from.
+        var plan = _planner.Plan(Letterboxed() with { VideoWidth = null }, Client(video: ["h264"]));
+
+        Assert.Equal(PlaybackMethod.Transcode, plan.Method);
+        Assert.Null(plan.StreamCrop);
+    }
+
+    /// <summary>A 2.39:1 film stored as UHD, cropped by every ceiling a conversion can have.</summary>
+    [Theory]
+    [InlineData(null, null, null, 1920, 800)] // the software encoder's own 1080-line cap
+    [InlineData(720, null, null, 1280, 532)] // the server's maximum resolution
+    [InlineData(null, 480, null, 852, 354)] // the client's screen
+    [InlineData(null, null, "720p", 1280, 532)] // a quality rung, which also caps the width
+    public void A_cropped_stream_comes_out_no_larger_than_its_frame_would_have(
+        int? serverMaxHeight, int? clientMaxHeight, string? quality, int width, int height)
+    {
+        _transcoding.Current = TranscodingOptions.Default with { MaxHeight = serverMaxHeight };
+        var uhd = new PlaybackSource(
+            "matroska", "hevc", 2160, ["aac"], 3840, PictureArea: new PixelRect(0, 280, 3840, 1600));
+        var rung = quality is null ? null : QualityLadder.Steps.Single(s => s.Id == quality);
+
+        var plan = _planner.Plan(uhd, Client(video: ["h264"], maxHeight: clientMaxHeight), rung);
+        var args = FfmpegCommand.Transcode(
+            new TranscodeRequest(
+                "/lib/film.mkv", "/tx/session", "libx264", "aac", plan.Backend, plan.DecodeAccelerated, 1, null,
+                plan.TargetMaxWidth, plan.TargetMaxHeight, plan.TargetBitrateKbps) { Crop = plan.StreamCrop },
+            plan.Backend,
+            segmentSeconds: 6,
+            "/dev/dri/renderD128");
+
+        var chain = args[args.ToList().IndexOf("-vf") + 1];
+        Assert.StartsWith($"crop=3840:1600:0:280,scale={width}:{height},", chain, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_file_played_as_is_or_repackaged_is_never_cropped_in_the_stream()
+    {
+        // Nothing is re-encoded, so there is no frame to crop: the player does it.
+        var direct = _planner.Plan(Letterboxed(videoCodec: "h264"), Client());
+        var remux = _planner.Plan(Letterboxed(videoCodec: "h264"), Client(containers: ["mp4"]));
+
+        Assert.Equal(PlaybackMethod.DirectPlay, direct.Method);
+        Assert.Equal(PlaybackMethod.Remux, remux.Method);
+        Assert.Null(direct.StreamCrop);
+        Assert.Null(remux.StreamCrop);
+        Assert.DoesNotContain(direct.Decisions, d => d.Property == "pictureArea");
+    }
+
+    [Fact]
+    public void A_burned_in_subtitle_keeps_the_frame_whole()
+    {
+        _hardwareCapabilities.Publish(FullBuild);
+
+        var plan = _planner.Plan(Letterboxed(videoCodec: "h264", imageSubtitle: 4), Client());
+
+        Assert.Equal(4, plan.BurnInSubtitleIndex);
+        Assert.Null(plan.StreamCrop);
+        Assert.Contains(plan.Decisions, d => d is { Property: "pictureArea", Actual: "whole", Verdict: "fail" });
+    }
+
+    [Fact]
+    public void Frames_that_stay_on_the_gpu_are_left_for_the_player_to_crop()
+    {
+        _hardwareCapabilities.Publish(new HardwareCapabilities(
+            [EncoderBackend.Vaapi], [new DecodeCapability(EncoderBackend.Vaapi, "hevc")]));
+
+        var plan = _planner.Plan(Letterboxed(), Client(video: ["h264"]));
+
+        Assert.True(plan.DecodeAccelerated);
+        Assert.Null(plan.StreamCrop);
+        Assert.Contains(plan.Decisions, d => d is { Property: "pictureArea", Actual: "by the player" });
+        Assert.Contains(plan.TranscodeReasons, r => r.Contains("cropped by the player", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_hardware_conversion_already_filtering_in_system_memory_crops_there()
+    {
+        // Tone mapping already brings the frame down from the GPU; the crop rides along at no extra cost.
+        _hardwareCapabilities.Publish(new HardwareCapabilities(
+            [EncoderBackend.Vaapi], [new DecodeCapability(EncoderBackend.Vaapi, "hevc")]) { ToneMapping = true });
+
+        var plan = _planner.Plan(Letterboxed(range: VideoRangeType.Hdr10), Client(video: ["h264"]));
+
+        Assert.True(plan.ToneMapped);
+        Assert.Equal(Scope, plan.StreamCrop?.Picture);
+    }
+
+    [Fact]
+    public void A_stream_crop_round_trips_through_json()
+    {
+        var plan = _planner.Plan(Letterboxed(), Client(video: ["h264"]));
+
+        var restored = PlaybackPlan.FromJson(plan.ToJson());
+
+        Assert.Equal(new FrameCrop(Scope, 1920, 1080), restored.StreamCrop);
+        Assert.Null(PlaybackPlan.FromJson(_planner.Plan(Mkv(videoCodec: "hevc"), Client(video: ["h264"])).ToJson()).StreamCrop);
     }
 
     [Fact]

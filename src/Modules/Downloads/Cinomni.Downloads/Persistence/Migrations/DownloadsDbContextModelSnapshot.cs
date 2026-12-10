@@ -212,6 +212,11 @@ namespace Cinomni.Downloads.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("upload_rate");
 
+                    b.Property<string>("UsenetPhase")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("usenet_phase");
+
                     b.Property<Guid>("WorkId")
                         .HasColumnType("uuid")
                         .HasColumnName("work_id");
