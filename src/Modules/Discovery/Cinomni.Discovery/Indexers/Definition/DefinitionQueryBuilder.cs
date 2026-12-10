@@ -32,14 +32,33 @@ internal static class DefinitionQueryBuilder
                 $"Definition declares no search request for content kind '{criterion.ContentKind}'."));
         }
 
-        var category = request.CategoryMap is not null && request.CategoryMap.TryGetValue(criterion.ContentKind, out var mapped)
+        // Looked up by the kind the request declares, not by the criterion's own spelling: the request was
+        // chosen ignoring case, so its category must be too, and this is the lookup the parser judges a
+        // template by (IndexerDefinitionParser.YearKeepsTheHost).
+        var declaredKind = request.ContentKinds.First(kind =>
+            string.Equals(kind, criterion.ContentKind, StringComparison.OrdinalIgnoreCase));
+        var category = request.CategoryMap is not null && request.CategoryMap.TryGetValue(declaredKind, out var mapped)
             ? mapped
             : string.Empty;
 
+        // Nothing to search for is not sent. The manual search endpoint accepts an empty term, which asks a
+        // site for nothing, and an empty term next to an unknown year could collapse a path the parser
+        // accepted ('/{{year}}{{term}}/search') into another host's '//search'.
+        var term = TermValue(criterion);
+        if (string.IsNullOrWhiteSpace(term))
+        {
+            return Result<DefinitionSearchQuery>.Failure(new Error(
+                "discovery.definition.query.empty_term", "There is nothing to search for: the search term is empty."));
+        }
+
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["term"] = TermValue(criterion),
+            ["term"] = term,
             ["category"] = category,
+            // Kept out of the term on purpose: a site that takes the year as a parameter of its own
+            // would otherwise see it twice, and one that ignores it would match fewer releases. A
+            // definition puts it where its site wants it, or nowhere. No year known substitutes nothing.
+            ["year"] = criterion.Year?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
         };
 
         var url = Substitute(request.UrlTemplate, values);

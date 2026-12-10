@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using System.Text.RegularExpressions;
 using Cinomni.Discovery.Contracts;
 using Cinomni.Kernel.Results;
 
@@ -28,7 +29,7 @@ internal static class IndexerDefinitionParser
     public const int MaxDetailRequests = 20;
 
     private static readonly string[] AllowedContentKinds = ["Movie", "Series", "Season", "Episode"];
-    private static readonly HashSet<string> SearchPlaceholders = new(StringComparer.OrdinalIgnoreCase) { "term", "category" };
+    private static readonly HashSet<string> SearchPlaceholders = new(StringComparer.OrdinalIgnoreCase) { "term", "category", "year" };
     private static readonly HashSet<string> LoginUrlPlaceholders = new(StringComparer.OrdinalIgnoreCase);
     // A login field may carry the credential, or the CSRF token read from the login page — the
     // latter only when the definition actually declares where to read it (validated below), so a
@@ -277,8 +278,65 @@ internal static class IndexerDefinitionParser
             return Result<DefinitionSearchRequest>.Failure(urlTemplate.Error);
         }
 
+        if (!YearKeepsTheHost(urlTemplate.Value, dto.ContentKinds, dto.CategoryMap))
+        {
+            return FailRequest(
+                "discovery.definition.year_outside_path",
+                "'search.requests[].urlTemplate' puts {{year}} where it decides the host: in the address, or so "
+                + "that an unknown year leaves the path starting '//'. Put it later in the path or in the query.");
+        }
+
         return Result<DefinitionSearchRequest>.Success(
             new DefinitionSearchRequest(dto.ContentKinds, method, urlTemplate.Value, dto.CategoryMap));
+    }
+
+    /// <summary>
+    /// Whether every <c>{{year}}</c> in a search template stays out of the part of the URL that names the
+    /// host. An unknown year substitutes nothing, so a root-relative <c>/{{year}}/search</c> becomes the
+    /// protocol-relative <c>//search</c>, and a year in an absolute template's authority names another
+    /// host whatever its value. Either is refused as cross-origin on every search, so it is refused here
+    /// instead of validating cleanly and then finding nothing. Only a template that uses the year is held
+    /// to this: it is the placeholder that is empty whenever a title's year is unknown, and templates
+    /// without it are left as they were so that no stored definition stops parsing.
+    /// <para>
+    /// A root-relative template is substituted the way a search would substitute it for each kind the
+    /// request serves, with no year: the category is that kind's own map entry, empty when the map has
+    /// none, and the term (never empty) stands in as a letter.
+    /// </para>
+    /// </summary>
+    private static bool YearKeepsTheHost(
+        string template, IReadOnlyList<string> contentKinds, IReadOnlyDictionary<string, string>? categoryMap)
+    {
+        var placeholders = FieldTransforms.PlaceholderPattern();
+        static bool Is(Match match, string name) => string.Equals(match.Groups[1].Value, name, StringComparison.OrdinalIgnoreCase);
+
+        if (!placeholders.Matches(template).Any(match => Is(match, "year")))
+        {
+            return true;
+        }
+
+        if (template.StartsWith('/'))
+        {
+            foreach (var kind in contentKinds)
+            {
+                var category = categoryMap is not null && categoryMap.TryGetValue(kind, out var mapped) ? mapped : string.Empty;
+                var withoutYear = placeholders.Replace(template, match =>
+                    Is(match, "year") ? string.Empty
+                    : Is(match, "category") ? FieldTransforms.UrlEncode(category)
+                    : "x");
+                if (withoutYear.StartsWith("//", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        var authorityStart = template.IndexOf("://", StringComparison.Ordinal) + "://".Length;
+        var authorityEnd = template.IndexOfAny(['/', '?', '#'], authorityStart);
+        var pathStart = authorityEnd < 0 ? template.Length : authorityEnd;
+        return !placeholders.Matches(template).Any(match => Is(match, "year") && match.Index < pathStart);
     }
 
     private static Result<DefinitionFields> ValidateFields(FieldsDto dto)

@@ -363,6 +363,88 @@ public sealed class IndexerDefinitionParserTests
     }
 
     [Fact]
+    public void Accepts_the_year_placeholder_in_a_search_url_template()
+    {
+        var result = IndexerDefinitionParser.Parse(ValidDefinition.Replace("{{category}}", "{{year}}"));
+
+        Assert.True(result.IsSuccess);
+        Assert.Contains("{{year}}", result.Value.Search.Requests[0].UrlTemplate);
+    }
+
+    [Theory]
+    // No year known substitutes nothing, and the URL then names another host: "//search" is
+    // protocol-relative, "https://.idx.example" is not the configured one. Every such search would be
+    // refused as cross-origin and come back empty, so the template is refused instead.
+    [InlineData("/{{year}}/search?q={{term}}")]
+    [InlineData("/{{ year }}/search?q={{term}}")]
+    [InlineData("/{{year}}{{year}}/search?q={{term}}")]
+    [InlineData("https://{{year}}.idx.example/search?q={{term}}")]
+    [InlineData("https://idx.example:{{year}}/search?q={{term}}")]
+    [InlineData("https://idx.example{{year}}?q={{term}}")]
+    public void Rejects_a_year_where_an_unknown_one_would_change_the_host(string template)
+    {
+        var result = IndexerDefinitionParser.Parse(
+            ValidDefinition.Replace("https://idx.example/search?q={{term}}&cat={{category}}", template));
+
+        Assert.True(result.IsFailure);
+        Assert.Equal("discovery.definition.year_outside_path", result.Error.Code);
+    }
+
+    [Theory]
+    // The category is only as present as the request's own map makes it: a kind with no entry
+    // substitutes nothing, and an empty category next to an unknown year collapses the path as well.
+    [InlineData("""{ "Movie": "51" }""", true)]
+    [InlineData("""{ "Series": "52" }""", false)]
+    [InlineData("""{ "Movie": "" }""", false)]
+    [InlineData("null", false)]
+    public void Judges_a_year_beside_the_category_by_the_requests_own_category_map(string categoryMap, bool accepted)
+    {
+        var definition = $$$"""
+            {
+              "schemaVersion": 1,
+              "resultKind": "Torrent",
+              "search": {
+                "requests": [{
+                  "contentKinds": ["Movie"],
+                  "method": "Get",
+                  "urlTemplate": "/{{year}}{{category}}/search?q={{term}}",
+                  "categoryMap": {{{categoryMap}}}
+                }],
+                "responseFormat": "Html",
+                "rows": { "selector": "tr", "maxRows": 10 },
+                "fields": {
+                  "title": { "selector": "a", "attribute": "Text" },
+                  "downloadUrl": { "selector": "a", "attribute": "Href" }
+                }
+              }
+            }
+            """;
+
+        var result = IndexerDefinitionParser.Parse(definition);
+
+        Assert.Equal(accepted, result.IsSuccess);
+        if (!accepted)
+        {
+            Assert.Equal("discovery.definition.year_outside_path", result.Error.Code);
+        }
+    }
+
+    [Theory]
+    [InlineData("/search?q={{term}}%20{{year}}")]
+    [InlineData("/search/{{term}}/{{year}}/")]
+    [InlineData("/{{year}}?q={{term}}")]
+    [InlineData("/x{{year}}/search?q={{term}}")]
+    [InlineData("/{{category}}/{{year}}?q={{term}}")]
+    [InlineData("https://idx.example/{{year}}/search?q={{term}}")]
+    public void Accepts_a_year_that_cannot_change_the_host(string template)
+    {
+        var result = IndexerDefinitionParser.Parse(
+            ValidDefinition.Replace("https://idx.example/search?q={{term}}&cat={{category}}", template));
+
+        Assert.True(result.IsSuccess);
+    }
+
+    [Fact]
     public void Rejects_a_url_template_referencing_an_unknown_placeholder()
     {
         var result = IndexerDefinitionParser.Parse(
