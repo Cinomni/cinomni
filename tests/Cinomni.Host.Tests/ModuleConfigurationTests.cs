@@ -335,6 +335,22 @@ public sealed class ModuleConfigurationTests
     }
 
     [Fact]
+    public void The_vulkan_device_for_dolby_vision_comes_from_configuration_and_otherwise_lets_the_test_choose()
+    {
+        var configured = Resolve<HardwareCapabilityProbeOptions>(services => services.AddConfiguredPlaybackAdapters(
+            Configuration(new Dictionary<string, string?>
+            {
+                ["Playback:HardwareAcceleration:VulkanDevice"] = "Arc",
+            }),
+            NoRetention));
+        Assert.Equal("Arc", configured.VulkanDevice);
+
+        var defaulted = Resolve<HardwareCapabilityProbeOptions>(services => services.AddConfiguredPlaybackAdapters(
+            Configuration(new Dictionary<string, string?>()), NoRetention));
+        Assert.Equal(string.Empty, defaulted.VulkanDevice);
+    }
+
+    [Fact]
     public void The_codec_whitelists_stay_in_code_and_are_not_configuration()
     {
         // They are a security boundary, not an operator setting: no configuration key may widen them.

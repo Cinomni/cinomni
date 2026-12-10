@@ -336,6 +336,124 @@ public sealed class PlaybackPlannerTests
         Assert.Contains(plan.Decisions, d => d is { Property: "dynamicRange", Actual: "DoVi", Verdict: "fail" });
     }
 
+    private static readonly VulkanDevice Gpu = new(1, "AMD Radeon RX 7800 XT", "discrete");
+
+    private static PlaybackSource DolbyVisionFilm(int? profile) =>
+        new("matroska", "hevc", 2160, ["aac"], 3840, VideoRange: VideoRangeType.DoVi, DolbyVisionProfile: profile);
+
+    [Fact]
+    public void Dolby_vision_profile_5_is_read_from_its_metadata_where_the_probe_proved_a_vulkan_device()
+    {
+        _hardwareCapabilities.Publish(FullBuild with { DolbyVision = new DolbyVisionCapability(Gpu, WithVaapi: false) });
+
+        var plan = _planner.Plan(DolbyVisionFilm(profile: 5), Client(video: ["h264"]));
+
+        Assert.True(plan.ToneMapped);
+        Assert.Equal(1, plan.DolbyVisionDevice);
+        Assert.Contains(plan.Decisions, d => d is { Property: "dynamicRange", Actual: "DoVi", Verdict: "ok" });
+        Assert.Contains(plan.Decisions, d => d is { Property: "dolbyVisionColour", Actual: "profile 5", Verdict: "ok" });
+        Assert.Contains(plan.TranscodeReasons, r => r.Contains(
+            "its colour is interpreted from its metadata on AMD Radeon RX 7800 XT (discrete)", StringComparison.Ordinal));
+        Assert.DoesNotContain(plan.TranscodeReasons, r => r.Contains("cannot interpret", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(8)]
+    [InlineData(7)]
+    [InlineData(null)]
+    public void Every_dolby_vision_profile_and_an_unread_one_is_read_from_its_metadata_too(int? profile)
+    {
+        // An unread profile was taken for HDR10, which is right for 7 and 8 and wrong for 5: with the
+        // metadata read, nothing is guessed.
+        _hardwareCapabilities.Publish(FullBuild with { DolbyVision = new DolbyVisionCapability(Gpu, WithVaapi: false) });
+
+        var plan = _planner.Plan(DolbyVisionFilm(profile), Client(video: ["h264"]));
+
+        Assert.Equal(1, plan.DolbyVisionDevice);
+        Assert.Contains(plan.Decisions, d => d is { Property: "dolbyVisionColour", Verdict: "ok" }
+            && d.Actual == (profile is { } p ? $"profile {p}" : "profile not read"));
+    }
+
+    [Fact]
+    public void Hdr10_keeps_the_hdr10_curve_even_where_dolby_vision_could_be_read()
+    {
+        _hardwareCapabilities.Publish(FullBuild with { DolbyVision = new DolbyVisionCapability(Gpu, WithVaapi: false) });
+        var hdr10 = new PlaybackSource("matroska", "hevc", 2160, ["aac"], VideoRange: VideoRangeType.Hdr10);
+
+        var plan = _planner.Plan(hdr10, Client(video: ["h264"]));
+
+        Assert.True(plan.ToneMapped);
+        Assert.Null(plan.DolbyVisionDevice);
+        Assert.DoesNotContain(plan.Decisions, d => d.Property == "dolbyVisionColour");
+    }
+
+    [Fact]
+    public void A_cpu_vulkan_device_reads_the_colour_and_the_plan_says_it_is_slow()
+    {
+        var llvmpipe = new VulkanDevice(0, "llvmpipe (LLVM 20.1.2, 256 bits)", "software");
+        _hardwareCapabilities.Publish(FullBuild with { DolbyVision = new DolbyVisionCapability(llvmpipe, WithVaapi: false) });
+
+        var plan = _planner.Plan(DolbyVisionFilm(profile: 5), Client(video: ["h264"]));
+
+        Assert.Equal(0, plan.DolbyVisionDevice);
+        Assert.Contains(plan.TranscodeReasons, r => r.Contains("far slower than on a GPU", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Dolby_vision_with_tone_mapping_off_is_not_converted()
+    {
+        _hardwareCapabilities.Publish(FullBuild with { DolbyVision = new DolbyVisionCapability(Gpu, WithVaapi: false) });
+        _transcoding.Current = TranscodingOptions.Default with { ToneMapping = false };
+
+        var plan = _planner.Plan(DolbyVisionFilm(profile: 5), Client(video: ["h264"]));
+
+        Assert.False(plan.ToneMapped);
+        Assert.Null(plan.DolbyVisionDevice);
+        Assert.Contains(plan.TranscodeReasons, r => r.Contains("Tone mapping is off", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Dolby_vision_moves_to_the_cpu_encoder_where_it_could_not_be_read_beside_vaapi()
+    {
+        _hardwareCapabilities.Publish(new HardwareCapabilities([EncoderBackend.Vaapi])
+        {
+            ToneMapping = true,
+            DolbyVision = new DolbyVisionCapability(Gpu, WithVaapi: false),
+        });
+
+        var plan = _planner.Plan(DolbyVisionFilm(profile: 5), Client(video: ["h264"]));
+
+        Assert.Equal(EncoderBackend.Software, plan.Backend);
+        Assert.False(plan.DecodeAccelerated);
+        Assert.Equal(1, plan.DolbyVisionDevice);
+        Assert.Contains(plan.AccelerationReasons, r => r.Contains("beside a VAAPI encode", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Dolby_vision_stays_on_vaapi_where_the_probe_saw_it_work_there()
+    {
+        _hardwareCapabilities.Publish(new HardwareCapabilities([EncoderBackend.Vaapi])
+        {
+            ToneMapping = true,
+            DolbyVision = new DolbyVisionCapability(Gpu, WithVaapi: true),
+        });
+
+        var plan = _planner.Plan(DolbyVisionFilm(profile: 5), Client(video: ["h264"]));
+
+        Assert.Equal(EncoderBackend.Vaapi, plan.Backend);
+        Assert.Equal(1, plan.DolbyVisionDevice);
+    }
+
+    [Fact]
+    public void A_plan_persisted_before_dolby_vision_was_read_reads_back_as_no_such_conversion()
+    {
+        var plan = PlaybackPlan.FromJson("""{"method":"Transcode","decisions":[],"transcodeReasons":[],"backend":"Software","accelerationReasons":[],"decodeAccelerated":false,"toneMapped":true}""");
+
+        Assert.Null(plan.DolbyVisionDevice);
+        var withDevice = (plan with { DolbyVisionDevice = 2 }).ToJson();
+        Assert.Equal(2, PlaybackPlan.FromJson(withDevice).DolbyVisionDevice);
+    }
+
     [Fact]
     public void An_hdr_source_without_tone_mapping_filters_is_converted_and_the_washed_out_colours_explained()
     {

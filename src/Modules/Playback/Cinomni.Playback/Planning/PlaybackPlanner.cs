@@ -118,26 +118,8 @@ public sealed class PlaybackPlanner(
         bool resolutionOk)
     {
         var codec = ChooseOutputCodec(capability, options, capabilities, reasons);
-        var selection = SelectBackend(source.VideoCodec, options, codec);
-
-        var toneMap = false;
-        if (source.IsHdr)
-        {
-            // Profile 5 has no HDR10 base layer. The curve below interprets PQ in a standard YCbCr space,
-            // which is what paints a profile 5 picture green or purple. This FFmpeg cannot read that
-            // colour, so the curve is not applied rather than applied and wrong. Profiles 7 and 8, and a
-            // Dolby Vision file whose profile was not read, still have (or are taken for) an HDR10 base.
-            var profile5 = source.VideoRange == VideoRangeType.DoVi && source.DolbyVisionProfile == 5;
-            toneMap = options.ToneMapping && capabilities.ToneMapping && !profile5;
-            decisions.Add(new PlaybackDecision("dynamicRange", "SDR", source.VideoRange?.ToString() ?? "HDR", Verdict(toneMap)));
-            reasons.Add(profile5
-                ? "the source is Dolby Vision profile 5, which has no HDR10 base layer; the HDR10 tone-mapping curve is not applied, because it would show the wrong colours. This FFmpeg cannot interpret that colour"
-                : !options.ToneMapping
-                    ? "the source is HDR and tone mapping is off in settings; colours may look washed out"
-                    : toneMap
-                        ? $"the source is {source.VideoRange} HDR; it is tone-mapped to SDR while it is converted"
-                        : "the source is HDR but this FFmpeg build has no tone-mapping filters; colours may look washed out");
-        }
+        var colour = PlanColour(source, options, capabilities, SelectBackend(source.VideoCodec, options, codec), decisions, reasons);
+        var selection = colour.Selection;
 
         var softwareCap = SoftwareCap(source, selection.Backend, options, decisions, reasons);
 
@@ -160,9 +142,76 @@ public sealed class PlaybackPlanner(
             TargetMaxHeight: Min(Min(Min(quality?.MaxHeight, resolutionOk ? null : capability.MaxHeight), options.MaxHeight), softwareCap),
             TargetBitrateKbps: Min(quality?.MaxBitrateKbps, options.MaxBitrateKbps),
             OutputCodec: codec,
-            ToneMapped: toneMap,
+            ToneMapped: colour.ToneMapped,
             BurnInSubtitleIndex: burnIn,
-            AudioChannels: audioChannels);
+            AudioChannels: audioChannels,
+            DolbyVisionDevice: colour.DolbyVisionDevice);
+    }
+
+    /// <summary>How an HDR source is brought to SDR, and the backend that does it (see <see cref="PlanColour"/>).</summary>
+    private sealed record ColourPlan(bool ToneMapped, int? DolbyVisionDevice, EncoderBackendSelection Selection);
+
+    /// <summary>
+    /// How an HDR source is brought to SDR. A Dolby Vision source is read from its own metadata on the
+    /// Vulkan device the probe proved, whatever its profile: profile 5 gets its real colour, and a file
+    /// whose profile was not read is no longer guessed at. Without that device, HDR10, HLG and Dolby Vision
+    /// with an HDR10 base layer take the HDR10 curve, and profile 5 takes nothing — that curve reads PQ in
+    /// a standard YCbCr space, which is what paints a profile 5 picture green or purple.
+    /// <para>
+    /// A VAAPI encode keeps the filters' device for its upload, so libplacebo has to open the GPU by
+    /// itself beside it. When the probe saw that fail, the conversion moves to the CPU encoder rather
+    /// than start on VAAPI, fail and fall back.
+    /// </para>
+    /// </summary>
+    private static ColourPlan PlanColour(
+        PlaybackSource source,
+        TranscodingOptions options,
+        HardwareCapabilities capabilities,
+        EncoderBackendSelection selection,
+        List<PlaybackDecision> decisions,
+        List<string> reasons)
+    {
+        if (!source.IsHdr)
+        {
+            return new ColourPlan(false, null, selection);
+        }
+
+        var dolbyVisionSource = source.VideoRange == VideoRangeType.DoVi;
+        if (dolbyVisionSource && options.ToneMapping && capabilities.DolbyVision is { } dolbyVision)
+        {
+            if (selection.Backend == EncoderBackend.Vaapi && !dolbyVision.WithVaapi)
+            {
+                selection = new EncoderBackendSelection(
+                    EncoderBackend.Software,
+                    [.. selection.AccelerationReasons,
+                        "Dolby Vision colour could not be read beside a VAAPI encode on this host; this conversion runs on the CPU encoder"],
+                    DecodeAccelerated: false);
+            }
+
+            var device = dolbyVision.Device;
+            var profile = source.DolbyVisionProfile is { } number ? $"profile {number}" : "profile not read";
+            decisions.Add(new PlaybackDecision("dynamicRange", "SDR", nameof(VideoRangeType.DoVi), Ok));
+            decisions.Add(new PlaybackDecision("dolbyVisionColour", "read from its metadata", profile, Ok));
+            reasons.Add($"the source is Dolby Vision ({profile}); its colour is interpreted from its metadata on {device} "
+                + "and brought to SDR while it is converted"
+                + (device.IsSoftware ? "; that device is the CPU, so the colour is right but the conversion is far slower than on a GPU" : string.Empty));
+            return new ColourPlan(true, device.Index, selection);
+        }
+
+        var profile5 = dolbyVisionSource && source.DolbyVisionProfile == 5;
+        var toneMap = options.ToneMapping && capabilities.ToneMapping && !profile5;
+        decisions.Add(new PlaybackDecision("dynamicRange", "SDR", source.VideoRange?.ToString() ?? "HDR", Verdict(toneMap)));
+        reasons.Add(profile5
+            ? "the source is Dolby Vision profile 5, which has no HDR10 base layer; the HDR10 tone-mapping curve is not applied, because it would show the wrong colours. "
+                + (options.ToneMapping
+                    ? "This installation cannot interpret that colour (the Console's transcoding hardware panel says why)"
+                    : "Tone mapping is off in settings, so that colour is not interpreted either")
+            : !options.ToneMapping
+                ? "the source is HDR and tone mapping is off in settings; colours may look washed out"
+                : toneMap
+                    ? $"the source is {source.VideoRange} HDR; it is tone-mapped to SDR while it is converted"
+                    : "the source is HDR but this FFmpeg build has no tone-mapping filters; colours may look washed out");
+        return new ColourPlan(toneMap, null, selection);
     }
 
     /// <summary>

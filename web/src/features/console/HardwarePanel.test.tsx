@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { playbackApi } from '@/api/endpoints'
-import type { HardwareReport } from '@/api/types'
+import type { DolbyVisionReport, HardwareReport } from '@/api/types'
 import { ApiError } from '@/lib/api'
 import { renderWithProviders } from '@/test/render'
 import { HardwarePanel } from './HardwarePanel'
@@ -14,6 +14,17 @@ vi.mock('@/api/endpoints', () => ({
   },
 }))
 
+const NO_DOLBY_VISION: DolbyVisionReport = {
+  supported: false,
+  device: null,
+  softwareDevice: false,
+  withVaapi: false,
+  libplacebo: '6.338.2',
+  unavailable: 'libplacebo v6.338.2 is older than v7.360: its Dolby Vision picture was seen to come out with blocks and stripes, so it is not used. A newer FFmpeg build is needed.',
+  devices: [{ index: 0, name: 'llvmpipe (LLVM 20.1.2, 256 bits)', kind: 'software' }],
+  tests: [],
+}
+
 function aReport(overrides: Partial<HardwareReport> = {}): HardwareReport {
   return {
     platform: 'Linux x64',
@@ -24,6 +35,7 @@ function aReport(overrides: Partial<HardwareReport> = {}): HardwareReport {
     softwareHevc: true,
     toneMapping: true,
     subtitleOverlay: true,
+    dolbyVision: NO_DOLBY_VISION,
     tests: [
       { backend: 'Vaapi', kind: 'Encode', codec: 'H264', passed: true, failure: null },
       { backend: 'Nvenc', kind: 'Encode', codec: 'H264', passed: false, failure: 'Cannot load libcuda.so.1' },
@@ -52,6 +64,43 @@ describe('HardwarePanel', () => {
     expect(screen.getByText('encodes H.264, HEVC · decodes H.264, HEVC')).toBeInTheDocument()
     expect(screen.getByText('HDR tone mapping: available')).toBeInTheDocument()
     expect(screen.queryByText(/No hardware backend passed its test/)).not.toBeInTheDocument()
+  })
+
+  it('HardwarePanel_says_why_dolby_vision_colour_is_not_read_and_what_that_costs', async () => {
+    // Arrange
+    vi.mocked(playbackApi.hardware).mockResolvedValue(aReport())
+
+    // Act
+    renderWithProviders(<HardwarePanel />)
+
+    // Assert
+    expect(await screen.findByText('Dolby Vision colour: unavailable')).toBeInTheDocument()
+    expect(screen.getByText(/libplacebo v6\.338\.2 is older than v7\.360/)).toBeInTheDocument()
+    expect(screen.getByText(/A profile 5 file is converted with wrong colours/)).toBeInTheDocument()
+  })
+
+  it('HardwarePanel_names_the_vulkan_device_that_reads_dolby_vision_colour_and_warns_when_it_is_the_cpu', async () => {
+    // Arrange
+    vi.mocked(playbackApi.hardware).mockResolvedValue(
+      aReport({
+        dolbyVision: {
+          ...NO_DOLBY_VISION,
+          supported: true,
+          device: 'llvmpipe (LLVM 22.1.8, 256 bits)',
+          softwareDevice: true,
+          libplacebo: '7.387.0',
+          unavailable: null,
+        },
+      }),
+    )
+
+    // Act
+    renderWithProviders(<HardwarePanel />)
+
+    // Assert
+    expect(await screen.findByText('Dolby Vision colour: available')).toBeInTheDocument()
+    expect(screen.getByText(/read on llvmpipe \(LLVM 22\.1\.8, 256 bits\), a CPU device/)).toBeInTheDocument()
+    expect(screen.queryByText(/wrong colours/)).not.toBeInTheDocument()
   })
 
   it('HardwarePanel_says_every_conversion_runs_on_the_cpu_when_no_backend_passed', async () => {

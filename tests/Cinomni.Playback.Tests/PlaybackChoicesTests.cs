@@ -341,6 +341,25 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_dolby_vision_file_reaches_the_encoder_with_the_vulkan_device_that_reads_its_colour()
+    {
+        Publish(new HardwareCapabilities([])
+        {
+            ToneMapping = true,
+            DolbyVision = new DolbyVisionCapability(new VulkanDevice(2, "Intel(R) Arc(tm) A380 Graphics (DG2)", "discrete"), WithVaapi: false),
+        });
+        var assetId = await RegisterAsync(range: VideoRangeType.DoVi);
+
+        var ticket = await RequestAsync(Uuid7.New(), assetId, new PlaybackPreferences(Quality: "720p"));
+
+        Assert.True(ticket.Plan.ToneMapped);
+        Assert.Contains(ticket.Plan.Decisions, d => d.Property == "dolbyVisionColour" && d.Verdict == "ok");
+        var request = Assert.Single(_encoder.Requests);
+        Assert.True(request.ToneMap);
+        Assert.Equal(2, request.DolbyVisionDevice);
+    }
+
+    [Fact]
     public async Task The_operators_audio_settings_reach_the_encoder()
     {
         await SetAsync(

@@ -305,6 +305,7 @@ public sealed class PlaybackService(
                     TimeSpan.FromTicks(streamOffsetTicks).TotalSeconds)
                 {
                     ToneMap = plan.ToneMapped,
+                    DolbyVisionDevice = plan.DolbyVisionDevice,
                     BurnInSubtitleIndex = plan.BurnInSubtitleIndex,
                     AudioChannels = plan.AudioChannels,
                     // A browser plays HEVC only from fragmented MP4 — a conversion to it, or a copy of it.
