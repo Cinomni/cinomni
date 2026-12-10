@@ -41,6 +41,7 @@ public sealed class MetadataRefreshService(
         string provider,
         string externalId,
         MetadataMediaKind kind = MetadataMediaKind.Movie,
+        bool force = false,
         CancellationToken cancellationToken = default)
     {
         var now = DateTimeOffset.UtcNow;
@@ -50,7 +51,10 @@ public sealed class MetadataRefreshService(
         var isNewState = state is null;
         state ??= RefreshState.Create(workId, provider, now);
 
-        if (!state.ShouldRefresh(now, await RefreshTtlAsync(state, kind, cancellationToken)))
+        var eligible = force
+            ? state.CanRefreshOnRequest()
+            : state.ShouldRefresh(now, await RefreshTtlAsync(state, kind, cancellationToken));
+        if (!eligible)
         {
             return; // fresh within TTL, already in progress, or backing off — nothing to do.
         }
