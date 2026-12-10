@@ -1,0 +1,118 @@
+# The VPN drop drill's local world, layered on the real stack. Never part of an installation.
+#
+# Applied after docker-compose.yml and docker-compose.build.yml (and, for the tunnel phases,
+# docker-compose.vpn.yml and docker-compose.drill-vpn.yml). drill.sh is the only intended caller; it
+# passes a project name of its own so nothing here touches another stack.
+#
+#   edge  (10.250.70.0/24)  the stack's own network, given a fixed subnet so the router can sit on it
+#   wan   (11.70.0.0/24)    "the internet": internal to Docker, so nothing on it reaches the real one.
+#                           A public-looking range on purpose: Cinomni refuses private, CGNAT and
+#                           documentation addresses as indexers, trackers and peers, and a drill that
+#                           needed those guards switched off would not be testing the installation.
+#
+#   11.70.0.2    drill-wg       the WireGuard peer ("the provider"); tunnel traffic leaves with this address
+#   11.70.0.254  drill-router   the household's connection; a leak would arrive with this address
+#   11.70.0.10   drill-services tracker, /ip echo and the Torznab feed
+#   11.70.0.20   drill-seeder   the only peer in the swarm
+#   11.70.0.50   cinomni        indexer traffic is outside the tunnel by design, so the app reaches the
+#                               feed directly
+#   11.70.0.60   torrent-sidecar, only in the "way out" phase, where the tunnel overlay is removed
+
+services:
+  cinomni:
+    image: cinomni-drill-app:local
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+      torrent-sidecar:
+        condition: service_started
+    networks:
+      wan:
+        ipv4_address: 11.70.0.50
+
+  torrent-sidecar:
+    image: cinomni-drill-sidecar:local
+
+  drill-wg:
+    image: cinomni-drill-net:local
+    build: ./scripts/vpn-drill/net
+    command: ["wg-server"]
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    sysctls:
+      net.ipv4.ip_forward: "1"
+    environment:
+      DRILL_WAN_SUBNET: 11.70.0.0/24
+      DRILL_WG_PORT: "51820"
+      DRILL_WG_SERVER_ADDRESS: 10.13.13.1/24
+      DRILL_WG_TUNNEL_SUBNET: 10.13.13.0/24
+      DRILL_WG_PEER_ADDRESS: 10.13.13.2/32
+      DRILL_WG_SERVER_PRIVATE_KEY: ${DRILL_WG_SERVER_PRIVATE_KEY:?run drill.sh init first}
+      DRILL_WG_PEER_PUBLIC_KEY: ${DRILL_WG_PEER_PUBLIC_KEY:?run drill.sh init first}
+    networks:
+      wan:
+        ipv4_address: 11.70.0.2
+
+  drill-router:
+    image: cinomni-drill-net:local
+    build: ./scripts/vpn-drill/net
+    command: ["router"]
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    sysctls:
+      net.ipv4.ip_forward: "1"
+    environment:
+      DRILL_WAN_SUBNET: 11.70.0.0/24
+      DRILL_EDGE_SUBNET: 10.250.70.0/24
+      DRILL_WG_ENDPOINT: 11.70.0.2
+      DRILL_WG_PORT: "51820"
+      # What the counting rules classify by: the tunnel's addresses, the tunnel container's underlay
+      # address on `edge`, and the two swarm hosts.
+      DRILL_TUNNEL_SUBNET: 10.13.13.0/24
+      DRILL_UNDERLAY: 10.250.70.2
+      DRILL_TRACKER: 11.70.0.10
+      DRILL_SEEDER: 11.70.0.20
+    networks:
+      edge:
+        ipv4_address: 10.250.70.254
+      wan:
+        ipv4_address: 11.70.0.254
+
+  drill-services:
+    image: cinomni-drill-swarm:local
+    build: ./scripts/vpn-drill/swarm
+    command: ["services"]
+    volumes:
+      - drill-swarm:/swarm
+    networks:
+      wan:
+        ipv4_address: 11.70.0.10
+
+  drill-seeder:
+    image: cinomni-drill-swarm:local
+    build: ./scripts/vpn-drill/swarm
+    command: ["seeder"]
+    environment:
+      DRILL_PAYLOAD_MIB: ${DRILL_PAYLOAD_MIB:-600}
+      DRILL_UPLOAD_KIBPS: ${DRILL_UPLOAD_KIBPS:-96}
+    volumes:
+      - drill-swarm:/swarm
+    networks:
+      wan:
+        ipv4_address: 11.70.0.20
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 10.250.70.0/24
+          gateway: 10.250.70.1
+  wan:
+    internal: true
+    ipam:
+      config:
+        - subnet: 11.70.0.0/24
+          gateway: 11.70.0.1
+
+volumes:
+  drill-swarm:

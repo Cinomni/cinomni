@@ -1,0 +1,44 @@
+# The tunnel phases of the drill: applied after docker-compose.vpn.yml, on top of the drill world.
+#
+# Two things differ from an installation on a commercial provider, and both are about where the
+# tunnel container's packets go, not about what it does with them:
+#
+#   - its default route points at drill-router (the household's connection) instead of Docker's own
+#     gateway, so the swarm is reachable over the underlay as well as through the tunnel. Without it a
+#     leak would be dropped by Docker's isolation between networks and the drill would pass for the
+#     wrong reason. The route is set before the image's own entrypoint runs, exactly as a host's
+#     default route is there before a tunnel starts.
+#   - the image's checks that need the real internet are pointed at the drill's own swarm (health)
+#     or switched off (DNS-over-TLS upstream, blocklist download, public-IP lookup, version check).
+#     The packet filter, the WireGuard implementation and the kill-switch are untouched.
+#
+# And one change to how a drop ends: the image restarts its own tunnel about 20 seconds after its
+# health check fails, which races Cinomni's 30-second check and can put the tunnel back before the
+# drop was ever observed. The drill restores by hand instead (DEPLOYMENT.md, step 2), so every drop
+# lasts until the evidence is taken. Remove HEALTH_RESTART_VPN below to watch the image heal itself.
+
+services:
+  vpn:
+    entrypoint: ["/bin/sh", "-c", "ip route replace default via 10.250.70.254 && exec /gluetun-entrypoint"]
+    environment:
+      HEALTH_TARGET_ADDRESSES: 11.70.0.10:6969
+      HEALTH_ICMP_TARGET_IPS: 11.70.0.10
+      DNS_SERVER: "off"
+      BLOCK_MALICIOUS: "off"
+      PUBLICIP_ENABLED: "off"
+      VERSION_INFORMATION: "off"
+      HEALTH_RESTART_VPN: "off"
+    networks:
+      edge:
+        # Fixed, because the router's counters tell this container's underlay traffic apart by it.
+        ipv4_address: 10.250.70.2
+    depends_on:
+      drill-wg:
+        condition: service_started
+      drill-router:
+        condition: service_started
+
+  cinomni:
+    depends_on:
+      vpn:
+        condition: service_healthy

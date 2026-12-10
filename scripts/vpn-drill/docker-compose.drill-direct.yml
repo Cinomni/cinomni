@@ -1,0 +1,10 @@
+# Step 6 of the drill, "the way out": the stack restarted without docker-compose.vpn.yml. The sidecar
+# is back on its own networks, and this puts it on `wan` too, as the household connection a direct
+# installation uses. Its traffic then reaches the swarm with its own address, which is what `direct`
+# means and why choosing it is a decision.
+
+services:
+  torrent-sidecar:
+    networks:
+      wan:
+        ipv4_address: 11.70.0.60
