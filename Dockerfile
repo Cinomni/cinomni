@@ -146,12 +146,15 @@ FROM runtime AS runtime-hwaccel
 USER root
 
 # mesa-va-drivers: the open VAAPI backend for AMD GPUs and older Intel iGPUs (the i965 driver).
-# intel-media-va-driver-non-free: Intel's own iHD VAAPI driver for Broadwell (2014) and newer, and the
-# backend ffmpeg's h264_qsv path uses on Linux today. "non-free" is Ubuntu's component name for its
-# redistribution terms, not a licence Cinomni's own code takes on — DEPLOYMENT.md section 12 records
-# it once a real build has read the package's own licence file.
+# intel-media-va-driver-non-free: Intel's own iHD VAAPI driver for Broadwell (2014) and newer. "non-free"
+# is Ubuntu's component name for its redistribution terms, not a licence Cinomni's own code takes on.
+# libmfx-gen1.2: the oneVPL GPU runtime that ffmpeg's h264_qsv and hevc_qsv open on top of iHD, for
+# Tiger Lake and newer, Arc included. The libvpl2 the base image already carries is only the dispatcher:
+# with no runtime behind it every QSV session fails with MFX_ERR_UNSUPPORTED (-9), which is what an Arc
+# A380 did until this package was added. DEPLOYMENT.md section 12 records all three from a real build.
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends mesa-va-drivers intel-media-va-driver-non-free \
+    && apt-get install --yes --no-install-recommends \
+        mesa-va-drivers intel-media-va-driver-non-free libmfx-gen1.2 \
     && rm -rf /var/lib/apt/lists/*
 
 USER $APP_UID

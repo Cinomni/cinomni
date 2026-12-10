@@ -27,14 +27,15 @@
 # not install the toolkit that makes that request meaningful. Follow NVIDIA's own installation guide
 # for your distribution, then confirm the daemon actually sees the GPU before applying this file:
 #   docker run --rm --gpus all ubuntu:24.04 nvidia-smi
+# Docker inside an unprivileged LXC container (Proxmox, for one) has no cgroup the toolkit may write:
+# set `no-cgroups = true` in /etc/nvidia-container-runtime/config.toml there, or that check fails.
 #
 # ---------------------------------------------------------------------------
-# NOT VERIFIED AGAINST REAL HARDWARE
+# WHAT IT HAS BEEN RUN ON
 # ---------------------------------------------------------------------------
-# This overlay has not been run against a real NVIDIA GPU — there is no such hardware in the
-# environment it was written in. It is built from the toolkit's own documented Compose integration,
-# the same way the VPN overlay's drop drill (DEPLOYMENT.md section 8) started as a written procedure
-# before it was ever run.
+# One NVIDIA GeForce RTX 2070, driver 595.91.07, on 2026-12-09: NVENC encoded H.264 and HEVC, and CUDA
+# decoded both (DEPLOYMENT.md section 9, "What it has been run on"). No other NVIDIA generation has
+# been tried; an older one that cannot encode HEVC says so in its test and keeps H.264.
 
 services:
   cinomni:

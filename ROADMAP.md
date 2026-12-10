@@ -70,7 +70,8 @@ criteria are met.
 **1.0.0 is stable when:**
 
 - The accepted risks are retired: the VPN drop drill has run on a real tunnel, and at least one real
-  GPU has passed the hardware test.
+  GPU has passed the hardware test. The GPU half is done: an Intel Arc A380 and an NVIDIA RTX 2070
+  passed it (DEPLOYMENT.md §9).
 - CI gates merges instead of advising. Done: a ruleset on `main` requires the four checks, on a
   branch that is up to date.
 - Several `0.x` upgrades have run unattended on real installations.
@@ -95,7 +96,7 @@ criteria are met.
 
 | Next (likely candidates) | Later (deliberately deferred) | Out of scope for now |
 |---|---|---|
-| **The two hardware drills**: a real VPN drop, a real GPU | Python subtitle worker (many providers, sync, mods) | Music, books, comics, images |
+| **The VPN drop drill** on a real tunnel | Python subtitle worker (many providers, sync, mods) | Music, books, comics, images |
 | | WebSocket / remote control across sessions | Jellyfin-compatible client API |
 | | High availability, multi-server | Native mobile and TV apps |
 | | Usenet repair and unpacking (par2, rar) | Kubernetes, plugins, federation |
@@ -113,7 +114,9 @@ reads the project as proving more than it does.
 | Risk | Why it is accepted |
 |---|---|
 | **The VPN drop drill has never run on a real provider** | The kill-switch is covered by tests; a synthetic tunnel was measured and cannot stand in. The manual procedure waits in DEPLOYMENT.md §8 |
-| **No real GPU has passed the hardware test yet** | Detection, selection, argv and fallback are tested; a broken GPU still transcodes on the CPU. The drill is DEPLOYMENT.md §9 |
+
+The other one, that no real GPU had passed the hardware test, is retired: see *Accepted risks in
+detail*.
 
 ## Scope
 
@@ -144,10 +147,10 @@ CI green (required to merge).
 
 ## How to help
 
-The MVP is done, so the useful work is depth: tests, documentation, and anything under **Next**. Two
-items need hardware this repository does not have (the VPN drop drill on a real tunnel and the
-hardware test on a real GPU), and both are written up as procedures in [DEPLOYMENT.md](./DEPLOYMENT.md)
-waiting for their first run. See [CONTRIBUTING.md](./CONTRIBUTING.md) to build, run and test.
+The MVP is done, so the useful work is depth: tests, documentation, and anything under **Next**. The
+VPN drop drill needs a real tunnel this repository does not have, and is written up as a procedure in
+[DEPLOYMENT.md](./DEPLOYMENT.md) waiting for its first run. A GPU this project has not tried yet is
+worth a row in DEPLOYMENT.md §9. See [CONTRIBUTING.md](./CONTRIBUTING.md) to build, run and test.
 
 ---
 
@@ -620,6 +623,12 @@ to the argv FFmpeg is actually launched with.
   joined the candidates for a host running natively on Windows. The console shows every test and
   re-runs it on demand. The NVIDIA overlay now also requests the `compute` capability, without which
   NVENC cannot open a CUDA context at all.
+- **Update: it has had hardware.** An Intel Arc A380 and an NVIDIA RTX 2070, on one Proxmox host, from
+  Docker inside an unprivileged LXC container: VAAPI, QSV and NVENC each encoded H.264 and HEVC and
+  decoded both. The run found a defect no synthesised output could: the `-hwaccel` image carried the
+  oneVPL dispatcher and no runtime behind it, so QSV failed on every Intel GPU with
+  `MFX_ERR_UNSUPPORTED`. The image now installs `libmfx-gen1.2`, which covers Tiger Lake and newer;
+  an older Intel GPU still fails QSV and is served by VAAPI. DEPLOYMENT.md section 9 has the table.
 
 </details>
 
@@ -876,9 +885,9 @@ host.
   curve, audio channels and bitrate, burn-in. Each is explained on the plan when it changes a decision.
 - **HDR to SDR.** Import reads the dynamic range (HDR10, HLG, Dolby Vision); a transcoded HDR source is
   tone-mapped, scaled first because that measured twice as fast on a 4K source.
-- **What it has not had** is a real GPU passing the tests: on the only host it ran on (Docker Desktop
-  on Windows) no GPU reaches the container, so what was verified is the software path and the
-  negative detection. Dolby Vision profile 5 is no longer tone-mapped with the HDR10 curve, which was the green or purple cast; this image's FFmpeg still cannot interpret that colour, so a conversion does not claim to correct it.
+- **What it was first run on** was Docker Desktop on Windows, where no GPU reaches the container, so
+  only the software path and the negative detection were verified there. Real GPUs have since passed
+  the hardware test (see *Hardware transcoding* above). Dolby Vision profile 5 is no longer tone-mapped with the HDR10 curve, which was the green or purple cast; this image's FFmpeg still cannot interpret that colour, so a conversion does not claim to correct it.
 
 </details>
 
@@ -922,13 +931,14 @@ is indistinguishable from one nobody noticed.
   empty log, to be filled in whenever someone runs it on a real tunnel. A synthetic stand-in was
   built and measured, and it cannot substitute: see the note under *Security in operation* for what
   it settled and what it would have claimed falsely.
-- **Neither hardware-transcoding overlay has been run against a real GPU.** The detection, the
+- **Neither hardware-transcoding overlay had been run against a real GPU.** The detection, the
   selection, the argv construction and the software fallback are covered by unit tests that drive
   them from synthesised FFmpeg output; what no test here can supply is a device that actually encodes
-  a frame. Both overlays and DEPLOYMENT.md section 9 say so in place rather than leaving it to be
-  found out. The failure mode is bounded by design (an installation whose hardware does not work as
-  documented transcodes in software), which is what makes this an accepted risk rather than an open
-  defect.
+  a frame. The failure mode is bounded by design (an installation whose hardware does not work as
+  documented transcodes in software), which is what made this an accepted risk rather than an open
+  defect. **Retired:** on 2026-12-09 an Intel Arc A380 passed VAAPI and QSV and an NVIDIA RTX 2070
+  passed NVENC, encode and decode alike. The run is recorded in DEPLOYMENT.md section 9, with what it
+  did not cover (AMD, Intel before Arc, the native Windows backends).
 - **The CI checks advised rather than gated.** The repository was private in an organisation on a
   plan without branch protection (the API refused with *"Upgrade to GitHub Pro or make this repository
   public"*), so "CI green" was a report, not a gate. **Retired:** the repository is public, and a
