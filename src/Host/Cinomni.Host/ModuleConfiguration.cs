@@ -213,6 +213,9 @@ internal static class ModuleConfiguration
         options.UseTls = section.GetValue<bool?>("UseTls") ?? options.UseTls;
         options.Username = Text(section, "Username") ?? options.Username;
         options.Password = Text(section, "Password") ?? options.Password;
+        options.Par2Path = Text(section, "Par2Path")?.Trim() ?? options.Par2Path;
+        options.UnarPath = Text(section, "UnarPath")?.Trim() ?? options.UnarPath;
+        options.LsarPath = Text(section, "LsarPath")?.Trim() ?? options.LsarPath;
     }
 
     /// <summary>

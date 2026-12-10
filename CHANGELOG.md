@@ -30,6 +30,12 @@ under the rules in *Versioning* below.
   refuses a path that overlaps the library, the download staging area, the transcode root or the
   backups.
 
+- Pull the new image: it carries `par2` and `unar`, about 19 MB more. A native installation needs both
+  on PATH (or `Downloads__Usenet__Par2Path`, `__UnarPath` and `__LsarPath` set); without `unar` and
+  `lsar` a packed Usenet release is refused before it is fetched, as before, and the reason names the
+  missing program.
+- The downloads schema gains one nullable column (`usenet_phase`), added at startup.
+
 ### Added
 
 - **The VPN drop drill can be run without a VPN subscription, and it has passed.**
@@ -74,6 +80,29 @@ under the rules in *Versioning* below.
   and the space it takes, and can remove one. A viewer who picks a picture subtitle still gets a live
   conversion, which a copy cannot replace. A new `playback.prepared_copies` table holds the copies.
 
+- **A packed Usenet release is repaired and unpacked.** A release posted as a rar (RAR 5 and
+  multi-volume included), 7z or zip archive, with par2 files beside it, is no longer refused. Cinomni
+  fetches the archive and the small par2 file that describes it, checks every file with par2, and
+  fetches the par2 recovery volumes only when blocks turn out to be missing, and only as many as the
+  repair needs. An article the server does not have is now a hole par2 fills; the download fails only
+  when the release carries less recovery data than that, and the reason says how many blocks were
+  missing and how many the release carried. The archive is then listed and judged before anything is
+  extracted, extracted into a folder of its own, and only the video is kept: Import sees a plain video
+  and the NZB, as before. A video cut into numbered pieces (`Film.mkv.001`) is joined. Each step
+  (verify, fetch recovery, repair, unpack) is written on the download's history with what was decided,
+  runs one download at a time outside the job queue, and runs again from its start after a restart.
+  A release with a hole is finished only once par2 has verified the file the hole is in.
+- **A Usenet download can be paused and resumed, and pausing or removing one stops its repair or
+  extraction at once.** The program is stopped and the release's files are put back before the
+  download is paused or its files are deleted; resuming runs the step again from its start.
+- **An archive built to do harm is refused before it is opened.** A password-protected archive, one
+  that holds a link, a device or a path outside its own folder, more than 10,000 entries, or more than
+  twice its packed size (or more than the disk can take) is refused with that reason, and nothing is
+  extracted. What is extracted is watched while it is written (and stopped if the disk runs low), and
+  checked again on disk before the video is moved. A par2 set is read before a repair, and repaired
+  only when every file it names is a plain file of the release; the repair runs in a folder holding the
+  release's files and nothing else, so it cannot touch the NZB or Cinomni's own working files.
+
 ### Changed
 
 - **The runtime image is built on Ubuntu 26.04** (`aspnet:10.0-resolute`), with FFmpeg 8.0.1, libplacebo
@@ -110,6 +139,9 @@ under the rules in *Versioning* below.
 - In Safari and Firefox, picture-in-picture of a film played as it is, or repackaged, still shows the
   bars the file carries: neither browser lets a page put anything but the bare video in its window. A
   converted stream is cropped in the stream itself and shows no bars there.
+
+- **A missing article no longer fails a Usenet download that par2 can repair.** It still fails at once,
+  with a reason that says so, when the release carries no par2 data.
 
 ### Fixed
 

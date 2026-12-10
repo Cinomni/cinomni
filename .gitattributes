@@ -9,6 +9,7 @@
 *.dll binary
 *.so binary
 *.fastresume binary
+*.rar binary
 
 # Scripts that require a specific line ending
 *.sh text eol=lf

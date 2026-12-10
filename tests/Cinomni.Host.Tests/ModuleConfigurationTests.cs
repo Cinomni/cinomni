@@ -112,6 +112,36 @@ public sealed class ModuleConfigurationTests
         options.Validate();
     }
 
+    [Fact]
+    public void The_programs_that_finish_a_usenet_download_default_to_their_names_and_can_be_pointed_elsewhere()
+    {
+        var defaults = new UsenetOptions();
+        ModuleConfiguration.ApplyUsenet(Configuration(new Dictionary<string, string?>()), defaults);
+        Assert.Equal(("par2", "unar", "lsar"), (defaults.Par2Path, defaults.UnarPath, defaults.LsarPath));
+
+        var options = new UsenetOptions();
+        ModuleConfiguration.ApplyUsenet(
+            Configuration(new Dictionary<string, string?>
+            {
+                ["Downloads:Usenet:Par2Path"] = " /opt/par2/bin/par2 ",
+                ["Downloads:Usenet:UnarPath"] = "/opt/unar/unar",
+                ["Downloads:Usenet:LsarPath"] = "/opt/unar/lsar",
+            }),
+            options);
+
+        Assert.Equal(("/opt/par2/bin/par2", "/opt/unar/unar", "/opt/unar/lsar"), (options.Par2Path, options.UnarPath, options.LsarPath));
+        options.Validate();
+    }
+
+    [Fact]
+    public void A_usenet_program_that_names_nothing_is_refused_at_startup()
+    {
+        // Checked whether a server is set or not: the module reads them before Usenet is ever used.
+        var options = new UsenetOptions { UnarPath = " " };
+
+        Assert.Contains("UnarPath", Assert.Throws<InvalidOperationException>(options.Validate).Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

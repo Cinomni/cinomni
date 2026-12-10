@@ -47,6 +47,12 @@ public sealed class DownloadTask
     /// <summary><c>Torrent</c> or <c>Usenet</c>. Existing rows are torrents.</summary>
     public string Protocol { get; private set; } = DownloadProtocols.Torrent;
 
+    /// <summary>
+    /// Which step of a Usenet download is running, or null for a torrent and for a Usenet download that
+    /// has not finished fetching once. Persisted so a restart resumes the step it stopped in.
+    /// </summary>
+    public UsenetPhase? UsenetPhase { get; private set; }
+
     /// <summary>Staging area the sidecar writes into (Import lands files from here).</summary>
     public required string SavePath { get; init; }
 
@@ -373,6 +379,51 @@ public sealed class DownloadTask
         LastError = Text.Truncate(reason, ReasonMaxLength);
         RecordTransition(DownloadState.Error, "Failed", now, reason);
         return true;
+    }
+
+    /// <summary>
+    /// Moves a Usenet download to its next step, and writes on its history why. The steps run in one
+    /// direction, with one way back: a verification that finds blocks missing returns to fetching for
+    /// the recovery volumes that rebuild them. Returns false for any other move, for a torrent, and for
+    /// a task that is not downloading, so a step that is run again after a restart changes nothing.
+    /// </summary>
+    public bool EnterUsenetPhase(UsenetPhase phase, string trigger, string? note, DateTimeOffset now)
+    {
+        if (!DownloadProtocols.IsUsenet(Protocol) || State is not DownloadState.Downloading || UsenetPhase == phase)
+        {
+            return false;
+        }
+
+        var current = UsenetPhase ?? Usenet.UsenetPhase.Fetching;
+        var allowed = (current, phase) switch
+        {
+            (Usenet.UsenetPhase.Fetching, Usenet.UsenetPhase.Verifying or Usenet.UsenetPhase.Unpacking) => true,
+            (Usenet.UsenetPhase.Verifying, Usenet.UsenetPhase.Fetching or Usenet.UsenetPhase.Repairing or Usenet.UsenetPhase.Unpacking) => true,
+            (Usenet.UsenetPhase.Repairing, Usenet.UsenetPhase.Unpacking) => true,
+            _ => false,
+        };
+        if (!allowed)
+        {
+            return false;
+        }
+
+        UsenetPhase = phase;
+        RecordTransition(DownloadState.Downloading, trigger, now, note);
+        return true;
+    }
+
+    /// <summary>
+    /// Writes a finished step's outcome on the history without moving the task: a verification that found
+    /// the release whole, a repair that rebuilt it. The record of what was decided, not a state change.
+    /// </summary>
+    public void RecordUsenetStep(string trigger, string note, DateTimeOffset now)
+    {
+        if (!DownloadProtocols.IsUsenet(Protocol))
+        {
+            return;
+        }
+
+        RecordTransition(State, trigger, now, note);
     }
 
     // -- control transitions (user/API driven; strict) -------------------------------------------

@@ -39,7 +39,7 @@ public sealed class UsenetTests
 
         Assert.Equal("Film.mkv", document.Files[0].Name);
         Assert.Equal([1, 2], document.Files[0].Segments.Select(segment => segment.Number));
-        Assert.Null(NzbPolicy.Refusal(document));
+        Assert.Null(UsenetRelease.From(document).Refusal(new UsenetOptions(), UsenetToolAvailability.None));
     }
 
     [Fact]
@@ -57,7 +57,7 @@ public sealed class UsenetTests
     }
 
     [Fact]
-    public void A_packed_release_is_refused_before_anything_is_fetched()
+    public void A_packed_release_is_refused_before_anything_is_fetched_when_this_server_cannot_unpack_it()
     {
         const string xml = """
             <nzb>
@@ -70,7 +70,13 @@ public sealed class UsenetTests
             </nzb>
             """;
 
-        Assert.Equal(NzbPolicy.Packed, NzbPolicy.Refusal(NzbDocumentParser.Parse(xml)));
+        var release = UsenetRelease.From(NzbDocumentParser.Parse(xml));
+        var options = new UsenetOptions { UnarPath = "/opt/unar" };
+
+        Assert.Equal(
+            "This release is packed, and unpacking it needs '/opt/unar' and 'lsar', which this server does not have. It was not downloaded.",
+            release.Refusal(options, UsenetToolAvailability.None));
+        Assert.Null(release.Refusal(options, UsenetToolAvailability.All));
     }
 
     [Fact]
@@ -235,8 +241,8 @@ public sealed class UsenetTests
         await using var server = new FakeNntpServer();
         await using var client = await NntpClient.ConnectAsync(server.Options, CancellationToken.None, Generous);
 
-        // Exactly this type: an outage is retried and a missing article never comes back.
-        await Within(Assert.ThrowsAsync<InvalidOperationException>(
+        // Exactly this type: an outage is retried, and a missing article is a hole only par2 can fill.
+        await Within(Assert.ThrowsAsync<NntpArticleMissingException>(
             () => client.ArticleAsync("gone@example", CancellationToken.None)));
     }
 

@@ -139,7 +139,15 @@ internal sealed class NntpClient : IAsyncDisposable
     {
         var id = messageId.StartsWith('<') ? messageId : "<" + messageId + ">";
         await CommandAsync("ARTICLE " + id, cancellationToken);
-        await ExpectAsync(220, cancellationToken);
+        var code = await ReadCodeAsync(cancellationToken);
+        if (code is 430 or 423)
+        {
+            // RFC 3977: no article with that id (or number). An answer about the release, not the session,
+            // which stays usable for the next article.
+            throw new NntpArticleMissingException(code);
+        }
+
+        ThrowUnlessExpected(code, 220, 220);
         stream.Allow(MaxArticleBytes);
         var body = new StringBuilder();
         while (true)
@@ -173,9 +181,11 @@ internal sealed class NntpClient : IAsyncDisposable
     private async Task ExpectAsync(int first, CancellationToken cancellationToken) =>
         await ExpectAsync(first, first, cancellationToken);
 
-    private async Task ExpectAsync(int first, int second, CancellationToken cancellationToken)
+    private async Task ExpectAsync(int first, int second, CancellationToken cancellationToken) =>
+        ThrowUnlessExpected(await ReadCodeAsync(cancellationToken), first, second);
+
+    private static void ThrowUnlessExpected(int code, int first, int second)
     {
-        var code = await ReadCodeAsync(cancellationToken);
         if (code == first || code == second)
         {
             return;

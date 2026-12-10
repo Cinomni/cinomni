@@ -1,35 +1,36 @@
 using System.Globalization;
 using Cinomni.Discovery.Contracts;
-using Cinomni.Downloads.Application;
 using Cinomni.Downloads.Contracts;
-using Cinomni.Downloads.Diagnostics;
 using Cinomni.Downloads.Engine;
 using Cinomni.Downloads.Persistence;
-using Cinomni.Kernel.Diagnostics;
 using Cinomni.Kernel.Messaging;
-using Cinomni.Operations.Messaging;
-using Cinomni.Operations.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace Cinomni.Downloads.Usenet;
 
 /// <summary>
-/// Advances one Usenet download a short way, then returns. The torrent engine is never asked.
-/// With no server set, it fails before the NZB is fetched. A packed NZB is refused before any
-/// article is fetched. Progress is the parts already on disk,
-/// so a tick that is run again does not fetch them twice.
+/// Fetches one Usenet download a short way, then returns. The torrent engine is never asked. With no
+/// server set, it fails before the NZB is fetched; a release this server cannot finish (a packed one
+/// with no unpacking program) is refused before any article is fetched. Progress is the parts already
+/// on disk, so a tick that is run again does not fetch them twice.
 /// <para>
-/// A server that cannot be reached is waited out for <see cref="OutageGrace"/>, then the download
-/// fails. An article it does not have fails the download at once: repair is not built, so waiting
-/// would not bring it back. Once the download is settled, its working files are removed.
+/// What is fetched: the video files, the archive volumes and the par2 file that verifies them. The
+/// recovery volumes, usually most of the par2 data, are fetched only once a verification has said
+/// blocks are missing, and only as many as it needs. An article the server does not have is a hole
+/// par2 can fill; it fails the download at once only when the release carries no par2 to fill it with.
+/// A server that cannot be reached is waited out for <see cref="OutageGrace"/>, then the download fails.
+/// </para>
+/// <para>
+/// A plain video with nothing to verify or unpack is completed here. Anything else is handed to
+/// <see cref="UsenetPostProcessor"/>, which runs outside the command queue.
 /// </para>
 /// </summary>
 public sealed class UsenetDownloadService(
     DownloadsDbContext dbContext,
-    IUnitOfWork unitOfWork,
-    IEventBus eventBus,
+    UsenetTaskStore store,
     UsenetOptions options,
+    IUsenetTools tools,
     IHttpClientFactory httpClientFactory,
     ILogger<UsenetDownloadService> logger,
     IReleaseFileSource? releaseFiles = null)
@@ -37,15 +38,19 @@ public sealed class UsenetDownloadService(
     public const string Protocol = "Usenet";
     public const string NoServer = "No Usenet server is configured.";
     public const string ClientName = "usenet-nzb";
-    internal const string OutageMarker = ".cinomni-usenet-down";
+    public const string ArticleRefused = "The Usenet server could not supply an article.";
+
+    public const string MissingWithoutParity =
+        "The Usenet server does not have part of this release, and the release carries no par2 data to rebuild it.";
+
+    internal const string OutageMarker = UsenetWorkspace.OutageMarker;
 
     /// <summary>
     /// The ids of the parts stored so far, one to a line, added as each part lands. Rewriting the whole
     /// record per part would cost writes that grow with the square of the release, and a release of
     /// 10 GB is thousands of parts. A line is also what lets a record cut short be told from a whole one.
     /// </summary>
-    internal const string ProgressFile = ".cinomni-usenet-done";
-    private const string PartsFolder = ".parts";
+    internal const string ProgressFile = UsenetWorkspace.ProgressFile;
 
     private static readonly TimeSpan TickBudget = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan OutageGrace = TimeSpan.FromMinutes(15);
@@ -62,7 +67,9 @@ public sealed class UsenetDownloadService(
         {
             var id = await dbContext.Tasks
                 .AsNoTracking()
-                .Where(t => t.Protocol == Protocol && (t.State == DownloadState.Queued || t.State == DownloadState.Downloading))
+                .Where(t => t.Protocol == Protocol
+                    && (t.State == DownloadState.Queued || t.State == DownloadState.Downloading)
+                    && (t.UsenetPhase == null || t.UsenetPhase == UsenetPhase.Fetching))
                 .OrderBy(t => t.CreatedAt)
                 .Select(t => t.Id)
                 .FirstOrDefaultAsync(cancellationToken);
@@ -81,14 +88,10 @@ public sealed class UsenetDownloadService(
 
     private async Task AdvanceOneAsync(Guid id, CancellationToken cancellationToken)
     {
-        var task = await dbContext.Tasks
-            .Include(t => t.History)
-            .Include(t => t.Claims)
-            .Include(t => t.Files)
-            .Include(t => t.Units)
-            .FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        var task = await store.LoadAsync(id, cancellationToken);
         if (task is null || task.Protocol != Protocol
-            || task.State is not (DownloadState.Queued or DownloadState.Downloading))
+            || task.State is not (DownloadState.Queued or DownloadState.Downloading)
+            || task.UsenetPhase is not (null or UsenetPhase.Fetching))
         {
             return;
         }
@@ -100,7 +103,7 @@ public sealed class UsenetDownloadService(
         // without a server nothing fetched here could be used.
         if (!options.IsConfigured)
         {
-            await FailAsync(task, historyBefore, NoServer, cancellationToken);
+            await store.FailAsync(task, historyBefore, NoServer, cancellationToken);
             return;
         }
 
@@ -113,25 +116,29 @@ public sealed class UsenetDownloadService(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogWarning(ex, "A Usenet release could not be read.");
-            await FailAsync(task, historyBefore, "The NZB could not be read.", cancellationToken);
+            await store.FailAsync(task, historyBefore, "The NZB could not be read.", cancellationToken);
             return;
         }
 
-        if (NzbPolicy.Refusal(document) is { } refusal)
+        var available = await tools.DetectAsync(cancellationToken);
+        var release = UsenetRelease.From(document);
+        if (release.Refusal(options, available) is { } refusal)
         {
-            await FailAsync(task, historyBefore, refusal, cancellationToken);
+            await store.FailAsync(task, historyBefore, refusal, cancellationToken);
             return;
         }
 
-        var done = ReadProgress(task.SavePath);
-        var pending = document.Files
-            .Where(file => NzbPolicy.IsVideo(file.Name))
+        var (_, chosen) = UsenetWorkspace.ReadRecovery(task.SavePath);
+        var wanted = release.FetchSet(available, chosen);
+        var done = UsenetWorkspace.ReadLines(task.SavePath, UsenetWorkspace.ProgressFile);
+        var missing = UsenetWorkspace.ReadLines(task.SavePath, UsenetWorkspace.MissingFile);
+        var pending = wanted
             .SelectMany(file => file.Segments.Select(segment => (file, segment)))
-            .Where(item => !done.Contains(item.segment.MessageId))
+            .Where(item => !done.Contains(item.segment.MessageId) && !missing.Contains(item.segment.MessageId))
             .ToList();
         if (pending.Count == 0)
         {
-            await CompleteAsync(task, document, historyBefore, cancellationToken);
+            await FinishFetchingAsync(task, release, available, historyBefore, [], cancellationToken);
             return;
         }
 
@@ -139,7 +146,7 @@ public sealed class UsenetDownloadService(
         var events = new List<IDomainEvent>();
         if (task.MarkDownloading(now))
         {
-            events.AddRange(Claims(task, c => new DownloadStarted(task.Id, c.IntentId, c.AttemptId, string.Empty)));
+            events.AddRange(UsenetTaskStore.Claims(task, c => new DownloadStarted(task.Id, c.IntentId, c.AttemptId, string.Empty)));
         }
 
         var stored = 0;
@@ -155,13 +162,29 @@ public sealed class UsenetDownloadService(
                     break;
                 }
 
-                var article = await client.ArticleAsync(segment.MessageId, cancellationToken);
-                var decoded = Yenc.Decode(article);
-                await File.WriteAllBytesAsync(PartPath(task.SavePath, file.Name, segment.Number), decoded, cancellationToken);
-                done.Add(segment.MessageId);
-                await File.AppendAllTextAsync(ProgressPath(task.SavePath), segment.MessageId + "\n", cancellationToken);
+                try
+                {
+                    var article = await client.ArticleAsync(segment.MessageId, cancellationToken);
+                    var decoded = Yenc.Decode(article);
+                    await File.WriteAllBytesAsync(UsenetWorkspace.PartPath(task.SavePath, file.Name, segment.Number), decoded, cancellationToken);
+                    done.Add(segment.MessageId);
+                    await UsenetWorkspace.AppendLineAsync(task.SavePath, UsenetWorkspace.ProgressFile, segment.MessageId, cancellationToken);
+                }
+                catch (NntpArticleMissingException) when (release.CanRepair(available))
+                {
+                    // A hole par2 may fill. Recorded, so the article is not asked for again; whether the
+                    // release carries enough recovery data is for the verification to say.
+                    missing.Add(segment.MessageId);
+                    await UsenetWorkspace.AppendLineAsync(task.SavePath, UsenetWorkspace.MissingFile, segment.MessageId, cancellationToken);
+                }
+
                 stored++;
             }
+        }
+        catch (NntpArticleMissingException)
+        {
+            await store.FailAsync(task, historyBefore, MissingWithoutParity, cancellationToken);
+            return;
         }
         catch (NntpUnavailableException ex)
         {
@@ -172,7 +195,7 @@ public sealed class UsenetDownloadService(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogWarning(ex, "A Usenet article could not be fetched.");
-            await FailAsync(task, historyBefore, "The Usenet server could not supply an article.", cancellationToken);
+            await store.FailAsync(task, historyBefore, ArticleRefused, cancellationToken);
             return;
         }
 
@@ -186,25 +209,75 @@ public sealed class UsenetDownloadService(
             if (stored == 0 && OutageOutlastedGrace(task.SavePath, DateTimeOffset.UtcNow))
             {
                 logger.LogWarning(outage, "The Usenet server has not answered for {Grace}.", OutageGrace);
-                await FailAsync(task, historyBefore, "The Usenet server did not answer for too long.", cancellationToken);
+                await store.FailAsync(task, historyBefore, "The Usenet server did not answer for too long.", cancellationToken);
                 return;
             }
 
             logger.LogWarning("The Usenet server could not be reached ({Reason}); the download will try again.", outage.Message);
         }
 
-        if (document.Files.Where(file => NzbPolicy.IsVideo(file.Name)).All(file => file.Segments.All(segment => done.Contains(segment.MessageId))))
+        if (wanted.All(file => file.Segments.All(segment => done.Contains(segment.MessageId) || missing.Contains(segment.MessageId))))
         {
-            await CompleteAsync(task, document, historyBefore, cancellationToken);
+            await FinishFetchingAsync(task, release, available, historyBefore, events, cancellationToken);
             return;
         }
 
-        await PersistAsync(task, historyBefore, events, cancellationToken);
+        await store.PersistAsync(task, historyBefore, events, cancellationToken);
+    }
+
+    /// <summary>
+    /// Every wanted article is on disk or known to be missing. A release with something to verify, repair,
+    /// join or unpack goes to the worker that does it; a plain video is completed here, as it always was.
+    /// </summary>
+    private async Task FinishFetchingAsync(
+        DownloadTask task,
+        UsenetRelease release,
+        UsenetToolAvailability available,
+        int historyBefore,
+        List<IDomainEvent> events,
+        CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (task.MarkDownloading(now))
+        {
+            events.AddRange(UsenetTaskStore.Claims(task, c => new DownloadStarted(task.Id, c.IntentId, c.AttemptId, string.Empty)));
+        }
+
+        if (release.NeedsFinishing(available))
+        {
+            var holes = UsenetWorkspace.ReadLines(task.SavePath, UsenetWorkspace.MissingFile).Count;
+            var next = release.CanRepair(available) ? UsenetPhase.Verifying : UsenetPhase.Unpacking;
+            var note = holes == 0
+                ? "Every article arrived."
+                : string.Create(CultureInfo.InvariantCulture, $"{holes} {(holes == 1 ? "article was" : "articles were")} not on the server; par2 is to rebuild them.");
+            task.EnterUsenetPhase(next, next == UsenetPhase.Verifying ? "Verify" : "Unpack", note, now);
+            await store.PersistAsync(task, historyBefore, events, cancellationToken);
+            return;
+        }
+
+        var videos = new List<(string RelativePath, long Size)>();
+        foreach (var (file, _) in release.Files.Where(f => f.Role == NzbFileRole.Video))
+        {
+            await UsenetWorkspace.AssembleAsync(task.SavePath, file, cancellationToken);
+            var info = new FileInfo(Path.Combine(task.SavePath, file.Name));
+            if (info.Exists)
+            {
+                videos.Add((file.Name, info.Length));
+            }
+        }
+
+        var completed = await store.CompleteAsync(task, historyBefore, videos, cancellationToken, events);
+        if (completed)
+        {
+            // Only once the row says it is done: until then a tick that is run again assembles the file
+            // from these parts.
+            store.Discard(task.SavePath, videos.Select(video => video.RelativePath).Append(UsenetWorkspace.NzbFile).ToHashSet(StringComparer.Ordinal));
+        }
     }
 
     private async Task<string> ReadNzbAsync(DownloadTask task, CancellationToken cancellationToken)
     {
-        var path = Path.Combine(task.SavePath, "release.nzb");
+        var path = Path.Combine(task.SavePath, UsenetWorkspace.NzbFile);
         if (File.Exists(path))
         {
             return await File.ReadAllTextAsync(path, cancellationToken);
@@ -239,68 +312,6 @@ public sealed class UsenetDownloadService(
         return fetched.File ?? throw new InvalidOperationException("The NZB link did not return a file.");
     }
 
-    private async Task CompleteAsync(DownloadTask task, NzbDocument document, int historyBefore, CancellationToken cancellationToken)
-    {
-        var index = 0;
-        var layout = new List<(int Index, string Path, long Size, FilePriorityLevel Priority)>();
-        foreach (var file in document.Files.Where(file => NzbPolicy.IsVideo(file.Name)))
-        {
-            var target = Path.Combine(task.SavePath, file.Name);
-            await using (var output = File.Create(target))
-            {
-                foreach (var segment in file.Segments)
-                {
-                    await using var part = File.OpenRead(PartPath(task.SavePath, file.Name, segment.Number));
-                    await part.CopyToAsync(output, cancellationToken);
-                }
-            }
-
-            layout.Add((index, file.Name, new FileInfo(target).Length, FilePriorityLevel.Normal));
-            index++;
-        }
-
-        task.SetFiles(layout);
-        var now = DateTimeOffset.UtcNow;
-        var events = new List<IDomainEvent>();
-        if (task.MarkDownloading(now))
-        {
-            events.AddRange(Claims(task, c => new DownloadStarted(task.Id, c.IntentId, c.AttemptId, string.Empty)));
-        }
-
-        var completed = task.MarkCompleted(task.SavePath, now);
-        if (completed)
-        {
-            DownloadsMetrics.RecordFinished(string.Empty, CinomniTelemetry.Outcomes.Completed);
-            var units = task.Units.Count > 0 ? task.Units.Select(u => u.UnitId).ToList() : new List<Guid> { task.WorkId };
-            var files = task.Files.OrderBy(f => f.Index).Select(f => new DownloadedFile(f.Index, f.Path, f.Size)).ToList();
-            events.AddRange(Claims(task, c => new DownloadCompleted(
-                task.Id, c.IntentId, c.AttemptId, task.WorkId, c.TargetId, string.Empty, task.SavePath, units, files)));
-        }
-
-        await PersistAsync(task, historyBefore, events, cancellationToken);
-        if (completed)
-        {
-            // Only once the row says it is done: until then a tick that is run again assembles the file
-            // from these parts.
-            DiscardScratch(task.SavePath);
-        }
-    }
-
-    private async Task FailAsync(DownloadTask task, int historyBefore, string reason, CancellationToken cancellationToken)
-    {
-        var now = DateTimeOffset.UtcNow;
-        if (!task.Fail(reason, now))
-        {
-            return;
-        }
-
-        DownloadsMetrics.RecordFinished(string.Empty, CinomniTelemetry.Outcomes.Failed);
-        await PersistAsync(task, historyBefore, Claims(task, c => new DownloadFailed(task.Id, c.IntentId, c.AttemptId, reason)).ToList(), cancellationToken);
-        // An Error task is never advanced again, and its folder is its own, so what was fetched is not
-        // coming back and is as large as the release.
-        DiscardScratch(task.SavePath);
-    }
-
     /// <summary>
     /// A server that answers nothing is waited out, but not for ever: the first tick that stored no
     /// article writes the time down, and one that finds it older than <see cref="OutageGrace"/> says so.
@@ -320,83 +331,4 @@ public sealed class UsenetDownloadService(
     }
 
     private static void ClearOutage(string savePath) => File.Delete(Path.Combine(savePath, OutageMarker));
-
-    /// <summary>
-    /// Removes what a download needed only while it was running: the parts, the record of which were
-    /// stored, and the outage marker. What is left beside the file is the NZB.
-    /// </summary>
-    private void DiscardScratch(string savePath)
-    {
-        if (!Directory.Exists(savePath))
-        {
-            // Settled before anything was written, as when no server is set.
-            return;
-        }
-
-        var parts = Path.Combine(savePath, PartsFolder);
-        try
-        {
-            if (Directory.Exists(parts))
-            {
-                Directory.Delete(parts, recursive: true);
-            }
-
-            File.Delete(ProgressPath(savePath));
-            File.Delete(Path.Combine(savePath, OutageMarker));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // The download is already settled. A folder that will not go is the operator's to remove,
-            // and failing a finished download over it would be worse.
-            logger.LogWarning(ex, "The working files of a Usenet download could not be removed.");
-        }
-    }
-
-    private async Task PersistAsync(DownloadTask task, int historyBefore, IReadOnlyList<IDomainEvent> events, CancellationToken cancellationToken)
-    {
-        var newHistory = task.History.Skip(historyBefore).ToList();
-        await unitOfWork.ExecuteAsync(async token =>
-        {
-            dbContext.History.AddRange(newHistory);
-            await dbContext.SaveChangesAsync(token);
-            foreach (var domainEvent in events)
-            {
-                await eventBus.PublishAsync(domainEvent, token);
-            }
-        }, cancellationToken);
-    }
-
-    private static IEnumerable<IDomainEvent> Claims(DownloadTask task, Func<DownloadTaskClaim, IDomainEvent> build)
-    {
-        if (task.Claims.Count == 0)
-        {
-            return [build(new DownloadTaskClaim { DownloadTaskId = task.Id, IntentId = task.IntentId, AttemptId = task.AttemptId, TargetId = task.TargetId })];
-        }
-
-        return task.Claims.Select(build);
-    }
-
-    private static HashSet<string> ReadProgress(string savePath)
-    {
-        var path = ProgressPath(savePath);
-        if (!File.Exists(path))
-        {
-            return new HashSet<string>(StringComparer.Ordinal);
-        }
-
-        // Whatever follows the last line end is a record that was being written when the process stopped.
-        // It is an id nobody confirmed the part for, even when it is a whole one, so it is not trusted:
-        // the part is fetched again.
-        var lines = File.ReadAllText(path).Split('\n');
-        return lines[..^1].ToHashSet(StringComparer.Ordinal);
-    }
-
-    private static string ProgressPath(string savePath) => Path.Combine(savePath, ProgressFile);
-
-    private static string PartPath(string savePath, string name, int number)
-    {
-        var dir = Path.Combine(savePath, PartsFolder, name);
-        Directory.CreateDirectory(dir);
-        return Path.Combine(dir, number.ToString(CultureInfo.InvariantCulture));
-    }
 }

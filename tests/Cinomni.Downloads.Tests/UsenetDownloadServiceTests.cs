@@ -33,6 +33,7 @@ public sealed class UsenetDownloadServiceTests : IAsyncLifetime
 
     private readonly DirectoryInfo _staging = Directory.CreateTempSubdirectory("cinomni-usenet-");
     private readonly FakeNntpServer _server = new();
+    private readonly FakeUsenetTools _tools = new();
     private ServiceProvider _provider = null!;
 
     public async Task InitializeAsync() =>
@@ -43,6 +44,7 @@ public sealed class UsenetDownloadServiceTests : IAsyncLifetime
             {
                 services.AddSingleton(new SidecarOptions { StagingPath = _staging.FullName.Replace('\\', '/') });
                 services.AddSingleton(_server.Options);
+                services.AddSingleton<IUsenetTools>(_tools);
             });
 
     public async Task DisposeAsync()
@@ -89,7 +91,7 @@ public sealed class UsenetDownloadServiceTests : IAsyncLifetime
         await TickAsync();
 
         var history = (await GetTaskAsync(download.AttemptId)).History;
-        Assert.Equal("The Usenet server could not supply an article.", Assert.Single(history, entry => entry.Trigger == "Failed").Note);
+        Assert.Equal(UsenetDownloadService.MissingWithoutParity, Assert.Single(history, entry => entry.Trigger == "Failed").Note);
     }
 
     [Fact]
@@ -179,7 +181,7 @@ public sealed class UsenetDownloadServiceTests : IAsyncLifetime
     [Fact]
     public async Task A_missing_article_fails_the_download_at_once()
     {
-        // No par2 repair is built, so an article the server does not have is a release that cannot be
+        // The release carries no par2, so an article the server does not have is a release that cannot be
         // finished, and waiting does not change that.
         var download = await ArrangeAsync("only part"u8.ToArray(), missing: [1]);
 
@@ -200,17 +202,32 @@ public sealed class UsenetDownloadServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_packed_release_fails_without_a_connection_to_the_server()
+    public async Task A_packed_release_this_server_cannot_unpack_fails_without_a_connection_to_the_server()
     {
         // The articles are on the server, so only the refusal can stop this download.
+        _tools.Available = new UsenetToolAvailability(Par2: true, Unar: false, Lsar: true);
         var download = await ArrangeAsync("only part"u8.ToArray(), file: "Film.part01.rar");
 
         await TickAsync();
 
         var task = await GetTaskAsync(download.AttemptId);
         Assert.Equal(DownloadState.Error, task.State);
-        Assert.Equal(NzbPolicy.Packed, task.LastError);
+        Assert.Equal(NzbPolicy.MissingUnpacker(new UsenetOptions(), _tools.Available), task.LastError);
+        Assert.Contains("'unar'", task.LastError, StringComparison.Ordinal);
         Assert.Equal(0, _server.Connections);
+    }
+
+    [Fact]
+    public async Task A_packed_release_this_server_can_unpack_is_fetched_and_handed_on_to_be_unpacked()
+    {
+        var download = await ArrangeAsync("only part"u8.ToArray(), file: "Film.part01.rar");
+
+        await TickAsync();
+
+        var task = await GetTaskAsync(download.AttemptId);
+        Assert.Equal(DownloadState.Downloading, task.State);
+        Assert.Equal(UsenetPhase.Unpacking, task.UsenetPhase);
+        Assert.Equal("Every article arrived.", Assert.Single(task.History, entry => entry.Trigger == "Unpack").Note);
     }
 
     private sealed record Arranged(Guid AttemptId, string Folder);

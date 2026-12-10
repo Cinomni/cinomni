@@ -24,12 +24,33 @@ public sealed class UsenetOptions
 
     public string Password { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The par2cmdline program that verifies a release and repairs it. A name is looked up on PATH.
+    /// Read from configuration at startup only: it is not a live setting, so nothing a request sends
+    /// can point it at another program.
+    /// </summary>
+    public string Par2Path { get; set; } = "par2";
+
+    /// <summary>The program that extracts an archive (<c>unar</c>, from The Unarchiver).</summary>
+    public string UnarPath { get; set; } = "unar";
+
+    /// <summary>The program that lists an archive before anything is extracted (<c>lsar</c>).</summary>
+    public string LsarPath { get; set; } = "lsar";
+
     public bool IsConfigured => !string.IsNullOrWhiteSpace(Host);
 
     public int EffectivePort => Port > 0 ? Port : UseTls ? 563 : 119;
 
     public void Validate()
     {
+        foreach (var (key, value) in new[] { ("Par2Path", Par2Path), ("UnarPath", UnarPath), ("LsarPath", LsarPath) })
+        {
+            if (string.IsNullOrWhiteSpace(value) || value.Trim().Length != value.Length)
+            {
+                throw new InvalidOperationException($"{Section}:{key} must name a program, with no surrounding spaces.");
+            }
+        }
+
         if (!IsConfigured)
         {
             return;

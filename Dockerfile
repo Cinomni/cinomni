@@ -105,6 +105,13 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0-resolute@sha256:f198eefd7be1ca040f297e
 # It comes from PGDG (stage 3), pinned below Ubuntu's own archive (priority 100): only what Ubuntu does
 # not have is taken from it, and every library Ubuntu also carries stays Ubuntu's. DEPLOYMENT.md
 # section 12 records the provenance and licence of each package.
+#
+# par2 and unar finish a Usenet download that arrives packed: par2 (par2cmdline) verifies the release
+# and rebuilds the blocks the server did not have, lsar (from unar) lists an archive so it can be
+# judged before anything is extracted, and unar extracts it. Both are launched by argv as child
+# processes, like FFmpeg; nothing links against them. About 25 MB installed on this base with their
+# dependencies (GNUstep base, which unar is written against). Without them a packed release is refused
+# before it is fetched, naming the missing program.
 COPY --from=pgdg-key /pgdg.gpg /usr/share/keyrings/postgresql-pgdg.gpg
 RUN printf '%s\n' \
         'deb [signed-by=/usr/share/keyrings/postgresql-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt resolute-pgdg main' \
@@ -112,7 +119,7 @@ RUN printf '%s\n' \
     && printf '%s\n' 'Package: *' 'Pin: origin apt.postgresql.org' 'Pin-Priority: 100' \
         > /etc/apt/preferences.d/postgresql-pgdg \
     && apt-get update \
-    && apt-get install --yes --no-install-recommends ffmpeg curl mesa-vulkan-drivers postgresql-client-16 \
+    && apt-get install --yes --no-install-recommends ffmpeg curl mesa-vulkan-drivers postgresql-client-16 par2 unar \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
