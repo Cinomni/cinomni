@@ -207,14 +207,15 @@ const OUTPUT_CODEC_LABEL: Readonly<Record<string, string>> = { H264: 'H.264', He
 const AUDIO_CHANNELS_LABEL: Readonly<Record<number, string>> = { 1: 'Mono', 2: 'Stereo', 6: '5.1', 8: '7.1' }
 
 /**
- * What else a conversion produces — codec, tone mapping, burned-in subtitles, folded audio — as
+ * What else a conversion produces — codec, tone mapping, cropped bars, burned-in subtitles, folded audio — as
  * label/value rows. Sessions planned before these were recorded carry none of them and add no rows.
  */
 function producedRows(ticket: PlaybackTicket): { term: string; value: string }[] {
-  const { outputCodec, toneMapped, burnInSubtitleIndex, audioChannels } = ticket.plan
+  const { outputCodec, toneMapped, burnInSubtitleIndex, audioChannels, streamCrop } = ticket.plan
   const rows: { term: string; value: string }[] = []
   if (outputCodec) rows.push({ term: 'Video codec', value: OUTPUT_CODEC_LABEL[outputCodec] ?? outputCodec })
   if (toneMapped) rows.push({ term: 'Dynamic range', value: 'HDR → SDR' })
+  if (streamCrop) rows.push({ term: 'Black bars', value: 'Cropped out' })
   if (burnInSubtitleIndex !== undefined && burnInSubtitleIndex !== null) {
     rows.push({ term: 'Subtitles', value: 'Burned in' })
   }

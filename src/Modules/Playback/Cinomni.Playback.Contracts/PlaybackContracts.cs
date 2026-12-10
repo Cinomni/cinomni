@@ -157,7 +157,8 @@ public sealed record PlaybackDecision(string Property, string Expected, string A
 /// null where nothing caps the output; always null outside <see cref="PlaybackMethod.Transcode"/>.
 /// So are <see cref="OutputCodec"/>, <see cref="ToneMapped"/> (HDR brought to SDR),
 /// <see cref="BurnInSubtitleIndex"/> (a picture subtitle drawn into the video) and
-/// <see cref="AudioChannels"/> (the channel count the audio was folded to).
+/// <see cref="AudioChannels"/> (the channel count the audio was folded to). <see cref="StreamCrop"/> is the
+/// picture a conversion cropped the frame to, when the file carries black bars inside it.
 /// </para>
 public sealed record PlaybackPlanView(
     PlaybackMethod Method,
@@ -172,7 +173,8 @@ public sealed record PlaybackPlanView(
     VideoOutputCodec? OutputCodec = null,
     bool ToneMapped = false,
     int? BurnInSubtitleIndex = null,
-    int? AudioChannels = null);
+    int? AudioChannels = null,
+    StreamCropView? StreamCrop = null);
 
 /// <summary>The audio/subtitle tracks the session will play (by stream index).</summary>
 public sealed record StreamSelectionView(int? AudioStreamIndex, int? SubtitleStreamIndex);
@@ -229,6 +231,34 @@ public sealed record QualityOptionView(string Id, int? MaxWidth, int? MaxHeight,
 /// </summary>
 public sealed record PictureAreaView(double Left, double Top, double Width, double Height);
 
+/// <summary>Where black bars a file carries inside its frame are taken away, for one stream. Crosses HTTP as its name.</summary>
+public enum PictureCrop
+{
+    /// <summary>
+    /// Nothing is cropped: the picture fills the frame, nothing in it was plainly a bar, a picture subtitle
+    /// is burned in (it may sit in the bar), or the file's frame is not the size the bars were found in.
+    /// </summary>
+    None = 0,
+
+    /// <summary>The player crops the frame to <see cref="PlaybackMediaView.PictureArea"/>.</summary>
+    Player = 1,
+
+    /// <summary>The stream itself was cropped to the picture as it was converted; the player shows it whole.</summary>
+    Stream = 2,
+
+    /// <summary>The file has not been looked at yet. It is next in line, and the player may ask again during the session.</summary>
+    Pending = 3,
+}
+
+/// <summary>
+/// A file's black bars as one session sees them: where they are taken away and, when the player is the
+/// one to do it, the picture to crop to.
+/// </summary>
+public sealed record PictureCropView(PictureCrop Crop, PictureAreaView? Area);
+
+/// <summary>The rectangle a conversion cropped the frame to, in the source frame's own pixels.</summary>
+public sealed record StreamCropView(int X, int Y, int Width, int Height);
+
 /// <summary>
 /// What a player needs beyond the stream itself: the tracks it can switch between, the qualities on
 /// offer and the one in effect, and the timeline. <see cref="StreamOffsetTicks"/> is where the stream's
@@ -236,6 +266,8 @@ public sealed record PictureAreaView(double Left, double Top, double Width, doub
 /// <see cref="DurationTicks"/> is the whole file's runtime when known. <see cref="BurnedInSubtitle"/>
 /// is the picture subtitle this stream carries in its video, if any. <see cref="PictureArea"/> is the
 /// picture inside bars the file carries, for the player to crop to; null shows the frame whole.
+/// <see cref="PictureCrop"/> says where the bars are taken away: by the player, already in the stream,
+/// nowhere, or not known yet.
 /// </summary>
 public sealed record PlaybackMediaView(
     IReadOnlyList<AudioTrackView> AudioTracks,
@@ -245,7 +277,8 @@ public sealed record PlaybackMediaView(
     long StreamOffsetTicks,
     long? DurationTicks,
     int? BurnedInSubtitle = null,
-    PictureAreaView? PictureArea = null);
+    PictureAreaView? PictureArea = null,
+    PictureCrop PictureCrop = PictureCrop.None);
 
 /// <summary>
 /// The result of requesting playback: the session, the explainable plan, the selected tracks, and the

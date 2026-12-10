@@ -35,6 +35,8 @@ export interface PlayerControlsProps {
   settings: ReactNode | null
   fullscreen: boolean
   canPictureInPicture: boolean
+  /** The picture is in picture-in-picture now: the button takes it back. */
+  pictureInPicture: boolean
   onTogglePlay: () => void
   onSeek: (seconds: number) => void
   onSkip: (deltaSeconds: number) => void
@@ -112,7 +114,12 @@ export function PlayerControls(props: PlayerControlsProps) {
             </ControlButton>
           )}
           {props.canPictureInPicture && (
-            <ControlButton label="Picture in picture" onClick={props.onPictureInPicture} className="hidden sm:inline-flex">
+            <ControlButton
+              label="Picture in picture"
+              onClick={props.onPictureInPicture}
+              pressed={props.pictureInPicture}
+              className="hidden sm:inline-flex"
+            >
               <PictureInPictureIcon className="size-6" />
             </ControlButton>
           )}

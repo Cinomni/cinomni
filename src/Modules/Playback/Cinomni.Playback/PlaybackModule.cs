@@ -83,6 +83,7 @@ public static class PlaybackModule
         // Subtitles as WebVTT, converted on first ask and kept (bounded) for the switches that follow.
         services.AddSingleton<SubtitleCache>();
         services.AddScoped<PlaybackSubtitles>();
+        services.AddScoped<SessionPictureCrop>();
         // Owns the transcode directories the purge has to reclaim before it deletes the rows naming
         // them. Stateless over the options, so one instance serves every sweep.
         services.AddSingleton<TranscodeWorkspace>();

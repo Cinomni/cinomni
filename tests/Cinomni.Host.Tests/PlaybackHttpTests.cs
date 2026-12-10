@@ -380,7 +380,9 @@ public sealed class PlaybackHttpTests
             Assert.Equal(HttpStatusCode.OK, asIs.StatusCode);
             using (var ticket = JsonDocument.Parse(await asIs.Content.ReadAsStringAsync()))
             {
-                var area = ticket.RootElement.GetProperty("media").GetProperty("pictureArea");
+                var media = ticket.RootElement.GetProperty("media");
+                Assert.Equal("Player", media.GetProperty("pictureCrop").GetString());
+                var area = media.GetProperty("pictureArea");
                 Assert.Equal(0, area.GetProperty("left").GetDouble());
                 Assert.Equal(0.1278, area.GetProperty("top").GetDouble());
                 Assert.Equal(1, area.GetProperty("width").GetDouble());
@@ -391,12 +393,155 @@ public sealed class PlaybackHttpTests
                 "/api/playback/sessions", new { assetId, capability, preferences = new { subtitleStreamIndex = 3 } });
 
             Assert.Equal(HttpStatusCode.OK, burnedIn.StatusCode);
+            string? burnedInSession;
             using (var ticket = JsonDocument.Parse(await burnedIn.Content.ReadAsStringAsync()))
             {
+                burnedInSession = ticket.RootElement.GetProperty("sessionId").GetString();
                 var media = ticket.RootElement.GetProperty("media");
                 Assert.Equal(3, media.GetProperty("burnedInSubtitle").GetInt32());
                 Assert.Equal(JsonValueKind.Null, media.GetProperty("pictureArea").ValueKind);
+                Assert.Equal("None", media.GetProperty("pictureCrop").GetString());
+                Assert.Equal(JsonValueKind.Null, ticket.RootElement.GetProperty("plan").GetProperty("streamCrop").ValueKind);
             }
+
+            // A stream converted anyway has the bars cropped out of it, and the player is told not to crop it again.
+            await client.PostAsync($"/api/playback/sessions/{burnedInSession}/stop", null);
+            var converted = await client.PostAsJsonAsync(
+                "/api/playback/sessions", new { assetId, capability, preferences = new { quality = "720p" } });
+
+            Assert.Equal(HttpStatusCode.OK, converted.StatusCode);
+            using (var ticket = JsonDocument.Parse(await converted.Content.ReadAsStringAsync()))
+            {
+                Assert.Equal("Transcode", ticket.RootElement.GetProperty("method").GetString());
+                var media = ticket.RootElement.GetProperty("media");
+                Assert.Equal("Stream", media.GetProperty("pictureCrop").GetString());
+                Assert.Equal(JsonValueKind.Null, media.GetProperty("pictureArea").ValueKind);
+                var crop = ticket.RootElement.GetProperty("plan").GetProperty("streamCrop");
+                Assert.Equal((0, 138, 1920, 804), (
+                    crop.GetProperty("x").GetInt32(), crop.GetProperty("y").GetInt32(),
+                    crop.GetProperty("width").GetInt32(), crop.GetProperty("height").GetInt32()));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A film played before anyone looked at its bars is told so, and its player may ask again during the
+    /// session: once they are found, it learns the picture to crop to. Only the session's own viewer may ask.
+    /// </summary>
+    [Fact]
+    public async Task A_player_that_started_before_the_bars_were_found_can_ask_again()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "cinomni-playback-http", Guid.NewGuid().ToString("N"));
+        await using var app = await StartAsync($"{Database}_picture_pending", root);
+        try
+        {
+            var client = await RequestsHttpTests.SignedInClientAsync(app);
+            var assetId = await RegisterAssetAsync(app);
+            var capability = new { containers = new[] { "matroska" }, videoCodecs = new[] { "h264" }, audioCodecs = new[] { "aac" } };
+
+            var started = await client.PostAsJsonAsync("/api/playback/sessions", new { assetId, capability });
+
+            Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+            Guid sessionId;
+            using (var ticket = JsonDocument.Parse(await started.Content.ReadAsStringAsync()))
+            {
+                sessionId = Guid.Parse(ticket.RootElement.GetProperty("sessionId").GetString()!);
+                Assert.Equal("Pending", ticket.RootElement.GetProperty("media").GetProperty("pictureCrop").GetString());
+            }
+
+            using (var pending = JsonDocument.Parse(await client.GetStringAsync($"/api/playback/sessions/{sessionId}/picture-area")))
+            {
+                Assert.Equal("Pending", pending.RootElement.GetProperty("pictureCrop").GetString());
+                Assert.Equal(JsonValueKind.Null, pending.RootElement.GetProperty("pictureArea").ValueKind);
+            }
+
+            // The worker finds the bars while the film plays.
+            await using (var scope = app.Services.CreateAsyncScope())
+            {
+                var playback = scope.ServiceProvider.GetRequiredService<PlaybackDbContext>();
+                var row = await playback.PictureAreas.SingleAsync();
+                row.Decide(
+                    1920, 1080,
+                    new PictureAreaVerdict(PictureAreaOutcome.Detected, new PixelRect(0, 138, 1920, 804), "letterbox", 8),
+                    DateTimeOffset.UtcNow);
+                await playback.SaveChangesAsync();
+            }
+
+            var found = await client.GetAsync($"/api/playback/sessions/{sessionId}/picture-area");
+
+            Assert.Equal(HttpStatusCode.OK, found.StatusCode);
+            Assert.True(found.Headers.CacheControl?.NoStore);
+            using (var body = JsonDocument.Parse(await found.Content.ReadAsStringAsync()))
+            {
+                Assert.Equal("Player", body.RootElement.GetProperty("pictureCrop").GetString());
+                Assert.Equal(0.1278, body.RootElement.GetProperty("pictureArea").GetProperty("top").GetDouble());
+            }
+
+            Assert.Equal(
+                HttpStatusCode.NotFound,
+                (await client.GetAsync($"/api/playback/sessions/{Guid.NewGuid()}/picture-area")).StatusCode);
+            // Another signed-in account asking about this session learns nothing, not even that it exists.
+            var (member, _) = await MemberAsync(app, "another-household-member");
+            Assert.Equal(
+                HttpStatusCode.NotFound,
+                (await member.GetAsync($"/api/playback/sessions/{sessionId}/picture-area")).StatusCode);
+            using var anonymous = app.GetTestClient();
+            Assert.Equal(
+                HttpStatusCode.Unauthorized,
+                (await anonymous.GetAsync($"/api/playback/sessions/{sessionId}/picture-area")).StatusCode);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>A member whose access to the title was taken away cannot ask about its bars any more.</summary>
+    [Fact]
+    public async Task A_member_who_lost_access_to_the_title_cannot_ask_about_its_bars()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "cinomni-playback-http", Guid.NewGuid().ToString("N"));
+        await using var app = await StartAsync($"{Database}_picture_revoked", root);
+        try
+        {
+            await RequestsHttpTests.SignedInClientAsync(app);
+            var (member, memberId) = await MemberAsync(app, "household-member");
+            CollectionId shelf;
+            await using (var scope = app.Services.CreateAsyncScope())
+            {
+                var collections = scope.ServiceProvider.GetRequiredService<ICollectionAdministration>();
+                shelf = (await collections.CreateAsync("Grown-ups", CollectionKind.Movies, CollectionAccessMode.Restricted)).Value;
+                await collections.GrantAsync(shelf, memberId, Guid.NewGuid());
+            }
+
+            var assetId = await RegisterAssetAsync(app, collection: shelf);
+            var capability = new { containers = new[] { "matroska" }, videoCodecs = new[] { "h264" }, audioCodecs = new[] { "aac" } };
+            var started = await member.PostAsJsonAsync("/api/playback/sessions", new { assetId, capability });
+            Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+            string? sessionId;
+            using (var ticket = JsonDocument.Parse(await started.Content.ReadAsStringAsync()))
+            {
+                sessionId = ticket.RootElement.GetProperty("sessionId").GetString();
+            }
+
+            Assert.Equal(HttpStatusCode.OK, (await member.GetAsync($"/api/playback/sessions/{sessionId}/picture-area")).StatusCode);
+
+            await using (var scope = app.Services.CreateAsyncScope())
+            {
+                await scope.ServiceProvider.GetRequiredService<ICollectionAdministration>().RevokeAsync(shelf, memberId);
+            }
+
+            Assert.Equal(HttpStatusCode.NotFound, (await member.GetAsync($"/api/playback/sessions/{sessionId}/picture-area")).StatusCode);
         }
         finally
         {
@@ -536,17 +681,20 @@ public sealed class PlaybackHttpTests
         Assert.Equal("Nvenc", app.Services.GetRequiredService<HardwareCapabilitiesCache>().Current.AvailableBackends.Single().ToString());
     }
 
-    private static async Task<HttpClient> MemberClientAsync(WebApplication app)
+    private static async Task<HttpClient> MemberClientAsync(WebApplication app) =>
+        (await MemberAsync(app, "household-member")).Client;
+
+    private static async Task<(HttpClient Client, Guid UserId)> MemberAsync(WebApplication app, string username)
     {
         await using var scope = app.Services.CreateAsyncScope();
         var member = await scope.ServiceProvider.GetRequiredService<IUserProvisioning>()
-            .CreateUserAsync("household-member", "correct-horse-battery", UserRole.Member);
+            .CreateUserAsync(username, "correct-horse-battery", UserRole.Member);
         Assert.True(member.IsSuccess, member.IsSuccess ? null : member.Error.Message);
         var token = (await scope.ServiceProvider.GetRequiredService<ISessionService>().IssueAsync(member.Value)).Token;
 
         var client = app.GetTestClient();
         client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-        return client;
+        return (client, member.Value.Value);
     }
 
     /// <summary>A client that cannot play the stored h264, so the plan has to transcode.</summary>
@@ -557,11 +705,11 @@ public sealed class PlaybackHttpTests
     };
 
     private static async Task<Guid> RegisterAssetAsync(
-        WebApplication app, string videoCodec = "h264", VideoRangeType? range = null)
+        WebApplication app, string videoCodec = "h264", VideoRangeType? range = null, CollectionId? collection = null)
     {
         await using var scope = app.Services.CreateAsyncScope();
         var work = await scope.ServiceProvider.GetRequiredService<ICatalogCommands>()
-            .AddMovieAsync($"Limit {Guid.NewGuid():N}", 2024, []);
+            .AddMovieAsync($"Limit {Guid.NewGuid():N}", 2024, [], collection);
         var assetId = Guid.NewGuid();
         await scope.ServiceProvider.GetRequiredService<ILibraryCommands>().RegisterMediaAssetAsync(
             new RegisterMediaAssetRequest(

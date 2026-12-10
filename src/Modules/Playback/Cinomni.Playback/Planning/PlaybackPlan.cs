@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Cinomni.Playback.Contracts;
+using Cinomni.Playback.Encoding;
 
 namespace Cinomni.Playback.Planning;
 
@@ -12,7 +13,8 @@ namespace Cinomni.Playback.Planning;
 /// <para>
 /// A transcode also records what it produces: the video codec, whether HDR was tone-mapped to SDR,
 /// which picture subtitle was burned in, and the channel count the audio was folded to. All read as
-/// "not done" on a plan persisted before they existed.
+/// "not done" on a plan persisted before they existed. <see cref="StreamCrop"/> is the picture inside
+/// black bars the file carries, when the conversion cropped the frame to it, with the size of that frame.
 /// </para>
 /// <para>
 /// <see cref="DolbyVisionDevice"/> is the Vulkan device, by its index in FFmpeg's listing, that read a
@@ -33,7 +35,8 @@ public sealed record PlaybackPlan(
     bool ToneMapped = false,
     int? BurnInSubtitleIndex = null,
     int? AudioChannels = null,
-    int? DolbyVisionDevice = null)
+    int? DolbyVisionDevice = null,
+    FrameCrop? StreamCrop = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -43,7 +46,8 @@ public sealed record PlaybackPlan(
 
     public PlaybackPlanView ToView() =>
         new(Method, Decisions, TranscodeReasons, Backend, AccelerationReasons, DecodeAccelerated,
-            TargetMaxWidth, TargetMaxHeight, TargetBitrateKbps, OutputCodec, ToneMapped, BurnInSubtitleIndex, AudioChannels);
+            TargetMaxWidth, TargetMaxHeight, TargetBitrateKbps, OutputCodec, ToneMapped, BurnInSubtitleIndex, AudioChannels,
+            StreamCrop?.Picture is { } crop ? new StreamCropView(crop.X, crop.Y, crop.Width, crop.Height) : null);
 
     public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
 

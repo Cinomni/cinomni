@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import type HlsType from 'hls.js'
 import { playbackApi } from '@/api/endpoints'
@@ -9,12 +10,15 @@ import { secondsToTicks, ticksToSeconds } from '@/lib/format'
 import { tokenStore } from '@/lib/token'
 import { PlayIcon } from '@/ui/icons'
 import { Spinner } from '@/ui/Spinner'
+import { PictureInPictureControls } from './PictureInPictureControls'
 import { PlayerControls } from './PlayerControls'
-import { narrowPictureArea } from './pictureFrame'
 import { PlayerSettings, SUBTITLE_SIZES, type SubtitleSize } from './PlayerSettings'
 import { SubtitleOverlay } from './SubtitleOverlay'
 import { usePictureFrame } from './usePictureFrame'
 import { usePlayerKeys } from './usePlayerKeys'
+import { useSessionPictureArea } from './useSessionPictureArea'
+import { useStageFullscreen } from './useStageFullscreen'
+import { useStagePictureInPicture } from './useStagePictureInPicture'
 import { seekableEnd, useVideoState } from './useVideoState'
 
 const PROGRESS_INTERVAL_MS = 10_000
@@ -43,10 +47,6 @@ function writeSubtitleSize(size: SubtitleSize): void {
   }
 }
 
-interface IosVideo extends HTMLVideoElement {
-  webkitEnterFullscreen?: () => void
-}
-
 interface VideoStageProps {
   ticket: PlaybackTicket
   onPlaybackError: () => void
@@ -69,6 +69,10 @@ interface VideoStageProps {
  */
 export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer }: VideoStageProps) {
   const containerRef = useRef<HTMLDivElement>(null)
+  // The picture (video, crop and subtitles) lives in `hostRef`, the only child of `slotRef`: it is the
+  // node that moves into a picture-in-picture window and back, so nothing else may sit beside it.
+  const slotRef = useRef<HTMLDivElement>(null)
+  const hostRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const queryClient = useQueryClient()
   const settingsId = useId()
@@ -79,9 +83,9 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
 
   const media = ticket.media ?? null
   // Black bars the file carries inside its frame are cropped away, so the film fills the stage the way
-  // it would without them. The server decides where they are; this only fits the picture it names.
-  const pictureArea = narrowPictureArea(media?.pictureArea)
-  const frame = usePictureFrame(containerRef, videoRef, pictureArea)
+  // it would without them. The server decides where they are and whether its conversion already took
+  // them out of the stream; this only fits the picture it names, and may learn it part way through.
+  const { area: pictureArea } = useSessionPictureArea(ticket)
   const offset = ticksToSeconds(media?.streamOffsetTicks ?? 0)
   const duration = media?.durationTicks
     ? ticksToSeconds(media.durationTicks)
@@ -108,7 +112,6 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
   const [subtitleSize, setSubtitleSize] = useState<SubtitleSize>(readSubtitleSize)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [controlsShown, setControlsShown] = useState(true)
-  const [fullscreen, setFullscreen] = useState(false)
   const hideTimer = useRef<number | undefined>(undefined)
 
   const applyPendingSeek = useCallback(() => {
@@ -245,12 +248,6 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
     }
   }, [ticket.sessionId, queryClient])
 
-  useEffect(() => {
-    const onChange = () => setFullscreen(document.fullscreenElement === containerRef.current)
-    document.addEventListener('fullscreenchange', onChange)
-    return () => document.removeEventListener('fullscreenchange', onChange)
-  }, [])
-
   // The controls fade away while the film plays untouched, and come back on any movement.
   const revealControls = useCallback(() => {
     setControlsShown(true)
@@ -335,39 +332,42 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
 
   const toggleSubtitles = () => chooseSubtitle(subtitle === null ? lastSubtitle.current : null)
 
-  const toggleFullscreen = () => {
-    const container = containerRef.current
-    const element: IosVideo | null = videoRef.current
-    if (document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => undefined)
-    } else if (container?.requestFullscreen) {
-      void container.requestFullscreen().catch(() => undefined)
-    } else {
-      // iOS Safari only lets the video element itself go full screen, with its own controls.
-      element?.webkitEnterFullscreen?.()
-    }
-  }
-
-  const canPictureInPicture = typeof document !== 'undefined' && document.pictureInPictureEnabled === true
-  const togglePictureInPicture = () => {
-    if (document.pictureInPictureElement) void document.exitPictureInPicture().catch(() => undefined)
-    else void videoRef.current?.requestPictureInPicture().catch(() => undefined)
-  }
+  const fullscreen = useStageFullscreen({ containerRef, videoRef, cropped: pictureArea !== null })
+  const pictureInPicture = useStagePictureInPicture({
+    slotRef,
+    hostRef,
+    videoRef,
+    area: pictureArea,
+    // The window has keyboard focus of its own; the one key a film needs there is play and pause. A key a
+    // focused button takes for itself never reaches this.
+    onKey: (event) => {
+      if (event.key !== ' ' && event.key.toLowerCase() !== 'k') return
+      event.preventDefault()
+      togglePlay()
+    },
+  })
+  const documentWindow = pictureInPicture.documentWindow
+  // Measured where the picture is: in the stage, or in the picture-in-picture window it was moved to.
+  const frame = usePictureFrame(hostRef, videoRef, pictureArea, documentWindow?.window ?? null)
 
   usePlayerKeys({
     onTogglePlay: togglePlay,
     onSkip: (delta) => seekTo(positionRef.current + delta),
     onVolume: (delta) => setVolume((videoRef.current?.volume ?? 1) + delta),
     onToggleMute: toggleMute,
-    onToggleFullscreen: toggleFullscreen,
+    onToggleFullscreen: fullscreen.toggle,
     onToggleSubtitles: displayable.length + burnable.length > 0 ? toggleSubtitles : undefined,
-    onEscape: settingsOpen ? () => setSettingsOpen(false) : undefined,
+    onEscape: settingsOpen
+      ? () => setSettingsOpen(false)
+      : fullscreen.fullWindow
+        ? fullscreen.exitFullWindow
+        : undefined,
     onActivity: revealControls,
   })
 
   // The picture, or the black around it: with the bars cropped away, much of the stage is not the video.
   const isPicture = (event: { target: EventTarget; currentTarget: EventTarget }) =>
-    event.target === videoRef.current || event.target === event.currentTarget
+    event.target === event.currentTarget || (event.target instanceof Node && hostRef.current?.contains(event.target) === true)
 
   const onStagePointerUp = (event: PointerEvent<HTMLDivElement>) => {
     if (!isPicture(event)) return
@@ -387,47 +387,58 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
   return (
     <div
       ref={containerRef}
-      className={cn('relative flex h-full w-full items-center justify-center bg-black', !controlsVisible && 'cursor-none')}
+      className={cn(
+        // Filling the window stands in for full screen where only the bare video could go full screen.
+        fullscreen.fullWindow ? 'fixed inset-0 z-50 h-dvh w-dvw' : 'relative h-full w-full',
+        'flex items-center justify-center bg-black',
+        !controlsVisible && 'cursor-none',
+      )}
       onPointerMove={revealControls}
       onPointerUp={onStagePointerUp}
       onDoubleClick={(event) => {
-        if (isPicture(event)) toggleFullscreen()
+        if (isPicture(event)) fullscreen.toggle()
       }}
     >
-      {pictureArea ? (
-        // Always this wrapper when there is an area, measured or not, so the <video> keeps its place in
-        // the tree and the stream attached to it survives the frame arriving.
-        <div
-          className={frame ? 'relative shrink-0 overflow-hidden' : 'flex h-full w-full items-center justify-center'}
-          style={frame ? { width: frame.box.width, height: frame.box.height } : undefined}
-        >
-          <video
-            ref={videoRef}
-            autoPlay
-            playsInline
-            onError={onPlaybackError}
-            className={frame ? 'absolute max-h-none max-w-none bg-black object-fill' : 'max-h-full w-full bg-black'}
-            style={frame?.video}
-            aria-label="Video player"
-          />
+      <div ref={slotRef} className="contents">
+        <div ref={hostRef} className="relative flex h-full w-full items-center justify-center bg-black">
+          {/* Always this wrapper, measured or not, cropped or not, so the <video> keeps its place in the
+              tree and the stream attached to it survives a frame arriving, even part way through. */}
+          <div
+            className={frame ? 'relative shrink-0 overflow-hidden' : 'flex h-full w-full items-center justify-center'}
+            style={frame ? { width: frame.box.width, height: frame.box.height } : undefined}
+          >
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              onError={onPlaybackError}
+              className={frame ? 'absolute max-h-none max-w-none bg-black object-fill' : 'max-h-full w-full bg-black'}
+              style={frame?.video}
+              aria-label="Video player"
+            />
+          </div>
+          {media && <SubtitleOverlay url={subtitleUrl} time={position} size={subtitleSize} raised={controlsVisible} />}
         </div>
-      ) : (
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          onError={onPlaybackError}
-          className="max-h-full w-full bg-black"
-          aria-label="Video player"
-        />
-      )}
+      </div>
 
-      {media && <SubtitleOverlay url={subtitleUrl} time={position} size={subtitleSize} raised={controlsVisible} />}
+      {/* Always in the page, so a screen reader hears it when the picture leaves for its window. */}
+      <p
+        role="status"
+        className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-sm text-muted"
+      >
+        {documentWindow ? 'Playing in picture-in-picture' : ''}
+      </p>
+      {documentWindow &&
+        createPortal(
+          <PictureInPictureControls paused={video.paused} onTogglePlay={togglePlay} onReturn={pictureInPicture.toggle} />,
+          documentWindow.controls,
+        )}
 
       {header && (
         <div
           className={cn(
             'absolute inset-x-0 top-0 z-20 transition-opacity duration-300 motion-reduce:transition-none',
+            fullscreen.fullWindow && 'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
             controlsVisible ? 'opacity-100' : 'pointer-events-none opacity-0',
           )}
           onFocusCapture={revealControls}
@@ -457,6 +468,7 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
       <div
         className={cn(
           'absolute inset-x-0 bottom-0 transition-opacity duration-300 motion-reduce:transition-none',
+          fullscreen.fullWindow && 'pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]',
           controlsVisible ? 'opacity-100' : 'pointer-events-none opacity-0',
         )}
         onFocusCapture={revealControls}
@@ -473,8 +485,9 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
           subtitlesOn={subtitle !== null}
           settingsOpen={settingsOpen}
           settingsId={settingsId}
-          fullscreen={fullscreen}
-          canPictureInPicture={canPictureInPicture}
+          fullscreen={fullscreen.fullscreen}
+          canPictureInPicture={pictureInPicture.available}
+          pictureInPicture={pictureInPicture.active}
           onTogglePlay={togglePlay}
           onSeek={seekTo}
           onSkip={(delta) => seekTo(position + delta)}
@@ -482,8 +495,8 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
           onToggleMute={toggleMute}
           onToggleSubtitles={toggleSubtitles}
           onToggleSettings={() => setSettingsOpen((open) => !open)}
-          onToggleFullscreen={toggleFullscreen}
-          onPictureInPicture={togglePictureInPicture}
+          onToggleFullscreen={fullscreen.toggle}
+          onPictureInPicture={pictureInPicture.toggle}
           settings={
             media ? (
               <PlayerSettings

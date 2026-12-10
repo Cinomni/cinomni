@@ -59,11 +59,79 @@ public static class FfmpegCommand
     /// own: QSV and AMF are decoded to system memory in this pipeline, so they filter in software anyway.
     /// </summary>
     public static bool UsesDevicePipeline(TranscodeRequest request, EncoderBackend backend) =>
-        request.AccelerateDecode
-        && !request.ToneMap
-        && request.DolbyVisionDevice is null
-        && request.BurnInSubtitleIndex is null
+        request.DolbyVisionDevice is null
+        && FiltersOnDevice(
+            backend, request.AccelerateDecode, request.ToneMap, request.BurnInSubtitleIndex is not null, request.Crop is not null);
+
+    /// <summary>
+    /// The rule behind <see cref="UsesDevicePipeline(TranscodeRequest, EncoderBackend)"/>, for a plan that
+    /// has not built its request yet. Tone mapping (Dolby Vision's included), a burned-in subtitle and a
+    /// crop each need the frame in system memory: the device scalers (<c>scale_vaapi</c>,
+    /// <c>scale_cuda</c>) do none of them.
+    /// </summary>
+    public static bool FiltersOnDevice(EncoderBackend backend, bool accelerateDecode, bool toneMap, bool burnIn, bool crop) =>
+        accelerateDecode
+        && !toneMap
+        && !burnIn
+        && !crop
         && backend is EncoderBackend.Vaapi or EncoderBackend.Nvenc;
+
+    /// <summary>
+    /// The largest rectangle inside <paramref name="area"/> whose edges fall on even pixels, which a 4:2:0
+    /// frame needs to be cropped cleanly: at most a pixel goes from each edge, never one more of the bar.
+    /// Null when nothing usable is left.
+    /// </summary>
+    public static PixelRect? EvenCrop(PixelRect area)
+    {
+        if (area.X < 0 || area.Y < 0 || area.Width <= 0 || area.Height <= 0)
+        {
+            return null;
+        }
+
+        var left = RoundUpToEven(area.X);
+        var top = RoundUpToEven(area.Y);
+        var right = RoundDownToEven(area.X + area.Width);
+        var bottom = RoundDownToEven(area.Y + area.Height);
+        return right - left >= 2 && bottom - top >= 2
+            ? new PixelRect(left, top, right - left, bottom - top)
+            : null;
+    }
+
+    /// <summary>
+    /// The size a cropped picture is scaled to: the scale its whole frame would have been brought to by
+    /// the box, never more than 1, applied to the picture, on even pixels. Null when nothing caps the
+    /// size or the frame already fits, and the crop is left at its own size. A box fitted to the cropped
+    /// picture instead would let a height cap widen it: 1600 rows of a 3840×1600 film fitted into 1080
+    /// make it 2592 wide, where its UHD frame would have become 1920.
+    /// </summary>
+    public static (int Width, int Height)? CroppedSize(FrameCrop crop, int? maxWidth, int? maxHeight)
+    {
+        // The scale as a fraction, compared and applied in whole numbers: no rounding error at the edges.
+        long numerator = 1;
+        long denominator = 1;
+        if (maxWidth is int width && (long)width * denominator < numerator * crop.FrameWidth)
+        {
+            (numerator, denominator) = (width, crop.FrameWidth);
+        }
+
+        if (maxHeight is int height && (long)height * denominator < numerator * crop.FrameHeight)
+        {
+            (numerator, denominator) = (height, crop.FrameHeight);
+        }
+
+        if (numerator >= denominator)
+        {
+            return null;
+        }
+
+        var scaledWidth = Math.Max(2, RoundDownToEven((int)(crop.Picture.Width * numerator / denominator)));
+        var scaledHeight = Math.Max(2, RoundDownToEven((int)(crop.Picture.Height * numerator / denominator)));
+        return (scaledWidth, scaledHeight);
+    }
+
+    private static int RoundUpToEven(int value) => value + (value & 1);
+
+    private static int RoundDownToEven(int value) => value - (value & 1);
 
     /// <summary>The full argv of a transcode or remux to HLS, run by <paramref name="backend"/> (the planned one, or software on the retry).</summary>
     public static IReadOnlyList<string> Transcode(
@@ -213,33 +281,55 @@ public static class FfmpegCommand
     }
 
     /// <summary>
-    /// Filters for frames in system memory: scaling, then tone mapping, then the encoder's pixel format.
-    /// Scaling comes first because tone mapping works on 32-bit float planes: on a 4K source brought to
-    /// 1080p it touches a quarter of the pixels, which measured twice as fast end to end.
+    /// Filters for frames in system memory: cropping away black bars the file carries, then the colour and
+    /// the size, then the encoder's pixel format. A cropped picture is scaled to the size it has inside the
+    /// frame the box would have made (<see cref="CroppedSize"/>), so the crop only ever takes pixels away.
+    /// Dolby Vision is read by libplacebo, which sizes the picture in the same pass, after the colour: the
+    /// reshaping is not linear, so it is applied to the decoded samples and not to an average of them, and
+    /// a crop before it only chooses which samples. Otherwise scaling comes before tone mapping, because
+    /// tone mapping works on 32-bit float planes: on a 4K source brought to 1080p it touches a quarter of
+    /// the pixels, which measured twice as fast end to end.
     /// </summary>
     private static string SoftwareChain(TranscodeRequest request, EncoderBackend backend)
     {
+        var filters = new List<string>();
+        (int Width, int Height)? exactSize = null;
+        if (request.Crop is { } crop)
+        {
+            var picture = crop.Picture;
+            filters.Add(string.Create(
+                CultureInfo.InvariantCulture, $"crop={picture.Width}:{picture.Height}:{picture.X}:{picture.Y}"));
+            exactSize = CroppedSize(crop, request.MaxWidth, request.MaxHeight);
+        }
+
         if (request.DolbyVisionDevice is not null)
         {
-            // libplacebo sizes the picture in the same pass, after the colour is read: the reshaping is not
-            // linear, so it is applied to the decoded samples and not to an average of them.
-            var dolbyVision = DolbyVisionChain(request.MaxWidth, request.MaxHeight, backend, request.Tuning.ToneMapAlgorithm);
-            return backend == EncoderBackend.Vaapi ? dolbyVision + ",hwupload" : dolbyVision;
+            filters.Add(request.Crop is null
+                ? DolbyVisionChain(request.MaxWidth, request.MaxHeight, backend, request.Tuning.ToneMapAlgorithm)
+                : DolbyVisionChain(exactSize, backend, request.Tuning.ToneMapAlgorithm));
         }
-
-        if (!request.ToneMap)
+        else
         {
-            return EncoderChain(request, backend);
+            if (request.Crop is not null)
+            {
+                if (exactSize is var (width, height))
+                {
+                    filters.Add(string.Create(CultureInfo.InvariantCulture, $"scale={width}:{height}"));
+                }
+            }
+            else if (ScaleOptions(request.MaxWidth, request.MaxHeight) is { } scale)
+            {
+                filters.Add($"scale={scale}");
+            }
+
+            if (request.ToneMap)
+            {
+                filters.Add(ToneMapChain(request.Tuning.ToneMapAlgorithm));
+            }
+
+            filters.Add($"format={PixelFormat(backend)}");
         }
 
-        var filters = new List<string>();
-        if (ScaleOptions(request.MaxWidth, request.MaxHeight) is { } scale)
-        {
-            filters.Add($"scale={scale}");
-        }
-
-        filters.Add(ToneMapChain(request.Tuning.ToneMapAlgorithm));
-        filters.Add($"format={PixelFormat(backend)}");
         if (backend == EncoderBackend.Vaapi)
         {
             filters.Add("hwupload");
@@ -277,7 +367,17 @@ public static class FfmpegCommand
     /// already carries the scene's brightness; the rest are libplacebo's defaults, which cost little on a
     /// GPU. The output is tagged limited-range BT.709 so the encoder and the browser read it as such.
     /// </summary>
-    public static string DolbyVisionChain(int? maxWidth, int? maxHeight, EncoderBackend backend, ToneMapAlgorithm algorithm)
+    public static string DolbyVisionChain(int? maxWidth, int? maxHeight, EncoderBackend backend, ToneMapAlgorithm algorithm) =>
+        DolbyVisionFilter(ScaleOptions(maxWidth, maxHeight), backend, algorithm);
+
+    /// <summary>The same pass at an exact size — a cropped picture's, already fitted — or at its own size when null.</summary>
+    public static string DolbyVisionChain((int Width, int Height)? size, EncoderBackend backend, ToneMapAlgorithm algorithm) =>
+        DolbyVisionFilter(
+            size is var (width, height) ? string.Create(CultureInfo.InvariantCulture, $"w={width}:h={height}") : null,
+            backend,
+            algorithm);
+
+    private static string DolbyVisionFilter(string? sizeOptions, EncoderBackend backend, ToneMapAlgorithm algorithm)
     {
         var curve = algorithm switch
         {
@@ -286,7 +386,7 @@ public static class FfmpegCommand
             ToneMapAlgorithm.Bt2390 => "bt.2390",
             _ => "hable",
         };
-        var size = ScaleOptions(maxWidth, maxHeight) is { } box ? box + ":" : string.Empty;
+        var size = sizeOptions is null ? string.Empty : sizeOptions + ":";
         return $"libplacebo={size}format={PixelFormat(backend)}:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv"
             + $":tonemapping={curve}:peak_detect=0:apply_dolbyvision=1";
     }

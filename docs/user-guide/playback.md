@@ -20,7 +20,11 @@ Move the mouse or tap the video to bring the controls back. **Settings** (the ge
 | **Quality** | The original, or a lower quality for a slow connection (which converts the video). |
 | **Speed** | Slower or faster playback. |
 
-Picture-in-picture and full screen are next to the gear.
+Picture-in-picture and full screen are next to the gear. A film whose file carries black bars inside
+its picture stays cropped in full screen. On an iPhone, full screen for such a film fills the whole
+window rather than Safari's own full screen. In picture-in-picture it stays cropped in Chrome and Edge;
+in Safari and Firefox the bars show again, unless the server is converting the video, which crops them
+out of the stream itself.
 
 ## Keyboard shortcuts
 

@@ -106,6 +106,8 @@ public sealed class ApiAuthorizationTests
         "GET /api/playback/sessions/{id}/stream",
         "GET /api/playback/sessions/{id}/hls/{file}",
         "GET /api/playback/sessions/{id}/subtitles/{index}",
+        // The picture area of your own session's file, once it has been looked at: the player crops to it.
+        "GET /api/playback/sessions/{id}/picture-area",
         "PUT /api/playback/sessions/{id}/subtitle",
         "GET /api/playback/progress/{assetId}",
         // Both resolve the caller from the principal, so they can only ever return your own progress:

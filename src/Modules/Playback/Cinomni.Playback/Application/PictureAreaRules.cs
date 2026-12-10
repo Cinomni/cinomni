@@ -94,11 +94,9 @@ internal static class PictureAreaRules
     public static PictureAreaView? ForTicket(PictureArea? row, int? streamWidth, int? streamHeight, int? burnedInSubtitle)
     {
         if (burnedInSubtitle is not null
-            || row?.Area is not PixelRect area
-            || row.FrameWidth is not int frameWidth
-            || row.FrameHeight is not int frameHeight
-            || frameWidth != streamWidth
-            || frameHeight != streamHeight)
+            || Usable(row, streamWidth, streamHeight) is not PixelRect area
+            || streamWidth is not int frameWidth
+            || streamHeight is not int frameHeight)
         {
             return null;
         }
@@ -108,6 +106,50 @@ internal static class PictureAreaRules
             Fraction(area.Y, frameHeight),
             Fraction(area.Width, frameWidth),
             Fraction(area.Height, frameHeight));
+    }
+
+    /// <summary>
+    /// The detected picture in the frame's own pixels, when the verdict was made for a frame of the size
+    /// the file's video has now; null otherwise. What a conversion may crop the stream to.
+    /// </summary>
+    public static PixelRect? Usable(PictureArea? row, int? streamWidth, int? streamHeight) =>
+        row?.Area is PixelRect area
+        && row.FrameWidth is int frameWidth
+        && row.FrameHeight is int frameHeight
+        && frameWidth == streamWidth
+        && frameHeight == streamHeight
+            ? area
+            : null;
+
+    /// <summary>
+    /// What one session is told about the file's bars. A stream a conversion already cropped is shown
+    /// whole; with a burned-in subtitle nothing is cropped; a file not looked at yet (no row, or a pending
+    /// one) is <see cref="PictureCrop.Pending"/>, unless the session <paramref name="reencodes"/> it: its
+    /// own conversion keeps the detector waiting until it ends (<see cref="PictureAreaProcessor"/>), so
+    /// that session shows the frame whole and the next one gets the crop. Otherwise the player crops to
+    /// the detected picture, or to nothing.
+    /// </summary>
+    public static PictureCropView Present(
+        PictureArea? row, int? streamWidth, int? streamHeight, int? burnedInSubtitle, bool croppedInStream, bool reencodes)
+    {
+        if (croppedInStream)
+        {
+            return new PictureCropView(PictureCrop.Stream, null);
+        }
+
+        if (burnedInSubtitle is not null)
+        {
+            return new PictureCropView(PictureCrop.None, null);
+        }
+
+        if (row is null || row.State == PictureAreaOutcome.Pending)
+        {
+            return new PictureCropView(reencodes ? PictureCrop.None : PictureCrop.Pending, null);
+        }
+
+        return ForTicket(row, streamWidth, streamHeight, burnedInSubtitle: null) is { } area
+            ? new PictureCropView(PictureCrop.Player, area)
+            : new PictureCropView(PictureCrop.None, null);
     }
 
     private static double Fraction(int part, int whole) =>

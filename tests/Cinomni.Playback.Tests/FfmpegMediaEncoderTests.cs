@@ -124,6 +124,101 @@ public sealed class FfmpegMediaEncoderTests
         Assert.Equal("[v]", After(args, "-map"));
     }
 
+    private static readonly FrameCrop Scope = new(new PixelRect(0, 138, 1920, 804), 1920, 1080);
+
+    /// <summary>A 2.39:1 film stored as UHD: 280 rows of bar above and below a 3840×1600 picture.</summary>
+    private static readonly FrameCrop UhdScope = new(new PixelRect(0, 280, 3840, 1600), 3840, 2160);
+
+    [Fact]
+    public void A_film_with_bars_in_its_frame_is_cropped_to_its_picture_and_scaled_as_its_frame_would_be()
+    {
+        // The frame would have been brought to 1280×720; the picture inside it comes out at that scale.
+        var request = Request(maxWidth: 1280, maxHeight: 720) with { Crop = Scope };
+
+        var args = Args(request);
+
+        Assert.Equal("crop=1920:804:0:138,scale=1280:536,format=yuv420p", After(args, "-vf"));
+    }
+
+    [Theory]
+    [InlineData(null, 1080, 1920, 800)]
+    [InlineData(null, 720, 1280, 532)]
+    [InlineData(1280, 720, 1280, 532)]
+    [InlineData(1920, null, 1920, 800)]
+    public void A_crop_never_makes_more_pixels_than_the_frame_would_have_had(
+        int? maxWidth, int? maxHeight, int width, int height)
+    {
+        // A height cap applied to the cropped picture would fit 1600 rows into 1080 and widen it to 2592.
+        Assert.Equal((width, height), FfmpegCommand.CroppedSize(UhdScope, maxWidth, maxHeight));
+        Assert.Contains(
+            $"crop=3840:1600:0:280,scale={width}:{height},",
+            After(Args(Request(maxWidth: maxWidth, maxHeight: maxHeight) with { Crop = UhdScope }), "-vf"),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_crop_is_never_scaled_up_nor_scaled_at_all_without_a_cap()
+    {
+        Assert.Null(FfmpegCommand.CroppedSize(Scope, maxWidth: null, maxHeight: null));
+        Assert.Null(FfmpegCommand.CroppedSize(Scope, maxWidth: 3840, maxHeight: 2160));
+        Assert.Equal("crop=1920:804:0:138,format=yuv420p", After(Args(Request(maxHeight: 2160) with { Crop = Scope }), "-vf"));
+    }
+
+    [Fact]
+    public void A_crop_comes_before_tone_mapping_too()
+    {
+        var request = Request(maxHeight: 720) with { Crop = Scope, ToneMap = true };
+
+        var chain = After(Args(request), "-vf");
+
+        Assert.StartsWith("crop=1920:804:0:138,scale=1280:536,", chain, StringComparison.Ordinal);
+        Assert.Contains("," + FfmpegCommand.ToneMapChain(ToneMapAlgorithm.Hable) + ",", chain, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(EncoderBackend.Vaapi, "format=nv12,hwupload")]
+    [InlineData(EncoderBackend.Nvenc, "format=yuv420p")]
+    public void A_crop_takes_the_frame_off_the_device_but_decodes_it_there(EncoderBackend backend, string tail)
+    {
+        // The device scalers do not crop, so the frame comes down for the crop like it does for tone mapping.
+        var request = Request(backend, accelerateDecode: true, maxHeight: 720) with { Crop = Scope };
+
+        var args = Args(request);
+
+        Assert.Contains("-hwaccel", args);
+        Assert.DoesNotContain("-hwaccel_output_format", args);
+        var chain = After(args, "-vf");
+        Assert.StartsWith("crop=1920:804:0:138,scale=1280:536,", chain, StringComparison.Ordinal);
+        Assert.EndsWith(tail, chain, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_remux_never_crops()
+    {
+        var args = Args(Request(videoCodec: "copy") with { Crop = Scope });
+
+        Assert.DoesNotContain("-vf", args);
+        Assert.DoesNotContain(args, a => a.Contains("crop", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(0, 138, 1920, 804, 0, 138, 1920, 804)]
+    [InlineData(1, 139, 1917, 801, 2, 140, 1916, 800)]
+    [InlineData(3, 3, 7, 7, 4, 4, 6, 6)]
+    public void A_crop_lands_on_even_pixels_inside_the_picture(
+        int x, int y, int width, int height, int evenX, int evenY, int evenWidth, int evenHeight)
+    {
+        Assert.Equal(new PixelRect(evenX, evenY, evenWidth, evenHeight), FfmpegCommand.EvenCrop(new PixelRect(x, y, width, height)));
+    }
+
+    [Fact]
+    public void A_sliver_or_a_rectangle_off_the_frame_is_no_crop()
+    {
+        Assert.Null(FfmpegCommand.EvenCrop(new PixelRect(1, 1, 2, 2)));
+        Assert.Null(FfmpegCommand.EvenCrop(new PixelRect(-2, 0, 100, 100)));
+        Assert.Null(FfmpegCommand.EvenCrop(new PixelRect(0, 0, 0, 100)));
+    }
+
     [Fact]
     public void Hevc_output_is_tagged_for_browsers_and_segmented_as_fragmented_mp4()
     {
