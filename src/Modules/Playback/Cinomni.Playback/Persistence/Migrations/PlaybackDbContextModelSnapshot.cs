@@ -18,10 +18,85 @@ namespace Cinomni.Playback.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("playback")
-                .HasAnnotation("ProductVersion", "10.0.10")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+
+            modelBuilder.Entity("Cinomni.Playback.Persistence.PictureArea", b =>
+                {
+                    b.Property<Guid>("VersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("version_id");
+
+                    b.Property<int?>("AreaHeight")
+                        .HasColumnType("integer")
+                        .HasColumnName("area_height");
+
+                    b.Property<int?>("AreaWidth")
+                        .HasColumnType("integer")
+                        .HasColumnName("area_width");
+
+                    b.Property<int?>("AreaX")
+                        .HasColumnType("integer")
+                        .HasColumnName("area_x");
+
+                    b.Property<int?>("AreaY")
+                        .HasColumnType("integer")
+                        .HasColumnName("area_y");
+
+                    b.Property<Guid>("AssetId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("asset_id");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<DateTimeOffset?>("ClaimedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("claimed_at");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("decided_at");
+
+                    b.Property<int?>("FrameHeight")
+                        .HasColumnType("integer")
+                        .HasColumnName("frame_height");
+
+                    b.Property<int?>("FrameWidth")
+                        .HasColumnType("integer")
+                        .HasColumnName("frame_width");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("reason");
+
+                    b.Property<DateTimeOffset>("RequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("requested_at");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("state");
+
+                    b.Property<int>("ValidSamples")
+                        .HasColumnType("integer")
+                        .HasColumnName("valid_samples");
+
+                    b.HasKey("VersionId")
+                        .HasName("pk_picture_areas");
+
+                    b.HasIndex("RequestedAt")
+                        .HasDatabaseName("ix_picture_areas_pending")
+                        .HasFilter("state = 'Pending'");
+
+                    b.ToTable("picture_areas", "playback");
+                });
 
             modelBuilder.Entity("Cinomni.Playback.Persistence.PlaybackProgress", b =>
                 {

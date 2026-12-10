@@ -662,6 +662,16 @@ export interface QualityOption {
  * The tracks, qualities and timeline of a session. `streamOffsetTicks` is where the stream's own zero
  * sits in the file (a conversion that started part way through); `durationTicks` is the whole file.
  */
+/**
+ * The part of the frame that is picture when a file carries black bars inside it, as fractions of the
+ * frame (0 to 1), so they hold at any size the stream is delivered at.
+ */
+export interface PictureArea {
+  left: number
+  top: number
+  width: number
+  height: number
+}
 export interface PlaybackMedia {
   audioTracks: AudioTrack[]
   subtitleTracks: SubtitleTrack[]
@@ -671,6 +681,8 @@ export interface PlaybackMedia {
   durationTicks: number | null
   /** The picture subtitle this stream carries in its video, if any. */
   burnedInSubtitle?: number | null
+  /** The picture inside bars the file carries, to crop to; absent or null shows the frame whole. */
+  pictureArea?: PictureArea | null
 }
 export interface PlaybackTicket {
   sessionId: string

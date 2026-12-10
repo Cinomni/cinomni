@@ -24,6 +24,17 @@ under the rules in *Versioning* below.
 - **DEPLOYMENT.md section 9 records the first run on real GPUs.** An Intel Arc A380 passed VAAPI and
   QSV, and an NVIDIA GeForce RTX 2070 passed NVENC: each encoded H.264 and HEVC and decoded both. The
   section also says what Docker inside an unprivileged LXC container needs before NVENC can work.
+- **A film that carries black bars inside its picture is cropped to fit the window.** Some files hold a
+  wide film (2.39:1, say) inside a 16:9 frame, with the bars part of the picture. In a window of any other
+  shape the player then showed black on all four sides. Playback now finds the picture inside the bars
+  once per file, with FFmpeg's `cropdetect` on a few keyframes spread through the film, and the player
+  crops to it, so the film fills the window's width and only its own shape leaves black above and below.
+  It only crops a plain bar: the same band at both edges, at least 2% of the frame, leaving a shape a
+  film can have, across most samples; anything less certain is shown whole. A file is looked at after
+  it is imported, and on the first start the files already in the library are queued once. The work
+  runs in the background, one file at a time, and waits while any conversion runs; a 4K file takes a
+  few seconds of CPU. A stream that burns a picture subtitle in is not cropped, since the subtitle may sit
+  in the bar. A new `playback.picture_areas` table holds the results.
 - **An indexer definition can send the year.** A search URL template may use `{{year}}` beside
   `{{term}}` and `{{category}}`. Until now a definition could only send the title, so a general site
   asked for "Arrival" returned every release with that word in it. The year is substituted where the

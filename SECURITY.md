@@ -97,6 +97,16 @@ traversal**, **command/argument injection** into external processes, **XXE** in 
   an error that blocks it. The binary is `Subtitles:Sync:FfmpegBinaryPath` (falling back to
   `Playback:Ffmpeg:BinaryPath`), read from configuration at startup; it is not a live setting, so the
   settings API cannot point it at another program.
+- Finding black bars a file carries inside its frame runs FFmpeg's `cropdetect` from Playback's own
+  worker (`FfmpegPictureAreaDetector`), one file at a time and never while a conversion runs. The argv
+  is a fixed vocabulary plus the library path Library holds (one argument, never inside a filter
+  string) and a seek time the module formats itself. FFmpeg logs only errors, because its ordinary log
+  quotes the path and a hostile file name could print a line of its own; the answer is read from the
+  `metadata` filter on stdout, at most 64 KiB per sample, and only whole numbers of at most five digits
+  describing a rectangle inside the frame are believed. stderr is drained and dropped unread. Each sample
+  has a timeout and the file a total budget, the process tree is killed past either, and only numbers and
+  a fixed reason word are stored — never the path, never anything FFmpeg wrote. A missing FFmpeg, or a
+  file it cannot read, is a recorded outcome that shows the picture whole.
 - The subtitle file a pass re-times is a provider's download, so it is parsed as hostile: read only
   through the file store (one handle for the size check and the read, never more than 8 MiB read
   through it; a file that is itself a symbolic link is refused — the check covers the file, not the

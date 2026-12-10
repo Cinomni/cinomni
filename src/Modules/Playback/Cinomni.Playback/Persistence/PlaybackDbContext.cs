@@ -19,6 +19,8 @@ public sealed class PlaybackDbContext(DbContextOptions<PlaybackDbContext> option
 
     public DbSet<PlaybackProgress> Progress => Set<PlaybackProgress>();
 
+    public DbSet<PictureArea> PictureAreas => Set<PictureArea>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema(SchemaName);
@@ -59,5 +61,18 @@ public sealed class PlaybackDbContext(DbContextOptions<PlaybackDbContext> option
         progress.HasKey(x => new { x.UserId, x.AssetId });
         // "Continue watching" and a whole-season watched-flag lookup are both (user, work) scans.
         progress.HasIndex(x => new { x.UserId, x.WorkId }).HasDatabaseName("ix_playback_progress_user_work");
+
+        var pictureArea = modelBuilder.Entity<PictureArea>();
+        pictureArea.ToTable("picture_areas");
+        // A fact about one file, so one row per version; Library's id, no foreign key across schemas.
+        pictureArea.HasKey(x => x.VersionId);
+        pictureArea.Property(x => x.VersionId).ValueGeneratedNever();
+        pictureArea.Property(x => x.State).HasConversion<string>().HasMaxLength(20);
+        pictureArea.Property(x => x.Reason).HasMaxLength(40);
+        pictureArea.Ignore(x => x.Area);
+        // The worker asks for the oldest waiting row on every tick.
+        pictureArea.HasIndex(x => x.RequestedAt)
+            .HasDatabaseName("ix_picture_areas_pending")
+            .HasFilter("state = 'Pending'");
     }
 }
