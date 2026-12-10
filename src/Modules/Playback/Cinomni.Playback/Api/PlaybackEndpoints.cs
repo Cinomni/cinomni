@@ -339,6 +339,9 @@ public static class PlaybackEndpoints
         streamOffsetTicks = media.StreamOffsetTicks,
         durationTicks = media.DurationTicks,
         burnedInSubtitle = media.BurnedInSubtitle,
+        pictureArea = media.PictureArea is { } area
+            ? new { left = area.Left, top = area.Top, width = area.Width, height = area.Height }
+            : null,
     };
 
     private static string StreamUrl(PlaybackTicket ticket) => ticket.Method == PlaybackMethod.DirectPlay

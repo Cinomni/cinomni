@@ -3,7 +3,9 @@ using Cinomni.Operations;
 using Cinomni.Operations.Settings;
 using Cinomni.Playback.Application;
 using Cinomni.Playback.Contracts;
+using Cinomni.Library.Contracts;
 using Cinomni.Playback.Encoding;
+using Cinomni.Playback.EventHandlers;
 using Cinomni.Playback.Messaging;
 using Cinomni.Playback.Persistence;
 using Cinomni.Playback.Planning;
@@ -33,6 +35,7 @@ public static class PlaybackModule
         services.AddIntegrationEvent<TranscodeFailed>(PlaybackEventNames.TranscodeFailed);
 
         services.AddCommand<PurgePlaybackSessionsCommand>(PlaybackCommandNames.PurgeSessions);
+        services.AddCommand<RequestPictureAreaCommand>(PlaybackCommandNames.RequestPictureArea);
 
         // Pure, no external config: safe to register unconditionally so a test host that skips
         // AddPlaybackAdapters (and therefore never runs the real probe) still resolves the planner,
@@ -67,6 +70,9 @@ public static class PlaybackModule
         services.TryAddSingleton(new FfmpegEncoderOptions());
         // A host without the adapters takes every file for SDR; the adapters replace this with ffprobe.
         services.TryAddSingleton<IVideoRangeProbe, UnknownVideoRangeProbe>();
+        // And shows every file whole: finding black bars needs FFmpeg, which the adapters bring.
+        services.TryAddSingleton<IPictureAreaDetector, UnavailablePictureAreaDetector>();
+        services.AddScoped<PictureAreaProcessor>();
         services.AddSingleton<OrphanedTranscodeTerminator>();
         services.AddScoped<SessionUpdates>();
         services.AddScoped<SessionCloser>();
@@ -81,6 +87,9 @@ public static class PlaybackModule
         // them. Stateless over the options, so one instance serves every sweep.
         services.AddSingleton<TranscodeWorkspace>();
         services.AddScoped<ICommandHandler<PurgePlaybackSessionsCommand>, PurgePlaybackSessionsCommandHandler>();
+        services.AddScoped<ICommandHandler<RequestPictureAreaCommand>, RequestPictureAreaCommandHandler>();
+        // A file just imported has its black bars looked for before anyone presses play.
+        services.AddScoped<IEventHandler<MediaAssetRegistered>, MediaAssetRegisteredHandler>();
 
         return services;
     }
@@ -116,6 +125,9 @@ public static class PlaybackModule
         services.AddSingleton<IMediaEncoder, FfmpegMediaEncoder>();
         services.AddSingleton<ISubtitleConverter, FfmpegSubtitleConverter>();
         services.AddSingleton<IVideoRangeProbe, FfprobeVideoRangeProbe>();
+        services.AddSingleton<IPictureAreaDetector, FfmpegPictureAreaDetector>();
+        // Samples files for black bars, one at a time and never while a conversion runs.
+        services.AddHostedService<PictureAreaWorker>();
 
         // Records how each FFmpeg ended, stops the ones nobody is watching, recovers what a previous
         // run left on disk, and stops everything on shutdown. A test host drives TranscodeSweep itself.

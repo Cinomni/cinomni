@@ -10,8 +10,10 @@ import { tokenStore } from '@/lib/token'
 import { PlayIcon } from '@/ui/icons'
 import { Spinner } from '@/ui/Spinner'
 import { PlayerControls } from './PlayerControls'
+import { narrowPictureArea } from './pictureFrame'
 import { PlayerSettings, SUBTITLE_SIZES, type SubtitleSize } from './PlayerSettings'
 import { SubtitleOverlay } from './SubtitleOverlay'
+import { usePictureFrame } from './usePictureFrame'
 import { usePlayerKeys } from './usePlayerKeys'
 import { seekableEnd, useVideoState } from './useVideoState'
 
@@ -76,6 +78,10 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
   failRef.current = onPlaybackError
 
   const media = ticket.media ?? null
+  // Black bars the file carries inside its frame are cropped away, so the film fills the stage the way
+  // it would without them. The server decides where they are; this only fits the picture it names.
+  const pictureArea = narrowPictureArea(media?.pictureArea)
+  const frame = usePictureFrame(containerRef, videoRef, pictureArea)
   const offset = ticksToSeconds(media?.streamOffsetTicks ?? 0)
   const duration = media?.durationTicks
     ? ticksToSeconds(media.durationTicks)
@@ -359,8 +365,12 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
     onActivity: revealControls,
   })
 
+  // The picture, or the black around it: with the bars cropped away, much of the stage is not the video.
+  const isPicture = (event: { target: EventTarget; currentTarget: EventTarget }) =>
+    event.target === videoRef.current || event.target === event.currentTarget
+
   const onStagePointerUp = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.target !== videoRef.current) return
+    if (!isPicture(event)) return
     // A tap on a touch screen brings the controls back; a click with a mouse pauses or plays.
     if (event.pointerType === 'mouse') togglePlay()
     else if (controlsVisible && !video.paused) setControlsShown(false)
@@ -381,17 +391,36 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
       onPointerMove={revealControls}
       onPointerUp={onStagePointerUp}
       onDoubleClick={(event) => {
-        if (event.target === videoRef.current) toggleFullscreen()
+        if (isPicture(event)) toggleFullscreen()
       }}
     >
-      <video
-        ref={videoRef}
-        autoPlay
-        playsInline
-        onError={onPlaybackError}
-        className="max-h-full w-full bg-black"
-        aria-label="Video player"
-      />
+      {pictureArea ? (
+        // Always this wrapper when there is an area, measured or not, so the <video> keeps its place in
+        // the tree and the stream attached to it survives the frame arriving.
+        <div
+          className={frame ? 'relative shrink-0 overflow-hidden' : 'flex h-full w-full items-center justify-center'}
+          style={frame ? { width: frame.box.width, height: frame.box.height } : undefined}
+        >
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            onError={onPlaybackError}
+            className={frame ? 'absolute max-h-none max-w-none bg-black object-fill' : 'max-h-full w-full bg-black'}
+            style={frame?.video}
+            aria-label="Video player"
+          />
+        </div>
+      ) : (
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          onError={onPlaybackError}
+          className="max-h-full w-full bg-black"
+          aria-label="Video player"
+        />
+      )}
 
       {media && <SubtitleOverlay url={subtitleUrl} time={position} size={subtitleSize} raised={controlsVisible} />}
 

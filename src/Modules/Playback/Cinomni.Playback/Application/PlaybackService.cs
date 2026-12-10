@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Diagnostics;
 using Cinomni.Catalog.Contracts;
 using Cinomni.Kernel.Diagnostics;
@@ -115,6 +116,8 @@ public sealed class PlaybackService(
         var events = new List<IDomainEvent> { new PlaybackStarted(session.Id, userId, assetId, plan.Method.ToString()) };
         var video = VideoOf(version);
         var canBurnIn = transcoding.Current.BurnInImageSubtitles && hardware.Current.SubtitleOverlay;
+        var pictureArea = await PictureAreaAsync(
+            assetId, version.Id.Value, video, plan.BurnInSubtitleIndex, now, cancellationToken);
         var media = new PlaybackMediaView(
             PlaybackTracks.Audio(version),
             PlaybackTracks.Subtitles(version, canBurnIn),
@@ -122,7 +125,8 @@ public sealed class PlaybackService(
             quality?.Id ?? QualityLadder.Original,
             streamOffset,
             durationTicks,
-            plan.BurnInSubtitleIndex);
+            plan.BurnInSubtitleIndex,
+            pictureArea);
         var ticket = new PlaybackTicket(
             new PlaybackSessionId(session.Id), plan.Method, plan.ToView(),
             new StreamSelectionView(audioIndex, subtitleIndex), resumePosition, media);
@@ -438,6 +442,37 @@ public sealed class PlaybackService(
 
     private static MediaVersionSummary PrimaryVersion(MediaAssetDetail asset) =>
         asset.Versions.FirstOrDefault(v => v.Id == asset.Asset.PrimaryVersionId) ?? asset.Versions[0];
+
+    /// <summary>
+    /// The picture area this stream is cropped to, or null to show the frame whole. A file never looked at
+    /// is queued for <see cref="PictureAreaWorker"/> and plays whole until it has been. Never fails the
+    /// session: a database hiccup here costs the crop, not the film.
+    /// </summary>
+    private async Task<PictureAreaView?> PictureAreaAsync(
+        Guid assetId,
+        Guid versionId,
+        MediaStreamSummary? video,
+        int? burnedInSubtitle,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var row = await dbContext.PictureAreas.AsNoTracking()
+                .FirstOrDefaultAsync(r => r.VersionId == versionId, cancellationToken);
+            if (row is null)
+            {
+                await PictureAreaRequests.RequestAsync(dbContext, versionId, assetId, now, cancellationToken);
+            }
+
+            return PictureAreaRules.ForTicket(row, video?.Width, video?.Height, burnedInSubtitle);
+        }
+        catch (Exception ex) when (ex is DbException or InvalidOperationException)
+        {
+            logger.LogWarning(ex, "Could not read the picture area of version {VersionId}; it plays whole.", versionId);
+            return null;
+        }
+    }
 
     private static MediaStreamSummary? VideoOf(MediaVersionSummary version) =>
         version.Streams.FirstOrDefault(s => s.Type == MediaStreamType.Video);

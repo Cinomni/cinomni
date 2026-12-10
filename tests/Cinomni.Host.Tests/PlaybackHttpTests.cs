@@ -346,6 +346,68 @@ public sealed class PlaybackHttpTests
     }
 
     /// <summary>
+    /// A file that carries black bars inside its frame plays with the picture area on its ticket, as
+    /// fractions of the frame, so the player can crop to the film. A stream that burns a picture subtitle
+    /// in leaves the frame whole: the subtitle is drawn where the disc put it, often in the bar.
+    /// </summary>
+    [Fact]
+    public async Task The_ticket_carries_the_picture_inside_bars_the_file_carries()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "cinomni-playback-http", Guid.NewGuid().ToString("N"));
+        await using var app = await StartAsync($"{Database}_picture_area", root);
+        try
+        {
+            var client = await RequestsHttpTests.SignedInClientAsync(app);
+            app.Services.GetRequiredService<HardwareCapabilitiesCache>()
+                .Publish(new HardwareCapabilities([]) { SubtitleOverlay = true });
+            var assetId = await RegisterAssetAsync(app);
+            await using (var scope = app.Services.CreateAsyncScope())
+            {
+                var asset = await scope.ServiceProvider.GetRequiredService<ILibraryQuery>().GetAsync(new MediaAssetId(assetId));
+                var row = PictureArea.Request(asset!.Versions[0].Id.Value, assetId, DateTimeOffset.UtcNow);
+                row.Decide(
+                    1920, 1080,
+                    new PictureAreaVerdict(PictureAreaOutcome.Detected, new PixelRect(0, 138, 1920, 804), "letterbox", 8),
+                    DateTimeOffset.UtcNow);
+                var playback = scope.ServiceProvider.GetRequiredService<PlaybackDbContext>();
+                playback.PictureAreas.Add(row);
+                await playback.SaveChangesAsync();
+            }
+
+            var capability = new { containers = new[] { "matroska" }, videoCodecs = new[] { "h264" }, audioCodecs = new[] { "aac" } };
+            var asIs = await client.PostAsJsonAsync("/api/playback/sessions", new { assetId, capability });
+
+            Assert.Equal(HttpStatusCode.OK, asIs.StatusCode);
+            using (var ticket = JsonDocument.Parse(await asIs.Content.ReadAsStringAsync()))
+            {
+                var area = ticket.RootElement.GetProperty("media").GetProperty("pictureArea");
+                Assert.Equal(0, area.GetProperty("left").GetDouble());
+                Assert.Equal(0.1278, area.GetProperty("top").GetDouble());
+                Assert.Equal(1, area.GetProperty("width").GetDouble());
+                Assert.Equal(0.7444, area.GetProperty("height").GetDouble());
+            }
+
+            var burnedIn = await client.PostAsJsonAsync(
+                "/api/playback/sessions", new { assetId, capability, preferences = new { subtitleStreamIndex = 3 } });
+
+            Assert.Equal(HttpStatusCode.OK, burnedIn.StatusCode);
+            using (var ticket = JsonDocument.Parse(await burnedIn.Content.ReadAsStringAsync()))
+            {
+                var media = ticket.RootElement.GetProperty("media");
+                Assert.Equal(3, media.GetProperty("burnedInSubtitle").GetInt32());
+                Assert.Equal(JsonValueKind.Null, media.GetProperty("pictureArea").ValueKind);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>
     /// A fragmented-MP4 stream (HEVC for a browser) is an init segment and .m4s segments. Both are served
     /// with their own content types, the query-token playlist carries the token onto the init segment's
     /// map tag too, and nothing but those exact names — no other .mp4, no way out of the directory — is served.

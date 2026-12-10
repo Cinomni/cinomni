@@ -224,11 +224,18 @@ public sealed record SubtitleTrackView(
 public sealed record QualityOptionView(string Id, int? MaxWidth, int? MaxHeight, int? MaxBitrateKbps);
 
 /// <summary>
+/// The part of the frame that is picture when a file carries black bars inside it, as fractions of the
+/// frame (0 to 1) so they hold for any stream size the file is delivered at.
+/// </summary>
+public sealed record PictureAreaView(double Left, double Top, double Width, double Height);
+
+/// <summary>
 /// What a player needs beyond the stream itself: the tracks it can switch between, the qualities on
 /// offer and the one in effect, and the timeline. <see cref="StreamOffsetTicks"/> is where the stream's
 /// own zero sits in the file — non-zero when a conversion started part way through — and
 /// <see cref="DurationTicks"/> is the whole file's runtime when known. <see cref="BurnedInSubtitle"/>
-/// is the picture subtitle this stream carries in its video, if any.
+/// is the picture subtitle this stream carries in its video, if any. <see cref="PictureArea"/> is the
+/// picture inside bars the file carries, for the player to crop to; null shows the frame whole.
 /// </summary>
 public sealed record PlaybackMediaView(
     IReadOnlyList<AudioTrackView> AudioTracks,
@@ -237,7 +244,8 @@ public sealed record PlaybackMediaView(
     string Quality,
     long StreamOffsetTicks,
     long? DurationTicks,
-    int? BurnedInSubtitle = null);
+    int? BurnedInSubtitle = null,
+    PictureAreaView? PictureArea = null);
 
 /// <summary>
 /// The result of requesting playback: the session, the explainable plan, the selected tracks, and the

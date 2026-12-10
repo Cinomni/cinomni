@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { catalogApi, libraryApi, playbackApi } from '@/api/endpoints'
 import type { PlaybackMedia, PlaybackTicket } from '@/api/types'
@@ -280,5 +280,76 @@ describe('PlayerPage choices', () => {
     // Assert
     expect(await screen.findByText('10:00')).toBeInTheDocument()
     expect(screen.getByRole('slider', { name: 'Seek' })).toHaveAttribute('aria-valuetext', '10:00 of 2:00:00')
+  })
+})
+
+describe('PlayerPage picture area', () => {
+  it('PlayerPage_crops_a_film_to_the_picture_inside_the_bars_its_file_carries', async () => {
+    // Arrange — jsdom has no ResizeObserver; this one reports the stage a maximised browser leaves.
+    const observed: Array<() => void> = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe() {
+          observed.push(() =>
+            this.callback([{ contentRect: { width: 1920, height: 917 } } as ResizeObserverEntry], this as never),
+          )
+        }
+        disconnect() {}
+        unobserve() {}
+      },
+    )
+    vi.mocked(playbackApi.start).mockResolvedValue(
+      aTicket({ media: aMedia({ pictureArea: { left: 0, top: 0.1278, width: 1, height: 0.7435 } }) }),
+    )
+    // A loaded stream starts playing, which jsdom does not implement.
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+    try {
+      renderWithProviders(<PlayerPage />)
+      const video = await screen.findByLabelText('Video player')
+
+      // Act — the stage reports its size and the stream its own.
+      Object.defineProperty(video, 'videoWidth', { configurable: true, value: 1920 })
+      Object.defineProperty(video, 'videoHeight', { configurable: true, value: 1080 })
+      act(() => {
+        observed.forEach((report) => report())
+        video.dispatchEvent(new Event('loadedmetadata'))
+      })
+
+      // Assert — the film takes the width of the stage and the bars fall outside a clipping box.
+      const box = video.parentElement
+      expect(box).toHaveClass('overflow-hidden')
+      expect(box).toHaveStyle({ width: '1920px', height: '803px' })
+      expect(video).toHaveStyle({ height: '134.499%', top: '-17.189%' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('PlayerPage_shows_the_frame_whole_when_the_server_names_no_picture_area', async () => {
+    vi.mocked(playbackApi.start).mockResolvedValue(aTicket())
+    renderWithProviders(<PlayerPage />)
+
+    const video = await screen.findByLabelText('Video player')
+
+    expect(video).toHaveClass('max-h-full', 'w-full')
+    expect(video.parentElement).not.toHaveClass('overflow-hidden')
+  })
+
+  it('PlayerPage_pauses_on_a_click_in_the_black_around_a_cropped_picture', async () => {
+    // With the bars cropped away much of the stage is not the video; a click there still plays or pauses.
+    vi.mocked(playbackApi.start).mockResolvedValue(
+      aTicket({ media: aMedia({ pictureArea: { left: 0, top: 0.1278, width: 1, height: 0.7435 } }) }),
+    )
+    renderWithProviders(<PlayerPage />)
+    const video = await screen.findByLabelText('Video player')
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+    const stage = screen.getByLabelText('Video player').closest('.relative.flex') as HTMLElement
+
+    fireEvent.pointerUp(stage, { pointerType: 'mouse' })
+
+    expect(stage).toContainElement(video)
+    expect(play).toHaveBeenCalled()
   })
 })
