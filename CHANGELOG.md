@@ -10,6 +10,37 @@ under the rules in *Versioning* below.
 
 ## Unreleased
 
+## [0.1.0-alpha.5] - 2026-12-10
+
+**Usenet for a release that is already a video, Quick Sync on Intel, a film's IMDb id, and a picture
+that fills the window.** A Newznab release that is a single video file downloads over NNTP. Quick Sync
+works on an Intel GPU, and the first run on real GPUs is recorded. A film now gets the IMDb id its
+metadata carries, "Refresh metadata" fetches when you press it, and an indexer definition can send the
+year. The player gives a playing film the whole window and crops black bars a file carries inside its
+picture. Still an alpha: read *Versioning* for what that promises.
+
+**Upgrade notes:**
+
+- A film added before this version has only its TMDB id, and films are never refreshed on their own.
+  Press *Refresh metadata* on it once to give it its IMDb id, which an indexer that searches by IMDb id
+  and OpenSubtitles both use.
+- On the first start, Playback looks for black bars in every file already in the library: one file at
+  a time, in the background, never while a conversion runs. A 4K file takes a few seconds of CPU.
+
+**Known gaps in this alpha:**
+
+- The VPN drop drill has not been run on a real tunnel. An Intel Arc A380 and an NVIDIA GeForce RTX
+  2070 passed their hardware tests (DEPLOYMENT.md section 9); that is not a substitute for the drill
+  in DEPLOYMENT.md on your own installation.
+- A 4K HDR source that has to be converted on the CPU still does not play at the default limits. It
+  stops after a minute and says which setting to change.
+- Dolby Vision profile 5 is not given the HDR10 curve, and this image still cannot interpret that
+  colour. A conversion does not claim the colours are fixed.
+- Usenet downloads only an NZB that is already a video file. A packed release (rar or par2) is
+  refused; nothing is repaired or unpacked.
+- Black bars are not cropped in picture-in-picture or in iOS Safari's own full screen, and a file plays
+  whole until it has been looked at.
+
 ### Added
 
 - **A Usenet release that is already a video file can be downloaded.** A Newznab release is no longer
