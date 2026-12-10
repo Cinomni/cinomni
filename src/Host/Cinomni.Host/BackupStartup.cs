@@ -36,6 +36,7 @@ internal static class BackupStartup
                 ("Import:LibraryRoot", services.GetRequiredService<ImportOptions>().LibraryRoot),
                 ("Downloads:Sidecar:StagingPath", services.GetRequiredService<SidecarOptions>().StagingPath),
                 ("Playback:TranscodeRoot", services.GetRequiredService<PlaybackOptions>().TranscodeRoot),
+                ("Playback:PreparedRoot", services.GetRequiredService<PlaybackOptions>().PreparedRoot),
             ]);
     }
 

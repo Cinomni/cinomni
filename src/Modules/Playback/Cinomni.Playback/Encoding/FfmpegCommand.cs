@@ -164,7 +164,20 @@ public static class FfmpegCommand
         args.Add(request.InputPath);
 
         AddVideo(args, request, backend, copy, device, segmentSeconds);
-        AddAudio(args, request);
+        if (request.VideoOnly)
+        {
+            args.Add("-an");
+        }
+        else
+        {
+            AddAudio(args, request);
+        }
+
+        if (request.TimestampOffsetSeconds > 0 && double.IsFinite(request.TimestampOffsetSeconds))
+        {
+            args.AddRange(["-output_ts_offset", request.TimestampOffsetSeconds.ToString("0.######", CultureInfo.InvariantCulture)]);
+        }
+
         AddHls(args, request, segmentSeconds);
         return args;
     }
@@ -573,6 +586,11 @@ public static class FfmpegCommand
     private static void AddHls(List<string> args, TranscodeRequest request, int segmentSeconds)
     {
         args.AddRange(["-f", "hls", "-hls_time", segmentSeconds.ToString(CultureInfo.InvariantCulture), "-hls_playlist_type", "event"]);
+        if (request.SegmentStartNumber > 0)
+        {
+            args.AddRange(["-start_number", request.SegmentStartNumber.ToString(CultureInfo.InvariantCulture)]);
+        }
+
         if (request.Fmp4Segments)
         {
             args.AddRange([

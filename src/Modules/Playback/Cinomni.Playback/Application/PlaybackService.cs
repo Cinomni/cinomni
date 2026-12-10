@@ -43,7 +43,8 @@ public sealed class PlaybackService(
     ActiveTranscodes transcodes,
     SessionCloser closer,
     PlaybackOptions options,
-    IVideoRangeProbe videoRange,
+    PlaybackSourceReader sources,
+    PreparedCopies copies,
     HardwareCapabilitiesCache hardware,
     ILiveOptions<TranscodingOptions> transcoding,
     ILogger<PlaybackService> logger) : IPlaybackSessionCommands
@@ -97,10 +98,31 @@ public sealed class PlaybackService(
         var video = VideoOf(version);
         // Read before planning: a conversion crops black bars the file carries out of the stream itself.
         var pictureArea = await ReadPictureAreaAsync(version.Id.Value, cancellationToken);
-        var source = await BuildSourceAsync(
+        var source = await sources.ReadAsync(
             version, audioIndex, imageSubtitle, PictureAreaRules.Usable(pictureArea.Row, video?.Width, video?.Height),
             cancellationToken);
         var plan = planner.Plan(source, capability, quality);
+
+        // A file this server cannot convert as fast as it plays may have a copy made for it ahead of time.
+        // Ready, it is played as it is instead of converting; still being made, the viewer is told when.
+        PreparedCopy? copy = null;
+        if (plan.Method == PlaybackMethod.Transcode && plan.BurnInSubtitleIndex is null && PreparedCopyPlans.Plays(capability))
+        {
+            copy = await copies.ReadyAsync(version.Id.Value, audioIndex, version.Size, cancellationToken);
+            if (copy is not null)
+            {
+                plan = PreparedCopyPlans.ForSession(
+                    plan, copy.CompletedAt ?? DateTimeOffset.UtcNow, copy.Reason, viewerChoseQuality: quality is not null,
+                    streamCrop: copy.PlanJson is { } converted ? PlaybackPlan.FromJson(converted).StreamCrop : null);
+            }
+            else if (plan.Backend == EncoderBackend.Software
+                && copies.Enabled
+                && await copies.ProgressAsync(version.Id.Value, audioIndex, cancellationToken) is { } preparing)
+            {
+                return Result<PlaybackTicket>.Failure(
+                    new Error(PlaybackErrors.Preparing, PlaybackFailureExplainer.Preparing(plan, preparing)));
+            }
+        }
         var resumePosition = preferences?.StartPositionTicks is { } start
             ? Math.Max(0, start)
             : progress is { Played: false } ? progress.PositionTicks : 0;
@@ -115,7 +137,7 @@ public sealed class PlaybackService(
 
         var session = PlaybackSession.Create(
             userId, assetId, asset.Asset.WorkId, version.Id.Value, version.FullPath, ContainerOf(version.FullPath),
-            plan, audioIndex, subtitleIndex, resumePosition, playSessionId: null, now, durationTicks ?? 0);
+            plan, audioIndex, subtitleIndex, resumePosition, playSessionId: null, now, durationTicks ?? 0, copy?.Id);
         session.Begin(now);
 
         var events = new List<IDomainEvent> { new PlaybackStarted(session.Id, userId, assetId, plan.Method.ToString()) };
@@ -148,6 +170,11 @@ public sealed class PlaybackService(
         {
             await PersistAsync(session, events, cancellationToken);
             await WantPictureAreaAsync(pictureArea, assetId, version.Id.Value, now, cancellationToken);
+            if (copy is not null)
+            {
+                await copies.MarkPlayedAsync(copy.Id, cancellationToken);
+            }
+
             return Result<PlaybackTicket>.Success(ticket);
         }
 
@@ -508,63 +535,7 @@ public sealed class PlaybackService(
         }
     }
 
-    private static MediaStreamSummary? VideoOf(MediaVersionSummary version) =>
-        version.Streams.FirstOrDefault(s => s.Type == MediaStreamType.Video);
+    private static MediaStreamSummary? VideoOf(MediaVersionSummary version) => PlaybackSourceReader.VideoOf(version);
 
-    /// <summary>
-    /// The planner's view of the file, with the audio that will actually play: only the selected track's
-    /// codec has to be one the client decodes — another track it cannot play is never sent to it.
-    /// </summary>
-    private async Task<PlaybackSource> BuildSourceAsync(
-        MediaVersionSummary version,
-        int? audioIndex,
-        int? imageSubtitle,
-        PixelRect? pictureArea,
-        CancellationToken cancellationToken)
-    {
-        var video = VideoOf(version);
-        var selected = version.Streams.FirstOrDefault(s => s.Type == MediaStreamType.Audio && s.StreamIndex == audioIndex);
-        IReadOnlyList<string> audioCodecs = selected?.Codec is { } codec ? [codec] : [];
-
-        // Library knows the range of anything Import read since it started reading it; for the rest the
-        // file's own header is asked once, and the answer kept. A Dolby Vision file is asked for its
-        // profile even when the range is already known: Library does not store the profile, and profile 5
-        // must not be tone-mapped as if it had an HDR10 base layer.
-        var range = video?.VideoRangeType;
-        int? dolbyVisionProfile = null;
-        if (video is not null && (range is null || range == VideoRangeType.DoVi))
-        {
-            if (range is null)
-            {
-                range = await videoRange.ProbeAsync(version.Id.Value, version.FullPath, cancellationToken);
-            }
-
-            if (range == VideoRangeType.DoVi)
-            {
-                dolbyVisionProfile = await videoRange.DolbyVisionProfileAsync(
-                    version.Id.Value, version.FullPath, cancellationToken);
-            }
-        }
-
-        return new PlaybackSource(
-            ContainerOf(version.FullPath), video?.Codec, video?.Height, audioCodecs, video?.Width, version.Bitrate,
-            SelectedAudioIsDefault: audioIndex == PlaybackTracks.DefaultAudio(version),
-            VideoRange: range,
-            AudioChannels: selected?.Channels,
-            ImageSubtitleIndex: imageSubtitle,
-            DolbyVisionProfile: dolbyVisionProfile,
-            PictureArea: pictureArea);
-    }
-
-    /// <summary>Maps a file extension to the ffprobe-style container name the client capabilities use.</summary>
-    private static string ContainerOf(string path) => Path.GetExtension(path).ToLowerInvariant() switch
-    {
-        ".mkv" => "matroska",
-        ".mp4" or ".m4v" => "mp4",
-        ".webm" => "webm",
-        ".mov" => "mov",
-        ".avi" => "avi",
-        ".ts" => "mpegts",
-        var other => other.TrimStart('.'),
-    };
+    private static string ContainerOf(string path) => PlaybackSourceReader.ContainerOf(path);
 }

@@ -21,11 +21,36 @@ public sealed class TranscodeRootStartupTests
         {
             [key] = root,
             ["Playback:TranscodeRoot"] = transcodeRoot,
+            // Kept apart, so only the transcode root is on trial here.
+            ["Playback:PreparedRoot"] = "/srv/prepared",
         });
 
         var failure = Assert.Throws<InvalidOperationException>(() => TranscodeRootStartup.VerifyRootIsSeparate(provider));
 
         Assert.Contains("Playback:TranscodeRoot", failure.Message, StringComparison.Ordinal);
+        Assert.Contains(key, failure.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Prepared copies are deleted on the same terms — a copy made room for, a directory no copy names — so
+    /// their root may not share a tree with media either.
+    /// </summary>
+    [Theory]
+    [InlineData("Import:LibraryRoot", "/data/library", "/data/library/prepared")]
+    [InlineData("Import:LibraryRoot", "/data/library", "/data")]
+    [InlineData("Downloads:Sidecar:StagingPath", "/data/downloads", "/data/downloads")]
+    public void A_prepared_root_that_shares_a_tree_with_media_stops_startup(string key, string root, string preparedRoot)
+    {
+        var provider = Compose(new Dictionary<string, string?>
+        {
+            [key] = root,
+            ["Playback:TranscodeRoot"] = "/srv/transcodes",
+            ["Playback:PreparedRoot"] = preparedRoot,
+        });
+
+        var failure = Assert.Throws<InvalidOperationException>(() => TranscodeRootStartup.VerifyRootIsSeparate(provider));
+
+        Assert.Contains("Playback:PreparedRoot", failure.Message, StringComparison.Ordinal);
         Assert.Contains(key, failure.Message, StringComparison.Ordinal);
     }
 
@@ -37,6 +62,7 @@ public sealed class TranscodeRootStartupTests
             ["Import:LibraryRoot"] = "/data/library",
             ["Downloads:Sidecar:StagingPath"] = "/data/downloads",
             ["Playback:TranscodeRoot"] = "/data/transcodes",
+            ["Playback:PreparedRoot"] = "/data/prepared",
         });
 
         TranscodeRootStartup.VerifyRootIsSeparate(provider);

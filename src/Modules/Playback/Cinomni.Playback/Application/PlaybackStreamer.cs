@@ -26,7 +26,8 @@ public sealed record ServableFile(string Path, string ContentType);
 /// for abandoned (<see cref="ActiveTranscodes.Touch"/>).
 /// </para>
 /// </summary>
-public sealed class PlaybackStreamer(PlaybackDbContext dbContext, IContentAccess access, ActiveTranscodes transcodes)
+public sealed class PlaybackStreamer(
+    PlaybackDbContext dbContext, IContentAccess access, ActiveTranscodes transcodes, PreparedCopyStore copies)
 {
     public async Task<ServableFile?> ResolveDirectFileAsync(Viewer viewer, PlaybackSessionId sessionId, CancellationToken cancellationToken = default)
     {
@@ -41,6 +42,13 @@ public sealed class PlaybackStreamer(PlaybackDbContext dbContext, IContentAccess
         if (!await MaySeeAsync(viewer, session, cancellationToken))
         {
             return null;
+        }
+
+        // A prepared copy is served from its own confined directory, named by its id; the library file
+        // stays the session's for everything else.
+        if (session.PreparedCopyId is { } copyId)
+        {
+            return copies.FilePath(copyId) is { } copy ? new ServableFile(copy, ContentTypeForMedia(copy)) : null;
         }
 
         return File.Exists(session.FullPath)

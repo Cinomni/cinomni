@@ -21,6 +21,8 @@ public sealed class PlaybackDbContext(DbContextOptions<PlaybackDbContext> option
 
     public DbSet<PictureArea> PictureAreas => Set<PictureArea>();
 
+    public DbSet<PreparedCopy> PreparedCopies => Set<PreparedCopy>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema(SchemaName);
@@ -74,5 +76,24 @@ public sealed class PlaybackDbContext(DbContextOptions<PlaybackDbContext> option
         pictureArea.HasIndex(x => x.RequestedAt)
             .HasDatabaseName("ix_picture_areas_pending")
             .HasFilter("state = 'Pending'");
+
+        var copy = modelBuilder.Entity<PreparedCopy>();
+        copy.ToTable("prepared_copies");
+        copy.HasKey(x => x.Id);
+        copy.Property(x => x.Id).ValueGeneratedNever();
+        copy.Property(x => x.State).HasConversion<string>().HasMaxLength(20);
+        copy.Property(x => x.Reason).HasMaxLength(PreparedCopy.ReasonMaxLength);
+        copy.Property(x => x.Failure).HasMaxLength(PreparedCopy.FailureMaxLength);
+        copy.Property(x => x.Diagnostics).HasMaxLength(PreparedCopy.DiagnosticsMaxLength);
+        copy.Property(x => x.PlanJson).HasColumnType("jsonb");
+        copy.Property(x => x.Version).IsConcurrencyToken();
+        copy.Ignore(x => x.AudioStreamIndex);
+        copy.Ignore(x => x.IsInProgress);
+        // One copy per file and audio track: a second request for the same pair finds the first.
+        copy.HasIndex(x => new { x.VersionId, x.AudioKey }).IsUnique().HasDatabaseName("ux_prepared_copies_version_audio");
+        // The worker asks for the oldest waiting row on every tick.
+        copy.HasIndex(x => x.RequestedAt)
+            .HasDatabaseName("ix_prepared_copies_queued")
+            .HasFilter("state = 'Queued'");
     }
 }

@@ -24,6 +24,12 @@ under the rules in *Versioning* below.
 - Playback adds a column to `playback.picture_areas` (when a viewer first played a file nobody had
   looked at yet). The migration runs on the first start and changes no existing row.
 
+- Prepared copies are kept under `/data/prepared` (`Playback:PreparedRoot`). With the packaged
+  `docker-compose.yml` that is inside the data mount, next to the library, and the image creates it. A
+  compose file of your own needs `Playback__PreparedRoot` only if you want them somewhere else; start-up
+  refuses a path that overlaps the library, the download staging area, the transcode root or the
+  backups.
+
 ### Added
 
 - **The VPN drop drill can be run without a VPN subscription, and it has passed.**
@@ -52,6 +58,21 @@ under the rules in *Versioning* below.
   the base layer. `Playback:HardwareAcceleration:VulkanDevice` can name the device, and the Console's
   *Transcoding hardware* panel shows *Dolby Vision colour*, the device, and the reason when it is not
   available. On a GPU the conversion keeps up easily; a CPU-only host converts it well below real time.
+
+- **A 4K HDR film plays on the CPU at the default limits.** A stream the server cannot convert as fast
+  as it plays still stops after a minute, but now it also asks for a *prepared copy*: the film is
+  converted again in the background, at the lowest CPU priority and one film at a time, into an MP4
+  that every browser plays as it is (H.264, AAC, SDR, 1080 lines by default). The viewer is told when it
+  should be ready, and so is anyone who presses play in the meantime, instead of a conversion that
+  would fail the same way. Once it is ready the film starts at once, and the plan says it is playing the
+  copy and why the copy exists. The picture is converted in six-second pieces that a restart or a stop
+  for memory does not lose, and the sound is added in one pass at the end. Copies live under
+  `/data/prepared`, within *Prepared copy space* (Console → Settings → Playback, 100 GB by default):
+  the copy played longest ago makes room first, never one played in the last 12 hours, and a copy whose
+  film leaves the library goes with it. Turning *Prepared copies* off stops new ones from being made;
+  the ones already made still play. Console → Settings → Playback lists every copy, how far along it is
+  and the space it takes, and can remove one. A viewer who picks a picture subtitle still gets a live
+  conversion, which a copy cannot replace. A new `playback.prepared_copies` table holds the copies.
 
 ### Changed
 

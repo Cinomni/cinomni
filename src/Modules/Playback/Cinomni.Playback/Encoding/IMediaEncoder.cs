@@ -66,6 +66,27 @@ public sealed record TranscodeRequest(
 
     public EncodeTuning Tuning { get; init; } = EncodeTuning.Default;
 
+    /// <summary>
+    /// Video only: no audio is mapped. A prepared copy converts its picture in pieces and takes its sound
+    /// from the source in one pass at the end, so a pass that was interrupted leaves no seam in the sound.
+    /// </summary>
+    public bool VideoOnly { get; init; }
+
+    /// <summary>The number the first segment is given, so a pass that carries on never reuses a finished segment's name.</summary>
+    public int SegmentStartNumber { get; init; }
+
+    /// <summary>
+    /// Added to every output timestamp. A prepared copy gives every pass the same base plus where the
+    /// pass starts, so no pass begins below zero and the pieces join without a jump.
+    /// </summary>
+    public double TimestampOffsetSeconds { get; init; }
+
+    /// <summary>
+    /// Runs FFmpeg at the lowest CPU priority, and first in line if the system runs out of memory: work
+    /// nobody is watching yet must never take the CPU or the memory from a stream somebody is.
+    /// </summary>
+    public bool Background { get; init; }
+
     /// <summary>The codec an encode produces — read off the whitelisted software codec name.</summary>
     public VideoOutputCodec OutputCodec => VideoCodec == "libx265" ? VideoOutputCodec.Hevc : VideoOutputCodec.H264;
 }

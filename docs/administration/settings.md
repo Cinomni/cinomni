@@ -98,6 +98,8 @@ Details and the matching configuration paths are in
 | Maximum audio channels | original | Surround above it is folded down when converting. |
 | Audio bitrate (kbps) | 192 | Bitrate of re-encoded audio. |
 | Burn in picture subtitles | on | Allow PGS/VobSub subtitles to be drawn into the video (forces a conversion). |
+| Prepared copies | on | When a video cannot be converted as fast as it plays, prepare a copy that plays everywhere, in the background. |
+| Prepared copy space (GB) | 100 | The most disk the copies may take together. The one played longest ago makes room first. |
 
 The same page has the **Transcoding hardware** panel; see
 [Transcoding and hardware](transcoding.md).

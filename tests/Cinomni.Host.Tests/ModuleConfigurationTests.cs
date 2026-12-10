@@ -250,19 +250,37 @@ public sealed class ModuleConfigurationTests
         var configuration = Configuration(new Dictionary<string, string?>
         {
             ["Playback:TranscodeRoot"] = "/media/transcodes",
+            ["Playback:PreparedRoot"] = "/media/prepared",
             ["Playback:Ffmpeg:BinaryPath"] = "/usr/bin/ffmpeg",
             ["Playback:Ffmpeg:SegmentSeconds"] = "4",
         });
 
-        Assert.Equal(
-            "/media/transcodes",
-            Resolve<PlaybackOptions>(
-                services => services.AddConfiguredPlaybackAdapters(configuration, NoRetention)).TranscodeRoot);
+        var playback = Resolve<PlaybackOptions>(
+            services => services.AddConfiguredPlaybackAdapters(configuration, NoRetention));
+        Assert.Equal("/media/transcodes", playback.TranscodeRoot);
+        Assert.Equal("/media/prepared", playback.PreparedRoot);
 
         var ffmpeg = Resolve<FfmpegEncoderOptions>(
             services => services.AddConfiguredPlaybackAdapters(configuration, NoRetention));
         Assert.Equal("/usr/bin/ffmpeg", ffmpeg.BinaryPath);
         Assert.Equal(4, ffmpeg.SegmentSeconds);
+    }
+
+    [Theory]
+    [InlineData("/media/transcodes")]
+    [InlineData("/media/transcodes/prepared")]
+    [InlineData("/media")]
+    public void A_prepared_copy_root_that_shares_a_tree_with_the_transcode_root_is_refused(string preparedRoot)
+    {
+        var configuration = Configuration(new Dictionary<string, string?>
+        {
+            ["Playback:TranscodeRoot"] = "/media/transcodes",
+            ["Playback:PreparedRoot"] = preparedRoot,
+        });
+
+        var refused = Assert.Throws<InvalidOperationException>(() =>
+            Resolve<PlaybackOptions>(services => services.AddConfiguredPlaybackAdapters(configuration, NoRetention)));
+        Assert.Contains("Playback:PreparedRoot", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

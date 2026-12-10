@@ -629,6 +629,8 @@ export interface PlaybackPlan {
   audioChannels?: number | null
   /** The picture a conversion cropped black bars away to; null or absent when it kept the frame whole. */
   streamCrop?: StreamCrop | null
+  /** True when the session plays a copy prepared ahead of time instead of the library file. */
+  preparedCopy?: boolean
 }
 export interface TrackSelection {
   audio: number | null
@@ -745,6 +747,36 @@ export interface DolbyVisionReport {
   unavailable: string | null
   devices: { index: number; name: string; kind: string }[]
   tests: { target: string; passed: boolean; failure: string | null }[]
+}
+export type PreparedCopyState = 'Queued' | 'Preparing' | 'Ready' | 'Failed'
+/** One copy of a library file prepared ahead of time, because this server cannot convert it as fast as it plays. */
+export interface PreparedCopy {
+  id: string
+  assetId: string
+  /** The title the file belongs to; null when Library or Catalog no longer knows it. */
+  title: string | null
+  versionId: string
+  audioStreamIndex: number | null
+  state: PreparedCopyState
+  /** Why it was asked for, in words. */
+  reason: string
+  failure: string | null
+  durationSeconds: number
+  preparedSeconds: number
+  speed: number | null
+  /** How long until it should be ready, the copies ahead of it included; null unless queued or preparing. */
+  remainingSeconds: number | null
+  sizeBytes: number | null
+  requestedAt: string
+  completedAt: string | null
+  lastPlayedAt: string | null
+}
+/** The prepared copies and the space they may take (administrators). */
+export interface PreparedCopyReport {
+  enabled: boolean
+  spaceBytes: number
+  usedBytes: number
+  copies: PreparedCopy[]
 }
 /** What this host can transcode with, as the last hardware probe found it. */
 export interface HardwareReport {

@@ -12,6 +12,12 @@ public static class PlaybackErrors
     /// <summary>The node or the account is already running as many transcodes as it is allowed.</summary>
     public const string TranscodeLimit = "playback.transcode_limit";
 
+    /// <summary>
+    /// The file cannot be converted here as fast as it plays, and a copy that plays everywhere is being
+    /// prepared for it; the message says when it should be ready.
+    /// </summary>
+    public const string Preparing = "playback.preparing";
+
     /// <summary>The request named a track or a quality the file does not offer.</summary>
     public const string InvalidPreference = "playback.invalid_preference";
 }

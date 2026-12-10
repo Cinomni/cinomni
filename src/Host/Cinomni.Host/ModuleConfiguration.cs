@@ -281,6 +281,7 @@ internal static class ModuleConfiguration
             configurePlayback: options =>
             {
                 options.TranscodeRoot = Text(section, "TranscodeRoot") ?? options.TranscodeRoot;
+                options.PreparedRoot = Text(section, "PreparedRoot") ?? options.PreparedRoot;
                 options.MaxConcurrentTranscodes = Number(section, "MaxConcurrentTranscodes", options.MaxConcurrentTranscodes);
                 options.MaxTranscodesPerAccount = Number(section, "MaxTranscodesPerAccount", options.MaxTranscodesPerAccount);
                 options.TranscodeIdleTimeout = Duration(section, "TranscodeIdleTimeout", options.TranscodeIdleTimeout);

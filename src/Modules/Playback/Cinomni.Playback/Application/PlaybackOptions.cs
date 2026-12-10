@@ -12,6 +12,13 @@ public sealed class PlaybackOptions
     public string TranscodeRoot { get; set; } = "/data/transcodes";
 
     /// <summary>
+    /// Root directory for prepared copies, one subdirectory per copy. Kept apart from
+    /// <see cref="TranscodeRoot"/>: those are a cache of one stream and may sit on fast or small storage,
+    /// while a copy is a file the size of a film that is kept until the space is needed.
+    /// </summary>
+    public string PreparedRoot { get; set; } = "/data/prepared";
+
+    /// <summary>
     /// How long a playback session is kept once it is over. A session is history — one row per play,
     /// holding the on-disk path it served and the explainable plan that chose the method — whereas
     /// <c>playback_progress</c> is state keyed by (user, asset) and is never touched by retention at
@@ -100,11 +107,31 @@ public sealed class PlaybackOptions
                 + $"(configured: {MaxTranscodeLifetime}).");
         }
 
+        if (string.IsNullOrWhiteSpace(PreparedRoot) || Overlaps(PreparedRoot, TranscodeRoot))
+        {
+            throw new InvalidOperationException(
+                $"Playback:{nameof(PreparedRoot)} must be a directory of its own, neither the transcode root nor inside it, "
+                + $"nor holding it (configured: '{PreparedRoot}', transcodes: '{TranscodeRoot}').");
+        }
+
         if (TranscodeIdleTimeout < MinimumTranscodeIdleTimeout)
         {
             throw new InvalidOperationException(
                 $"Playback:{nameof(TranscodeIdleTimeout)} must be at least {MinimumTranscodeIdleTimeout} — a paused "
                 + $"player in a background tab reports only about once a minute (configured: {TranscodeIdleTimeout}).");
         }
+    }
+
+    /// <summary>Whether two roots are the same directory or one sits inside the other.</summary>
+    private static bool Overlaps(string first, string second)
+    {
+        if (string.IsNullOrWhiteSpace(second))
+        {
+            return false;
+        }
+
+        var a = Path.TrimEndingDirectorySeparator(Path.GetFullPath(first)) + Path.DirectorySeparatorChar;
+        var b = Path.TrimEndingDirectorySeparator(Path.GetFullPath(second)) + Path.DirectorySeparatorChar;
+        return a.StartsWith(b, StringComparison.Ordinal) || b.StartsWith(a, StringComparison.Ordinal);
     }
 }

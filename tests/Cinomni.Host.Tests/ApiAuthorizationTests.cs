@@ -173,6 +173,21 @@ public sealed class ApiAuthorizationTests
     }
 
     [Fact]
+    public void The_prepared_copies_and_their_removal_are_mapped_and_operator_only()
+    {
+        // The list names every file a copy was made of and the disk it takes; removing one costs hours of
+        // CPU to make again. Viewers only ever meet a copy as the stream they are given.
+        var routes = Surface().ToDictionary(route => route.Key, StringComparer.Ordinal);
+
+        foreach (var key in new[] { "GET /api/playback/prepared-copies/", "DELETE /api/playback/prepared-copies/{id}" })
+        {
+            Assert.True(routes.TryGetValue(key, out var route), $"{key} is not mapped");
+            Assert.True(route.RequiresAdministrator, $"{key} is open to any authenticated account");
+            Assert.DoesNotContain(key, UserFacing);
+        }
+    }
+
+    [Fact]
     public void Subtitle_resync_and_revert_are_mapped_and_operator_only()
     {
         // Both change which file every viewer of the title is served, and a re-sync spends minutes of
