@@ -81,10 +81,32 @@ export function PlayerPage() {
 
   const backHref = title.data?.path ?? '/'
   const backLabel = title.data?.path ? 'Back to title' : 'Back to library'
+  const header = <PlayerHeader titleLabel={title.data?.label} backHref={backHref} ticket={ticket} />
+
+  // A playing film gets the whole window, the way a 16:9 frame fills a 16:9 screen: the bar and the
+  // source offer lie over it and fade with the controls instead of each taking a strip of its height.
+  if (ticket && !isFetching && !isError && !streamFailed) {
+    return (
+      <div className="h-dvh bg-black text-fg">
+        <VideoStage
+          key={ticket.sessionId}
+          ticket={ticket}
+          onPlaybackError={() => setStreamFailed(true)}
+          onRestart={setPreferences}
+          header={header}
+          footer={
+            <p className="pb-2 text-center text-xs text-faint">
+              <SourceOffer />
+            </p>
+          }
+        />
+      </div>
+    )
+  }
 
   return (
     <div className="flex h-dvh flex-col bg-black text-fg">
-      <PlayerHeader titleLabel={title.data?.label} backHref={backHref} ticket={ticket} />
+      {header}
       <div className="flex min-h-0 flex-1 items-center justify-center">
         {isFetching ? (
           <LoadingBlock size="lg" label={preferences ? 'Switching the stream' : 'Starting playback'} />
@@ -96,15 +118,9 @@ export function PlayerPage() {
             backLabel={backLabel}
             onRetry={retry}
           />
-        ) : streamFailed ? (
-          <StreamFailure sessionId={ticket.sessionId} backHref={backHref} backLabel={backLabel} onRetry={retry} />
         ) : (
-          <VideoStage
-            key={ticket.sessionId}
-            ticket={ticket}
-            onPlaybackError={() => setStreamFailed(true)}
-            onRestart={setPreferences}
-          />
+          // The only other way here: a stream that started and then failed (a playing one returned above).
+          <StreamFailure sessionId={ticket.sessionId} backHref={backHref} backLabel={backLabel} onRetry={retry} />
         )}
       </div>
       <footer className="py-2 text-center text-xs text-faint">
