@@ -17,19 +17,27 @@ export interface PlayerKeyHandlers {
 const SKIP_SECONDS = 10
 const VOLUME_STEP = 0.1
 
+/** An element, from this window or another (a picture-in-picture window's own constructors differ). */
+function isElement(target: EventTarget | null): target is Element {
+  return target !== null && 'tagName' in target && 'getAttribute' in target
+}
+
 /**
  * Whether a key belongs to the element that has focus rather than to the player: typing in a field,
- * moving a slider, or pressing a focused button with Space or Enter.
+ * moving a slider, or pressing a focused button with Space or Enter. Read by tag and attribute rather
+ * than by class, so it holds for an element in a picture-in-picture window too.
  */
-function ownedByFocus(event: KeyboardEvent): boolean {
+export function ownedByFocus(event: KeyboardEvent): boolean {
   const target = event.target
-  if (!(target instanceof HTMLElement)) return false
+  if (!isElement(target)) return false
+  const tag = target.tagName.toUpperCase()
   // A slider (the timeline, the volume) moves with the arrows and paging keys; the rest stay the player's.
-  if (target instanceof HTMLInputElement && target.type === 'range') {
+  if (tag === 'INPUT' && target.getAttribute('type')?.toLowerCase() === 'range') {
     return ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)
   }
-  if (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return true
-  return target.tagName === 'BUTTON' && (event.key === ' ' || event.key === 'Enter')
+  const editable = 'isContentEditable' in target && target.isContentEditable === true
+  if (editable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return true
+  return tag === 'BUTTON' && (event.key === ' ' || event.key === 'Enter')
 }
 
 /**

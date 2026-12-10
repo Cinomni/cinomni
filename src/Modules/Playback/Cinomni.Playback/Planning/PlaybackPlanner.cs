@@ -27,6 +27,10 @@ namespace Cinomni.Playback.Planning;
 /// HEVC is produced when the operator allows it, the client plays it and a hardware backend encodes
 /// it; surround audio is folded to the channel count they set.
 /// </para>
+/// <para>
+/// A transcode of a file that carries black bars inside its frame crops them out of the stream, so
+/// surfaces the player cannot style (picture-in-picture, a phone's own full screen) show only the film.
+/// </para>
 /// </summary>
 public sealed class PlaybackPlanner(
     IEncoderBackendSelector backendSelector,
@@ -37,6 +41,7 @@ public sealed class PlaybackPlanner(
 {
     private const string Ok = "ok";
     private const string Fail = "fail";
+    private const string PictureAreaDecision = "pictureArea";
 
     public PlaybackPlan Plan(PlaybackSource source, ClientCapability capability, QualityStep? quality = null)
     {
@@ -121,6 +126,7 @@ public sealed class PlaybackPlanner(
         var colour = PlanColour(source, options, capabilities, SelectBackend(source.VideoCodec, options, codec), decisions, reasons);
         var selection = colour.Selection;
 
+        var streamCrop = StreamCrop(source, selection, colour.ToneMapped, burnIn, decisions, reasons);
         var softwareCap = SoftwareCap(source, selection.Backend, options, decisions, reasons);
 
         var audioChannels = options.MaxAudioChannels is { } channels && source.AudioChannels is { } sourceChannels && sourceChannels > channels
@@ -145,7 +151,8 @@ public sealed class PlaybackPlanner(
             ToneMapped: colour.ToneMapped,
             BurnInSubtitleIndex: burnIn,
             AudioChannels: audioChannels,
-            DolbyVisionDevice: colour.DolbyVisionDevice);
+            DolbyVisionDevice: colour.DolbyVisionDevice,
+            StreamCrop: streamCrop);
     }
 
     /// <summary>How an HDR source is brought to SDR, and the backend that does it (see <see cref="PlanColour"/>).</summary>
@@ -212,6 +219,51 @@ public sealed class PlaybackPlanner(
                     ? $"the source is {source.VideoRange} HDR; it is tone-mapped to SDR while it is converted"
                     : "the source is HDR but this FFmpeg build has no tone-mapping filters; colours may look washed out");
         return new ColourPlan(toneMap, null, selection);
+    }
+
+    /// <summary>
+    /// Whether a conversion crops away black bars the file carries, so the stream itself holds only the
+    /// picture and every surface shows it that way — picture-in-picture and a phone's own full screen,
+    /// which never see the player's crop, included. It is the frame that is being re-encoded anyway, so
+    /// the crop costs nothing more. Not when a picture subtitle is burned in, which may sit in the bar;
+    /// and not when the frames stay on the GPU, whose scaler does not crop: the player crops those.
+    /// </summary>
+    private static FrameCrop? StreamCrop(
+        PlaybackSource source,
+        EncoderBackendSelection selection,
+        bool toneMap,
+        int? burnIn,
+        List<PlaybackDecision> decisions,
+        List<string> reasons)
+    {
+        // The frame's size is what the crop is scaled from; without it there is nothing safe to crop to.
+        if (source.PictureArea is not { } area || source.VideoWidth is not int frameWidth || source.VideoHeight is not int frameHeight)
+        {
+            return null;
+        }
+
+        if (burnIn is not null)
+        {
+            decisions.Add(new PlaybackDecision(PictureAreaDecision, "cropped", "whole", Fail));
+            reasons.Add("the black bars the file carries are kept: the burned-in subtitle may sit in them");
+            return null;
+        }
+
+        if (FfmpegCommand.FiltersOnDevice(selection.Backend, selection.DecodeAccelerated, toneMap, burnIn: false, crop: false))
+        {
+            decisions.Add(new PlaybackDecision(PictureAreaDecision, "cropped", "by the player", Ok));
+            reasons.Add("the black bars the file carries are cropped by the player: the frames stay on the GPU, whose scaler does not crop");
+            return null;
+        }
+
+        if (FfmpegCommand.EvenCrop(area) is not { } crop)
+        {
+            return null;
+        }
+
+        decisions.Add(new PlaybackDecision(PictureAreaDecision, "cropped", "in the stream", Ok));
+        reasons.Add($"the black bars the file carries are cropped out of the stream, which holds only the {crop.Width}×{crop.Height} picture");
+        return new FrameCrop(crop, frameWidth, frameHeight);
     }
 
     /// <summary>

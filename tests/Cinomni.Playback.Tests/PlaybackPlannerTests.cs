@@ -466,6 +466,134 @@ public sealed class PlaybackPlannerTests
         Assert.Contains(plan.TranscodeReasons, r => r.Contains("washed out", StringComparison.Ordinal));
     }
 
+    private static readonly PixelRect Scope = new(0, 138, 1920, 804);
+
+    private static PlaybackSource Letterboxed(string videoCodec = "hevc", VideoRangeType? range = null, int? imageSubtitle = null) =>
+        new("matroska", videoCodec, 1080, ["aac"], 1920, VideoRange: range, ImageSubtitleIndex: imageSubtitle, PictureArea: Scope);
+
+    [Fact]
+    public void A_conversion_crops_black_bars_the_file_carries_out_of_the_stream()
+    {
+        var plan = _planner.Plan(Letterboxed(), Client(video: ["h264"]));
+
+        Assert.Equal(PlaybackMethod.Transcode, plan.Method);
+        Assert.Equal(new FrameCrop(Scope, 1920, 1080), plan.StreamCrop);
+        Assert.Contains(plan.Decisions, d => d is { Property: "pictureArea", Actual: "in the stream", Verdict: "ok" });
+        Assert.Contains(plan.TranscodeReasons, r => r.Contains("cropped out of the stream", StringComparison.Ordinal));
+        Assert.Equal(new StreamCropView(0, 138, 1920, 804), plan.ToView().StreamCrop);
+    }
+
+    [Fact]
+    public void A_crop_in_the_stream_lands_on_even_pixels()
+    {
+        var odd = Letterboxed() with { PictureArea = new PixelRect(1, 139, 1917, 801) };
+
+        var plan = _planner.Plan(odd, Client(video: ["h264"]));
+
+        Assert.Equal(new PixelRect(2, 140, 1916, 800), plan.StreamCrop?.Picture);
+    }
+
+    [Fact]
+    public void A_frame_of_unknown_size_is_not_cropped_in_the_stream()
+    {
+        // The crop is scaled from the frame; a frame of no known size gives nothing safe to scale from.
+        var plan = _planner.Plan(Letterboxed() with { VideoWidth = null }, Client(video: ["h264"]));
+
+        Assert.Equal(PlaybackMethod.Transcode, plan.Method);
+        Assert.Null(plan.StreamCrop);
+    }
+
+    /// <summary>A 2.39:1 film stored as UHD, cropped by every ceiling a conversion can have.</summary>
+    [Theory]
+    [InlineData(null, null, null, 1920, 800)] // the software encoder's own 1080-line cap
+    [InlineData(720, null, null, 1280, 532)] // the server's maximum resolution
+    [InlineData(null, 480, null, 852, 354)] // the client's screen
+    [InlineData(null, null, "720p", 1280, 532)] // a quality rung, which also caps the width
+    public void A_cropped_stream_comes_out_no_larger_than_its_frame_would_have(
+        int? serverMaxHeight, int? clientMaxHeight, string? quality, int width, int height)
+    {
+        _transcoding.Current = TranscodingOptions.Default with { MaxHeight = serverMaxHeight };
+        var uhd = new PlaybackSource(
+            "matroska", "hevc", 2160, ["aac"], 3840, PictureArea: new PixelRect(0, 280, 3840, 1600));
+        var rung = quality is null ? null : QualityLadder.Steps.Single(s => s.Id == quality);
+
+        var plan = _planner.Plan(uhd, Client(video: ["h264"], maxHeight: clientMaxHeight), rung);
+        var args = FfmpegCommand.Transcode(
+            new TranscodeRequest(
+                "/lib/film.mkv", "/tx/session", "libx264", "aac", plan.Backend, plan.DecodeAccelerated, 1, null,
+                plan.TargetMaxWidth, plan.TargetMaxHeight, plan.TargetBitrateKbps) { Crop = plan.StreamCrop },
+            plan.Backend,
+            segmentSeconds: 6,
+            "/dev/dri/renderD128");
+
+        var chain = args[args.ToList().IndexOf("-vf") + 1];
+        Assert.StartsWith($"crop=3840:1600:0:280,scale={width}:{height},", chain, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_file_played_as_is_or_repackaged_is_never_cropped_in_the_stream()
+    {
+        // Nothing is re-encoded, so there is no frame to crop: the player does it.
+        var direct = _planner.Plan(Letterboxed(videoCodec: "h264"), Client());
+        var remux = _planner.Plan(Letterboxed(videoCodec: "h264"), Client(containers: ["mp4"]));
+
+        Assert.Equal(PlaybackMethod.DirectPlay, direct.Method);
+        Assert.Equal(PlaybackMethod.Remux, remux.Method);
+        Assert.Null(direct.StreamCrop);
+        Assert.Null(remux.StreamCrop);
+        Assert.DoesNotContain(direct.Decisions, d => d.Property == "pictureArea");
+    }
+
+    [Fact]
+    public void A_burned_in_subtitle_keeps_the_frame_whole()
+    {
+        _hardwareCapabilities.Publish(FullBuild);
+
+        var plan = _planner.Plan(Letterboxed(videoCodec: "h264", imageSubtitle: 4), Client());
+
+        Assert.Equal(4, plan.BurnInSubtitleIndex);
+        Assert.Null(plan.StreamCrop);
+        Assert.Contains(plan.Decisions, d => d is { Property: "pictureArea", Actual: "whole", Verdict: "fail" });
+    }
+
+    [Fact]
+    public void Frames_that_stay_on_the_gpu_are_left_for_the_player_to_crop()
+    {
+        _hardwareCapabilities.Publish(new HardwareCapabilities(
+            [EncoderBackend.Vaapi], [new DecodeCapability(EncoderBackend.Vaapi, "hevc")]));
+
+        var plan = _planner.Plan(Letterboxed(), Client(video: ["h264"]));
+
+        Assert.True(plan.DecodeAccelerated);
+        Assert.Null(plan.StreamCrop);
+        Assert.Contains(plan.Decisions, d => d is { Property: "pictureArea", Actual: "by the player" });
+        Assert.Contains(plan.TranscodeReasons, r => r.Contains("cropped by the player", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_hardware_conversion_already_filtering_in_system_memory_crops_there()
+    {
+        // Tone mapping already brings the frame down from the GPU; the crop rides along at no extra cost.
+        _hardwareCapabilities.Publish(new HardwareCapabilities(
+            [EncoderBackend.Vaapi], [new DecodeCapability(EncoderBackend.Vaapi, "hevc")]) { ToneMapping = true });
+
+        var plan = _planner.Plan(Letterboxed(range: VideoRangeType.Hdr10), Client(video: ["h264"]));
+
+        Assert.True(plan.ToneMapped);
+        Assert.Equal(Scope, plan.StreamCrop?.Picture);
+    }
+
+    [Fact]
+    public void A_stream_crop_round_trips_through_json()
+    {
+        var plan = _planner.Plan(Letterboxed(), Client(video: ["h264"]));
+
+        var restored = PlaybackPlan.FromJson(plan.ToJson());
+
+        Assert.Equal(new FrameCrop(Scope, 1920, 1080), restored.StreamCrop);
+        Assert.Null(PlaybackPlan.FromJson(_planner.Plan(Mkv(videoCodec: "hevc"), Client(video: ["h264"])).ToJson()).StreamCrop);
+    }
+
     [Fact]
     public void An_hdr_source_played_as_is_is_left_to_the_client()
     {

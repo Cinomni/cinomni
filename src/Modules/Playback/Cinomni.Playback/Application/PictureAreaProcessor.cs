@@ -13,8 +13,11 @@ namespace Cinomni.Playback.Application;
 /// given up on as <see cref="PictureAreaOutcome.Undetermined"/> after <see cref="MaxAttempts"/> passes,
 /// and is then simply shown whole.
 /// <para>
-/// Viewers come first: while any conversion runs, no file is sampled, since both decode on the same CPU.
-/// The sampling runs outside any transaction; only the short save of the verdict is one.
+/// Viewers come first: while any conversion decodes and encodes video, no file is sampled, since both
+/// decode on the same CPU. A remux, which only copies the video into new segments, does not hold it back.
+/// A file a viewer started playing before it was looked at goes to the front of the queue, so the player
+/// can still crop it during that session. The sampling runs outside any transaction; only the short save
+/// of the verdict is one.
 /// </para>
 /// </summary>
 public sealed class PictureAreaProcessor(
@@ -59,10 +62,13 @@ public sealed class PictureAreaProcessor(
         return requested;
     }
 
-    /// <summary>Decides the oldest pending file. False when there was nothing to do, or it was not the time.</summary>
+    /// <summary>
+    /// Decides the next pending file: one a viewer is waiting on first, then the oldest. False when there
+    /// was nothing to do, or it was not the time.
+    /// </summary>
     public async Task<bool> ProcessNextAsync(CancellationToken cancellationToken = default)
     {
-        if (transcodes.Converting().Count > 0)
+        if (transcodes.Reencoding().Count > 0)
         {
             return false;
         }
@@ -151,7 +157,10 @@ public sealed class PictureAreaProcessor(
             var next = await dbContext.PictureAreas
                 .AsNoTracking()
                 .Where(row => row.State == PictureAreaOutcome.Pending && row.ClaimedAt == null)
-                .OrderBy(row => row.RequestedAt)
+                // A file someone is watching first, in the order they started; then the oldest request.
+                .OrderBy(row => row.WantedAt == null)
+                .ThenBy(row => row.WantedAt)
+                .ThenBy(row => row.RequestedAt)
                 .Select(row => (Guid?)row.VersionId)
                 .FirstOrDefaultAsync(cancellationToken);
             if (next is not Guid versionId)

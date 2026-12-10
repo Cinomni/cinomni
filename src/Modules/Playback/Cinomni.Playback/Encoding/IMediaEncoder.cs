@@ -19,7 +19,8 @@ namespace Cinomni.Playback.Encoding;
 /// The rest is also the plan's: whether HDR is brought to SDR (<see cref="ToneMap"/>), and for Dolby
 /// Vision on which Vulkan device (<see cref="DolbyVisionDevice"/>), which picture
 /// subtitle is burned in, how many audio channels are kept, whether the segments are fragmented MP4
-/// (HEVC in a browser needs it), and the operator's encoder tuning at the time the session opened.
+/// (HEVC in a browser needs it), the picture to crop black bars away to, and the operator's encoder
+/// tuning at the time the session opened.
 /// </para>
 /// </summary>
 public sealed record TranscodeRequest(
@@ -54,6 +55,14 @@ public sealed record TranscodeRequest(
     public int? AudioChannels { get; init; }
 
     public bool Fmp4Segments { get; init; }
+
+    /// <summary>
+    /// The picture inside black bars the file carries, to crop the frame to before anything else, and the
+    /// frame it is scaled from; null keeps the frame whole. Its edges are on even pixels (see
+    /// <see cref="FfmpegCommand.EvenCrop"/>), and a crop keeps the frame in system memory, where FFmpeg's
+    /// <c>crop</c> filter works.
+    /// </summary>
+    public FrameCrop? Crop { get; init; }
 
     public EncodeTuning Tuning { get; init; } = EncodeTuning.Default;
 

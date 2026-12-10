@@ -21,6 +21,9 @@ under the rules in *Versioning* below.
   capability, which brings the driver's Vulkan implementation; recreate the container so it applies.
 - The runtime image grows from about 1.07 GB to about 1.40 GB: most of it is Mesa's Vulkan drivers.
 
+- Playback adds a column to `playback.picture_areas` (when a viewer first played a file nobody had
+  looked at yet). The migration runs on the first start and changes no existing row.
+
 ### Added
 
 - **The VPN drop drill can be run without a VPN subscription, and it has passed.**
@@ -59,6 +62,33 @@ under the rules in *Versioning* below.
 - **`pg_dump`, `pg_restore` and `psql` 16 come from PostgreSQL's own apt repository**, since Ubuntu 26.04
   packages only PostgreSQL 18's client and a restore needs the server's major version. The repository's
   key is checked against its full fingerprint during the build and trusted for that repository alone.
+
+- **A film's black bars stay cropped in more places.** The browser's own picture-in-picture window and
+  Safari's video full screen on an iPhone draw the bare video, bars included, whatever the page does.
+  - A stream that is converted anyway now has the bars cropped out of it as it is encoded, so it holds
+    only the film wherever it is shown, picture-in-picture and every full screen included. The player
+    is told not to crop it again. The picture comes out at the scale its whole frame would have had, so
+    a crop only ever takes pixels away. A burned-in picture subtitle still keeps the frame whole, since it
+    may sit in the bar. So does a hardware conversion whose frames stay on the GPU, whose scaler does
+    not crop; the player crops those as before. The plan says which it was.
+  - In Chrome and Edge, a film played as it is, or repackaged, goes to picture-in-picture with its crop:
+    the picture itself moves into a picture-in-picture window and keeps playing, with a play button and
+    a way back.
+  - On an iPhone, full screen for a cropped film fills the whole window, under the notch, instead of
+    handing the bare video to Safari. Escape, F and the button leave it. A film with nothing to crop
+    still uses Safari's own full screen.
+- **A film played before its bars were looked at can be cropped during that session.** Starting it puts
+  it at the front of the queue. When it plays as it is, or repackaged, the player asks again every few
+  seconds for up to three minutes and crops once the bars are found; a repackaged stream no longer holds
+  the search back, since it only copies the video. A stream converted when the session opens is shown
+  whole for that session: its own conversion keeps the search waiting, so the player is not told to
+  wait. The next time it plays, the crop is in the stream.
+
+**Known gaps:**
+
+- In Safari and Firefox, picture-in-picture of a film played as it is, or repackaged, still shows the
+  bars the file carries: neither browser lets a page put anything but the bare video in its window. A
+  converted stream is cropped in the stream itself and shows no bars there.
 
 ### Fixed
 

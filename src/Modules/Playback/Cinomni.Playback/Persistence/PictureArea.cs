@@ -66,6 +66,12 @@ public sealed class PictureArea
 
     public DateTimeOffset RequestedAt { get; private set; }
 
+    /// <summary>
+    /// When a viewer first started playing the file while it was still pending; null while nobody has.
+    /// Such a file is looked at before the rest of the queue, so its session can still be cropped.
+    /// </summary>
+    public DateTimeOffset? WantedAt { get; private set; }
+
     public DateTimeOffset? DecidedAt { get; private set; }
 
     /// <summary>The picture inside the bars, in the frame's own pixels; null unless <see cref="PictureAreaOutcome.Detected"/>.</summary>

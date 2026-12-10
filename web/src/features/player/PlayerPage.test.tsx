@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { catalogApi, libraryApi, playbackApi } from '@/api/endpoints'
 import type { MediaAssetDetail, PlaybackTicket } from '@/api/types'
@@ -117,10 +117,22 @@ describe('PlayerPage headings and controls', () => {
     renderWithProviders(<PlayerPage />)
 
     // Assert — both live in the stage with the picture, which is also what goes full screen.
-    const stage = (await screen.findByLabelText('Video player')).parentElement
-    const heading = screen.getByRole('heading', { level: 1 })
-    expect(stage).toContainElement(heading)
-    expect(stage).toContainElement(screen.getByRole('link', { name: 'Source code (AGPLv3+)' }))
+    const video = await screen.findByLabelText('Video player')
+    const wentFullScreen: Element[] = []
+    const requestFullscreen = vi.fn(function (this: Element) {
+      wentFullScreen.push(this)
+      return Promise.resolve()
+    })
+    Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', { configurable: true, value: requestFullscreen })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Full screen' }))
+      const [stage] = wentFullScreen
+      expect(stage).toContainElement(video)
+      expect(stage).toContainElement(screen.getByRole('heading', { level: 1 }))
+      expect(stage).toContainElement(screen.getByRole('link', { name: 'Source code (AGPLv3+)' }))
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'requestFullscreen')
+    }
   })
 
   it('PlayerPage_hides_the_title_bar_with_the_controls_while_the_film_plays_untouched', async () => {

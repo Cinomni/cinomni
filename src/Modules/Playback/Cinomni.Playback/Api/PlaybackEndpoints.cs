@@ -128,6 +128,30 @@ public static class PlaybackEndpoints
             return detail is null ? Results.NotFound() : Results.Ok(ToDetailDto(detail));
         });
 
+        // Asked again by a player whose session started before the file's black bars were looked at:
+        // whether they have been found since. Read-only, and only ever the caller's own session.
+        group.MapGet("/sessions/{id:guid}/picture-area", async (
+            Guid id,
+            HttpContext http,
+            ClaimsPrincipal principal,
+            SessionPictureCrop crops,
+            CancellationToken cancellationToken) =>
+        {
+            if (Viewer.From(principal) is not { } viewer)
+            {
+                return Results.Unauthorized();
+            }
+
+            var crop = await crops.GetAsync(viewer, new PlaybackSessionId(id), cancellationToken);
+            if (crop is null)
+            {
+                return Results.NotFound();
+            }
+
+            http.Response.Headers.CacheControl = "private, no-store";
+            return Results.Ok(new { pictureCrop = crop.Crop.ToString(), pictureArea = ToAreaDto(crop.Area) });
+        });
+
         group.MapGet("/progress/{assetId:guid}", async (
             Guid assetId,
             ClaimsPrincipal principal,
@@ -339,10 +363,13 @@ public static class PlaybackEndpoints
         streamOffsetTicks = media.StreamOffsetTicks,
         durationTicks = media.DurationTicks,
         burnedInSubtitle = media.BurnedInSubtitle,
-        pictureArea = media.PictureArea is { } area
-            ? new { left = area.Left, top = area.Top, width = area.Width, height = area.Height }
-            : null,
+        pictureArea = ToAreaDto(media.PictureArea),
+        pictureCrop = media.PictureCrop.ToString(),
     };
+
+    private static object? ToAreaDto(PictureAreaView? area) => area is null
+        ? null
+        : new { left = area.Left, top = area.Top, width = area.Width, height = area.Height };
 
     private static string StreamUrl(PlaybackTicket ticket) => ticket.Method == PlaybackMethod.DirectPlay
         ? $"/api/playback/sessions/{ticket.SessionId}/stream"
@@ -390,6 +417,9 @@ public static class PlaybackEndpoints
         toneMapped = plan.ToneMapped,
         burnInSubtitleIndex = plan.BurnInSubtitleIndex,
         audioChannels = plan.AudioChannels,
+        streamCrop = plan.StreamCrop is { } crop
+            ? new { x = crop.X, y = crop.Y, width = crop.Width, height = crop.Height }
+            : null,
     };
 }
 

@@ -627,6 +627,8 @@ export interface PlaybackPlan {
   toneMapped?: boolean
   burnInSubtitleIndex?: number | null
   audioChannels?: number | null
+  /** The picture a conversion cropped black bars away to; null or absent when it kept the frame whole. */
+  streamCrop?: StreamCrop | null
 }
 export interface TrackSelection {
   audio: number | null
@@ -672,6 +674,24 @@ export interface PictureArea {
   width: number
   height: number
 }
+/**
+ * Where black bars a file carries inside its frame are taken away for one stream: by the player (to
+ * `pictureArea`), already in the stream by the conversion, nowhere, or not known yet (`Pending`: the
+ * player may ask again during the session).
+ */
+export type PictureCrop = 'None' | 'Player' | 'Stream' | 'Pending'
+/** A session's answer when the player asks again about the bars. */
+export interface PictureCropStatus {
+  pictureCrop: PictureCrop
+  pictureArea: PictureArea | null
+}
+/** The rectangle a conversion cropped the frame to, in the source frame's own pixels. */
+export interface StreamCrop {
+  x: number
+  y: number
+  width: number
+  height: number
+}
 export interface PlaybackMedia {
   audioTracks: AudioTrack[]
   subtitleTracks: SubtitleTrack[]
@@ -683,6 +703,8 @@ export interface PlaybackMedia {
   burnedInSubtitle?: number | null
   /** The picture inside bars the file carries, to crop to; absent or null shows the frame whole. */
   pictureArea?: PictureArea | null
+  /** Where the bars are taken away; absent from servers before it was sent, read from `pictureArea` then. */
+  pictureCrop?: PictureCrop
 }
 export interface PlaybackTicket {
   sessionId: string

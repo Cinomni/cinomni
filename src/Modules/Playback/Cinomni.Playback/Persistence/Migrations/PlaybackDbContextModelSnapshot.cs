@@ -88,6 +88,10 @@ namespace Cinomni.Playback.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("valid_samples");
 
+                    b.Property<DateTimeOffset?>("WantedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("wanted_at");
+
                     b.HasKey("VersionId")
                         .HasName("pk_picture_areas");
 
