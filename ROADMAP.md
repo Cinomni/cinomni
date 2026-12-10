@@ -83,12 +83,12 @@ criteria are met.
 | Area | You can… |
 |---|---|
 | **Library** | Browse movies and series with artwork, genres and a regional age rating; group titles into collections, by hand from the console or by rules you preview first; limit what an account sees |
-| **Finding releases** | Use Torznab/Newznab indexers or declarative definitions, from catalog sources you subscribe to or written by hand, including private trackers that sign in and sit behind a challenge |
-| **Decisions** | See why every release was taken or refused; set quality profiles and a cutoff; search by hand and override deliberately |
+| **Finding releases** | Use Torznab/Newznab indexers or declarative definitions, from catalog sources you subscribe to or written by hand, including private trackers that sign in and sit behind a challenge; a definition can send the title's year |
+| **Decisions** | See why every release was taken or refused; take a film only when the release is that film; set quality profiles and a cutoff; search by hand and override deliberately |
 | **Downloads** | Download with the built-in libtorrent sidecar, optionally only through a VPN that fails closed; resume after any restart; download a Usenet release that is already a video file over NNTP |
 | **Import** | Hardlink or copy, rename, land season packs, upgrade and recycle the old file, repair names already on disk |
 | **Subtitles** | Fetch wanted languages from two providers, check each download against the audio and re-time it, and show them in the player, or burn picture subtitles in |
-| **Playback** | Play in the browser with Direct Play, remux or HLS; choose audio, subtitles, quality and speed; resume where you left off |
+| **Playback** | Play in the browser with Direct Play, remux or HLS, in a picture that fills the window even when the file carries its own black bars; choose audio, subtitles, quality and speed; resume where you left off |
 | **Transcoding** | Use VAAPI, Quick Sync, NVENC or AMF once they pass a real test; tone-map HDR and Dolby Vision profiles 7 and 8; tune everything live |
 | **Household** | Invite accounts, approve requests, cap open requests per account, enable two-factor sign-in |
 | **Operation** | A console for health, jobs, imports and settings; backups; OpenTelemetry; security headers and a sign-in throttle |
@@ -97,7 +97,7 @@ criteria are met.
 
 | Next (likely candidates) | Later (deliberately deferred) | Out of scope for now |
 |---|---|---|
-| **The VPN drop drill** on a real tunnel | Python subtitle worker (many providers, sync, mods) | Music, books, comics, images |
+| **The VPN drop drill** on a real tunnel | Python subtitle worker (many providers, mods) | Music, books, comics, images |
 | | WebSocket / remote control across sessions | Jellyfin-compatible client API |
 | | High availability, multi-server | Native mobile and TV apps |
 | | Usenet repair and unpacking (par2, rar) | Kubernetes, plugins, federation |
@@ -127,9 +127,11 @@ detail*.
   per-library access · requests · Docker on Linux amd64 · jobs, health, backup, outbox, recovery · VPN
   with kill-switch.
 - **Opt-in additions since the MVP** (an installation that uses none of them behaves as before):
-  declarative indexers, hardware acceleration, two-factor sign-in, a content ceiling, HEVC output,
-  Usenet for an NZB that is already a video file, and a native Windows host for GPU transcoding
-  (documented, not a supported deployment).
+  declarative indexers, hardware acceleration, two-factor sign-in, a content ceiling, rule-based
+  collections, HEVC output, Usenet for an NZB that is already a video file, and a native Windows host
+  for GPU transcoding (documented, not a supported deployment).
+- **On by default since the MVP:** a downloaded subtitle is checked against the audio and a
+  corrected copy is written beside it, never over it (`Subtitles__Sync__Enabled=false` turns it off).
 
 ## Definition of done
 
@@ -206,6 +208,16 @@ is opt-in, per account. An administrator can cap how many requests one account h
 now carries genres and, once a region is named, that region's age classification. Parental control
 is the ceiling on an account, not a rules engine: off by default, and only for US, ES, DE and GB. A series no provider numbered
 in absolute terms now has a counted ordering, so an anime release named by episode number can match.
+
+The public alphas carried that work further. Collections can fill themselves from rules, previewed
+before they are saved, and a title can be placed or released by hand from the console (alpha.2 and
+alpha.4). An account changes its own password, a subtitle has to be for the title it is downloaded
+for and is re-timed against the audio, and a conversion the server cannot keep up with stops and
+says why (alpha.3). A policy-routed WireGuard tunnel is accepted, a film is downloaded only when the
+release is that film, and Dolby Vision profile 5 is no longer given the HDR10 curve (alpha.4). A
+Usenet release that is already a video file downloads over NNTP, real GPUs passed the hardware test,
+a film carries its IMDb id, a definition can send the year, and the picture fills the window,
+cropping the black bars a file carries inside it (alpha.5). Each has a section of its own below.
 
 </details>
 
@@ -436,8 +448,10 @@ season-pack download satisfy N episode goals without any module growing a second
   proves a second pass is a no-op, applies a change **on top of an existing installation**, refuses
   destructive DDL without a declared reason, checks for model drift, asserts no foreign key crosses a
   schema and starts the real Host twice. Module boundaries and solution completeness are enforced by
-  script. **They advise rather than block:** the repository is private on a plan without branch
-  protection, which is an accepted risk rather than outstanding work (see *Accepted risks*).
+  script. **They advised rather than blocked** while the repository was private on a plan without
+  branch protection, which was accepted as a risk rather than outstanding work. **Retired:** the
+  repository is public and a ruleset on `main` requires the four checks (see *Accepted risks in
+  detail*).
 
 </details>
 
@@ -488,8 +502,9 @@ all its layers, plus the one authorization defect that looking closely turned up
   since somebody has it bookmarked and landing silently on the library would read as the
   application losing the click. A member had no settings surface that did anything (there was no
   self-service endpoint, not even a password change), so removing the page removed nothing a member
-  could use. `/account` is that surface now, and it still does not change a password; see
-  *Two-factor authentication* below.
+  could use. `/account` is that surface now: it began with the second factor (see *Two-factor
+  authentication* below) and has changed a password since 0.1.0-alpha.3 (see *Changing your own
+  password*).
 - **The settings store**: nothing in this repository could change a setting while it was running;
   every module built its options once at composition, and an operator wanting a different value
   edited a file and restarted the container. The machinery for changing that shipped first with
@@ -506,9 +521,10 @@ all its layers, plus the one authorization defect that looking closely turned up
   definitions bounded their range, so a duration near `TimeSpan.MaxValue` would persist and then
   crash every purge run and the daily backup job, permanently. It was closed with shared validation
   presets before merge, alongside three smaller findings from the same review. Every other property
-  on those four option classes stays exactly as configuration-only as it is today, and no key is
-  secret yet, though the redaction a secret key would need is already built and exercised end to
-  end, so a fifth, secret property on any of these four classes needs no contract change to land.
+  on those four option classes stays exactly as configuration-only as it is today. No key was
+  secret then, though the redaction a secret key would need was already built and exercised end to
+  end. The catalogue has grown since, and the metadata providers' keys (TMDB's API key, TheTVDB's
+  key and PIN) are its first secret ones: encrypted at rest, and never returned by the read endpoint.
   Landing this also caught a standing CI gap: a few `Cinomni.Host.Tests` classes had quietly grown a
   real-PostgreSQL dependency the fast, no-database gate can't satisfy, undetected because this
   branch had never been pushed through CI before; they are now tagged and excluded from that gate,
@@ -690,9 +706,11 @@ have not, and are still a deployment requirement rather than a claim this image 
   rather than shown as one. Observability reads the same three attributes, so a trace cannot be tagged
   with a version other than the one an operator can read. The web client shows a quiet footer on every
   page (a failed read renders nothing; it is chrome, not a screen) and a Build panel on the console
-  System page, where a failed read is a stated finding with a retry. No workflow builds the
-  application image today, so a stamped image is one somebody built by hand; CHANGELOG.md records the
-  versioning rules, and the number the first release takes is still the owner's decision.
+  System page, where a failed read is a stated finding with a retry. When this was built no workflow
+  built the application image, so a stamped image was one somebody built by hand. The release
+  workflow now builds the published images from a version tag and stamps the application image with
+  the version, commit and build date; the first release was 0.1.0-alpha.1, under the versioning rules
+  in CHANGELOG.md.
 - **A throttle on the anonymous credential routes.** Login and first-run setup are the only
   unauthenticated routes that spend real resources, and every login attempt costs a full Argon2id
   verification, including for a username that does not exist, because the decoy that defeats account
@@ -752,10 +770,11 @@ security rests on the shared secret and the time window, not on hash collision r
 - **`/account` is the first self-service surface any account has.** It enrolls, confirms and disables
   the factor, and it is the one screen the recovery codes are ever shown on. There is no QR code:
   rendering one needs a new dependency, which is a provenance decision this repository has not made.
-  The base32 secret and the `otpauth://` URI both display, which works with any authenticator. There
-  is still no password change. When the authenticator and all ten codes are gone, DEPLOYMENT.md
-  documents the way back: two SQL statements against the installation's own database. That access is
-  already total control, so the statements grant nothing a shell did not.
+  The base32 secret and the `otpauth://` URI both display, which works with any authenticator. A
+  password change came later (see *Changing your own password*). When the authenticator and all ten
+  codes are gone, DEPLOYMENT.md documents the way back: two SQL statements against the
+  installation's own database. That access is already total control, so the statements grant
+  nothing a shell did not.
 - **A wrong code must not end the session.** The client treated every 401 as the token being rejected.
   Enrollment and confirmation answer 401 with the error envelope for a wrong password or code, and
   each of them was signing the member out. A 401 with that envelope is a refused credential; a 401
@@ -801,9 +820,11 @@ need and a different feature: it belongs to the installation, not to an account.
 <details>
 <summary><b>Genres and a regional age classification (post-MVP)</b></summary>
 
-Neither existed anywhere in this system. Parental control now consumes the classification; rule-based
-collections still do not exist, and genres are still not exposed over HTTP: nothing consumes them
-yet, and adding that surface would be guessing at a shape the rule engine has not settled.
+Neither existed anywhere in this system. Parental control consumes the classification, and
+rule-based collections (0.1.0-alpha.2) consume both: a rule can match a genre or an age rating. The
+library is browsed and filtered by genre over HTTP now that something reads it; when this landed,
+nothing did, and exposing genres then would have meant guessing at a shape the rule engine had not
+settled.
 
 - **One region per installation, and no default.** Classifications are regional (the same film is a
   different certificate in each country), and a household watches in one place. Unset means no
@@ -893,6 +914,177 @@ host.
 </details>
 
 <details>
+<summary><b>Rule-based collections (post-MVP)</b></summary>
+
+Pulled forward from *Next* into 0.1.0-alpha.2. A collection decides who may see a title, so a rule
+that places titles also decides who sees them, and everything here follows from treating it that way.
+
+- **The first rule that matches decides.** Rules hang off collections, and collections are asked in
+  one installation-wide order an administrator sets. A rule matches on kind, genre, age rating, year,
+  runtime, original language or title, and a fact the title does not have never matches. A title no
+  rule claims returns to the open default collection. The rule that placed a title is persisted,
+  because it is the answer to "why can this account see this title".
+- **Nothing is saved unseen.** Every change to a rule or to the order has a preview that runs the
+  same placement and writes nothing: what matches, what would move and where, and what is pinned and
+  left alone. The console saves only after a preview, and warns when titles would leave a restricted
+  collection for an open one.
+- **A sweep is recoverable.** Titles are placed when they are added, again when their metadata
+  arrives, and swept whenever the rules or the order change. The change commits together with a
+  queued sweep that carries a cursor, and each write is a compare-and-set on what the batch read, so
+  neither a pin nor fresh metadata can be overwritten by a stale decision.
+- **A title waits for its metadata while rules exist.** On add, a rule can read only kind, title and
+  year, so a rule on genre or age rating cannot fire yet. A title added while any rule exists, and
+  that is going to be enriched, is visible to administrators only until its first metadata arrives,
+  and its page tells the administrator why. A title with no provider id is not held, since nothing
+  would ever release it.
+- **A move by hand pins.** Placing a title by hand pins it there, and rules leave a pinned title alone
+  until the pin is released. The upgrade pinned every title already off the default collection, so
+  saving the first rule changed nobody's view. Until 0.1.0-alpha.4, placing and releasing were API
+  calls only; Console → Collections → *Place a title* now does both, and its confirmation warns when
+  the move changes who can see the title.
+
+</details>
+
+<details>
+<summary><b>Changing your own password (post-MVP)</b></summary>
+
+A beta criterion, met in 0.1.0-alpha.3. Until then only the database procedure in DEPLOYMENT.md
+could change a password.
+
+- **The current password first, and alone.** `POST /api/identity/password` checks the current
+  password before it looks at the new one, so a borrowed session learns nothing about the password
+  policy without it. The new password follows the same rules as first-run setup and invitations, now
+  shared rather than repeated.
+- **Every other session ends.** The change revokes every other session of the account, keeps the one
+  that made it, spends any sign-in still waiting for its second-factor code, and publishes
+  `identity.password-changed` in the same transaction. Revoking the sessions is the same code that
+  turning the second factor off uses.
+- **Throttled per account**, like the second-factor routes. *Your account → Password* asks for the new
+  password twice and says that other devices will be signed out.
+
+</details>
+
+<details>
+<summary><b>Subtitles that fit the title and the audio (post-MVP)</b></summary>
+
+0.1.0-alpha.3. The first run against the real OpenSubtitles API found that no subtitle had ever been
+downloaded from it, and fixing that exposed the next two problems in turn: the wrong subtitle was
+accepted, and a right one could still be out of time.
+
+- **OpenSubtitles answers at all.** It redirects any spelling of its search address but its own, which
+  Cinomni does not follow, and refuses a download that does not ask for JSON. Every search had failed
+  on one or the other.
+- **A subtitle has to be for the title.** A candidate was scored by its provider rating, which is 0
+  for most files, so nothing passed; with the threshold lowered, the first file returned won, which
+  was once a Hebrew file labelled English and once another film's subtitle. Both providers now share
+  one scorer that judges identity first: the same IMDb id, or the same title and year for a film, or
+  the same series and episode for an episode. Anything else scores 0 and says which. Release group,
+  source, resolution, downloads, a trusted uploader and machine translation only order the candidates
+  that match. Each keeps the reason for its score, `Subtitles__MinScore` defaults to 40, which needs a
+  confirmed identity, and a download is checked against the alphabet of its language.
+- **A language the file already carries is not searched again.** The preference names a language in
+  two letters and a file's tracks in three, so `en` never matched `eng` and every title was searched
+  for a subtitle it had. Only a text track counts: a language a remux carries only as pictures still
+  gets a text subtitle, because showing pictures means burning them in, which is a full conversion.
+- **Timing is checked against the audio.** A SubRip or WebVTT subtitle is playable the moment it
+  lands; its own worker then listens to up to four minutes at the start, middle and end of the
+  matching audio track. Speech is measured as how strongly the voice band swings at syllable rate,
+  and correlated with the cues at offsets of up to a minute either way, at the same speed and for the
+  two 25 ↔ 23.976 fps conversions. A shift is applied only when the match is clear and the three
+  stretches agree; otherwise the original is kept and the reason shown. Every decision is kept with
+  its numbers. A subtitle already on disk is not re-checked until an administrator asks.
+- **The download is never changed.** A corrected copy is written beside it under a name of its own,
+  never over an existing file, and an administrator can *Re-sync* or *Revert* from the title's page.
+  Every change to which file a subtitle plays locks that subtitle's row, so a pass, a relocation, a
+  revert and a re-sync cannot write over each other. ASS and forced subtitles are not re-timed. The
+  pass uses the FFmpeg configured for playback, without Subtitles referencing Playback, and
+  `Subtitles__Sync__Enabled=false` turns it off.
+- **Measured on real audio, not only on synthetic dialogue.** The first detector, a level threshold,
+  marked about 70% of a real sitcom as speech, laughter and music included, and kept a subtitle 2.5 s
+  late as low confidence. On four titles from a real library (a sitcom, a film, a documentary and an
+  animated short) the syllable-rhythm detector recovered every offset tried, and the fps retiming, to
+  within 0.2 s (0.45 s on the short, which has little dialogue), and kept every subtitle from another
+  title as low confidence. Four titles are evidence, not a guarantee.
+- **Not the Python worker.** Synchronization did not need it, so it was built here; the worker stays
+  under *Later* for many providers and subtitle mods.
+
+</details>
+
+<details>
+<summary><b>A conversion that cannot keep up says so (post-MVP)</b></summary>
+
+A beta criterion: a 4K source on the default resource limits either plays or fails with a message
+that says why and what to change. 0.1.0-alpha.3 meets it by the second half. A 4K HDR file converted
+on the CPU at the default limits ran below real time, so the player buffered for ever and nothing
+ever failed.
+
+- **Too slow is measured, not guessed.** The sweep measures every conversion from the playlist it
+  writes. One that stays below 0.9× real time for a whole minute, after a 30-second warm-up, is ended
+  and its job records the speed. FFmpeg killed by the system (exit 137) ends the session with the
+  likely cause.
+- **The viewer is told why, in the server's words.** The session carries a failure code and message,
+  worded from how the stream ended and from the plan, never from FFmpeg's output, and the player shows
+  it. It names what an administrator can change: the resolution settings, a hardware encoder,
+  `CINOMNI_CPUS` or `CINOMNI_MEMORY`. When the output was already held to 1080 lines and was still too
+  slow, decoding the source was the problem, and the message points at hardware that decodes it, or
+  more CPU, rather than a lower resolution.
+- **The CPU is held to 1080p by default.** `playback.softwareMaxResolution` brings taller video down
+  when no hardware encoder is used, and the plan records it; `original` lifts it. A hardware encoder is
+  not held to it.
+- **A slow start is not a failure.** A conversion waits up to 20 seconds for its first segment, not 5,
+  before the player gets the playlist.
+- **A slow conversion no longer marks a title watched.** With no runtime on the server, the player
+  took the length converted so far as the film's length, so catching up with a slow conversion marked
+  the title watched a minute in. The runtime comes only from the server, or from the browser when it
+  plays the file directly; without one, the position is recorded and nothing is marked.
+- **What it does not claim.** A 4K HDR source converted on the CPU still does not play at the default
+  limits: it stops after a minute and says which setting to change. A real 4K Dolby Vision file ran at
+  0.80× even with its output capped, which is what the decode explanation is for.
+
+</details>
+
+<details>
+<summary><b>A WireGuard tunnel that policy-routes (post-MVP)</b></summary>
+
+0.1.0-alpha.4. A healthy WireGuard tunnel behind gluetun was refused by the kill-switch, and under
+`block` the sidecar would not start.
+
+- **The route that counts is the one the kernel would use.** The check read only the main routing
+  table. WireGuard leaves that default on the underlay, so its own handshake can still leave, and puts
+  the route ordinary packets take in another table. The sidecar reported
+  `default-route-not-via-tunnel`. It now asks the kernel's own lookup, the one `ip route get`
+  performs. A missing device, a lookup that cannot be taken, a reply for another address and a
+  household source address are still not healthy: the check is more accurate, not more lenient.
+- **A peer you bring yourself.** `VPN_SERVICE_PROVIDER=custom` forwards `WIREGUARD_PUBLIC_KEY`,
+  `WIREGUARD_ENDPOINT_IP` and `WIREGUARD_ENDPOINT_PORT` from `.env`; the endpoint must be an IP. The
+  private key stays in `.env` and is not a setting.
+- **What it does not settle.** A tunnel accepted as healthy is not a drop drill. The drill in
+  DEPLOYMENT.md §8 has still not run on a real tunnel, and stays the one accepted risk.
+
+</details>
+
+<details>
+<summary><b>A film release that is that film (post-MVP)</b></summary>
+
+0.1.0-alpha.4. A film's releases were judged on quality, size and format alone, and an indexer that
+searches by text answers with anything carrying the words. A search for *Teddy* (2021) accepted a
+2160p Teddy Swims concert, which was downloaded and filed as the film; the same gap filed episodes of
+*World War II With Tom Hanks* as *World War Z*.
+
+- **The title and the year are compared.** A film release now needs the catalog's title, compared the
+  way a series title already was, and the catalog's year exactly when the release states one: the same
+  search offered the French *Teddy* (2020) for the Tamil one.
+- **A release numbered as an episode is never a film**: a season, an episode or an air date rules it
+  out. An absolute number does not, because the parser reads one in a second title such as
+  "28 Days Later - 28 Giorni Dopo (2002)".
+- **Every rejection shows what was compared**, and the evaluator's version moved to 3.0.0.
+- **The cost, accepted knowingly.** A film whose releases use another name, such as its
+  original-language title, or another year, is now rejected; *Download anyway* still takes it by hand,
+  recorded as an override. Files already in the library were not checked again.
+
+</details>
+
+<details>
 <summary><b>Usenet, for a video file only (post-MVP)</b></summary>
 
 Opt-in: with `Downloads__Usenet__Host` empty, an installation behaves as before, except that a
@@ -916,6 +1108,64 @@ NNTP into the staging folder, where Import picks the file up as it does a finish
   and is not logged.
 - **What it has not had** is a run against a real provider: the NNTP client, the yEnc decoder and the
   outage handling are covered by tests against an in-process server.
+
+</details>
+
+<details>
+<summary><b>What a search knows about a film (post-MVP)</b></summary>
+
+0.1.0-alpha.5. Three gaps in what reached an indexer or a subtitle provider about a film.
+
+- **A film carries its IMDb id.** TMDB publishes one for a film, and Cinomni read it only for a
+  series; no metadata refresh copied a provider's ids onto the title either. A film added from a
+  search had only its TMDB id, so a Torznab indexer that searches by IMDb id was asked by title alone,
+  and OpenSubtitles could not match the film by it. A refresh now gives the title the IMDb, TMDB and
+  TheTVDB ids its metadata carries, for any provider it has no id from yet. An id the title has is
+  never replaced, one another title holds stays there, and a value not shaped like that provider's ids
+  is not stored. The enrichment and a removal both lock the title's row, so ids cannot land on a
+  removed title.
+- **"Refresh metadata" fetches when you press it.** The button queued the scheduler's own refresh,
+  and the seven-day refresh window applied to it: for a week after a title was added it answered
+  "queued" and fetched nothing. A refresh a person asks for now runs inside that window and inside the
+  wait after a failed fetch. It still never runs beside a refresh of the same title already under way,
+  scheduled refreshes keep their pace, and a command queued before the change reads as scheduled.
+  Films are never refreshed on their own, so a film added before 0.1.0-alpha.5 gets its IMDb id when
+  somebody presses the button.
+- **A definition can send the year.** A search URL template may use `{{year}}` beside `{{term}}` and
+  `{{category}}`, so a general site asked for *Arrival* can be asked for the film rather than for every
+  release with the word. The year goes only where the template puts it, percent-encoded, and is empty
+  when the title has none. A template where it would decide the host (in the address, or a path an
+  empty year turns into `//search`) is refused at upload; existing definitions parse as before. On the
+  way, `{{category}}` is looked up ignoring case like the request itself, and a manual search with an
+  empty term is no longer sent to the site.
+
+</details>
+
+<details>
+<summary><b>A picture that fills the window (post-MVP)</b></summary>
+
+0.1.0-alpha.5. Two separate reasons a film did not fill the window: one in the player, one in the
+file.
+
+- **The player's own chrome took the room.** The title bar and the source-code line each took a strip
+  of the window's height, so a 16:9 film came out shorter than a 16:9 window, narrower with it, and
+  framed in black on every side. Both now lie over the picture, fade with the controls, and go full
+  screen with it. The loading and failure states keep the old layout, where there is no picture.
+- **Some files carry their bars inside the picture.** A 2.39:1 film stored as 3840×2160, with 276
+  black rows at top and bottom, showed black on all four sides in a window of any other shape.
+  Playback finds the picture inside the bars once per file, with FFmpeg's `cropdetect` on a few
+  keyframes spread through the film, and the player crops to it.
+- **Only a plain bar is cropped**: the same band at both edges, at least 2% of the frame, leaving a
+  shape a film can have, across most samples. Anything less certain is shown whole.
+- **It waits its turn.** The analysis runs on its own worker, one file at a time and never while a
+  conversion runs. A file is looked at after it is imported, when a session asks, and once at start
+  for the files already in the library; a 4K file takes a few seconds of CPU. The verdict is kept in
+  `playback.picture_areas`.
+- **The file's path stays out of the answer.** FFmpeg logs only errors and the verdict is read from
+  the metadata filter's output, so the path never reaches anything that is parsed or stored.
+- **What it does not do.** A stream that burns a picture subtitle in is not cropped, since the
+  subtitle may sit in the bar. Picture-in-picture and iOS Safari's own full screen still show the
+  bars, and a file plays whole until it has been looked at.
 
 </details>
 
@@ -991,6 +1241,13 @@ enrolls signs in exactly as before. Parental control is opt-in per account and o
 an installation that sets no ceiling hides nothing, and a title with no classification stays
 visible even when one is set.
 
+Three more have left it in the public alphas. Rule-based collections came off the *Out* list in
+0.1.0-alpha.2: an installation with no rules places titles by hand exactly as before. Subtitle
+synchronization, one part of the *advanced subtitles* kept out above, came in 0.1.0-alpha.3, built
+here rather than in the deferred Python worker; it is the one addition on by default, it never
+changes the downloaded file, and one setting turns it off. Usenet came in 0.1.0-alpha.5 for an NZB
+that is already a video file, opt-in, with repair and unpacking still out.
+
 </details>
 
 <details>
@@ -1015,8 +1272,8 @@ Every increment carries its own bar:
 scenarios all green · clean-room 0 ported code · CI green.
 
 Two of those need saying precisely, so nobody reads more into them than is there. *"CI green"* means
-the four status checks pass on the pull request; they advise rather than block, for the plan reason
-under *Accepted risks*. And the architecture rules are now enforced partly by script
+the four status checks pass on the pull request, on a branch up to date with `main`; a ruleset
+requires them before a merge. And the architecture rules are now enforced partly by script
 (`check-module-boundaries.sh`, `check-schemas.sh`) rather than by an xUnit project; a script that fails
 open would be worse than no gate, so both are negative-tested by injecting real violations.
 
