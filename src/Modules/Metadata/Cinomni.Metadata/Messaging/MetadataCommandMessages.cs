@@ -20,13 +20,16 @@ public sealed record PurgeSnapshotsCommand : ICommand;
 /// <summary>
 /// Refreshes a work's metadata from a provider. The provider fetch is out-of-process, so the work must
 /// be retryable and recoverable; the refresh service is idempotent per (work, provider).
-/// <see cref="Kind"/> routes the fetch to a provider that covers that media kind.
+/// <see cref="Kind"/> routes the fetch to a provider that covers that media kind. <see cref="Force"/> is
+/// set only when a person asked for the refresh (<c>POST /api/metadata/refresh</c>): it runs within the
+/// refresh TTL and a failure's backoff. A command queued before the field existed reads as unforced.
 /// </summary>
 public sealed record RefreshMetadataCommand(
     Guid WorkId,
     string Provider,
     string ExternalId,
-    MetadataMediaKind Kind = MetadataMediaKind.Movie) : ICommand;
+    MetadataMediaKind Kind = MetadataMediaKind.Movie,
+    bool Force = false) : ICommand;
 
 /// <summary>
 /// Periodic sweep (job <c>metadata.refresh-continuing-series</c>): enqueues a refresh for every series

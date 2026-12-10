@@ -29,11 +29,16 @@ public interface IMetadataSearch
 /// </summary>
 public interface IMetadataRefresh
 {
+    /// <param name="force">
+    /// A person asked for this refresh. It runs within the refresh TTL and a failure's backoff, which only
+    /// pace automatic refreshes; it still never runs beside a refresh of the same work already under way.
+    /// </param>
     Task RefreshAsync(
         Guid workId,
         string provider,
         string externalId,
         MetadataMediaKind kind = MetadataMediaKind.Movie,
+        bool force = false,
         CancellationToken cancellationToken = default);
 }
 

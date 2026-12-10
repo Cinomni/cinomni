@@ -64,6 +64,13 @@ public sealed class RefreshState
         _ => false,
     };
 
+    /// <summary>
+    /// Whether a refresh somebody asked for may run now: in every state but one already under way. The TTL
+    /// and a failure's backoff pace automatic refreshes and the provider's quota against them; a person
+    /// pressing the button once is neither, and a refresh that waits seven days is not one they asked for.
+    /// </summary>
+    public bool CanRefreshOnRequest() => Status != MetadataRefreshStatus.Refreshing;
+
     /// <summary>Idle/Fresh/Failed → Refreshing: opens an attempt.</summary>
     public void BeginRefresh(DateTimeOffset now)
     {

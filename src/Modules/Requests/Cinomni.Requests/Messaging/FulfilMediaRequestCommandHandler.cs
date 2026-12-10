@@ -105,7 +105,7 @@ public sealed class FulfilMediaRequestCommandHandler(
                     request.Provider,
                     request.ExternalId,
                     isSeries ? MetadataMediaKind.Series : MetadataMediaKind.Movie,
-                    cancellationToken);
+                    cancellationToken: cancellationToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

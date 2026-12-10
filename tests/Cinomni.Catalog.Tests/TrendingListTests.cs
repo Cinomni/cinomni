@@ -144,7 +144,7 @@ public sealed class TrendingListTests : IAsyncLifetime
 
         public Task RefreshAsync(
             Guid workId, string provider, string externalId, MetadataMediaKind kind = MetadataMediaKind.Movie,
-            CancellationToken cancellationToken = default)
+            bool force = false, CancellationToken cancellationToken = default)
         {
             if (FailingExternalIds.Contains(externalId))
             {

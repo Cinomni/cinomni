@@ -44,11 +44,12 @@ public static class MetadataEndpoints
                     statusCode: StatusCodes.Status503ServiceUnavailable);
         });
 
-        // Spending a provider call on a work, and overriding its artwork, are operator actions.
+        // Spending a provider call on a work, and overriding its artwork, are operator actions. Forced:
+        // somebody pressed "Refresh metadata" and expects a fetch now, not once the refresh TTL lapses.
         group.MapPost("/refresh", async (RefreshMetadataRequest request, ICommandQueue commandQueue, CancellationToken cancellationToken) =>
         {
             await commandQueue.EnqueueAsync(
-                new RefreshMetadataCommand(request.WorkId, request.Provider, request.ExternalId, request.Kind),
+                new RefreshMetadataCommand(request.WorkId, request.Provider, request.ExternalId, request.Kind, Force: true),
                 idempotencyKey: $"metadata-refresh:{Uuid7.New()}",
                 cancellationToken);
             return Results.Accepted();

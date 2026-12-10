@@ -128,6 +128,42 @@ public sealed class MetadataFlowTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_refresh_someone_asked_for_fetches_again_within_the_ttl_and_the_work_takes_it()
+    {
+        // "Refresh metadata" went through the same TTL as the scheduler, so for seven days after a title
+        // was added the button queued a refresh that fetched nothing, and a correction never arrived.
+        var workId = await AddMovieAsync("placeholder", year: null);
+        await RefreshAsync(workId);
+        await DrainAsync();
+        _source.Result = _source.Result! with { Title = "The corrected title" };
+
+        await RefreshAsync(workId, force: true);
+        await DrainAsync();
+
+        Assert.Equal(2, _source.Fetched.Count);
+        Assert.Equal(2, await CountSnapshotsAsync(workId));
+        Assert.Equal("The corrected title", (await GetWorkAsync(workId))!.Title);
+    }
+
+    [Fact]
+    public async Task A_refresh_someone_asked_for_does_not_wait_out_a_failure_backoff()
+    {
+        var answer = _source.Result;
+        _source.Result = null; // the provider is down for the first attempt
+        var workId = await AddMovieAsync("placeholder", year: null);
+        await RefreshAsync(workId);
+        await DrainAsync();
+        Assert.Equal(MetadataRefreshStatus.Failed, await RefreshStatusAsync(workId));
+        _source.Result = answer;
+
+        await RefreshAsync(workId, force: true);
+        await DrainAsync();
+
+        Assert.Equal(MetadataRefreshStatus.Fresh, await RefreshStatusAsync(workId));
+        Assert.Equal(1, await CountSnapshotsAsync(workId));
+    }
+
+    [Fact]
     public async Task Overriding_artwork_updates_the_work()
     {
         var workId = await AddMovieAsync("placeholder", year: null);
@@ -243,15 +279,15 @@ public sealed class MetadataFlowTests : IAsyncLifetime
         return result.Value.Value;
     }
 
-    private Task RefreshAsync(Guid workId) => EnqueueRefreshAsync(_host, workId);
+    private Task RefreshAsync(Guid workId, bool force = false) => EnqueueRefreshAsync(_host, workId, force);
 
-    private static async Task EnqueueRefreshAsync(IServiceProvider host, Guid workId)
+    private static async Task EnqueueRefreshAsync(IServiceProvider host, Guid workId, bool force = false)
     {
         await using var scope = host.CreateAsyncScope();
         var queue = scope.ServiceProvider.GetRequiredService<ICommandQueue>();
         // A distinct key per call so each trigger enqueues (the service, not the queue, decides no-op).
         await queue.EnqueueAsync(
-            new RefreshMetadataCommand(workId, "tmdb", ExternalId),
+            new RefreshMetadataCommand(workId, "tmdb", ExternalId, Force: force),
             idempotencyKey: $"test-refresh:{workId}:{Guid.NewGuid()}");
     }
 

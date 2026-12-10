@@ -17,6 +17,7 @@ internal sealed class FakeMetadataRefresh : IMetadataRefresh
         string provider,
         string externalId,
         MetadataMediaKind kind = MetadataMediaKind.Movie,
+        bool force = false,
         CancellationToken cancellationToken = default)
     {
         if (Fail)

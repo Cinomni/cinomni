@@ -57,6 +57,12 @@ under the rules in *Versioning* below.
   framed in black on every side. Both now lie over the picture and fade with the controls, and they
   come along when the player goes full screen. A 16:9 film fills a 16:9 screen; a wider one has black
   only above and below, which is where a file that carries its own bars keeps them.
+- **"Refresh metadata" fetches when you press it.** The button queued the same refresh the scheduler
+  does, and the seven-day refresh window applied to it: for a week after a title was added it answered
+  "queued" and fetched nothing, so a correction at the provider (or an id Cinomni had learnt to read,
+  like a film's IMDb id) never reached the title. A refresh you ask for now runs within that window and
+  within the wait after a failed fetch. It still never runs beside a refresh of the same title already
+  under way, and scheduled refreshes keep their pace.
 
 ## [0.1.0-alpha.4] - 2026-10-28
 

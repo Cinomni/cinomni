@@ -9,7 +9,8 @@ public sealed class RefreshMetadataCommandHandler(IMetadataRefresh refresh) : IC
 {
     public async Task<Result> HandleAsync(RefreshMetadataCommand command, CancellationToken cancellationToken = default)
     {
-        await refresh.RefreshAsync(command.WorkId, command.Provider, command.ExternalId, command.Kind, cancellationToken);
+        await refresh.RefreshAsync(
+            command.WorkId, command.Provider, command.ExternalId, command.Kind, command.Force, cancellationToken);
         return Result.Success();
     }
 }

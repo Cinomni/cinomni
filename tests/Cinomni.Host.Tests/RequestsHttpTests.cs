@@ -134,6 +134,7 @@ public sealed class RequestsHttpTests
             string provider,
             string externalId,
             MetadataMediaKind kind = MetadataMediaKind.Movie,
+            bool force = false,
             CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 }

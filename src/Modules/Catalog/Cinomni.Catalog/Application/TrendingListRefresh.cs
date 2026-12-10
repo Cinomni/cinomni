@@ -117,7 +117,7 @@ public sealed class TrendingListRefresh(
     {
         try
         {
-            await refresh.RefreshAsync(workId, title.Provider, externalId, title.Kind, cancellationToken);
+            await refresh.RefreshAsync(workId, title.Provider, externalId, title.Kind, cancellationToken: cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
