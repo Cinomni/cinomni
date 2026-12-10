@@ -108,6 +108,49 @@ describe('PlayerPage headings and controls', () => {
     expect(screen.getByRole('link', { name: 'Source code (AGPLv3+)' })).toBeInTheDocument()
   })
 
+  it('PlayerPage_lays_the_title_bar_and_source_offer_over_the_picture_so_the_film_has_the_whole_window', async () => {
+    // Arrange — a bar above the picture and a line below it took their height from the film, so a
+    // 16:9 frame no longer fitted a 16:9 window: it shrank, and the sides went black as well.
+    vi.mocked(playbackApi.start).mockResolvedValue(aTicket())
+
+    // Act
+    renderWithProviders(<PlayerPage />)
+
+    // Assert — both live in the stage with the picture, which is also what goes full screen.
+    const stage = (await screen.findByLabelText('Video player')).parentElement
+    const heading = screen.getByRole('heading', { level: 1 })
+    expect(stage).toContainElement(heading)
+    expect(stage).toContainElement(screen.getByRole('link', { name: 'Source code (AGPLv3+)' }))
+  })
+
+  it('PlayerPage_hides_the_title_bar_with_the_controls_while_the_film_plays_untouched', async () => {
+    // Arrange
+    vi.mocked(playbackApi.start).mockResolvedValue(aTicket())
+    renderWithProviders(<PlayerPage />)
+    const video = await screen.findByLabelText('Video player')
+    const heading = screen.getByRole('heading', { level: 1 })
+    vi.useFakeTimers()
+
+    try {
+      // Act — the film starts, and nobody touches anything for longer than the controls wait.
+      Object.defineProperty(video, 'paused', { configurable: true, get: () => false })
+      act(() => {
+        video.dispatchEvent(new Event('play'))
+      })
+      act(() => {
+        vi.advanceTimersByTime(3_500)
+      })
+
+      // Assert — the bar goes with the controls rather than staying over the picture.
+      const overlay = heading.closest('.transition-opacity')
+      expect(overlay).not.toBeNull()
+      expect(overlay).toHaveClass('opacity-0')
+      expect(overlay).toHaveClass('pointer-events-none')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('PlayerPage_says_what_the_playback_method_control_does_rather_than_only_naming_the_method', async () => {
     // Arrange — the control announced "DirectPlay, button", which names the state but not the action.
     const user = userEvent.setup()

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type PointerEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type HlsType from 'hls.js'
 import { playbackApi } from '@/api/endpoints'
@@ -45,21 +45,27 @@ interface IosVideo extends HTMLVideoElement {
   webkitEnterFullscreen?: () => void
 }
 
+interface VideoStageProps {
+  ticket: PlaybackTicket
+  onPlaybackError: () => void
+  /** Opens a new session with these preferences — an audio or quality change, or a seek past the conversion. */
+  onRestart: (preferences: PlaybackPreferences) => void
+  /**
+   * Laid over the top of the picture and shown and hidden with the controls. Over it rather than above
+   * it: a bar with a height of its own takes that height from the film, which then fits neither the
+   * window nor the screen, and it would also be left behind when the stage goes full screen.
+   */
+  header?: ReactNode
+  /** Laid under the controls, at the bottom of the picture, on the same terms as {@link header}. */
+  footer?: ReactNode
+}
+
 /**
  * The picture and everything over it. Times the viewer sees are the file's: a conversion that started
  * part way through (the ticket's stream offset) plays from its own zero, so every position read off the
  * element is shifted back before it is shown, reported or compared with a subtitle cue.
  */
-export function VideoStage({
-  ticket,
-  onPlaybackError,
-  onRestart,
-}: {
-  ticket: PlaybackTicket
-  onPlaybackError: () => void
-  /** Opens a new session with these preferences — an audio or quality change, or a seek past the conversion. */
-  onRestart: (preferences: PlaybackPreferences) => void
-}) {
+export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer }: VideoStageProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const queryClient = useQueryClient()
@@ -389,6 +395,18 @@ export function VideoStage({
 
       {media && <SubtitleOverlay url={subtitleUrl} time={position} size={subtitleSize} raised={controlsVisible} />}
 
+      {header && (
+        <div
+          className={cn(
+            'absolute inset-x-0 top-0 z-20 transition-opacity duration-300 motion-reduce:transition-none',
+            controlsVisible ? 'opacity-100' : 'pointer-events-none opacity-0',
+          )}
+          onFocusCapture={revealControls}
+        >
+          {header}
+        </div>
+      )}
+
       {video.waiting && !video.paused ? (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <Spinner className="size-12 text-fg/80" />
@@ -460,6 +478,8 @@ export function VideoStage({
             ) : null
           }
         />
+        {/* The controls' gradient ends at black/90; the footer carries that on so it reads over any picture. */}
+        {footer && <div className="bg-black/90">{footer}</div>}
       </div>
     </div>
   )

@@ -52,6 +52,11 @@ under the rules in *Versioning* below.
   chosen ignoring case, but `{{category}}` was looked up with the exact spelling, so a manual search
   for `movie` sent no category where one for `Movie` sent the request's own. Monitoring always uses the
   exact spelling, so automatic searches were not affected.
+- **A playing film has the whole window.** The player's title bar and the source-code line each took a
+  strip of the window's height, so the picture was shorter than the window, narrower with it, and
+  framed in black on every side. Both now lie over the picture and fade with the controls, and they
+  come along when the player goes full screen. A 16:9 film fills a 16:9 screen; a wider one has black
+  only above and below, which is where a file that carries its own bars keeps them.
 
 ## [0.1.0-alpha.4] - 2026-10-28
 
