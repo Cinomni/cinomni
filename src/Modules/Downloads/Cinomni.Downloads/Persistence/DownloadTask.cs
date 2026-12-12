@@ -576,18 +576,36 @@ public sealed class DownloadTask
     }
 
     /// <summary>
-    /// Closes a finished task whose torrent the engine no longer holds — the sidecar restarted, and a
-    /// finished torrent is not re-added. Returns false for any other task. Without it the row said
+    /// Closes a finished task whose torrent the engine no longer holds and could not take back — the
+    /// sidecar restarted, and the files on disk or the checkpoint no longer allow seeding what finished.
+    /// <paramref name="reason"/> says which. Returns false for any other task. Without it the row said
     /// <c>Seeding</c> for good while nothing was, and every checkpoint pass failed on it again.
     /// </summary>
-    public bool EndSeedingLost(DateTimeOffset now)
+    public bool EndSeedingLost(DateTimeOffset now, string? reason = null)
     {
         if (State is not (DownloadState.Completed or DownloadState.Seeding))
         {
             return false;
         }
 
-        RecordTransition(DownloadState.Removed, "SeedingLost", now, "the engine no longer holds this torrent, so it stopped seeding");
+        RecordTransition(
+            DownloadState.Removed, "SeedingLost", now, reason ?? "the engine no longer holds this torrent, so it stopped seeding");
+        return true;
+    }
+
+    /// <summary>
+    /// Records that a finished task's torrent was added back to the engine, only to seed, after the
+    /// engine restarted without it. The state does not move: the task was seeding (or about to) and still
+    /// is. Returns false for any task that is not finished.
+    /// </summary>
+    public bool ResumeSeeding(DateTimeOffset now)
+    {
+        if (State is not (DownloadState.Completed or DownloadState.Seeding))
+        {
+            return false;
+        }
+
+        RecordTransition(State, "SeedingResumed", now, "the engine restarted; seeding resumed from the files on disk, never downloading");
         return true;
     }
 

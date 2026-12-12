@@ -8,10 +8,17 @@ namespace Cinomni.Downloads.Engine;
 /// every task folder lives in, which is what an engine that finds the torrent already present checks it
 /// against before treating it as Cinomni's. <see cref="TorrentFile"/>, when given, is the .torrent already
 /// fetched on the member's behalf (a private tracker's link cannot be fetched anonymously); the engine
-/// adds it as it is instead of fetching <see cref="DownloadUrl"/>.
+/// adds it as it is instead of fetching <see cref="DownloadUrl"/>. <see cref="SeedOnly"/> adds a finished
+/// torrent back only to seed what is on disk: the engine never requests a piece of it, so a file deleted
+/// since it finished is not fetched again.
 /// </summary>
 public sealed record TorrentAddRequest(
-    string DownloadUrl, string SavePath, byte[]? ResumeData, string? StagingRoot = null, byte[]? TorrentFile = null);
+    string DownloadUrl,
+    string SavePath,
+    byte[]? ResumeData,
+    string? StagingRoot = null,
+    byte[]? TorrentFile = null,
+    bool SeedOnly = false);
 
 /// <summary>
 /// The engine's answer to an add: the assigned info-hash, name, and whether it resumed from checkpoint.

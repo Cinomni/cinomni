@@ -154,9 +154,14 @@ Application settings rather than `.env` variables: set them in the `cinomni` ser
 | `Downloads__Transfers__SeedRatioLimit` | `1.0` | A new download stops seeding once it has uploaded this multiple of what it downloaded. Empty or `none` removes the bound. |
 | `Downloads__Transfers__SeedTimeLimit` | `7.00:00:00` | A new download stops seeding after this long. Empty or `none` removes the bound. |
 
-Seeding lasts as long as the sidecar holds the torrent. A sidecar restart ends it: the finished
-download is closed on its history (`SeedingLost`) rather than added again, because re-adding would
-fetch again whatever has since been deleted from staging.
+Seeding survives a sidecar restart, which is what an upgrade does to it. Within a checkpoint pass
+(30 seconds) of the new sidecar, and once egress verifies, a finished download is added back
+**seed-only** from its last checkpoint: the sidecar puts it in libtorrent's upload mode, outside the
+session's queue, so it never requests a piece and nothing deleted from staging since it finished is
+fetched again. It goes back only when every file it wanted is still in its folder at its size; if
+one is gone, cut short, or a link, or if the engine's check then finds it incomplete, it is closed
+on its history (`SeedingLost`, with the reason) and its files are left where they are. The seeding
+limits keep counting from the checkpoint, so a download that had given back its share stops at once.
 
 The sidecar never connects to an address on this machine or its networks (private, loopback,
 link-local, CGNAT and multicast ranges, in IPv4 and IPv6) for peers and trackers alike. A tracker
@@ -917,9 +922,9 @@ If the tunnel container restarts, it comes back in a new network namespace and t
 left in the old one, with no device and no route. Compose restarts the sidecar along with a tunnel it
 recreates; for a restart Compose does not drive, the sidecar exits once its tunnel device has been
 missing for two minutes (`SIDECAR_TUNNEL_ORPHAN_SECONDS`), and its restart policy starts it again in
-the tunnel's current namespace. The application re-establishes its downloads once egress verifies.
-Seeding does not come back: a finished download the new sidecar does not hold is closed as
-`SeedingLost` (see *Downloads* in section 3), so a tunnel outage longer than two minutes ends seeding.
+the tunnel's current namespace. The application re-establishes its downloads once egress verifies,
+and puts finished downloads back to seeding, seed-only, under the same condition (see *Downloads* in
+section 3).
 
 ### The control port
 

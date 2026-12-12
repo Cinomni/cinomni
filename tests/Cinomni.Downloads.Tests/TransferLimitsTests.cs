@@ -151,9 +151,11 @@ public sealed class TransferLimitsTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_seeding_download_the_engine_lost_is_closed_instead_of_re_added()
+    public async Task A_seeding_download_the_engine_lost_with_no_checkpoint_is_closed_instead_of_re_added()
     {
-        // Arrange — finished and seeding; then the sidecar restarted and no longer knows the torrent.
+        // Arrange — finished and seeding, never checkpointed; then the sidecar restarted and no longer
+        // knows the torrent. With nothing to seed it from, it is closed (SeedingAfterRestartTests covers
+        // the download that does go back to seeding).
         var (_, attemptId) = await ArrangeDownloadAsync(Uuid7.New(), "g1");
         var infoHash = _engine.NextInfoHash;
         _engine.ScriptStream(infoHash, FakeTorrentEngine.Snapshot(infoHash, "seeding", progress: 1.0, isFinished: true));

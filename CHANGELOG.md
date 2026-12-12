@@ -10,6 +10,18 @@ under the rules in *Versioning* below.
 
 ## Unreleased
 
+### Fixed
+
+- **Seeding survives an upgrade.** Recreating the sidecar, which every upgrade does, cleared the
+  torrents it held, and Cinomni closed each finished download as `SeedingLost`, so an upgrade ended all
+  seeding. A finished download now goes back to seeding from its last checkpoint once egress verifies,
+  but only seed-only: the sidecar adds it in libtorrent's upload mode and outside its queue, so it never
+  requests a piece, and nothing deleted from staging since it finished is fetched again. It goes back
+  only when every file it wanted is still in its folder at its size; otherwise, or if the engine's
+  check finds it incomplete, it is closed as before with the reason on its history, files kept. The
+  seeding limits keep counting from the checkpoint. The sidecar image and the application image must
+  both be this version.
+
 ## [0.1.0-alpha.5] - 2026-12-10
 
 **Usenet for a release that is already a video, Quick Sync on Intel, a film's IMDb id, and a picture
