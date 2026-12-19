@@ -1,4 +1,4 @@
-﻿# Cinomni as one image: the ASP.NET Core Host, the built web client in wwwroot, and the FFmpeg tools the
+# Cinomni as one image: the ASP.NET Core Host, the built web client in wwwroot, and the FFmpeg tools the
 # Import and Playback modules launch as child processes. One platform — linux/amd64 — per MVP scope;
 # build it with `docker build --platform linux/amd64 --target runtime -t cinomni .` from the repository
 # root. `--target runtime` is not optional: the last stage in this file is `runtime-hwaccel` (opt-in,
@@ -29,7 +29,7 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 # Stage 2 — the backend. Publishes the composition root and everything it references.
 # ---------------------------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e AS build
 
 WORKDIR /src
 
@@ -63,7 +63,7 @@ RUN dotnet publish src/Host/Cinomni.Host/Cinomni.Host.csproj \
 # ---------------------------------------------------------------------------
 # Stage 3 — the runtime.
 # ---------------------------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:48d998547a4ababd526e52f9d11420393ca8671648025978813ec7f46feae8b4 AS runtime
 
 # ffmpeg carries both ffmpeg and ffprobe — the two binaries Playback and Import launch by argv, and the
 # reason the application cannot run on a bare runtime image. curl exists only so the HEALTHCHECK below
