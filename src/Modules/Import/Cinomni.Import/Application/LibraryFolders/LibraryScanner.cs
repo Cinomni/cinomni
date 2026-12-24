@@ -26,7 +26,6 @@ public sealed class LibraryScanner(
     LibraryMatcher matcher,
     LibraryScanBatch batch,
     LibraryMissingFiles missingFiles,
-    ImportOptions importOptions,
     LibraryFolderOptions options,
     IReservedFolders reserved,
     LibraryWorkSignal signal,
@@ -157,7 +156,7 @@ public sealed class LibraryScanner(
             scan.Cursor,
             filter.IsSkippedFolder,
             filter.IsSkippedFile,
-            [.. ReservedPaths(root)],
+            [.. await ReservedPathsAsync(root, cancellationToken)],
             options.MaxDepth,
             options.MaxPathBytes,
             options.MaxEntriesPerFolder);
@@ -225,13 +224,23 @@ public sealed class LibraryScanner(
 
     /// <summary>
     /// Folders of Cinomni's own that lie inside this one. A new folder cannot be added that way; the
-    /// configuration can still put one there later, and nothing in it is a library file.
+    /// configuration can still put one there later, and nothing in it is a library file. The library is the
+    /// one on record: one that is only configured, over this very folder, does not hide the files in it.
     /// </summary>
-    private IEnumerable<string> ReservedPaths(LibraryRoot root) =>
-        reserved.List().Select(folder => folder.Path)
-            .Append(root.Kind == LibraryRootKind.Managed ? string.Empty : importOptions.LibraryRoot)
+    private async Task<IEnumerable<string>> ReservedPathsAsync(LibraryRoot root, CancellationToken cancellationToken)
+    {
+        var library = root.Kind == LibraryRootKind.Managed
+            ? null
+            : await dbContext.LibraryRoots.AsNoTracking()
+                .Where(candidate => candidate.Kind == LibraryRootKind.Managed)
+                .Select(candidate => candidate.Path)
+                .FirstOrDefaultAsync(cancellationToken);
+        return reserved.List().Select(folder => folder.Path)
+            .Append(library)
+            .OfType<string>()
             .Where(path => !string.IsNullOrWhiteSpace(path))
             .Select(path => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
+    }
 
     // -- after the walk ---------------------------------------------------------------------------
 

@@ -68,6 +68,7 @@ public sealed record PathRepairReport(IReadOnlyList<PathRepairEntry> Entries);
 public sealed class LibraryPathRepair(
     ILibraryQuery library,
     IAdoptedFiles adopted,
+    IManagedLibrary managedLibrary,
     IImportFileSystem fileSystem,
     LibraryPathSanitizer sanitizer,
     IEventBus eventBus,
@@ -102,6 +103,12 @@ public sealed class LibraryPathRepair(
     /// </summary>
     public async Task<PathRepairReport> RepairAsync(CancellationToken cancellationToken = default)
     {
+        if (await managedLibrary.FindProblemAsync(cancellationToken) is not null)
+        {
+            logger.LogWarning("The configured library may not be written to; no path was repaired.");
+            return new PathRepairReport([]);
+        }
+
         // A repair may not write into a root that is not mounted: every path would look absent and the
         // pass would report a clean library while the files sat on an unmounted volume.
         if (!fileSystem.RootAccessible(options.LibraryRoot))

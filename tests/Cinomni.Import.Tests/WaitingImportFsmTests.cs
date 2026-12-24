@@ -32,6 +32,25 @@ public sealed class WaitingImportFsmTests
     }
 
     [Fact]
+    public void A_library_that_may_not_be_written_to_is_waited_for_without_end()
+    {
+        var job = NewJob();
+        job.Defer(DiskFull, Now);
+        for (var time = 0; time < 2 * ImportJob.MaxDeferrals; time++)
+        {
+            job.Defer(new Failure("Not Cinomni's.", FailureClass.Environment, ImportReasons.LibraryConflict), Now);
+            Assert.Equal(Now.AddMinutes(10), job.NextAttemptAt);
+        }
+
+        Assert.True(job.IsWaitingForStorageOrTools);
+        Assert.False(job.HasWaitedTooLong);
+
+        // And it did not use up the patience for what comes after it.
+        job.Defer(DiskFull, Now);
+        Assert.Equal((2, Now.AddMinutes(2)), (job.Deferrals, job.NextAttemptAt));
+    }
+
+    [Fact]
     public void Another_problem_gets_a_line_of_its_own_and_the_same_one_does_not()
     {
         var job = NewJob();

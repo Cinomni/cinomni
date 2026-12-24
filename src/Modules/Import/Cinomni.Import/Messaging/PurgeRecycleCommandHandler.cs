@@ -10,10 +10,12 @@ namespace Cinomni.Import.Messaging;
 /// <summary>
 /// Applies the opt-in retention window to the recycle folder. The window is read live, so an
 /// administrator who turns it on or off is heard by the next run without a restart; at zero nothing is
-/// looked at. What it removes is decided and confined by <see cref="RecycleFolder"/>.
+/// looked at. What it removes is decided and confined by <see cref="RecycleFolder"/>. Skipped while the
+/// configured library is one Cinomni may not write to: a folder of that name in it is somebody else's bin.
 /// </summary>
 public sealed class PurgeRecycleCommandHandler(
     RecycleFolder recycle,
+    IManagedLibrary managedLibrary,
     ILiveOptions<RecycleOptions> options,
     IAdminAudit audit,
     ILogger<PurgeRecycleCommandHandler> logger) : ICommandHandler<PurgeRecycleCommand>
@@ -23,6 +25,12 @@ public sealed class PurgeRecycleCommandHandler(
         var days = options.Current.RetentionDays;
         if (days <= 0)
         {
+            return Result.Success();
+        }
+
+        if (await managedLibrary.FindProblemAsync(cancellationToken) is not null)
+        {
+            logger.LogWarning("The recycle folder was not emptied: the configured library may not be written to.");
             return Result.Success();
         }
 

@@ -46,6 +46,9 @@ public static class ImportModule
     /// <summary>How long startup will spend queueing stranded jobs before serving anyway.</summary>
     private static readonly TimeSpan RecoveryBudget = TimeSpan.FromSeconds(30);
 
+    /// <summary>How long startup will wait for the disks to say whether the configured library may be written to.</summary>
+    private static readonly TimeSpan LibraryBudget = TimeSpan.FromSeconds(10);
+
     public static IServiceCollection AddImportModule(this IServiceCollection services)
     {
         services.AddModuleDbContext<ImportDbContext>();
@@ -78,7 +81,7 @@ public static class ImportModule
         services.AddCommand<ProcessCompletedDownloadCommand>(ImportCommandNames.ProcessCompletedDownload, CommandRetryPolicy.Patient);
         services.AddCommand<RetryImportJobCommand>(ImportCommandNames.RetryImportJob, CommandRetryPolicy.Patient);
         services.AddCommand<RepairLibraryPathsCommand>(ImportCommandNames.RepairLibraryPaths);
-        services.AddCommand<DeleteWorkFilesCommand>(ImportCommandNames.DeleteWorkFiles);
+        services.AddCommand<DeleteWorkFilesCommand>(ImportCommandNames.DeleteWorkFiles, CommandRetryPolicy.Patient);
         services.AddCommand<RedriveDueImportsCommand>(ImportCommandNames.RedriveDueImports);
         services.AddCommand<StandDownImportsCommand>(ImportCommandNames.StandDownImports);
         services.AddCommand<RetryImportByHandCommand>(ImportCommandNames.RetryImportByHand, CommandRetryPolicy.Patient);
@@ -158,6 +161,9 @@ public static class ImportModule
         services.AddSingleton<LibraryFolderFilter>();
         services.AddSingleton<LibraryWorkSignal>();
 
+        services.AddSingleton<ManagedLibraryStatus>();
+        services.AddScoped<ManagedLibrary>();
+        services.AddScoped<IManagedLibrary>(provider => provider.GetRequiredService<ManagedLibrary>());
         services.AddScoped<IAdoptedFiles, AdoptedFiles>();
         services.AddScoped<LibraryRootRules>();
         services.AddScoped<LibraryRootService>();
@@ -236,6 +242,46 @@ public static class ImportModule
         await using var scope = services.CreateAsyncScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<ImportDbContext>();
         await dbContext.Database.MigrateAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the start may touch the configured library: true unless it shares its folder with an adopted
+    /// one, or nobody could say in time. Asked before the first check that writes a file there, and so before
+    /// anything is migrated.
+    /// </summary>
+    public static Task<bool> IsLibraryClearAsync(this IServiceProvider services) => AskAboutLibraryAsync(
+        services,
+        async scope => scope.GetService<ManagedLibrary>() is not { } library || await library.IsClearAsync());
+
+    /// <summary>
+    /// Makes the configured library the one on record, before recovery and the workers look for it. One that
+    /// Cinomni may not write to is not recorded and does not stop the start: everything else works, the
+    /// console says what to do, and <see cref="LibraryScanWorker"/> goes on trying.
+    /// </summary>
+    public static Task RecordLibraryAsync(this IServiceProvider services) => AskAboutLibraryAsync(
+        services,
+        scope => scope.GetRequiredService<LibraryRootService>().EnsureManagedAsync());
+
+    /// <summary>
+    /// Bounded, because comparing folders follows links on disks that can have gone away, and one of those
+    /// does not answer. On a thread of its own for the same reason: it blocks instead of waiting.
+    /// </summary>
+    private static async Task<bool> AskAboutLibraryAsync(IServiceProvider services, Func<IServiceProvider, Task<bool>> ask)
+    {
+        try
+        {
+            return await Task.Run(async () =>
+            {
+                await using var scope = services.CreateAsyncScope();
+                return await ask(scope.ServiceProvider);
+            }).WaitAsync(LibraryBudget);
+        }
+        catch (Exception exception)
+        {
+            services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ImportModule)).LogWarning(
+                exception, "The configured library could not be compared with the library folders at startup; it is tried again.");
+            return false;
+        }
     }
 
     /// <summary>

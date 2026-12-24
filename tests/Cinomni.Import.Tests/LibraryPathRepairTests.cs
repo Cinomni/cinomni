@@ -74,10 +74,13 @@ public sealed class LibraryPathRepairTests
     }
 
     private static (LibraryPathRepair Repair, FakeImportFileSystem Files, RecordingEventBus Events) Build(
-        params MediaVersionPath[] stored) => Build(new FakeAdoptedFiles(), stored);
+        params MediaVersionPath[] stored) => Build(new FakeAdoptedFiles(), new FakeManagedLibrary(), stored);
 
     private static (LibraryPathRepair Repair, FakeImportFileSystem Files, RecordingEventBus Events) Build(
-        IAdoptedFiles adopted, params MediaVersionPath[] stored)
+        IAdoptedFiles adopted, params MediaVersionPath[] stored) => Build(adopted, new FakeManagedLibrary(), stored);
+
+    private static (LibraryPathRepair Repair, FakeImportFileSystem Files, RecordingEventBus Events) Build(
+        IAdoptedFiles adopted, IManagedLibrary managedLibrary, params MediaVersionPath[] stored)
     {
         var options = new ImportOptions { LibraryRoot = LibraryRoot };
         var files = new FakeImportFileSystem();
@@ -85,6 +88,7 @@ public sealed class LibraryPathRepairTests
         var repair = new LibraryPathRepair(
             new FakeLibraryPaths(stored),
             adopted,
+            managedLibrary,
             files,
             new LibraryPathSanitizer(options),
             events,
@@ -110,6 +114,21 @@ public sealed class LibraryPathRepairTests
         files.SeedContent(Path.GetDirectoryName(mistaken)!, new ImportFileEntry(mistaken, 1000));
 
         Assert.Empty((await repair.PreviewAsync()).Entries);
+        Assert.Empty((await repair.RepairAsync()).Entries);
+        Assert.Empty(files.Moved);
+        Assert.Empty(events.Published);
+    }
+
+    [Fact]
+    public async Task Nothing_is_renamed_while_the_library_may_not_be_written_to()
+    {
+        var from = Under("Alien: Cut", "Alien: Cut.mkv");
+        var (repair, files, events) = Build(
+            new FakeAdoptedFiles(),
+            new FakeManagedLibrary(isConflicting: true),
+            new MediaVersionPath(Guid.NewGuid(), Guid.NewGuid(), from));
+        files.SeedContent(Path.GetDirectoryName(from)!, new ImportFileEntry(from, 1000));
+
         Assert.Empty((await repair.RepairAsync()).Entries);
         Assert.Empty(files.Moved);
         Assert.Empty(events.Published);

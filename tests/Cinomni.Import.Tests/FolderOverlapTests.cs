@@ -14,12 +14,15 @@ public sealed class FolderOverlapTests : IDisposable
     {
         Directory.CreateDirectory(At("media/films/kids"));
         Directory.CreateDirectory(At("data"));
-        Directory.CreateSymbolicLink(At("data/link"), At("media/films"));
-        Directory.CreateSymbolicLink(At("data/above"), At("media"));
-        Directory.CreateSymbolicLink(At("data/chain"), At("data/link"));
-        Directory.CreateSymbolicLink(At("data/relative"), "../media/films/kids");
-        Directory.CreateSymbolicLink(At("data/unplugged"), At("media/films/not mounted"));
-        Directory.CreateSymbolicLink(At("data/loop"), At("data/loop"));
+        if (TestMachine.SymbolicLinkRefusal is null)
+        {
+            Directory.CreateSymbolicLink(At("data/link"), At("media/films"));
+            Directory.CreateSymbolicLink(At("data/above"), At("media"));
+            Directory.CreateSymbolicLink(At("data/chain"), At("data/link"));
+            Directory.CreateSymbolicLink(At("data/relative"), "../media/films/kids");
+            Directory.CreateSymbolicLink(At("data/unplugged"), At("media/films/not mounted"));
+            Directory.CreateSymbolicLink(At("data/loop"), At("data/loop"));
+        }
     }
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
@@ -32,6 +35,9 @@ public sealed class FolderOverlapTests : IDisposable
     [InlineData("media")]
     [InlineData("")]
     [InlineData("data/../media/./films")]
+    public void The_same_folder_one_in_it_and_one_that_holds_it_overlap(string other) => AssertOverlap(other, true);
+
+    [SymbolicLinkTheory]
     [InlineData("data/link")]
     [InlineData("data/link/kids")]
     [InlineData("data/link/not there yet")]
@@ -40,11 +46,7 @@ public sealed class FolderOverlapTests : IDisposable
     [InlineData("data/above")]
     [InlineData("data/above/films/new")]
     [InlineData("data/unplugged")]
-    public void The_same_folder_one_in_it_and_one_that_holds_it_overlap_whatever_they_are_called(string other)
-    {
-        Assert.True(FolderOverlap.Between(At("media/films"), At(other)));
-        Assert.True(FolderOverlap.Between(At(other), At("media/films")));
-    }
+    public void A_link_at_any_level_is_the_folder_it_leads_to(string other) => AssertOverlap(other, true);
 
     [Theory]
     [InlineData("media/films-new")]
@@ -52,13 +54,12 @@ public sealed class FolderOverlapTests : IDisposable
     [InlineData("media/series")]
     [InlineData("data")]
     [InlineData("data/films")]
+    public void Neighbours_and_names_that_begin_alike_do_not(string other) => AssertOverlap(other, false);
+
+    [SymbolicLinkTheory]
     [InlineData("data/above/films-new")]
     [InlineData("data/loop")]
-    public void Neighbours_and_names_that_begin_alike_do_not(string other)
-    {
-        Assert.False(FolderOverlap.Between(At("media/films"), At(other)));
-        Assert.False(FolderOverlap.Between(At(other), At("media/films")));
-    }
+    public void A_link_that_leads_elsewhere_or_nowhere_does_not(string other) => AssertOverlap(other, false);
 
     [Fact]
     public void The_root_of_the_disk_holds_everything()
@@ -76,6 +77,12 @@ public sealed class FolderOverlapTests : IDisposable
     [InlineData(" ")]
     public void A_folder_that_is_not_configured_overlaps_nothing(string blank) =>
         Assert.False(FolderOverlap.Between(blank, At("media/films")));
+
+    private void AssertOverlap(string other, bool expected)
+    {
+        Assert.Equal(expected, FolderOverlap.Between(At("media/films"), At(other)));
+        Assert.Equal(expected, FolderOverlap.Between(At(other), At("media/films")));
+    }
 
     private string At(string path) => Path.Combine(_root, path);
 }

@@ -11,6 +11,12 @@ public static class ImportReasons
     /// <summary>The library folder cannot be reached: a disk that is not mounted, usually.</summary>
     public const string LibraryUnavailable = "import.library_unavailable";
 
+    /// <summary>
+    /// The configuration names a library that Cinomni may not write to: it shares its folder with an adopted
+    /// one. Only a person can correct that, so it is waited for however long it takes.
+    /// </summary>
+    public const string LibraryConflict = "import.library_conflict";
+
     /// <summary>The staging folder the downloads finish in cannot be reached.</summary>
     public const string StagingUnavailable = "import.staging_unavailable";
 

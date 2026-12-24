@@ -68,6 +68,7 @@ internal sealed class LibraryLab : IAsyncDisposable
     private readonly string _database;
     private readonly string _directory;
     private readonly Action<LibraryFolderOptions>? _configure;
+    private string _libraryRoot;
     private ServiceProvider _services = null!;
 
     private LibraryLab(string database, Action<LibraryFolderOptions>? configure)
@@ -77,13 +78,17 @@ internal sealed class LibraryLab : IAsyncDisposable
         _directory = Directory.CreateTempSubdirectory("cinomni-adoption-").FullName;
         Media = new MediaTree(Path.Combine(_directory, "media"));
         Managed = new MediaTree(Path.Combine(_directory, "library"));
+        _libraryRoot = Managed.Root;
     }
 
     /// <summary>The folder somebody already had.</summary>
     public MediaTree Media { get; }
 
-    /// <summary>The library Cinomni imports into.</summary>
+    /// <summary>The library Cinomni imports into, until <see cref="RestartAsync"/> is told another one.</summary>
     public MediaTree Managed { get; }
+
+    /// <summary>After how many days the recycle folder is emptied by itself. Zero never does, as in a real installation.</summary>
+    public int RecycleRetentionDays { get; set; }
 
     public LabTitles Films { get; } = new("tmdb", MetadataMediaKind.Movie);
 
@@ -109,13 +114,19 @@ internal sealed class LibraryLab : IAsyncDisposable
     }
 
     /// <summary>Ends the process and starts another over the same database and the same disk.</summary>
-    public async Task RestartAsync()
+    /// <param name="libraryRoot">What <c>Import:LibraryRoot</c> says from now on. Left out, what it said before.</param>
+    public async Task RestartAsync(string? libraryRoot = null)
     {
         await _services.DisposeAsync();
+        _libraryRoot = libraryRoot ?? _libraryRoot;
         _services = Build();
         await WithAsync<LibraryRootService>(roots => roots.EnsureManagedAsync());
+        await _services.RecoverImportsAsync();
         await WithAsync<LibraryScanner>(scanner => scanner.ReleaseClaimsAsync());
     }
+
+    /// <summary>A second process over the same database, with a library of its own configured.</summary>
+    public ServiceProvider BuildAnother(string libraryRoot) => Build(libraryRoot);
 
     public async ValueTask DisposeAsync()
     {
@@ -184,7 +195,9 @@ internal sealed class LibraryLab : IAsyncDisposable
 
     // -- composition ------------------------------------------------------------------------------
 
-    private ServiceProvider Build()
+    private ServiceProvider Build() => Build(_libraryRoot);
+
+    private ServiceProvider Build(string libraryRoot)
     {
         var services = new ServiceCollection();
         services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
@@ -216,8 +229,10 @@ internal sealed class LibraryLab : IAsyncDisposable
         services.AddSingleton<IMetadataSource>(Shows);
 
         // The videos here are a few hundred bytes long; the floors are for real ones.
-        services.AddSingleton(new ImportOptions { LibraryRoot = Managed.Root, MinVideoBytes = 100, MinEpisodeBytes = 100 });
+        services.AddSingleton(new ImportOptions { LibraryRoot = libraryRoot, MinVideoBytes = 100, MinEpisodeBytes = 100 });
         services.AddSingleton<IImportFileSystem, LocalImportFileSystem>();
+        services.AddSingleton<RecycleFolder>();
+        services.AddLiveOptions(_ => new RecycleOptions { RetentionDays = RecycleRetentionDays });
         services.AddSingleton<IMediaProbe>(Probe);
 
         services.AddSingleton(new SubtitleOptions { ProviderCallInterval = TimeSpan.Zero });

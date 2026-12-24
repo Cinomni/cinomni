@@ -47,6 +47,12 @@ public sealed class ImportJob
     private static readonly TimeSpan LongestWait = TimeSpan.FromHours(1);
 
     /// <summary>
+    /// How often a job looks whether the configured library was corrected. Not longer each time: the answer
+    /// costs nothing, and whoever corrected it is watching.
+    /// </summary>
+    private static readonly TimeSpan ConfigurationWait = TimeSpan.FromMinutes(10);
+
+    /// <summary>
     /// How many times in a row a job waits for a disk, a mount or the analyser before it is left for a
     /// person: a little over a week. Long on purpose, since what it waits for is a repair somebody has to
     /// make, and what it holds is already downloaded.
@@ -182,6 +188,7 @@ public sealed class ImportJob
     /// </summary>
     [NotMapped]
     public bool IsWaitingForStorageOrTools => IsWaiting && ReasonCode is ImportReasons.LibraryUnavailable
+        or ImportReasons.LibraryConflict
         or ImportReasons.StagingUnavailable or ImportReasons.StagedFilesGone
         or ImportReasons.StorageLow or ImportReasons.ProbeUnavailable;
 
@@ -699,13 +706,23 @@ public sealed class ImportJob
         FailureClass = why.Class;
     }
 
-    /// <summary>Records what the job waits for, and when it looks again: one minute, doubling up to an hour.</summary>
+    /// <summary>
+    /// Records what the job waits for, and when it looks again: one minute, doubling up to an hour. A library
+    /// that may not be written to is not counted, because nothing was tried and the job must still be there
+    /// when somebody corrects the configuration, however long that takes.
+    /// </summary>
     private void Wait(Failure why, DateTimeOffset now)
     {
         Reason = Text.Truncate(why.Reason, ReasonMaxLength);
         ReasonCode = Text.Truncate(why.Code, ReasonCodeMaxLength);
         FailureClass = why.Class;
         WaitingSince ??= now;
+        if (why.Code == ImportReasons.LibraryConflict)
+        {
+            NextAttemptAt = now + ConfigurationWait;
+            return;
+        }
+
         NextAttemptAt = now + WaitAfter(Deferrals);
         Deferrals += 1;
     }

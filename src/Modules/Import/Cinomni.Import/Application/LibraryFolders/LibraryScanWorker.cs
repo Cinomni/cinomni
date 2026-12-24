@@ -17,12 +17,16 @@ public sealed class LibraryScanWorker(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var isPrepared = false;
+        var isLibraryRecorded = false;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
                 // Retried until it succeeds: the database may not be up yet when the host starts.
                 isPrepared = isPrepared || await PrepareAsync(stoppingToken);
+                // And this for as long as the configured library is one Cinomni may not write to: removing the
+                // adopted folder in its way is enough to go on, without another restart.
+                isLibraryRecorded = isLibraryRecorded || await RecordLibraryAsync(stoppingToken);
                 if (await ProcessNextAsync(stoppingToken))
                 {
                     continue;
@@ -51,9 +55,14 @@ public sealed class LibraryScanWorker(
     private async Task<bool> PrepareAsync(CancellationToken stoppingToken)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<LibraryRootService>().EnsureManagedAsync(stoppingToken);
         await scope.ServiceProvider.GetRequiredService<LibraryScanner>().ReleaseClaimsAsync(stoppingToken);
         return true;
+    }
+
+    private async Task<bool> RecordLibraryAsync(CancellationToken stoppingToken)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<LibraryRootService>().EnsureManagedAsync(stoppingToken);
     }
 
     private async Task<bool> ProcessNextAsync(CancellationToken stoppingToken)

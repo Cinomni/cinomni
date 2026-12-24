@@ -1,5 +1,6 @@
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Files;
+using Cinomni.Kernel.Results;
 using Cinomni.Library.Contracts;
 using Microsoft.Extensions.Logging;
 
@@ -20,18 +21,25 @@ namespace Cinomni.Import.Application;
 /// records as adopted, nor anything in a folder that is.
 /// </para>
 /// <para>
-/// Idempotent: a file already gone is not an error, so a redelivered command deletes what is left.
+/// Idempotent: a file already gone is not an error, so a redelivered command deletes what is left. While the
+/// configured library is one Cinomni may not write to, nothing is deleted and the answer says so.
 /// </para>
 /// </summary>
 public sealed class WorkFileRemoval(
     ILibraryQuery library,
     IImportFileSystem fileSystem,
     IAdoptedFiles adopted,
+    IManagedLibrary managedLibrary,
     ImportOptions options,
     ILogger<WorkFileRemoval> logger)
 {
-    public async Task RemoveAsync(Guid workId, CancellationToken cancellationToken = default)
+    public async Task<Result> RemoveAsync(Guid workId, CancellationToken cancellationToken = default)
     {
+        if (await managedLibrary.FindProblemAsync(cancellationToken) is { } problem)
+        {
+            return Result.Failure(new Error(problem.Code!, problem.Reason));
+        }
+
         var assets = await library.GetByWorkAsync(workId, cancellationToken);
         var deleted = 0;
         var left = 0;
@@ -61,5 +69,6 @@ public sealed class WorkFileRemoval(
 
         logger.LogInformation(
             "Deleted {Count} library files of removed work {WorkId}; {Left} that Cinomni did not put there were left.", deleted, workId, left);
+        return Result.Success();
     }
 }

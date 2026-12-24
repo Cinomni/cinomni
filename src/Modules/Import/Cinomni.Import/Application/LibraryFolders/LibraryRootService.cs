@@ -4,7 +4,6 @@ using Cinomni.Import.Persistence;
 using Cinomni.Kernel.Results;
 using Cinomni.Operations.Transactions;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
 
 namespace Cinomni.Import.Application.LibraryFolders;
 
@@ -16,86 +15,124 @@ public sealed class LibraryRootService(
     ImportDbContext dbContext,
     IUnitOfWork unitOfWork,
     LibraryRootRules rules,
-    ImportOptions importOptions,
+    ManagedLibrary library,
+    LibraryScanService scans,
     LibraryFolderOptions options,
     ILibraryFileReader reader,
-    TimeProvider clock,
-    ILogger<LibraryRootService> logger)
+    TimeProvider clock)
 {
     private const string ManagedName = "Cinomni library";
 
     private const int MaxSuggestions = 100;
 
     /// <summary>
+    /// Held while the set of folders grows or the library moves. What may join it depends on every folder in
+    /// it, so of two changes at once the second has to see the first.
+    /// </summary>
+    private const string FoldersLock = "import.library-folders";
+
+    /// <summary>
     /// Makes the configured library one of the folders, or follows it when the configuration moved it.
     /// The paths of its files are relative, so a library mounted somewhere else is still the same one.
     /// </summary>
-    public async Task EnsureManagedAsync(CancellationToken cancellationToken = default)
+    /// <returns>
+    /// False when it could not, above all because the configuration names an adopted folder, one inside it or
+    /// one that holds it. The record is then left as it was: it still says which library was the last good one.
+    /// </returns>
+    public async Task<bool> EnsureManagedAsync(CancellationToken cancellationToken = default)
     {
-        var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(importOptions.LibraryRoot));
-        var now = clock.GetUtcNow();
-        try
+        while (true)
         {
-            await unitOfWork.ExecuteAsync(
+            var folders = await dbContext.LibraryRoots.AsNoTracking().ToListAsync(cancellationToken);
+            if (library.FindConflict(folders) is { } conflict)
+            {
+                library.Report(conflict);
+                return false;
+            }
+
+            LibraryRoot? moved = null;
+            var now = clock.GetUtcNow();
+            var isRecorded = await TryChangeAsync(
+                folders,
                 async token =>
                 {
                     var managed = await dbContext.LibraryRoots.FirstOrDefaultAsync(root => root.Kind == LibraryRootKind.Managed, token);
                     if (managed is null)
                     {
-                        dbContext.LibraryRoots.Add(LibraryRoot.Create(LibraryRootKind.Managed, ManagedName, path, autoAdopt: false, now));
+                        dbContext.LibraryRoots.Add(
+                            LibraryRoot.Create(LibraryRootKind.Managed, ManagedName, library.ConfiguredPath, autoAdopt: false, now));
                     }
-                    else
+                    else if (managed.FollowConfiguration(library.ConfiguredPath, now))
                     {
-                        managed.FollowConfiguration(path, now);
+                        moved = managed;
                     }
-
-                    await dbContext.SaveChangesAsync(token);
                 },
                 cancellationToken);
-        }
-        catch (Exception exception) when (LibraryConflicts.IsConflict(exception))
-        {
-            // Another host added it first, or the configured library is now a folder that was adopted
-            // before. The second one cannot be settled here: an adopted folder is never written to.
-            logger.LogWarning(
-                exception,
-                "The configured library {Path} could not be recorded as a library folder. If that folder was adopted before, remove it from the library folders and restart.",
-                path);
+            if (!isRecorded)
+            {
+                continue;
+            }
+
+            library.Report(null);
+            if (moved is { Enabled: true })
+            {
+                // Whoever plays its files still has them where they were, and a scan is what corrects that.
+                await scans.RequestAsync(moved.Id, LibraryScanTrigger.Scheduled, requestedBy: null, cancellationToken);
+            }
+
+            return true;
         }
     }
 
     public async Task<Result<LibraryRoot>> AddAsync(
         string? name, string? path, bool autoAdopt, CancellationToken cancellationToken = default)
     {
-        var existing = await dbContext.LibraryRoots.AsNoTracking().ToListAsync(cancellationToken);
-        var check = rules.Check(path, existing);
-        if (check.IsFailure)
+        while (true)
         {
-            return Result<LibraryRoot>.Failure(check.Error);
-        }
+            var folders = await dbContext.LibraryRoots.AsNoTracking().ToListAsync(cancellationToken);
+            var check = rules.Check(path, folders);
+            if (check.IsFailure)
+            {
+                return Result<LibraryRoot>.Failure(check.Error);
+            }
 
-        var root = LibraryRoot.Create(
-            LibraryRootKind.Adopted,
-            string.IsNullOrWhiteSpace(name) ? NameOf(check.Value) : name,
-            check.Value,
-            autoAdopt,
-            clock.GetUtcNow());
-        try
-        {
-            await unitOfWork.ExecuteAsync(
-                async token =>
+            var root = LibraryRoot.Create(
+                LibraryRootKind.Adopted,
+                string.IsNullOrWhiteSpace(name) ? NameOf(check.Value) : name,
+                check.Value,
+                autoAdopt,
+                clock.GetUtcNow());
+            if (await TryChangeAsync(folders, _ => Task.FromResult(dbContext.LibraryRoots.Add(root)), cancellationToken))
+            {
+                return Result<LibraryRoot>.Success(root);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Changes the set of folders, one caller at a time. Comparing folders follows links on disks that may be
+    /// slow, so it is done before and not in the transaction; this makes sure that the folders are still the
+    /// ones that were <paramref name="judged"/>. False when they are not, and then nothing was changed.
+    /// </summary>
+    private async Task<bool> TryChangeAsync(
+        List<LibraryRoot> judged, Func<CancellationToken, Task> change, CancellationToken cancellationToken)
+    {
+        var isCurrent = false;
+        await unitOfWork.ExecuteAsync(
+            async token =>
+            {
+                await dbContext.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({FoldersLock}, 0))", token);
+                var folders = await dbContext.LibraryRoots.AsNoTracking().Select(root => new { root.Id, root.Path }).ToListAsync(token);
+                isCurrent = folders.Count == judged.Count
+                    && folders.TrueForAll(folder => judged.Exists(root => root.Id == folder.Id && root.Path == folder.Path));
+                if (isCurrent)
                 {
-                    dbContext.LibraryRoots.Add(root);
+                    await change(token);
                     await dbContext.SaveChangesAsync(token);
-                },
-                cancellationToken);
-        }
-        catch (Exception exception) when (LibraryConflicts.IsConflict(exception))
-        {
-            return Result<LibraryRoot>.Failure(LibraryFolderErrors.OverlapsRoot(root.Name));
-        }
-
-        return Result<LibraryRoot>.Success(root);
+                }
+            },
+            cancellationToken);
+        return isCurrent;
     }
 
     public async Task<Result> UpdateAsync(

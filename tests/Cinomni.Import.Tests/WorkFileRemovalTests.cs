@@ -1,4 +1,5 @@
 using Cinomni.Import.Application;
+using Cinomni.Import.Contracts;
 using Cinomni.Import.Files;
 using Cinomni.Library.Contracts;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -82,8 +83,33 @@ public sealed class WorkFileRemovalTests
         Assert.Equal([landed], files.Deleted);
     }
 
+    [Fact]
+    public async Task Nothing_is_deleted_while_the_library_may_not_be_written_to_and_it_is_still_owed()
+    {
+        var library = new FakeLibrary(Asset(MediaAssetState.Removed, Under("Film (2013)", "Film (2013).mkv")));
+        var files = new FakeImportFileSystem();
+        var removal = new WorkFileRemoval(
+            library,
+            files,
+            new FakeAdoptedFiles(),
+            new FakeManagedLibrary(isConflicting: true),
+            new ImportOptions { LibraryRoot = LibraryRoot },
+            NullLogger<WorkFileRemoval>.Instance);
+
+        var result = await removal.RemoveAsync(WorkId);
+
+        // A failure, so that the command is tried again instead of being taken for done.
+        Assert.Equal(ImportReasons.LibraryConflict, result.Error.Code);
+        Assert.Empty(files.Deleted);
+    }
+
     private static WorkFileRemoval Build(FakeLibrary library, FakeImportFileSystem files, params string[] adopted) => new(
-        library, files, new FakeAdoptedFiles(adopted), new ImportOptions { LibraryRoot = LibraryRoot }, NullLogger<WorkFileRemoval>.Instance);
+        library,
+        files,
+        new FakeAdoptedFiles(adopted),
+        new FakeManagedLibrary(),
+        new ImportOptions { LibraryRoot = LibraryRoot },
+        NullLogger<WorkFileRemoval>.Instance);
 
     private static MediaAssetDetail Asset(
         MediaAssetState state, string fullPath, MediaFileOrigin origin = MediaFileOrigin.Imported)

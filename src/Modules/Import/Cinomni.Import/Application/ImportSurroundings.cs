@@ -16,6 +16,7 @@ public sealed class ImportSurroundings(
     IImportFileSystem fileSystem,
     IStorageGuard storage,
     ILibraryQuery library,
+    IManagedLibrary managedLibrary,
     ImportOptions options)
 {
     private static readonly Failure LibraryUnavailable = Outside(
@@ -39,6 +40,12 @@ public sealed class ImportSurroundings(
     public async Task<Failure?> FindObstacleAsync(
         ImportJob job, string contentPath, CancellationToken cancellationToken = default)
     {
+        // First, and whoever asked for this import: nothing may be written to a library that is not Cinomni's.
+        if (await managedLibrary.FindProblemAsync(cancellationToken) is { } problem)
+        {
+            return problem;
+        }
+
         var libraryVerdict = storage.Check(StorageArea.Library);
         if (libraryVerdict.Reason == StorageReasons.Missing || !fileSystem.RootAccessible(options.LibraryRoot))
         {

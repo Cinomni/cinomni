@@ -65,6 +65,7 @@ public sealed class ImportService(
     ImportOptions options,
     ILogger<ImportService> logger,
     IAdoptedFiles adopted,
+    IManagedLibrary managedLibrary,
     ImportSurroundings surroundings,
     RegisteredContent registeredContent,
     ImportGoals goals,
@@ -780,6 +781,13 @@ public sealed class ImportService(
         var unidentified = false;
         foreach (var landing in landings)
         {
+            // Asked again for each file: analysing them took a while, and a folder may have been adopted since.
+            if (await managedLibrary.FindProblemAsync(cancellationToken) is { } problem)
+            {
+                drive.Postpone(landing.Match, problem.Code!, problem.Reason);
+                continue;
+            }
+
             // Trash before replace. An episode's library path is derived from its numbering, so an
             // upgrade lands on exactly the path the copy being replaced occupies — and the landing
             // itself would delete it to make room. Setting it aside first is what makes the previous

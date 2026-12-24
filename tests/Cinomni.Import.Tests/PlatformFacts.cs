@@ -212,3 +212,16 @@ internal sealed class ShellScriptTheoryAttribute : TheoryAttribute
         }
     }
 }
+
+/// <summary>The same as <see cref="SymbolicLinkFactAttribute"/>, for a test with several cases.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class SymbolicLinkTheoryAttribute : TheoryAttribute
+{
+    public SymbolicLinkTheoryAttribute()
+    {
+        if (TestMachine.SymbolicLinkRefusal is { } refusal)
+        {
+            Skip = $"This account cannot create a symbolic link ({refusal}). On Windows it takes developer mode or elevation.";
+        }
+    }
+}
