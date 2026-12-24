@@ -381,6 +381,99 @@ describe('keeping the place', () => {
   })
 })
 
+describe('carrying on where the viewer left off', () => {
+  const play = vi.fn(() => Promise.resolve())
+
+  beforeEach(() => {
+    play.mockClear()
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(play)
+  })
+
+  afterEach(() => vi.mocked(HTMLMediaElement.prototype.play).mockRestore())
+
+  const aRemuxedFilm = (streamOffset: number) =>
+    aTicket({
+      method: 'Remux',
+      streamUrl: '/api/playback/sessions/session-1/hls/manifest.m3u8',
+      resumePositionTicks: 1800 * TICKS,
+      media: {
+        audioTracks: [],
+        subtitleTracks: [],
+        qualities: [],
+        quality: 'original',
+        streamOffsetTicks: streamOffset * TICKS,
+        durationTicks: 7200 * TICKS,
+        burnedInSubtitle: null,
+      },
+    })
+
+  /** Says how much of the stream exists, the way a growing playlist does. */
+  function reach(video: HTMLVideoElement, seconds: number) {
+    Object.defineProperty(video, 'seekable', { configurable: true, value: { length: 1, start: () => 0, end: () => seconds } })
+    act(() => {
+      video.dispatchEvent(new Event('durationchange'))
+    })
+  }
+
+  it('plays nothing until the stream reaches the place, and then plays from it', async () => {
+    vi.mocked(playbackApi.start).mockResolvedValue(aRemuxedFilm(0))
+    renderPlayer()
+    const video = await theVideo()
+
+    // The start of the film is ready long before the place: playing it would be the wrong film to the eye.
+    reach(video, 600)
+    act(() => {
+      video.dispatchEvent(new Event('loadedmetadata'))
+    })
+    expect(play).not.toHaveBeenCalled()
+    expect(video.autoplay).toBe(false)
+    expect(screen.getByText('Getting to where you left off…')).toBeInTheDocument()
+    expect(screen.getByRole('slider', { name: 'Seek' })).toHaveAttribute('aria-valuetext', '30:00 of 2:00:00')
+
+    reach(video, 1806)
+    expect(video.currentTime).toBe(1800)
+    expect(play).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('Getting to where you left off…')).not.toBeInTheDocument()
+  })
+
+  it('never reports the start of the film as the place of a viewer who leaves in the meantime', async () => {
+    vi.mocked(playbackApi.start).mockResolvedValue(aRemuxedFilm(0))
+    renderPlayer()
+    reach(await theVideo(), 600)
+
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'))
+    })
+
+    expect(playbackApi.progressOnUnload).toHaveBeenCalledWith(
+      'session-1',
+      expect.objectContaining({ positionTicks: 1800 * TICKS }),
+    )
+  })
+
+  it('seeks inside a stream that begins at the keyframe before the place', async () => {
+    vi.mocked(playbackApi.start).mockResolvedValue(aRemuxedFilm(1794))
+    renderPlayer()
+    const video = await theVideo()
+
+    reach(video, 12)
+
+    expect(video.currentTime).toBe(6)
+    expect(play).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens the stream again further on instead of waiting for a long way to be copied', async () => {
+    vi.mocked(playbackApi.start).mockResolvedValue(aRemuxedFilm(1794))
+    renderPlayer()
+    reach(await theVideo(), 60)
+
+    fireEvent.change(screen.getByRole('slider', { name: 'Seek' }), { target: { value: '6000' } })
+
+    await waitFor(() => expect(playbackApi.start).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(playbackApi.start).mock.lastCall?.[0].preferences).toMatchObject({ startPositionTicks: 6000 * TICKS })
+  })
+})
+
 describe('Start from the beginning, and the quality of this device', () => {
   it('asks for the start when the page was opened with start=0', async () => {
     renderPlayer('/watch/asset-1?start=0')

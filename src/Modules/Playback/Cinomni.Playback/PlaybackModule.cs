@@ -87,6 +87,7 @@ public static class PlaybackModule
         services.TryAddSingleton(new FfmpegEncoderOptions());
         // A host without the adapters takes every file for SDR; the adapters replace this with ffprobe.
         services.TryAddSingleton<IVideoRangeProbe, UnknownVideoRangeProbe>();
+        services.TryAddSingleton<IKeyframeLocator, UnknownKeyframeLocator>();
         // And shows every file whole: finding black bars needs FFmpeg, which the adapters bring.
         services.TryAddSingleton<IPictureAreaDetector, UnavailablePictureAreaDetector>();
         services.AddScoped<PictureAreaProcessor>();
@@ -150,6 +151,7 @@ public static class PlaybackModule
         services.AddSingleton<IMediaEncoder, FfmpegMediaEncoder>();
         services.AddSingleton<ISubtitleConverter, FfmpegSubtitleConverter>();
         services.AddSingleton<IVideoRangeProbe, FfprobeVideoRangeProbe>();
+        services.AddSingleton<IKeyframeLocator, FfprobeKeyframeLocator>();
         services.AddSingleton<IPictureAreaDetector, FfmpegPictureAreaDetector>();
         // Samples files for black bars, one at a time and never while a conversion runs.
         services.AddHostedService<PictureAreaWorker>();

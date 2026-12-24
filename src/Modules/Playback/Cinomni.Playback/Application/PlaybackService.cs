@@ -44,6 +44,7 @@ public sealed partial class PlaybackService(
     SessionCloser closer,
     PlaybackOptions options,
     PlaybackSourceReader sources,
+    IKeyframeLocator keyframes,
     IMediaFiles files,
     PreparedCopies copies,
     HardwareCapabilitiesCache hardware,
@@ -144,12 +145,9 @@ public sealed partial class PlaybackService(
             : progress is { Resumable: true } ? progress.PositionTicks : 0;
         var durationTicks = DurationTicksOf(version, progress);
 
-        // Only a conversion starts part way into the file. A file played as-is is seeked by the player,
-        // and a repackage copies from the keyframe before the position, which would put the stream's
-        // zero somewhere other than where the player is told it is.
-        var streamOffset = plan.Method == PlaybackMethod.Transcode && !NearTheEnd(resumePosition, durationTicks)
-            ? resumePosition
-            : 0;
+        var streamOffset = NearTheEnd(resumePosition, durationTicks)
+            ? 0
+            : await StreamOffsetAsync(plan.Method, version.FullPath, resumePosition, cancellationToken);
 
         var session = PlaybackSession.Create(
             userId, assetId, asset.Asset.WorkId, version.Id.Value, version.FullPath, ContainerOf(version.FullPath),
@@ -546,6 +544,26 @@ public sealed partial class PlaybackService(
     }
 
     /// <summary>A start this close to the end would convert nothing worth watching; the stream starts at zero instead.</summary>
+    /// <summary>
+    /// How far into the file the stream begins. A conversion starts exactly at the viewer's place. A
+    /// repackage starts at the keyframe before it, because it copies the picture; without that, the player
+    /// waits for everything before the place to be copied first. A file played as it is, or whose
+    /// keyframe cannot be told, starts at its beginning and the player seeks.
+    /// </summary>
+    private async Task<long> StreamOffsetAsync(PlaybackMethod method, string path, long resumePosition, CancellationToken cancellationToken)
+    {
+        if (resumePosition <= 0 || method == PlaybackMethod.DirectPlay)
+        {
+            return 0;
+        }
+
+        return method == PlaybackMethod.Transcode
+            ? resumePosition
+            : await keyframes.BeforeAsync(path, TimeSpan.FromTicks(resumePosition).TotalSeconds, cancellationToken) is { } keyframe
+                ? (long)(keyframe * TimeSpan.TicksPerSecond)
+                : 0;
+    }
+
     private static bool NearTheEnd(long positionTicks, long? durationTicks) =>
         durationTicks is { } duration && positionTicks >= duration - TimeSpan.FromSeconds(30).Ticks;
 

@@ -128,7 +128,14 @@ export function VideoStage({
     : Number.isFinite(video.duration)
       ? offset + video.duration
       : Number.NaN
-  const position = offset + video.currentTime
+  // The resume point (stream time) until the stream reaches it. Nothing plays before then, because what
+  // would play is the start of the film; and the place is the viewer's, never the zero the element is at,
+  // which reported as theirs would lose it if they left in the meantime.
+  const resumeAt = ticksToSeconds(ticket.resumePositionTicks) - offset
+  const [resuming, setResuming] = useState<number | null>(resumeAt > 1 ? resumeAt : null)
+  const resumingRef = useRef(resuming)
+  resumingRef.current = resuming
+  const position = offset + (resuming ?? video.currentTime)
   const positionRef = useRef(position)
   positionRef.current = position
   // What a reopened session needs to carry on where this one is; set once the choices below are known.
@@ -161,6 +168,14 @@ export function VideoStage({
   const [controlsShown, setControlsShown] = useState(true)
   const hideTimer = useRef<number | undefined>(undefined)
 
+  const play = useCallback(() => void videoRef.current?.play().catch(() => undefined), [])
+  const finishResuming = useCallback(() => {
+    if (resumingRef.current === null) return
+    resumingRef.current = null
+    setResuming(null)
+    play()
+  }, [play])
+
   const applyPendingSeek = useCallback(() => {
     const element = videoRef.current
     const target = pendingSeek.current
@@ -169,7 +184,8 @@ export function VideoStage({
     if (!ready) return
     pendingSeek.current = null
     if (ticket.method !== 'DirectPlay' || target < element.duration - 5) element.currentTime = target
-  }, [ticket.method])
+    finishResuming()
+  }, [ticket.method, finishResuming])
 
   // Attach the source: native file for Direct Play, hls.js (with bearer auth) for HLS. hls.js is a
   // large dependency, so it is loaded lazily and only when a session actually needs it.
@@ -180,12 +196,12 @@ export function VideoStage({
     let destroyed = false
     let hls: HlsType | null = null
     let reloadTimer: number | undefined
-    const resume = ticksToSeconds(ticket.resumePositionTicks) - offset
-    pendingSeek.current = resume > 1 ? resume : null
+    pendingSeek.current = resumingRef.current
+    element.autoplay = resumingRef.current === null
 
     const onLoaded = () => {
       applyPendingSeek()
-      void element.play().catch(() => undefined)
+      if (resumingRef.current === null) play()
     }
     element.addEventListener('loadedmetadata', onLoaded)
     element.addEventListener('durationchange', applyPendingSeek)
@@ -253,7 +269,7 @@ export function VideoStage({
       window.clearTimeout(reloadTimer)
       hls?.destroy()
     }
-  }, [ticket, offset, applyPendingSeek])
+  }, [ticket, offset, applyPendingSeek, play])
 
   // Report progress on a cadence and on pause, and end the session on leave. Positions are the file's.
   // The runtime reported is the server's, or the file's own when the browser plays it directly. A
@@ -373,7 +389,8 @@ export function VideoStage({
   useEffect(() => {
     if (!video.paused) revealControls()
   }, [video.paused, revealControls])
-  const controlsVisible = controlsShown || video.paused || settingsOpen
+  const paused = video.paused && resuming === null
+  const controlsVisible = controlsShown || paused || settingsOpen
 
   // What is playing now, carried over to the next stream. It is continuity, not a choice: the server must
   // not remember it, so the caller that does mean a pick overrides the matching keep flag.
@@ -390,8 +407,8 @@ export function VideoStage({
 
   const togglePlay = () => {
     const element = videoRef.current
-    if (!element) return
-    if (element.paused) void element.play().catch(() => undefined)
+    if (!element || resuming !== null) return
+    if (element.paused) play()
     else element.pause()
   }
 
@@ -401,13 +418,15 @@ export function VideoStage({
     const file = Math.max(0, Number.isFinite(duration) ? Math.min(target, duration - 1) : target)
     const local = file - offset
     if (ticket.method === 'DirectPlay') {
+      pendingSeek.current = null
       element.currentTime = Math.max(0, local)
+      finishResuming()
       return
     }
     const reached = seekableEnd(element)
-    // A conversion only reaches as far as it has got. Just ahead of that, wait for it; further ahead or
-    // behind where it started, start it again from there.
-    if (ticket.method === 'Transcode' && (local < 0 || local > reached + WAIT_FOR_CONVERSION_SECONDS)) {
+    // A stream made for this session only reaches as far as it has got. Just ahead of that, wait for it;
+    // further ahead or behind where it started, start it again from there.
+    if (local < 0 || local > reached + WAIT_FOR_CONVERSION_SECONDS) {
       onRestart({
         ...currentPreferences(),
         startPositionTicks: secondsToTicks(file),
@@ -416,10 +435,13 @@ export function VideoStage({
     }
     if (local > reached) {
       pendingSeek.current = local
-      element.currentTime = Math.max(0, reached - 1)
+      if (resuming !== null) setResuming(local)
+      else element.currentTime = Math.max(0, reached - 1)
       return
     }
+    pendingSeek.current = null
     element.currentTime = Math.max(0, local)
+    finishResuming()
   }
 
   const setVolume = (volume: number) => {
@@ -537,7 +559,6 @@ export function VideoStage({
           >
             <video
               ref={videoRef}
-              autoPlay
               playsInline
               onError={() => failRef.current(currentPreferences())}
               className={frame ? 'absolute max-h-none max-w-none bg-black object-fill' : 'max-h-full w-full bg-black'}
@@ -559,7 +580,7 @@ export function VideoStage({
       {documentWindow &&
         createPortal(
           <PictureInPictureControls
-            paused={video.paused}
+            paused={paused}
             onTogglePlay={togglePlay}
             onReturn={pictureInPicture.toggle}
           />,
@@ -594,12 +615,15 @@ export function VideoStage({
           </button>
         )}
 
-      {video.waiting && !video.paused && !ended ? (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+      {(resuming !== null || (video.waiting && !video.paused)) && !ended ? (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-4">
           <Spinner className="size-12 text-fg/80" />
+          {resuming !== null && resuming > WAIT_FOR_CONVERSION_SECONDS && (
+            <p className="text-sm text-fg/80">Getting to where you left off…</p>
+          )}
         </div>
       ) : (
-        video.paused &&
+        paused &&
         !ended &&
         controlsVisible && (
           <button
@@ -623,7 +647,7 @@ export function VideoStage({
         onFocusCapture={revealControls}
       >
         <PlayerControls
-          paused={video.paused}
+          paused={paused}
           position={position}
           duration={duration}
           bufferedEnd={offset + video.bufferedEnd}

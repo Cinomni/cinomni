@@ -30,6 +30,7 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
     private readonly FakeSubtitleConverter _converter = new();
     private readonly FakeSubtitleQuery _subtitles = new();
     private readonly FakeVideoRangeProbe _videoRange = new();
+    private readonly FakeKeyframeLocator _keyframes = new();
     private readonly string _libraryDirectory = Path.Combine(Path.GetTempPath(), "cinomni-choices-" + Guid.NewGuid().ToString("N"));
     private ServiceProvider _provider = null!;
 
@@ -41,6 +42,7 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
             services.AddSingleton<ISubtitleConverter>(_converter);
             services.AddSingleton<ISubtitleQuery>(_subtitles);
             services.AddSingleton<IVideoRangeProbe>(_videoRange);
+            services.AddSingleton<IKeyframeLocator>(_keyframes);
         });
     }
 
@@ -107,6 +109,41 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
         Assert.Equal(TenMinutes, ticket.ResumePositionTicks);
         Assert.Equal(TenMinutes, ticket.Media?.StreamOffsetTicks);
         Assert.Equal(600, Assert.Single(_encoder.Requests).StartSeconds);
+    }
+
+    [Fact]
+    public async Task A_repackage_starts_at_the_keyframe_before_the_viewers_place_and_says_which()
+    {
+        var assetId = await RegisterAsync();
+        _keyframes.Keyframe = 592.5;
+
+        var ticket = await RequestAsync(
+            Uuid7.New(), assetId, new PlaybackPreferences(AudioStreamIndex: SpanishAudio, StartPositionTicks: TenMinutes));
+
+        Assert.Equal(PlaybackMethod.Remux, ticket.Method);
+        Assert.Equal(600, _keyframes.Asked);
+        Assert.Equal(TenMinutes, ticket.ResumePositionTicks);
+        Assert.Equal(TimeSpan.FromSeconds(592.5).Ticks, ticket.Media?.StreamOffsetTicks);
+        Assert.Equal(592.5, Assert.Single(_encoder.Requests).StartSeconds);
+    }
+
+    [Theory]
+    [InlineData(600, null)]
+    // Already at the start, and near enough to the end to be a new viewing: nothing to look for.
+    [InlineData(0, 0.0)]
+    [InlineData(7190, 7185.0)]
+    public async Task A_repackage_that_cannot_start_part_way_starts_at_the_beginning(int place, double? keyframe)
+    {
+        var assetId = await RegisterAsync();
+        _keyframes.Keyframe = keyframe;
+
+        var ticket = await RequestAsync(
+            Uuid7.New(), assetId,
+            new PlaybackPreferences(AudioStreamIndex: SpanishAudio, StartPositionTicks: TimeSpan.FromSeconds(place).Ticks));
+
+        Assert.Equal(PlaybackMethod.Remux, ticket.Method);
+        Assert.Equal(0, ticket.Media?.StreamOffsetTicks);
+        Assert.Equal(0, Assert.Single(_encoder.Requests).StartSeconds);
     }
 
     [Fact]
@@ -559,6 +596,19 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
     }
 
     /// <summary>Answers what the file's header would, and records which files were asked.</summary>
+    private sealed class FakeKeyframeLocator : IKeyframeLocator
+    {
+        public double? Keyframe { get; set; }
+
+        public double? Asked { get; private set; }
+
+        public Task<double?> BeforeAsync(string path, double seconds, CancellationToken cancellationToken = default)
+        {
+            Asked = seconds;
+            return Task.FromResult(Keyframe);
+        }
+    }
+
     private sealed class FakeVideoRangeProbe : IVideoRangeProbe
     {
         public VideoRangeType? Range { get; set; }

@@ -274,6 +274,15 @@ under the rules in *Versioning* below.
 
 ### Fixed
 
+- **A video that is only repackaged starts at its beginning, and resumes at once.** A film the browser
+  cannot open as it is, but whose picture it can play, is copied into a stream while it is watched. That
+  stream has no end while it grows, so the player took it for a live broadcast and joined it near its last
+  part: minutes in on a fast disk, **Start from the beginning** included. And resuming part way through
+  first played the opening of the film, until everything before the place had been copied; leaving in the
+  meantime saved the opening as your place. The stream now says where it starts, begins next to the place
+  you left off, and nothing is played or recorded before it is reached. Seeking a long way works the same.
+- **Correcting a file that is already in the library no longer takes it out of it.** The file was taken for
+  a copy of itself while the library let go of its old record.
 - **Seeding survives an upgrade.** Recreating the sidecar, which every upgrade does, cleared the
   torrents it held, and Cinomni closed each finished download as `SeedingLost`, so an upgrade ended all
   seeding. A finished download now goes back to seeding from its last checkpoint once egress verifies,

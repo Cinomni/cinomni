@@ -137,6 +137,13 @@ public static class FfmpegCommand
     /// </summary>
     internal const double CarryOnMarginSeconds = 15;
 
+    /// <summary>
+    /// How far past the keyframe it is to start at a copy is told to seek. Where a container is not sought
+    /// by presentation time (Matroska), FFmpeg takes 3/23 of a second off a seek in a video with reordered
+    /// frames: asked for the keyframe itself it began at the one before, silently, seconds earlier.
+    /// </summary>
+    internal const double PastKeyframeSeconds = 0.2;
+
     private static int RoundUpToEven(int value) => value + (value & 1);
 
     private static int RoundDownToEven(int value) => value - (value & 1);
@@ -170,7 +177,7 @@ public static class FfmpegCommand
         {
             // An input option: FFmpeg seeks the file before decoding, and the output starts at zero.
             args.Add("-ss");
-            args.Add((request.StartSeconds - margin).ToString("0.###", CultureInfo.InvariantCulture));
+            args.Add((request.StartSeconds - margin + (copy ? PastKeyframeSeconds : 0)).ToString("0.###", CultureInfo.InvariantCulture));
         }
 
         args.Add("-i");
