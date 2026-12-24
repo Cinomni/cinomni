@@ -8,7 +8,7 @@ import {
   intentOf,
   runSweep,
 } from '../support/recovery'
-import { addTitle, removeTitle, setIndexer, targetOf, waitForAsset } from '../support/world'
+import { addTitle, removeTitle, searchTarget, setIndexer, targetOf, waitForAsset } from '../support/world'
 import type { Api } from '../support/api'
 
 // T23: inject provider downtime and a stalled release.
@@ -158,4 +158,72 @@ test('T23 the indexer stops answering: it is named, left alone while it backs of
   await expect(panel.getByText('Nothing needs you')).toBeVisible({ timeout: 90_000 })
   await expectAttentionClear(admin)
   expect((await attentionOf(admin)).count).toBe(0)
+})
+
+test('T23 a transfer that stops moving is named with what happens next, and one decision from the screens ends in a file that plays @mobile', async ({ page, admin }) => {
+  await setIndexer(admin, false)
+  await removeTitle(admin, 'Aurora Harbor')
+  const work = await addTitle(admin, 'Movie', 'Aurora Harbor', 2019, '90001')
+  const target = await targetOf(admin, work.id)
+  await control('POST', '/engine/hold', { hold: true })
+  await setIndexer(admin, true)
+  const first = (await searchTarget(admin, target.id)).find((c) => c.releaseGuid === 'aurora-1080')!
+  await admin.post(`/api/decision/evaluations/${first.evaluationId}/grab`)
+  await setIndexer(admin, false)
+
+  const taskOf = async () => (await admin.get<{ id: string; name: string; state: string; stalledSince: string | null; givesUpAt: string | null }[]>('/api/downloads/')).find((t) => t.name.startsWith('Aurora.Harbor.2019.1080p'))
+  await expect.poll(async () => (await taskOf())?.state, { message: 'the transfer to start', timeout: 30_000 }).toBe('Downloading')
+  expect((await taskOf())?.stalledSince).toBeNull()
+
+  // Nothing moves for a while: ten minutes later the product says so.
+  await advanceClock(11)
+  await expect.poll(async () => (await taskOf())?.stalledSince, { timeout: 30_000 }).not.toBeNull()
+  expect((await taskOf())?.givesUpAt).not.toBeNull()
+
+  await openSignedIn(page, admin.token!, '/activity')
+  await expect(page.getByText(/Stalled since/)).toBeVisible()
+  await expect(page.getByText(/If it does not move before .* it is given up on and another release is looked for/)).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+
+  await page.goto('/console')
+  const panel = page.getByRole('region', { name: 'Needs attention' })
+  const row = panel.getByRole('listitem').filter({ hasText: 'A download is not moving' })
+  await expect(row).toContainText('No progress since')
+  await expect(row).toContainText('The goal gives up on this release at')
+
+  // The person does not wait: the attempt is called off from the goal's own screen.
+  await page.goto('/activity')
+  await page.getByRole('button', { name: /Attempts for Aurora Harbor/ }).click()
+  const attempts = page.getByRole('dialog', { name: /Attempts — Aurora Harbor/ })
+  await attempts.getByRole('button', { name: 'Cancel this attempt' }).click()
+  const confirm = page.getByRole('dialog', { name: 'Cancel this attempt' })
+  await expect(confirm).toContainText('It costs no attempt and the release can be chosen again.')
+  await confirm.getByRole('button', { name: 'Cancel attempt' }).click()
+  await expect(confirm).toBeHidden()
+  await expect.poll(async () => (await intentOf(admin, work.id))?.state, { timeout: 30_000 }).toBe('Searching')
+  await expect.poll(async () => (await taskOf())?.state, { message: 'the called-off transfer to go', timeout: 30_000 }).toBeUndefined()
+  await expect(attempts.getByText('Called off by an administrator', { exact: true })).toBeVisible()
+
+  // And another release is chosen from the same place.
+  await setIndexer(admin, true)
+  await attempts.getByRole('button', { name: 'Choose another release' }).click()
+  const search = page.getByRole('dialog', { name: /Search — Aurora Harbor/ })
+  await search.getByRole('button', { name: 'Search indexers' }).click()
+  const alternative = search.getByRole('listitem').filter({ hasText: 'Aurora.Harbor.2019.720p.HDTV.x264-LOWTIDE' })
+  await alternative.getByRole('button', { name: 'Grab' }).click()
+  await expect(alternative.getByText('Queued')).toBeVisible()
+  await setIndexer(admin, false)
+  await control('POST', '/engine/hold', { hold: false })
+
+  const asset = await waitForAsset(admin, work.id)
+  await expect.poll(async () => (await intentOf(admin, work.id))?.state, { timeout: 60_000 }).toBe('Available')
+  expect((await intentOf(admin, work.id))?.selectedReleaseGuid).toBe('aurora-720')
+
+  // The file plays.
+  await openSignedIn(page, admin.token!, `/watch/${asset.id}`)
+  const video = page.locator('video')
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState >= 2 && v.currentTime > 0), { timeout: 45_000 }).toBe(true)
+
+  // Nothing is left that needs a person.
+  await expectAttentionClear(admin)
 })
