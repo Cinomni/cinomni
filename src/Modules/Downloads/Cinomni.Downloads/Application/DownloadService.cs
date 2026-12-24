@@ -6,8 +6,11 @@ using Cinomni.Downloads.Engine;
 using Cinomni.Downloads.Persistence;
 using Cinomni.Downloads.Usenet;
 using Cinomni.Kernel.Diagnostics;
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Messaging;
+using Cinomni.Kernel.Storage;
 using Cinomni.Operations.Messaging;
+using Cinomni.Operations.Settings;
 using Cinomni.Operations.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -28,7 +31,10 @@ public sealed class DownloadService(
     SidecarOptions options,
     TunnelOptions tunnel,
     TransferOptions transfers,
+    ILiveOptions<TransferLimits> limits,
     TunnelWatchService watch,
+    IStorageGuard storage,
+    TimeProvider clock,
     ILogger<DownloadService> logger,
     IReleaseFileSource? releaseFiles = null)
 {
@@ -89,6 +95,18 @@ public sealed class DownloadService(
             return; // this attempt is already waiting on a download
         }
 
+        if (await dbContext.Waiting.AnyAsync(w => w.AttemptId == attemptId && w.AbandonedAt != null, cancellationToken))
+        {
+            return; // its goal was given up while it waited to start
+        }
+
+        // Before anything is fetched or written: a download that starts on a full disk fails half-way and
+        // takes the ones beside it with it. Refused the way a tunnel hold is, so the add waits it out.
+        if (storage.Check(StorageArea.Staging) is { Allowed: false } refusal)
+        {
+            throw StorageHoldException.ForNewDownload(refusal.Reason);
+        }
+
         if (DownloadProtocols.IsUsenet(protocol))
         {
             await EnqueueUsenetAsync(
@@ -140,7 +158,7 @@ public sealed class DownloadService(
             ? await engine.ListFilesAsync(added.InfoHash, cancellationToken)
             : [];
 
-        var now = DateTimeOffset.UtcNow;
+        var now = clock.GetUtcNow();
         var task = DownloadTask.Create(
             intentId, attemptId, workId, targetId, releaseGuid, downloadUrl, savePath, transfers.DefaultSeedingPolicy, now,
             unitIds);
@@ -154,6 +172,7 @@ public sealed class DownloadService(
         {
             dbContext.Tasks.Add(task); // new root → cascade inserts the history, files, units, claim
             await dbContext.SaveChangesAsync(token);
+            await NoLongerWaitingAsync(attemptId, token);
             if (added.Name.Length > 0)
             {
                 await eventBus.PublishAsync(new MetadataReady(task.Id, added.InfoHash, task.Name), token);
@@ -176,7 +195,7 @@ public sealed class DownloadService(
         CancellationToken cancellationToken)
     {
         var savePath = $"{options.StagingPath.TrimEnd('/')}/{attemptId}";
-        var now = DateTimeOffset.UtcNow;
+        var now = clock.GetUtcNow();
         var task = DownloadTask.Create(
             intentId, attemptId, workId, targetId, releaseGuid, downloadUrl, savePath, transfers.DefaultSeedingPolicy, now,
             unitIds, DownloadProtocols.Usenet);
@@ -184,8 +203,40 @@ public sealed class DownloadService(
         {
             dbContext.Tasks.Add(task);
             await dbContext.SaveChangesAsync(token);
+            await NoLongerWaitingAsync(attemptId, token);
         }, cancellationToken);
     }
+
+    /// <summary>
+    /// ⇠ an add that did not become a download, for whatever reason: writes down what it waits for, so the
+    /// goal behind it is seen to be waiting and not lost, and the last reason is still known when the
+    /// command gives up.
+    /// </summary>
+    public async Task RecordWaitingAsync(
+        Guid attemptId,
+        Guid intentId,
+        Guid workId,
+        Failure why,
+        DateTimeOffset? nextTryAt,
+        CancellationToken cancellationToken = default)
+    {
+        // The add that just failed may have left entities of its own in this context.
+        dbContext.ChangeTracker.Clear();
+
+        var now = clock.GetUtcNow();
+        var waiting = await dbContext.Waiting.FirstOrDefaultAsync(w => w.AttemptId == attemptId, cancellationToken);
+        if (waiting is null)
+        {
+            waiting = WaitingDownload.Start(attemptId, intentId, workId, now);
+            dbContext.Waiting.Add(waiting);
+        }
+
+        waiting.TriedAgain(why, nextTryAt, now);
+        await unitOfWork.ExecuteAsync(dbContext.SaveChangesAsync, cancellationToken);
+    }
+
+    private Task<int> NoLongerWaitingAsync(Guid attemptId, CancellationToken cancellationToken) =>
+        dbContext.Waiting.Where(w => w.AttemptId == attemptId).ExecuteDeleteAsync(cancellationToken);
 
     /// <summary>
     /// ⇠ an <see cref="Messaging.AddDownloadCommand"/> that spent its last attempt: tells Acquisition the
@@ -193,18 +244,31 @@ public sealed class DownloadService(
     /// task that is never coming. Nothing is said when a task exists for the attempt after all — an add
     /// that landed but failed to report back — because that task reports for itself.
     /// </summary>
-    public async Task ReportNotStartedAsync(Guid attemptId, Guid intentId, CancellationToken cancellationToken = default)
+    /// <param name="failure">
+    /// Why, when the caller knows. Otherwise it is what the last try recorded, which is what decides
+    /// whether the goal looks for another release or waits for this one.
+    /// </param>
+    public async Task ReportNotStartedAsync(
+        Guid attemptId, Guid intentId, Failure? failure = null, CancellationToken cancellationToken = default)
     {
+        dbContext.ChangeTracker.Clear();
         if (await dbContext.Claims.AnyAsync(c => c.AttemptId == attemptId, cancellationToken)
             || await dbContext.Tasks.AnyAsync(t => t.AttemptId == attemptId, cancellationToken))
         {
             return;
         }
 
+        var why = failure
+            ?? (await dbContext.Waiting.AsNoTracking().FirstOrDefaultAsync(w => w.AttemptId == attemptId, cancellationToken))?.Why
+            ?? HandOffFailures.NotStarted;
+
         await unitOfWork.ExecuteAsync(
-            async token => await eventBus.PublishAsync(
-                new DownloadNotStarted(intentId, attemptId, "The release could not be handed to the download engine."),
-                token),
+            async token =>
+            {
+                await NoLongerWaitingAsync(attemptId, token);
+                await eventBus.PublishAsync(
+                    new DownloadNotStarted(intentId, attemptId, why.Reason, why.Class.ToWire(), why.Code), token);
+            },
             cancellationToken);
     }
 
@@ -294,6 +358,13 @@ public sealed class DownloadService(
             : null;
     }
 
+    /// <summary>
+    /// Whether torrents may go back on the network right now: there is no tunnel guard, or it verified the
+    /// egress a moment ago. What every path that hands a transfer back to the engine asks first.
+    /// </summary>
+    internal async Task<bool> MayTransferAsync(CancellationToken cancellationToken) =>
+        await ReadRecoveryRefusalAsync(cancellationToken) is null;
+
     /// <summary>Records a second attempt (and any extra units) against the task already downloading it.</summary>
     private async Task AttachToExistingAsync(
         DownloadTask task,
@@ -303,7 +374,7 @@ public sealed class DownloadService(
         IReadOnlyList<Guid>? unitIds,
         CancellationToken cancellationToken)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = clock.GetUtcNow();
         var claim = task.Claim(intentId, attemptId, targetId, isOriginating: false, now);
         if (claim is null)
         {
@@ -324,6 +395,7 @@ public sealed class DownloadService(
             dbContext.Claims.Add(claim);
             dbContext.Units.AddRange(newUnits);
             await dbContext.SaveChangesAsync(token);
+            await NoLongerWaitingAsync(attemptId, token);
         }, cancellationToken);
     }
 
@@ -383,7 +455,7 @@ public sealed class DownloadService(
             ? await ListFilesOrNothingAsync(infoHash, cancellationToken)
             : [];
 
-        var now = DateTimeOffset.UtcNow;
+        var now = clock.GetUtcNow();
         var historyBefore = task.History.Count;
         var filesBefore = task.Files.Count;
         var wasFailed = task.State is DownloadState.Error;
@@ -423,8 +495,9 @@ public sealed class DownloadService(
         // A held task absorbs figures but no transitions. The snapshot is describing a session this
         // installation deliberately stopped, so an engine error raised by the tunnel going away would
         // otherwise become DownloadFailed — which sends the acquisition goal back to searching for
-        // the length of the outage and loses the transfer's progress. A hold is not a failure.
-        if (!task.IsNetworkHeld)
+        // the length of the outage and loses the transfer's progress. A hold is not a failure. The same
+        // goes for one held because the disk is full or gone, which is an error at the engine as well.
+        if (!task.IsHeld)
         {
             ApplyTransition(task, snapshot, now, events);
             FailIfStalled(task, now, events);
@@ -499,7 +572,7 @@ public sealed class DownloadService(
 
         await engine.ResumeAsync(infoHash, cancellationToken);
         var historyBefore = task.History.Count;
-        task.Resume(DateTimeOffset.UtcNow, mayOverride);
+        task.Resume(clock.GetUtcNow(), mayOverride);
         await PersistHistory(task, historyBefore, cancellationToken);
         return true;
     }
@@ -521,6 +594,14 @@ public sealed class DownloadService(
         {
             await RemoveAsync(new DownloadTaskId(taskId), deleteFiles, cancellationToken);
         }
+
+        // One still waiting to start has no torrent to drop, but its add is queued and would start it.
+        var now = clock.GetUtcNow();
+        await unitOfWork.ExecuteAsync(
+            token => dbContext.Waiting
+                .Where(w => w.IntentId == intentId && w.AbandonedAt == null)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(w => w.AbandonedAt, now), token),
+            cancellationToken);
     }
 
     public async Task<bool> RemoveAsync(DownloadTaskId id, bool deleteFiles, CancellationToken cancellationToken = default)
@@ -567,10 +648,11 @@ public sealed class DownloadService(
         // those tells nobody anything new.
         var events = task.State is DownloadState.Completed or DownloadState.Seeding or DownloadState.Error or DownloadState.Removed
             ? []
-            : PerClaim(task, c => new DownloadFailed(task.Id, c.IntentId, c.AttemptId, RemovedBeforeFinishing)).ToList();
+            : FailedForEveryClaim(
+                task, new Failure(RemovedBeforeFinishing, FailureClass.Manual, DownloadFailureCodes.Removed)).ToList();
 
         var historyBefore = task.History.Count;
-        task.Remove(DateTimeOffset.UtcNow);
+        task.Remove(clock.GetUtcNow());
         var newHistory = task.History.Skip(historyBefore).ToList();
         await unitOfWork.ExecuteAsync(async token =>
         {
@@ -584,7 +666,7 @@ public sealed class DownloadService(
         return true;
     }
 
-    private const string RemovedBeforeFinishing = "The download was removed from the download client before it finished.";
+    internal const string RemovedBeforeFinishing = "The download was removed from the download client before it finished.";
 
     public async Task<bool> SetFilePrioritiesAsync(
         DownloadTaskId id,
@@ -598,7 +680,7 @@ public sealed class DownloadService(
         }
 
         await engine.SetFilePrioritiesAsync(infoHash, priorities, cancellationToken);
-        task.SetFilePriorities(priorities, DateTimeOffset.UtcNow);
+        task.SetFilePriorities(priorities, clock.GetUtcNow());
         // Only existing file rows change (Modified) — no new children, so no explicit Add is needed.
         await unitOfWork.ExecuteAsync(dbContext.SaveChangesAsync, cancellationToken);
         return true;
@@ -642,11 +724,23 @@ public sealed class DownloadService(
             return 0;
         }
 
+        if (storage.Check(StorageArea.Staging) is { Allowed: false } noRoom)
+        {
+            // Handed back now, the engine would look for what it had written in a folder that is not there,
+            // or write into a full disk. The storage watch holds these and releases them when it can.
+            logger.LogWarning(
+                "Download recovery did not run: the staging storage takes no writes ({Reason}). The downloads "
+                + "in flight are held and go on when it does.",
+                noRoom.Reason);
+            return 0;
+        }
+
         // Ids first, then one task at a time: the engine calls are out-of-process and a long list must
         // not be held in a single materialized graph while they run.
         var ids = await dbContext.Tasks
             .AsNoTracking()
-            .Where(t => RecoverableStates.Contains(t.State) && t.NetworkHoldSince == null)
+            .Where(t => RecoverableStates.Contains(t.State)
+                && t.NetworkHoldSince == null && t.StorageHoldSince == null)
             .OrderBy(t => t.CreatedAt)
             .Select(t => t.Id)
             .ToListAsync(cancellationToken);
@@ -712,7 +806,8 @@ public sealed class DownloadService(
     /// <returns>Whether a transfer was re-established.</returns>
     public async Task<bool> RecoverLostAsync(string infoHash, CancellationToken cancellationToken = default)
     {
-        if (await ReadRecoveryRefusalAsync(cancellationToken) is not null)
+        if (await ReadRecoveryRefusalAsync(cancellationToken) is not null
+            || !storage.Check(StorageArea.Staging).Allowed)
         {
             return false;
         }
@@ -731,7 +826,8 @@ public sealed class DownloadService(
 
         var ids = await dbContext.Tasks
             .AsNoTracking()
-            .Where(t => t.InfoHash == infoHash && RecoverableStates.Contains(t.State) && t.NetworkHoldSince == null)
+            .Where(t => t.InfoHash == infoHash && RecoverableStates.Contains(t.State)
+                && t.NetworkHoldSince == null && t.StorageHoldSince == null)
             .Select(t => t.Id)
             .ToListAsync(cancellationToken);
 
@@ -760,7 +856,7 @@ public sealed class DownloadService(
             .Include(t => t.History)
             .Include(t => t.Files)
             .FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
-        if (task is null || !RecoverableStates.Contains(task.State) || task.IsNetworkHeld)
+        if (task is null || !RecoverableStates.Contains(task.State) || task.IsHeld)
         {
             return false; // moved on while we were working through the list
         }
@@ -839,7 +935,7 @@ public sealed class DownloadService(
         var historyBefore = task.History.Count;
         var filesBefore = task.Files.Count;
         var nameBefore = task.Name;
-        task.MarkRecovered(added.InfoHash, added.Name, added.Resumed, DateTimeOffset.UtcNow);
+        task.MarkRecovered(added.InfoHash, added.Name, added.Resumed, clock.GetUtcNow());
         // Announced only when there is something new to say, as on the status path: a restart that
         // learns nothing must not repeat the announcement.
         metadataJustResolved &= files.Count > 0 || task.Name != nameBefore;
@@ -890,14 +986,15 @@ public sealed class DownloadService(
         var current = await dbContext.Tasks
             .AsNoTracking()
             .Where(t => t.Id == id)
-            .Select(t => new { t.State, t.NetworkHoldSince })
+            .Select(t => new { t.State, t.NetworkHoldSince, t.StorageHoldSince })
             .FirstOrDefaultAsync(cancellationToken);
 
         if (current is null || current.State is DownloadState.Removed)
         {
             await DiscardForeignAsync(infoHash, cancellationToken);
         }
-        else if (current.State is DownloadState.Paused || current.NetworkHoldSince is not null)
+        else if (current.State is DownloadState.Paused
+            || current.NetworkHoldSince is not null || current.StorageHoldSince is not null)
         {
             await SilenceAsync(infoHash, cancellationToken);
         }
@@ -977,7 +1074,7 @@ public sealed class DownloadService(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogWarning(ex, "Download recovery could not stop a re-added transfer that was paused.");
+            logger.LogWarning(ex, "Could not stop at the engine a transfer that is paused or held.");
         }
     }
 
@@ -1048,6 +1145,13 @@ public sealed class DownloadService(
 
                     if (CannotSeedWhatFinished(snapshot))
                     {
+                        // An engine that finds the files missing while the folder they are in is away is
+                        // right, and closing the download over it would still be wrong.
+                        if (StagingIsAway())
+                        {
+                            continue;
+                        }
+
                         await EndUnfinishableSeedingAsync(new DownloadTaskId(entry.Id), infoHash, cancellationToken);
                         continue;
                     }
@@ -1089,7 +1193,7 @@ public sealed class DownloadService(
             return;
         }
 
-        var seq = task.SaveCheckpoint(resume, DateTimeOffset.UtcNow);
+        var seq = task.SaveCheckpoint(resume, clock.GetUtcNow());
         await unitOfWork.ExecuteAsync(async token =>
         {
             await dbContext.SaveChangesAsync(token);
@@ -1106,7 +1210,7 @@ public sealed class DownloadService(
 
         await engine.RemoveAsync(infoHash, deleteFiles: false, cancellationToken);
         var historyBefore = task.History.Count;
-        task.EndSeeding(DateTimeOffset.UtcNow);
+        task.EndSeeding(clock.GetUtcNow());
         await PersistHistory(task, historyBefore, cancellationToken);
     }
 
@@ -1137,7 +1241,19 @@ public sealed class DownloadService(
 
         var refusal = DownloadProtocols.IsUsenet(task.Protocol) ? "a Usenet download has nothing to seed"
             : task.ResumeData is not { Length: > 0 } ? "there is no checkpoint to seed it from"
-            : ContentNotOnDisk(task);
+            : null;
+        if (refusal is null)
+        {
+            // Only now is the disk asked: from here on the answer is about files, and with their folder
+            // away it would be that none of them exists.
+            if (StagingIsAway())
+            {
+                return;
+            }
+
+            refusal = ContentNotOnDisk(task);
+        }
+
         if (refusal is not null)
         {
             await EndLostSeedingAsync(id, refusal, cancellationToken);
@@ -1172,7 +1288,7 @@ public sealed class DownloadService(
         var historyBefore = task.History.Count;
         try
         {
-            task.ResumeSeeding(DateTimeOffset.UtcNow);
+            task.ResumeSeeding(clock.GetUtcNow());
             await PersistHistory(task, historyBefore, cancellationToken);
         }
         finally
@@ -1198,6 +1314,29 @@ public sealed class DownloadService(
         // Files kept: they are what the library was made from.
         await engine.RemoveAsync(infoHash, deleteFiles: false, cancellationToken);
         await EndLostSeedingAsync(id, "the files on disk no longer complete the torrent it finished", cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the staging folder cannot be believed about what is not in it: it is not there, it cannot
+    /// be read, or it is empty — which is how the place a share is mounted on looks while the share is
+    /// not. Finished downloads then wait as they are. An installation whose only download was deleted by
+    /// hand looks the same and waits too, until anything else is in the folder.
+    /// </summary>
+    private bool StagingIsAway()
+    {
+        if (storage.Check(StorageArea.Staging).Reason is StorageReasons.Missing or StorageReasons.Unreadable)
+        {
+            return true;
+        }
+
+        try
+        {
+            return !Directory.EnumerateFileSystemEntries(options.StagingPath).Any();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
     }
 
     /// <summary>
@@ -1247,7 +1386,7 @@ public sealed class DownloadService(
         }
 
         var historyBefore = task.History.Count;
-        if (task.EndSeedingLost(DateTimeOffset.UtcNow, reason))
+        if (task.EndSeedingLost(clock.GetUtcNow(), reason))
         {
             await PersistHistory(task, historyBefore, cancellationToken);
         }
@@ -1269,9 +1408,19 @@ public sealed class DownloadService(
         // Before the engine is touched: a transition the row then refused would have acted on the
         // torrent anyway — pausing a seeding one — and answered the operator with a fault.
         precondition(task);
-        await engineCall(infoHash, cancellationToken);
+        if (task.IsHeld)
+        {
+            // Stopped already, and after a restart the engine does not even hold it: what a person decides
+            // about it is recorded all the same.
+            await SilenceAsync(infoHash, cancellationToken);
+        }
+        else
+        {
+            await engineCall(infoHash, cancellationToken);
+        }
+
         var historyBefore = task.History.Count;
-        transition(task, DateTimeOffset.UtcNow);
+        transition(task, clock.GetUtcNow());
         await PersistHistory(task, historyBefore, cancellationToken);
         return true;
     }
@@ -1294,7 +1443,16 @@ public sealed class DownloadService(
         }
 
         // A failure here throws, and the add is retried by its command like any engine failure.
-        var file = await releaseFiles.FetchAsync(downloadUrl, cancellationToken);
+        ReleaseFile file;
+        try
+        {
+            file = await releaseFiles.FetchAsync(downloadUrl, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new HandOffException(HandOffFailures.OfSignedInIndexer(ex), ex);
+        }
+
         return file.Outcome switch
         {
             ReleaseFileOutcome.TorrentFile => plain with { TorrentFile = file.TorrentFile },
@@ -1316,18 +1474,21 @@ public sealed class DownloadService(
         }, cancellationToken);
     }
 
-    private static void ApplyTransition(DownloadTask task, TorrentSnapshot snapshot, DateTimeOffset now, List<IDomainEvent> events)
+    private void ApplyTransition(DownloadTask task, TorrentSnapshot snapshot, DateTimeOffset now, List<IDomainEvent> events)
     {
         if (snapshot.Error is { } error)
         {
-            if (task.Fail(error, now))
+            var failure = EngineErrors.Classify(error);
+            if (failure.Code == DownloadFailureCodes.StorageError
+                && storage.Check(StorageArea.Staging) is { Allowed: false } refusal
+                && task.HoldForStorage(refusal.Reason, now))
             {
-                // Counted by outcome only. The engine's error text quotes tracker responses and file
-                // paths, and the info hash names the content — neither becomes a label.
-                DownloadsMetrics.RecordFinished(task.InfoHash ?? string.Empty, CinomniTelemetry.Outcomes.Failed);
-                events.AddRange(PerClaim(task, c => new DownloadFailed(task.Id, c.IntentId, c.AttemptId, error)));
+                // The disk filled up faster than the watch looks. Held like the others instead of failed,
+                // so it keeps its progress and goes on when there is room.
+                return;
             }
 
+            FailTask(task, failure, now, events);
             return;
         }
 
@@ -1337,12 +1498,11 @@ public sealed class DownloadService(
             // this download's own: its content path would be the staging root, a directory of every
             // download, and Import would take another one's files for this work. A failure, so the
             // goal moves on and this release is not picked again.
-            if (task.Fail(UnusableNameError, now))
-            {
-                DownloadsMetrics.RecordFinished(task.InfoHash ?? string.Empty, CinomniTelemetry.Outcomes.Failed);
-                events.AddRange(PerClaim(task, c => new DownloadFailed(task.Id, c.IntentId, c.AttemptId, UnusableNameError)));
-            }
-
+            FailTask(
+                task,
+                new Failure(UnusableNameError, FailureClass.Release, DownloadFailureCodes.UnusableName),
+                now,
+                events);
             return;
         }
 
@@ -1393,22 +1553,43 @@ public sealed class DownloadService(
     /// </summary>
     private void FailIfStalled(DownloadTask task, DateTimeOffset now, List<IDomainEvent> events)
     {
-        if (!task.HasStalled(transfers.StallTimeout, now))
+        var inForce = limits.Current;
+        var patience = task.PatienceFor(inForce.StallTimeout, inForce.MetadataTimeout);
+        if (!task.HasStalled(patience, now))
         {
             return;
         }
 
         // Neutral on purpose: a dead swarm, a magnet whose metadata never came and a network that is
         // down all look alike from here. The counts are what an operator reads the cause from.
-        var reason = string.Create(
-            CultureInfo.InvariantCulture,
-            $"No progress in {FormatTimeout(transfers.StallTimeout)} ({task.NumSeeds} seeds, {task.NumPeers} peers at the last look).");
-        if (task.Fail(reason, now))
-        {
-            DownloadsMetrics.RecordFinished(task.InfoHash ?? string.Empty, CinomniTelemetry.Outcomes.Failed);
-            events.AddRange(PerClaim(task, c => new DownloadFailed(task.Id, c.IntentId, c.AttemptId, reason)));
-        }
+        var seen = string.Create(CultureInfo.InvariantCulture, $"({task.NumSeeds} seeds, {task.NumPeers} peers at the last look)");
+        var failure = task.AwaitsMetadata && patience < inForce.StallTimeout
+            ? new Failure(
+                $"No peer said what this torrent contains in {FormatTimeout(patience)} {seen}.",
+                FailureClass.Release,
+                DownloadFailureCodes.MetadataTimeout)
+            : new Failure(
+                $"No progress in {FormatTimeout(patience)} {seen}.", FailureClass.Release, DownloadFailureCodes.Stalled);
+        FailTask(task, failure, now, events);
     }
+
+    /// <summary>Fails a task and tells every goal waiting on it, once however often it is asked.</summary>
+    private static void FailTask(DownloadTask task, Failure failure, DateTimeOffset now, List<IDomainEvent> events)
+    {
+        if (!task.Fail(failure.Reason, now, failure.Class, failure.Code))
+        {
+            return;
+        }
+
+        // Counted by outcome only. The engine's error text quotes tracker responses and file
+        // paths, and the info hash names the content — neither becomes a label.
+        DownloadsMetrics.RecordFinished(task.InfoHash ?? string.Empty, CinomniTelemetry.Outcomes.Failed);
+        events.AddRange(FailedForEveryClaim(task, failure));
+    }
+
+    internal static IEnumerable<IDomainEvent> FailedForEveryClaim(DownloadTask task, Failure failure) =>
+        PerClaim(task, c => new DownloadFailed(
+            task.Id, c.IntentId, c.AttemptId, failure.Reason, failure.Class.ToWire(), failure.Code));
 
     private static string FormatTimeout(TimeSpan timeout) =>
         timeout.TotalHours >= 1

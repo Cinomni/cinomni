@@ -245,8 +245,9 @@ internal static class ModuleConfiguration
     }
 
     /// <summary>
-    /// Reads <c>Downloads:Transfers</c>: the stall timeout and the seeding rule new downloads get. A
-    /// seeding bound set to an empty value or <c>none</c> removes that bound; left out, it keeps the
+    /// Reads <c>Downloads:Transfers</c>: the stall and metadata timeouts and the seeding rule new downloads
+    /// get. The timeouts are also live settings, so what is read here is what applies until somebody
+    /// changes them from the console. A seeding bound set to an empty value or <c>none</c> removes that bound; left out, it keeps the
     /// default.
     /// </summary>
     public static void ApplyTransfers(IConfiguration configuration, TransferOptions options)
@@ -254,6 +255,7 @@ internal static class ModuleConfiguration
         var section = configuration.GetSection("Downloads").GetSection("Transfers");
 
         options.StallTimeout = Duration(section, "StallTimeout", options.StallTimeout);
+        options.MetadataTimeout = Duration(section, "MetadataTimeout", options.MetadataTimeout);
         options.SeedRatioLimit = IsUnbounded(section, "SeedRatioLimit")
             ? null
             : section.GetValue<double?>("SeedRatioLimit") ?? options.SeedRatioLimit;

@@ -68,7 +68,7 @@ public sealed class QbittorrentEngineTests
         var api = new ScriptedApi { Existing = ("Their Film", "/home/someone/Downloads") };
         var engine = Engine(api);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        await Assert.ThrowsAsync<HandOffException>(
             () => engine.AddAsync(Request($"magnet:?xt=urn:btih:{Hash}")));
 
         Assert.Empty(api.AddedUrls);
@@ -178,7 +178,7 @@ public sealed class QbittorrentEngineTests
         }
         else
         {
-            await Assert.ThrowsAsync<InvalidOperationException>(() => Engine(api).AddAsync(request));
+            await Assert.ThrowsAsync<HandOffException>(() => Engine(api).AddAsync(request));
         }
     }
 
@@ -189,7 +189,7 @@ public sealed class QbittorrentEngineTests
         var api = new ScriptedApi { Existing = ("Their Film", "/home/someone/Downloads") };
         var request = new TorrentAddRequest($"magnet:?xt=urn:btih:{Hash}", "/0199bbbb", null, "/");
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Engine(api).AddAsync(request));
+        await Assert.ThrowsAsync<HandOffException>(() => Engine(api).AddAsync(request));
     }
 
     [Fact]

@@ -1,7 +1,9 @@
 using System.ComponentModel.DataAnnotations.Schema;
 using Cinomni.Downloads.Contracts;
 using Cinomni.Downloads.Usenet;
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Identifiers;
+using Cinomni.Kernel.Storage;
 
 namespace Cinomni.Downloads.Persistence;
 
@@ -24,6 +26,7 @@ public sealed class DownloadTask
     private const int ReasonMaxLength = 500;
     private const int UrlMaxLength = 2048;
     private const int InfoHashMaxLength = 64;
+    private const int CodeMaxLength = 100;
 
     public Guid Id { get; init; }
 
@@ -78,6 +81,15 @@ public sealed class DownloadTask
 
     public string? LastError { get; private set; }
 
+    /// <summary>
+    /// Whose fault <see cref="LastError"/> was, as the name of a <see cref="FailureClass"/>. Null while the
+    /// task has not failed, and on one that failed before this was recorded, which reads as the release's.
+    /// </summary>
+    public string? LastFailureClass { get; private set; }
+
+    /// <summary>One of <see cref="DownloadFailureCodes"/>, or null as for <see cref="LastFailureClass"/>.</summary>
+    public string? LastFailureCode { get; private set; }
+
     /// <summary>The latest <c>.fastresume</c> blob — the checkpoint that survives a restart.</summary>
     public byte[]? ResumeData { get; private set; }
 
@@ -98,6 +110,16 @@ public sealed class DownloadTask
 
     /// <summary>The observed reason for the hold, kept beside it so the pause is explainable.</summary>
     public string? NetworkHoldReason { get; private set; }
+
+    /// <summary>
+    /// When this task was held because the staging disk took no more writes, or null when it is not. It
+    /// is separate from the network hold because the two come and go on their own: a tunnel that comes
+    /// back must not start a download into a full disk, nor the other way round.
+    /// </summary>
+    public DateTimeOffset? StorageHoldSince { get; private set; }
+
+    /// <summary>What the storage guard answered, one of <c>StorageReasons</c>.</summary>
+    public string? StorageHoldReason { get; private set; }
 
     /// <summary>
     /// When the transfer last moved, or last started trying to: the stall clock. Null until the first
@@ -363,7 +385,13 @@ public sealed class DownloadTask
     /// Any non-terminal state → Error. Returns true only on the first fatal error so
     /// <c>DownloadFailed</c> is emitted once; a recoverable engine warning must not call this.
     /// </summary>
-    public bool Fail(string reason, DateTimeOffset now)
+    /// <param name="failureClass">Whose fault it is; it decides whether the release is chosen again.</param>
+    /// <param name="code">One of <see cref="DownloadFailureCodes"/>.</param>
+    public bool Fail(
+        string reason,
+        DateTimeOffset now,
+        FailureClass failureClass = FailureClass.Release,
+        string? code = null)
     {
         if (IsTerminal || State is DownloadState.Removed)
         {
@@ -371,18 +399,33 @@ public sealed class DownloadTask
         }
 
         LastError = Text.Truncate(reason, ReasonMaxLength);
+        LastFailureClass = failureClass.ToWire();
+        LastFailureCode = Text.Truncate(code, CodeMaxLength);
         RecordTransition(DownloadState.Error, "Failed", now, reason);
         return true;
     }
 
+    /// <summary>Why the task failed, or null when it has not.</summary>
+    [NotMapped]
+    public Failure? LastFailure => State is not DownloadState.Error
+        ? null
+        : new Failure(
+            LastError ?? "The download failed.",
+            FailureClasses.Parse(LastFailureClass),
+            LastFailureCode ?? DownloadFailureCodes.EngineError);
+
     // -- control transitions (user/API driven; strict) -------------------------------------------
 
-    /// <summary>Holds an in-flight task. Rejected once the task has completed or been removed.</summary>
+    /// <summary>
+    /// Holds an in-flight task. Rejected once the task has completed or been removed. Pausing one that is
+    /// already stopped by a hold is a decision of its own and is written down, because the end of the
+    /// hold resumes only what the hold stopped.
+    /// </summary>
     /// <exception cref="DownloadStateConflictException">The task is past the point a pause applies to.</exception>
     public void Pause(DateTimeOffset now)
     {
         EnsureCanPause();
-        if (State is DownloadState.Paused)
+        if (State is DownloadState.Paused && !(IsHeld && LastPauseWasAHold()))
         {
             return;
         }
@@ -439,9 +482,15 @@ public sealed class DownloadTask
 
     /// <summary>The checks <see cref="Resume"/> makes, on their own, for a caller about to touch the engine.</summary>
     /// <exception cref="NetworkHoldException">The task is held and <paramref name="force"/> is false.</exception>
+    /// <exception cref="StorageHoldException">The staging disk takes no more writes. No force overrides it.</exception>
     /// <exception cref="DownloadStateConflictException">The task is not one a resume applies to.</exception>
     public void EnsureCanResume(bool force)
     {
+        if (StorageHoldSince is not null)
+        {
+            throw new StorageHoldException(Id, StorageHoldReason ?? StorageReasons.BelowFloor);
+        }
+
         if (NetworkHoldSince is not null)
         {
             if (!force)
@@ -510,45 +559,98 @@ public sealed class DownloadTask
             return false;
         }
 
-        var pausedByHold = LastPauseWasTheHold();
-
         NetworkHoldSince = null;
         NetworkHoldReason = null;
+        GoOnAfterHold("NetworkRelease", now);
+        return true;
+    }
 
-        if (pausedByHold && State is DownloadState.Paused)
+    // -- storage hold (driven by the storage guard, not by a person) ----------------------------------
+
+    /// <summary>
+    /// Holds an in-flight task because the staging disk takes no more writes: it is below its reserve, or
+    /// its mount is gone. Returns false when the task is already held for that or is not in flight.
+    /// <para>
+    /// It applies to Usenet too: unlike the tunnel, the disk is the same one. And like the network hold it
+    /// is never a failure — the release has nothing to do with it, and what is on disk is kept.
+    /// </para>
+    /// </summary>
+    public bool HoldForStorage(string reason, DateTimeOffset now)
+    {
+        if (StorageHoldSince is not null || !IsInFlight)
         {
-            RecordTransition(DownloadState.Downloading, "NetworkRelease", now, null);
-            RestartStallClock(now);
-        }
-        else
-        {
-            UpdatedAt = now;
+            return false;
         }
 
+        StorageHoldSince = now;
+        StorageHoldReason = Text.Truncate(reason, CodeMaxLength);
+
+        if (State is not DownloadState.Paused)
+        {
+            RecordTransition(DownloadState.Paused, "StorageHold", now, StorageHoldReason);
+            return true;
+        }
+
+        UpdatedAt = now;
         return true;
     }
 
     /// <summary>
-    /// Whether the most recent move into <see cref="DownloadState.Paused"/> was the hold rather than
+    /// Releases a storage hold once the disk takes writes again. Returns false when the task was not
+    /// held for it. As with the network hold, a download a person paused stays paused.
+    /// </summary>
+    public bool ReleaseStorageHold(DateTimeOffset now)
+    {
+        if (StorageHoldSince is null)
+        {
+            return false;
+        }
+
+        StorageHoldSince = null;
+        StorageHoldReason = null;
+        GoOnAfterHold("StorageRelease", now);
+        return true;
+    }
+
+    /// <summary>
+    /// Sends a task back to downloading when the hold that just ended was the last thing stopping it:
+    /// no other hold is on it, and it was a hold and not a person that paused it.
+    /// </summary>
+    private void GoOnAfterHold(string trigger, DateTimeOffset now)
+    {
+        if (!IsHeld && State is DownloadState.Paused && LastPauseWasAHold())
+        {
+            RecordTransition(DownloadState.Downloading, trigger, now, null);
+            RestartStallClock(now);
+            return;
+        }
+
+        UpdatedAt = now;
+    }
+
+    /// <summary>
+    /// Whether the most recent move into <see cref="DownloadState.Paused"/> was a hold rather than
     /// a person. Read from the history trail instead of a second column, because the trail is already
     /// the authority on how the task reached the state it is in — and it cannot drift from itself.
     /// </summary>
-    private bool LastPauseWasTheHold()
+    private bool LastPauseWasAHold()
     {
-        for (var index = History.Count - 1; index >= 0; index--)
-        {
-            if (History[index].ToState is DownloadState.Paused)
-            {
-                return History[index].Trigger == "NetworkHold";
-            }
-        }
-
-        return false;
+        // By sequence and not by position: EF Core loads an included collection in no particular order.
+        var last = History.Where(line => line.ToState is DownloadState.Paused).MaxBy(line => line.Seq);
+        return last?.Trigger is "NetworkHold" or "StorageHold";
     }
 
     /// <summary>True while this task is stopped because egress could not be verified.</summary>
     [NotMapped]
     public bool IsNetworkHeld => NetworkHoldSince is not null;
+
+    /// <summary>True while this task is stopped because the staging disk takes no more writes.</summary>
+    [NotMapped]
+    public bool IsStorageHeld => StorageHoldSince is not null;
+
+    /// <summary>True while any hold is on this task.</summary>
+    [NotMapped]
+    public bool IsHeld => IsNetworkHeld || IsStorageHeld;
 
     /// <summary>Removes the task from the engine (terminal). Idempotent.</summary>
     public void Remove(DateTimeOffset now)
@@ -625,7 +727,7 @@ public sealed class DownloadTask
             return;
         }
 
-        if (LastProgressAt is null || engineWaiting || !CanStall || NetworkHoldSince is not null)
+        if (LastProgressAt is null || engineWaiting || !CanStall || IsHeld)
         {
             RestartStallClock(now);
         }
@@ -633,7 +735,27 @@ public sealed class DownloadTask
 
     /// <summary>True when the task has been trying and failing to move for at least <paramref name="timeout"/>.</summary>
     public bool HasStalled(TimeSpan timeout, DateTimeOffset now) =>
-        CanStall && NetworkHoldSince is null && LastProgressAt is { } last && now - last >= timeout;
+        StillSince is { } last && now - last >= timeout;
+
+    /// <summary>
+    /// Since when a transfer that should be moving has not, or null when it is not expected to move: it
+    /// is paused, held, finished, or being checked.
+    /// </summary>
+    [NotMapped]
+    public DateTimeOffset? StillSince => CanStall && !IsHeld ? LastProgressAt : null;
+
+    /// <summary>
+    /// Whether the torrent has not said yet what it contains. Before that nothing can be downloaded, and
+    /// the engine reports no name either.
+    /// </summary>
+    [NotMapped]
+    public bool AwaitsMetadata =>
+        !DownloadProtocols.IsUsenet(Protocol)
+        && (State is DownloadState.ResolvingMetadata || (CanStall && Name.Length == 0 && BestProgress <= 0));
+
+    /// <summary>How long this task may stay still: the metadata limit until its content is known, and no longer than a stall.</summary>
+    public TimeSpan PatienceFor(TimeSpan stallTimeout, TimeSpan metadataTimeout) =>
+        AwaitsMetadata && metadataTimeout < stallTimeout ? metadataTimeout : stallTimeout;
 
     /// <summary>
     /// The states in which a transfer is expected to be moving. <see cref="DownloadState.Checking"/>
@@ -659,8 +781,10 @@ public sealed class DownloadTask
         DateTimeOffset now)
     {
         Progress = progress;
-        DownloadRate = downloadRate;
-        UploadRate = uploadRate;
+        // The engine's last sample before a transfer finished or stopped is a real figure of a moment
+        // that is over: kept, it would show a download that is done still arriving at full speed.
+        DownloadRate = IsInFlight && State is not DownloadState.Paused ? downloadRate : 0;
+        UploadRate = State is DownloadState.Paused or DownloadState.Removed or DownloadState.Error ? 0 : uploadRate;
         NumPeers = numPeers;
         NumSeeds = numSeeds;
         AllTimeUpload = allTimeUpload;
@@ -728,6 +852,13 @@ public sealed class DownloadTask
             return false;
         }
 
+        if (State is DownloadState.ResolvingMetadata)
+        {
+            // Knowing its content is getting somewhere: the time spent finding out does not count
+            // against the transfer that starts now.
+            RestartStallClock(now);
+        }
+
         RecordTransition(to, trigger, now, null);
         return true;
     }
@@ -755,5 +886,21 @@ public sealed class DownloadTask
         });
         State = to;
         UpdatedAt = now;
+        StopRates(to);
+    }
+
+    /// <summary>Clears the figures of a transfer that has stopped, because nothing will report them again.</summary>
+    private void StopRates(DownloadState state)
+    {
+        if (state is DownloadState.Completed or DownloadState.Seeding or DownloadState.Paused
+            or DownloadState.Removed or DownloadState.Error)
+        {
+            DownloadRate = 0;
+        }
+
+        if (state is DownloadState.Paused or DownloadState.Removed or DownloadState.Error)
+        {
+            UploadRate = 0;
+        }
     }
 }

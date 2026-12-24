@@ -69,7 +69,7 @@ public sealed class SidecarTorrentEngine(
         else
         {
             var http = httpClientFactory.CreateClient(TorrentFetchClient);
-            var fetched = await TorrentLinkFetch.FetchAsync(http, request.DownloadUrl, logger, cancellationToken);
+            var fetched = await TorrentLinkFetch.FetchForAddAsync(http, request.DownloadUrl, logger, cancellationToken);
             if (fetched.Magnet is { } magnet)
             {
                 // The link redirected to a magnet: passed through exactly as one the indexer gave directly.

@@ -200,12 +200,14 @@ public sealed class ModuleConfigurationTests
             Configuration(new Dictionary<string, string?>
             {
                 ["Downloads:Transfers:StallTimeout"] = "06:00:00",
+                ["Downloads:Transfers:MetadataTimeout"] = "00:45:00",
                 ["Downloads:Transfers:SeedRatioLimit"] = "none",
                 ["Downloads:Transfers:SeedTimeLimit"] = "2.00:00:00",
             }),
             options);
 
         Assert.Equal(TimeSpan.FromHours(6), options.StallTimeout);
+        Assert.Equal(TimeSpan.FromMinutes(45), options.MetadataTimeout);
         Assert.Null(options.SeedRatioLimit);
         Assert.Equal(TimeSpan.FromDays(2), options.SeedTimeLimit);
         options.Validate();
@@ -221,6 +223,7 @@ public sealed class ModuleConfigurationTests
             options);
 
         Assert.Equal(TimeSpan.FromHours(24), options.StallTimeout);
+        Assert.Equal(TimeSpan.FromHours(2), options.MetadataTimeout);
         Assert.Equal(1.0, options.SeedRatioLimit);
         Assert.Null(options.SeedTimeLimit); // present and empty: no bound on time
     }

@@ -5,6 +5,7 @@ using Cinomni.Discovery;
 using Cinomni.Downloads;
 using Cinomni.Host.RateLimiting;
 using Cinomni.Host.Security;
+using Cinomni.Host.Storage;
 using Cinomni.Identity;
 using Cinomni.Import;
 using Cinomni.Library;
@@ -78,6 +79,12 @@ internal static class HostStartup
         await services.MigrateSubtitlesAsync();
         await services.MigrateRequestsAsync();
         await services.MigrateNotificationsAsync();
+
+        // What recovery hands back to the engine depends on there being room for it, and nothing has measured
+        // the volumes yet: the sampler is a hosted service, and those start with the server.
+        await StorageStartup.TakeFirstReadingAsync(
+            services, services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(StorageStartup)));
+
         await services.RecoverOperationsAsync();
         await services.RecoverDownloadsAsync();
         await services.RecoverImportsAsync();

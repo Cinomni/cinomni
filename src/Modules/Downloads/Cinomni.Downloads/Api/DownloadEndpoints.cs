@@ -28,6 +28,19 @@ public static class DownloadEndpoints
             return detail is null ? Results.NotFound() : Results.Ok(ToDetailDto(detail));
         });
 
+        // Beside the list and not in it: these have no task yet, so nothing here can be paused or removed.
+        group.MapGet("/waiting", async (IDownloadQuery query, CancellationToken cancellationToken) =>
+            Results.Ok((await query.ListWaitingAsync(cancellationToken)).Select(waiting => new
+            {
+                attemptId = waiting.AttemptId,
+                intentId = waiting.IntentId,
+                workId = waiting.WorkId,
+                failure = DownloadFailureWire.From(waiting.Why),
+                since = waiting.Since,
+                tries = waiting.Tries,
+                nextTryAt = waiting.NextTryAt,
+            })));
+
         group.MapPost("/{id:guid}/pause", async (Guid id, DownloadService service, CancellationToken cancellationToken) =>
         {
             try
@@ -63,6 +76,16 @@ public static class DownloadEndpoints
                         message =
                             "This download is held because torrent traffic is not verifiably leaving through "
                             + $"the tunnel ({exception.Reason}). It resumes on its own once the tunnel is back.",
+                    });
+                }
+                catch (StorageHoldException exception)
+                {
+                    return Results.Conflict(new
+                    {
+                        error = StorageHoldException.CodeOf(exception.Reason),
+                        message =
+                            "Downloads are waiting because the staging storage takes no more writes "
+                            + $"({exception.Reason}). They go on by themselves once it does, except those you paused.",
                     });
                 }
                 catch (DownloadStateConflictException exception)

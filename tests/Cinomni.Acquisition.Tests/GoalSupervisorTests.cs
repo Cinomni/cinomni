@@ -374,6 +374,9 @@ public sealed class GoalSupervisorTests : IAsyncLifetime
             IReadOnlyCollection<Guid> downloadTaskIds, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<DownloadImport>>([.. Imports.Values.Where(i => downloadTaskIds.Contains(i.DownloadTaskId))]);
 
+        public Task<IReadOnlyList<WaitingDownloadSummary>> ListWaitingAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task<IReadOnlyList<DownloadTaskSummary>> ListActiveAsync(CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 

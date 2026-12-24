@@ -1,5 +1,8 @@
 using Cinomni.Discovery.Contracts;
 using Cinomni.Downloads.Application;
+using Cinomni.Downloads.Contracts;
+using Cinomni.Downloads.Engine;
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Identifiers;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -66,7 +69,11 @@ public sealed class PrivateReleaseFileTests : IAsyncLifetime
     {
         _files.Failure = new HttpRequestException("The tracker did not answer with a release file.");
 
-        await Assert.ThrowsAsync<HttpRequestException>(() => AddAsync("https://private.example/download.php?id=3"));
+        var failure = await Assert.ThrowsAsync<HandOffException>(() => AddAsync("https://private.example/download.php?id=3"));
+
+        // The indexer's trouble, not the release's: the goal waits for it instead of ruling the release out.
+        Assert.Equal(FailureClass.Provider, failure.Failure.Class);
+        Assert.Equal(DownloadFailureCodes.IndexerUnavailable, failure.Failure.Code);
         Assert.Empty(_engine.Adds);
     }
 

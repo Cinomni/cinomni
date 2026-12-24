@@ -9,6 +9,7 @@ public static class DownloadCommandNames
     public const string SaveCheckpoints = "downloads.save-checkpoints";
     public const string TrimCheckpoints = "downloads.trim-checkpoints";
     public const string CheckTunnel = "downloads.check-tunnel";
+    public const string CheckStorage = "downloads.check-storage";
     public const string AdvanceUsenet = "downloads.advance-usenet";
     public const string RemoveGoalDownloads = "downloads.remove-goal-downloads";
 }
@@ -52,6 +53,13 @@ public sealed record TrimCheckpointsCommand : ICommand;
 /// and nothing else, and a re-run of the transition itself is refused by the state row.
 /// </summary>
 public sealed record CheckTunnelCommand : ICommand;
+
+/// <summary>
+/// Asks the storage guard whether the staging disk still takes writes, and holds or releases the
+/// downloads to match. Parameterless — driven by the platform scheduler. Idempotent: a run that finds
+/// the downloads already as the disk wants them writes nothing.
+/// </summary>
+public sealed record CheckStorageCommand : ICommand;
 
 /// <summary>
 /// Advances one in-flight Usenet download a short way. Parameterless and scheduled: a restart picks

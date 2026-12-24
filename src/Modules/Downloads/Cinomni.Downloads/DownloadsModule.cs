@@ -12,6 +12,7 @@ using Cinomni.Kernel.Diagnostics;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Net;
 using Cinomni.Operations;
+using Cinomni.Operations.Settings;
 using Cinomni.Torrent.Grpc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -29,6 +30,13 @@ namespace Cinomni.Downloads;
 public static class DownloadsModule
 {
     private static readonly TimeSpan CheckpointInterval = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How often the downloads are held to what the disk says. As often as the guard measures it: at
+    /// household speeds that is well under a gigabyte, which is what the reserve is for.
+    /// </summary>
+    private static readonly TimeSpan StorageWatchInterval = TimeSpan.FromSeconds(15);
+
     private static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan FetchConnectTimeout = TimeSpan.FromSeconds(10);
 
@@ -74,6 +82,10 @@ public static class DownloadsModule
         transfers.Validate();
         services.AddSingleton(transfers);
 
+        TransferLimits BindLimits(SettingsView view) => TransferSettingDefinitions.Bind(view, transfers);
+        services.AddSettingsCheck(TransferSettingDefinitions.All, BindLimits, TransferLimits.Check);
+        services.AddLiveOptions(BindLimits);
+
         services.AddIntegrationEvent<DownloadStarted>(DownloadEventNames.DownloadStarted);
         services.AddIntegrationEvent<MetadataReady>(DownloadEventNames.MetadataReady);
         services.AddIntegrationEvent<DownloadCompleted>(DownloadEventNames.DownloadCompleted);
@@ -104,6 +116,13 @@ public static class DownloadsModule
         services.AddScoped<ICommandHandler<CheckTunnelCommand>, CheckTunnelCommandHandler>();
         services.AddScheduledJob<CheckTunnelCommand>(
             "downloads.tunnel-watch", DownloadCommandNames.CheckTunnel, tunnel.PollInterval);
+
+        services.AddScoped<DownloadHolds>();
+        services.AddScoped<StorageWatchService>();
+        services.AddCommand<CheckStorageCommand>(DownloadCommandNames.CheckStorage);
+        services.AddScoped<ICommandHandler<CheckStorageCommand>, CheckStorageCommandHandler>();
+        services.AddScheduledJob<CheckStorageCommand>(
+            "downloads.storage-watch", DownloadCommandNames.CheckStorage, StorageWatchInterval);
 
         // Registered whether a server is set or not: without one, the advance is what fails a queued
         // Usenet release with that reason instead of leaving it queued.

@@ -26,4 +26,7 @@ public interface IDownloadQuery
     /// </summary>
     Task<IReadOnlyList<AttemptDownload>> FindByAttemptsAsync(
         IReadOnlyCollection<Guid> attemptIds, CancellationToken cancellationToken = default);
+
+    /// <summary>The releases handed over that are not downloads yet, oldest first, and what each waits for.</summary>
+    Task<IReadOnlyList<WaitingDownloadSummary>> ListWaitingAsync(CancellationToken cancellationToken = default);
 }

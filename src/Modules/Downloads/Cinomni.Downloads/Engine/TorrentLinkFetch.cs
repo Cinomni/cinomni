@@ -31,6 +31,24 @@ public static class TorrentLinkFetch
     /// <summary>How many redirects one link may take before the fetch gives up.</summary>
     public const int MaxRedirects = 5;
 
+    /// <summary>
+    /// <see cref="FetchAsync"/> for an add: a failure comes back as a <see cref="HandOffException"/> that
+    /// says whether the link or the indexer is to blame, because past this point an HTTP error of the
+    /// indexer and one of the engine's own control interface look the same.
+    /// </summary>
+    internal static async Task<FetchedTorrent> FetchForAddAsync(
+        HttpClient http, string url, ILogger logger, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await FetchAsync(http, url, logger, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new HandOffException(HandOffFailures.OfLink(ex), ex);
+        }
+    }
+
     public static async Task<FetchedTorrent> FetchAsync(
         HttpClient http, string url, ILogger logger, CancellationToken cancellationToken)
     {

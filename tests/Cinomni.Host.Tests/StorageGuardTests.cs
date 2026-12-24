@@ -3,7 +3,9 @@ using Cinomni.Host.Storage;
 using Cinomni.Kernel.Storage;
 using Cinomni.Operations.Settings;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Cinomni.Host.Tests;
 
@@ -231,6 +233,30 @@ public sealed class StorageGuardTests
         {
             File.Delete(file);
         }
+    }
+
+    [Fact]
+    public async Task The_first_reading_is_taken_before_anything_is_recovered_and_a_silent_mount_does_not_hold_the_start()
+    {
+        var fixture = new Fixture(floor: 5 * Gib, free: Gib);
+        Assert.True(fixture.Guard.Check(StorageArea.Staging).Allowed); // nothing has been measured yet
+        var services = new ServiceCollection()
+            .AddSingleton(fixture.Sampler)
+            .AddSingleton<TimeProvider>(fixture.Clock)
+            .BuildServiceProvider();
+
+        await StorageStartup.TakeFirstReadingAsync(services, NullLogger.Instance);
+        Assert.Equal(StorageReasons.BelowFloor, fixture.Guard.Check(StorageArea.Staging).Reason);
+
+        using var release = new ManualResetEventSlim();
+        fixture.Probe = _ =>
+        {
+            release.Wait();
+            return VolumeReading.Failed;
+        };
+        var start = StorageStartup.TakeFirstReadingAsync(services, NullLogger.Instance, TimeSpan.FromMilliseconds(50));
+        await start.WaitAsync(TimeSpan.FromSeconds(10));
+        release.Set();
     }
 
     [Fact]

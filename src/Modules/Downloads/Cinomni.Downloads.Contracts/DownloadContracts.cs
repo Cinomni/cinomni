@@ -135,6 +135,25 @@ public sealed record TunnelEgressStatus(
 /// It is what lets an operator's view put a transfer under the title it serves instead of beside it.
 /// Trailing optional for wire stability; absent reads as empty.
 /// </param>
+/// <param name="StorageHeld">
+/// Whether this task is paused because the staging storage takes no more writes. Beside
+/// <see cref="DownloadState.Paused"/> for the same reason as <paramref name="NetworkHeld"/>; both can be
+/// true at once.
+/// </param>
+/// <param name="HoldCode">
+/// What holds it, one of <see cref="DownloadFailureCodes"/>; null when nothing does, which includes a
+/// download a person paused.
+/// </param>
+/// <param name="HeldSince">Since when.</param>
+/// <param name="StalledSince">
+/// Since when a transfer that should be moving has not; null while it moves, and while it waits for
+/// something else.
+/// </param>
+/// <param name="GivesUpAt">
+/// When a stalled transfer is given up, if it does not move before: it fails and its goal looks for
+/// another release. Null with <paramref name="StalledSince"/>.
+/// </param>
+/// <param name="Failure">Why it failed; null for any task that has not.</param>
 public sealed record DownloadTaskSummary(
     DownloadTaskId Id,
     string InfoHash,
@@ -146,7 +165,13 @@ public sealed record DownloadTaskSummary(
     int NumPeers,
     int NumSeeds,
     bool NetworkHeld = false,
-    IReadOnlyList<Guid>? IntentIds = null)
+    IReadOnlyList<Guid>? IntentIds = null,
+    bool StorageHeld = false,
+    string? HoldCode = null,
+    DateTimeOffset? HeldSince = null,
+    DateTimeOffset? StalledSince = null,
+    DateTimeOffset? GivesUpAt = null,
+    Failure? Failure = null)
 {
     public IReadOnlyList<Guid> IntentIds { get; init; } = IntentIds ?? [];
 }
@@ -169,7 +194,13 @@ public sealed record DownloadTaskWire(
     int NumPeers,
     int NumSeeds,
     bool NetworkHeld = false,
-    IReadOnlyList<string>? IntentIds = null)
+    IReadOnlyList<string>? IntentIds = null,
+    bool StorageHeld = false,
+    string? HoldCode = null,
+    DateTimeOffset? HeldSince = null,
+    DateTimeOffset? StalledSince = null,
+    DateTimeOffset? GivesUpAt = null,
+    DownloadFailureWire? Failure = null)
 {
     public IReadOnlyList<string> IntentIds { get; init; } = IntentIds ?? [];
 
@@ -184,8 +215,36 @@ public sealed record DownloadTaskWire(
         task.NumPeers,
         task.NumSeeds,
         task.NetworkHeld,
-        task.IntentIds.Select(id => id.ToString()).ToList());
+        task.IntentIds.Select(id => id.ToString()).ToList(),
+        task.StorageHeld,
+        task.HoldCode,
+        task.HeldSince,
+        task.StalledSince,
+        task.GivesUpAt,
+        DownloadFailureWire.From(task.Failure));
 }
+
+/// <summary>Why a download failed or waits, with its class as a name.</summary>
+public sealed record DownloadFailureWire(string Reason, string Class, string? Code)
+{
+    public static DownloadFailureWire? From(Failure? failure) =>
+        failure is null ? null : new DownloadFailureWire(failure.Reason, failure.Class.ToWire(), failure.Code);
+}
+
+/// <summary>
+/// A release that was chosen and handed over, and is not a download yet: the engine, the indexer, the
+/// tunnel or the disk is in the way. It is tried again by itself.
+/// </summary>
+/// <param name="Why">What it waits for.</param>
+/// <param name="NextTryAt">When it is tried again, or null when that depends on how often it already was.</param>
+public sealed record WaitingDownloadSummary(
+    Guid AttemptId,
+    Guid IntentId,
+    Guid WorkId,
+    Failure Why,
+    DateTimeOffset Since,
+    int Tries,
+    DateTimeOffset? NextTryAt);
 
 /// <summary>Projection of one file inside a torrent and its selected priority.</summary>
 public sealed record DownloadFileSummary(

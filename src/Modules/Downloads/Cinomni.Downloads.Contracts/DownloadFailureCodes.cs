@@ -39,8 +39,14 @@ public static class DownloadFailureCodes
     /// <summary>Downloads are held because torrent traffic is not verifiably inside the tunnel.</summary>
     public const string NetworkHeld = "downloads.network_held";
 
-    /// <summary>Downloads wait because the staging disk is below its reserve, or cannot be reached.</summary>
+    /// <summary>Downloads wait because the staging disk is below its reserve.</summary>
     public const string StorageLow = "downloads.storage_low";
+
+    /// <summary>Downloads wait because the staging folder is not there, which is what a missing mount looks like.</summary>
+    public const string StorageUnavailable = "downloads.storage_unavailable";
+
+    /// <summary>The download client already has this torrent, saving somewhere this installation does not manage.</summary>
+    public const string HeldElsewhere = "downloads.held_elsewhere";
 
     /// <summary>No Usenet server is configured.</summary>
     public const string UsenetNotConfigured = "downloads.usenet_not_configured";

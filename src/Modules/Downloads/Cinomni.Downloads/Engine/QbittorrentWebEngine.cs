@@ -41,7 +41,7 @@ public sealed class QbittorrentWebEngine(
         else if (hash is null)
         {
             var http = httpClientFactory.CreateClient(TorrentFetchClient);
-            var fetched = await TorrentLinkFetch.FetchAsync(http, reference, logger, cancellationToken);
+            var fetched = await TorrentLinkFetch.FetchForAddAsync(http, reference, logger, cancellationToken);
             if (fetched.Magnet is { } magnet)
             {
                 // The link redirected to a magnet: from here it is treated as one the indexer gave directly.
@@ -59,7 +59,7 @@ public sealed class QbittorrentWebEngine(
 
         if (hash is null)
         {
-            throw new InvalidOperationException("The download reference did not yield an info-hash.");
+            throw new HandOffException(HandOffFailures.LinkUnusable);
         }
 
         var existing = await GetStatusAsync(hash, cancellationToken);
@@ -69,8 +69,7 @@ public sealed class QbittorrentWebEngine(
             // to the client itself is theirs: taking it over would let Cinomni pause, move or delete it.
             if (!await SavesToAsync(hash, request.StagingRoot ?? request.SavePath, cancellationToken))
             {
-                throw new InvalidOperationException(
-                    "This torrent is already in qBittorrent, saving somewhere Cinomni does not manage; it is left alone.");
+                throw new HandOffException(HandOffFailures.HeldElsewhere);
             }
 
             return new TorrentAdded(hash, existing.Name, Resumed: true);
@@ -204,7 +203,7 @@ public sealed class QbittorrentWebEngine(
             // Never the link as it arrived: qBittorrent splits "urls" on line breaks, and a feed could
             // hide a second torrent or an internal URL behind one. Rebuilt, it is one magnet and nothing else.
             var magnet = MagnetLink.Canonical(reference)
-                ?? throw new InvalidOperationException("The download reference is not a magnet with an info-hash.");
+                ?? throw new HandOffException(HandOffFailures.LinkUnusable);
             content.Add(new StringContent(magnet), "urls");
         }
         else
