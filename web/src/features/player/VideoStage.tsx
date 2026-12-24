@@ -374,7 +374,15 @@ export function VideoStage({
       finished = false
       setEnded(false)
     }
-    const onPlayingOnce = () => playingRef.current?.()
+    // The first report does not wait for its turn: until there is one, the server cannot tell a player that died
+    // from one in the background, and keeps its stream for longer.
+    let announced = false
+    const onPictureMoving = () => {
+      playingRef.current?.()
+      if (announced) return
+      announced = true
+      reportNow()
+    }
     // In sight again, it says so at once: a page suspended for long finds out here that its stream is over.
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') void reportOnLeave()
@@ -396,7 +404,7 @@ export function VideoStage({
     element.addEventListener('seeked', reportAfterSeek)
     element.addEventListener('ended', onEnded)
     element.addEventListener('play', onPlay)
-    element.addEventListener('playing', onPlayingOnce)
+    element.addEventListener('playing', onPictureMoving)
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('pagehide', onPageHide)
     window.addEventListener('pageshow', onPageShow)
@@ -409,7 +417,7 @@ export function VideoStage({
       element.removeEventListener('seeked', reportAfterSeek)
       element.removeEventListener('ended', onEnded)
       element.removeEventListener('play', onPlay)
-      element.removeEventListener('playing', onPlayingOnce)
+      element.removeEventListener('playing', onPictureMoving)
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('pagehide', onPageHide)
       window.removeEventListener('pageshow', onPageShow)

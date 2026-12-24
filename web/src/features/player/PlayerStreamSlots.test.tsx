@@ -219,6 +219,18 @@ describe('telling the server whether anybody can see the player', () => {
     expect(vi.mocked(playbackApi.progress).mock.lastCall?.[1].isHidden).toBe(false)
   })
 
+  it('reports as soon as the film plays, so one that dies in its first seconds is known to have been watched', async () => {
+    renderPlayer()
+    const video = await theVideo()
+    expect(playbackApi.progress).not.toHaveBeenCalled()
+
+    playAt(video, 0)
+    playAt(video, 1)
+
+    expect(playbackApi.progress).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(playbackApi.progress).mock.lastCall?.[1].isHidden).toBe(false)
+  })
+
   it('reports a page the browser keeps for Back as hidden, whatever it still says of itself', async () => {
     renderPlayer()
     await theVideo()
