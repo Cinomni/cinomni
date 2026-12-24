@@ -175,6 +175,27 @@ public sealed class AdoptedMediaFileTests : IAsyncLifetime
             tracked.Select(f => (f.FullPath, f.IsCurrent)).Order());
     }
 
+    [Fact]
+    public async Task Whoever_had_a_file_last_answers_for_it_however_old_its_asset_is()
+    {
+        var wrong = await AddMovieAsync();
+        var right = Uuid7.New();
+        var older = Uuid7.New();
+        var newer = Uuid7.New();
+        await CommandAsync(c => c.AttachMediaFileAsync(
+            Attach(older, right, revision: 1) with { FullPath = "/media/more/Nosferatu.1922.mkv" }));
+        await CommandAsync(c => c.AttachMediaFileAsync(Attach(newer, wrong, revision: 1)));
+
+        // The file is given to the title whose asset was there first, and that one goes too.
+        await CommandAsync(c => c.ForgetFileAsync(newer, revision: 2));
+        await CommandAsync(c => c.AttachMediaFileAsync(Attach(older, right, revision: 2)));
+        await CommandAsync(c => c.ForgetFileAsync(older, revision: 3));
+
+        await using var scope = _provider.CreateAsyncScope();
+        var tracked = Assert.Single(await scope.ServiceProvider.GetRequiredService<ILibraryQuery>().FindFilesAsync([FilmPath]));
+        Assert.Equal((older, right), (tracked.AssetId, tracked.WorkId));
+    }
+
     // -- helpers ---------------------------------------------------------------------------------
 
     private static AttachMediaFileRequest Attach(Guid assetId, Guid workId, int revision) => new(

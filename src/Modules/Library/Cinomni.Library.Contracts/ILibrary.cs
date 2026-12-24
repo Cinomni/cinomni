@@ -208,7 +208,8 @@ public interface ILibraryQuery
 
     /// <summary>
     /// What the library holds at each of <paramref name="fullPaths"/>, whatever state it is in; a path it
-    /// has never held is simply absent. A live version answers before a retired one, and then the newest.
+    /// has never held is simply absent. A live version answers before a retired one, and then the one that was
+    /// live last: an asset can be older than another and have had the file after it.
     /// </summary>
     Task<IReadOnlyList<TrackedMediaFile>> FindFilesAsync(
         IReadOnlyCollection<string> fullPaths,

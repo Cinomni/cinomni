@@ -180,14 +180,17 @@ public sealed class LibraryQuery(LibraryDbContext dbContext) : ILibraryQuery
                 a => a.Id,
                 (v, a) => new
                 {
-                    a.Id, a.WorkId, a.State, a.FileRevision, a.CreatedAt, v.FullPath, v.Origin, Live = v.RetiredAt == null, IsCurrent = v.Id == a.PrimaryVersionId,
+                    a.Id, a.WorkId, a.State, a.FileRevision, a.CreatedAt, v.FullPath, v.Origin, v.RetiredAt, IsCurrent = v.Id == a.PrimaryVersionId,
                     Units = a.UnitLinks.Select(l => l.UnitId).ToList(),
                 })
             .ToListAsync(cancellationToken);
 
         return rows
             .GroupBy(row => row.FullPath, StringComparer.Ordinal)
-            .Select(group => group.OrderByDescending(row => row.Live).ThenByDescending(row => row.CreatedAt).First())
+            .Select(group => group
+                .OrderByDescending(row => row.RetiredAt ?? DateTimeOffset.MaxValue)
+                .ThenByDescending(row => row.CreatedAt)
+                .First())
             .Select(row => new TrackedMediaFile(
                 row.Id, row.WorkId, row.State, row.FullPath, row.Origin, row.Units, row.FileRevision, row.IsCurrent))
             .ToList();
