@@ -373,8 +373,9 @@ bash scripts/e2e-up.sh && npx playwright test; bash scripts/e2e-down.sh
 ```
 
 It needs `ffmpeg` with `libx265`, `psql` and PostgreSQL on port 5442 (the compose file above). Set `CHROME` to use a
-Chromium you already have. One worker, about four minutes. A journey that fails keeps a trace and a screenshot for
-a week in CI; a trace can hold a session token and the run's throwaway passwords, so it is never kept on success.
+Chromium you already have. One worker, about fifteen minutes. A journey that fails leaves a screenshot and, on your own
+machine, a trace and a report. Those two can hold a session token and the run's throwaway passwords, so CI neither
+makes nor uploads them; it keeps the screenshots for a week.
 Adding a journey means adding its row to `tests/BETA-JOURNEYS.md`; upgrading Playwright means updating the
 provenance table in `tests/e2e/README.md` (section 9's rule for a third-party component).
 

@@ -25,14 +25,15 @@ export default defineConfig({
   retries: 0,
   timeout: 120_000,
   expect: { timeout: 20_000 },
-  reporter: [['list'], ['html', { open: 'never' }]],
+  // The HTML report prints what each step typed, so like the trace below it is made only on the machine that ran it.
+  reporter: process.env.CI ? [['list']] : [['list'], ['html', { open: 'never' }]],
   outputDir: 'test-results',
   use: {
     baseURL,
     launchOptions,
-    // A trace carries the session token and the run's passwords, so it is kept only when a test failed
-    // and the CI job uploads it for a week at most.
-    trace: 'retain-on-failure',
+    // A trace carries the session token and the run's passwords. What CI keeps of a failed run can be downloaded by
+    // others, so none is made there; run the journey locally to get one.
+    trace: process.env.CI ? 'off' : 'retain-on-failure',
     screenshot: 'only-on-failure',
     actionTimeout: 15_000,
     navigationTimeout: 30_000,
