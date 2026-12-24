@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { acquisitionApi, monitoringApi } from '@/api/endpoints'
+import { acquisitionApi, decisionApi, monitoringApi } from '@/api/endpoints'
 import type {
   AcquisitionAttempt,
   AcquisitionIntentDetail as AcquisitionIntentDetailWire,
@@ -12,9 +12,14 @@ import { renderWithProviders } from '@/test/render'
 import { IntentDetail } from './IntentDetail'
 
 vi.mock('@/api/endpoints', () => ({
-  acquisitionApi: { intent: vi.fn(), retry: vi.fn() },
+  acquisitionApi: { intent: vi.fn(), retry: vi.fn(), cancelAttempt: vi.fn() },
   monitoringApi: { searchTarget: vi.fn() },
+  decisionApi: { exclusions: vi.fn(), liftExclusion: vi.fn(), evaluations: vi.fn(), search: vi.fn() },
 }))
+
+beforeEach(() => {
+  vi.mocked(decisionApi.exclusions).mockResolvedValue([])
+})
 
 function anIntent(overrides: Partial<AcquisitionIntentSummary> = {}): AcquisitionIntentSummary {
   return {
@@ -236,5 +241,97 @@ describe('IntentDetail', () => {
 
     expect(await screen.findByText('Downloading')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Retry now' })).not.toBeInTheDocument()
+  })
+
+  it('IntentDetail_says_whose_fault_the_last_failure_was_and_what_happens_next', async () => {
+    vi.mocked(acquisitionApi.intent).mockResolvedValue(
+      aDetail({
+        intent: anIntent({
+          state: 'Searching',
+          lastFailure: {
+            reason: 'The download disk is full.',
+            class: 'Environment',
+            code: 'downloads.storage_low',
+            at: new Date().toISOString(),
+          },
+          nextAction: 'Search',
+          nextActionAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+          outsideFailures: 3,
+        }),
+      }),
+    )
+
+    renderWithProviders(<IntentDetail intentId="intent-1" title="Film" open onClose={() => {}} />)
+
+    expect(await screen.findByText('Paused: the download disk is nearly full')).toBeInTheDocument()
+    expect(screen.getByText('This installation')).toBeInTheDocument()
+    expect(screen.getByText(/the same release is tried again/i)).toBeInTheDocument()
+    expect(screen.getByText(/It has happened 3 times in a row/)).toBeInTheDocument()
+    expect(screen.getByText(/Search again in 10 min/)).toBeInTheDocument()
+  })
+
+  it('IntentDetail_calls_off_the_attempt_only_after_confirmation_and_can_hold_the_release_back', async () => {
+    const user = userEvent.setup()
+    vi.mocked(acquisitionApi.intent).mockResolvedValue(aDetail({ intent: anIntent({ state: 'Downloading' }) }))
+    vi.mocked(acquisitionApi.cancelAttempt).mockResolvedValue(anIntent({ state: 'Searching' }))
+
+    renderWithProviders(<IntentDetail intentId="intent-1" title="Film" open onClose={() => {}} />)
+    await user.click(await screen.findByRole('button', { name: 'Cancel this attempt' }))
+
+    // Nothing is sent by opening the question.
+    expect(acquisitionApi.cancelAttempt).not.toHaveBeenCalled()
+    expect(screen.getByText(/costs no attempt/i)).toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: /never offer it/i }))
+    expect(screen.getByText(/counts as one of the goal/i)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Cancel attempt' }))
+
+    await waitFor(() => expect(acquisitionApi.cancelAttempt).toHaveBeenCalledWith('intent-1', true))
+  })
+
+  it('IntentDetail_shows_the_server_refusal_when_the_attempt_cannot_be_called_off', async () => {
+    const user = userEvent.setup()
+    vi.mocked(acquisitionApi.intent).mockResolvedValue(aDetail({ intent: anIntent({ state: 'Importing' }) }))
+    vi.mocked(acquisitionApi.cancelAttempt).mockRejectedValue(new Error('Nothing is in progress for this goal.'))
+
+    renderWithProviders(<IntentDetail intentId="intent-1" title="Film" open onClose={() => {}} />)
+    await user.click(await screen.findByRole('button', { name: 'Cancel this attempt' }))
+    await user.click(screen.getByRole('button', { name: 'Cancel attempt' }))
+
+    expect(await screen.findByText('Nothing is in progress for this goal.')).toBeInTheDocument()
+  })
+
+  it('IntentDetail_lists_the_releases_held_back_and_lets_one_back_in', async () => {
+    const user = userEvent.setup()
+    vi.mocked(acquisitionApi.intent).mockResolvedValue(aDetail({ intent: anIntent({ state: 'Searching' }) }))
+    vi.mocked(decisionApi.exclusions).mockResolvedValue([
+      { id: 'ex-1', targetId: 'target-1', releaseGuid: 'guid-bad', reason: 'Stalled for a day.', createdAt: '2026-05-01T10:00:00Z' },
+    ])
+    vi.mocked(decisionApi.liftExclusion).mockResolvedValue(undefined)
+
+    renderWithProviders(<IntentDetail intentId="intent-1" title="Film" open onClose={() => {}} />)
+    expect(await screen.findByText('Stalled for a day.', { exact: false })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Let it back in/ }))
+
+    await waitFor(() => expect(decisionApi.liftExclusion).toHaveBeenCalledWith('ex-1'))
+  })
+
+  it('IntentDetail_names_the_class_and_code_of_an_attempt_that_failed', async () => {
+    vi.mocked(acquisitionApi.intent).mockResolvedValue(
+      aDetail({
+        attempts: [
+          anAttempt({
+            state: 'FailedDownload',
+            failureReason: 'No progress for a day.',
+            failureClass: 'Release',
+            failureCode: 'downloads.stalled',
+          }),
+        ],
+      }),
+    )
+
+    renderWithProviders(<IntentDetail intentId="intent-1" title="Film" open onClose={() => {}} />)
+
+    expect(await screen.findByText('The release')).toBeInTheDocument()
+    expect(screen.getByText(/downloads\.stalled/)).toBeInTheDocument()
   })
 })

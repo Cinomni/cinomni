@@ -10,7 +10,11 @@ vi.mock('@/api/endpoints', () => ({
   acquisitionApi: { intents: vi.fn(), intent: vi.fn() },
   catalogApi: { list: vi.fn() },
   monitoringApi: { targets: vi.fn().mockResolvedValue([]) },
-  downloadsApi: { list: vi.fn().mockResolvedValue([]), tunnel: vi.fn().mockRejectedValue(new Error('not needed')) },
+  downloadsApi: {
+    list: vi.fn().mockResolvedValue([]),
+    tunnel: vi.fn().mockRejectedValue(new Error('not needed')),
+    waiting: vi.fn().mockResolvedValue([]),
+  },
 }))
 
 function aTransfer(overrides: Partial<DownloadTaskSummary> = {}): DownloadTaskSummary {
@@ -116,5 +120,47 @@ describe('ActivityPage', () => {
 
     expect(await screen.findByRole('heading', { name: 'In progress' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Needs attention' })).not.toBeInTheDocument()
+  })
+
+  it('ActivityPage_lists_a_release_waiting_to_start_with_its_cause_and_next_try', async () => {
+    vi.mocked(catalogApi.list).mockResolvedValue([aWork({ id: 'w1', title: 'Arrival' })])
+    vi.mocked(acquisitionApi.intents).mockResolvedValue([anIntent('i1', 'w1', 'CandidateSelected')])
+    vi.mocked(downloadsApi.waiting).mockResolvedValue([
+      {
+        attemptId: 'a1',
+        intentId: 'i1',
+        workId: 'w1',
+        failure: { reason: 'The engine is not running.', class: 'Environment', code: 'downloads.engine_unavailable' },
+        since: new Date(Date.now() - 20 * 60_000).toISOString(),
+        tries: 4,
+        nextTryAt: new Date(Date.now() + 8 * 60_000).toISOString(),
+      },
+    ])
+
+    renderWithProviders(<ActivityPage />)
+
+    const waiting = within(await screen.findByRole('region', { name: 'Waiting to start' }))
+    expect(waiting.getByText('Arrival')).toBeInTheDocument()
+    expect(waiting.getByText('The download engine is not available')).toBeInTheDocument()
+    expect(waiting.getByText(/tried 4 times/)).toBeInTheDocument()
+    expect(waiting.getByText(/Next try in 8 min/)).toBeInTheDocument()
+  })
+
+  it('ActivityPage_shows_under_a_goal_what_went_wrong_and_what_it_does_next', async () => {
+    vi.mocked(catalogApi.list).mockResolvedValue([aWork({ id: 'w1', title: 'Arrival' })])
+    vi.mocked(acquisitionApi.intents).mockResolvedValue([
+      {
+        ...anIntent('i1', 'w1', 'Searching'),
+        lastFailure: { reason: 'x', class: 'Provider', code: 'downloads.indexer_unavailable', at: new Date().toISOString() },
+        nextAction: 'Search',
+        nextActionAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+      },
+    ])
+
+    renderWithProviders(<ActivityPage />)
+
+    expect(await screen.findByText('An indexer')).toBeInTheDocument()
+    expect(screen.getByText('The indexer could not be reached to fetch the release')).toBeInTheDocument()
+    expect(screen.getByText(/Search again in 15 min/)).toBeInTheDocument()
   })
 })

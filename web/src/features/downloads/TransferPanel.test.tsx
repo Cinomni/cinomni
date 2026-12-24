@@ -268,3 +268,51 @@ describe('TransferPanel network-held state', () => {
     await waitFor(() => expect(downloadsApi.resume).toHaveBeenCalledWith('task-5', true))
   })
 })
+
+describe('TransferPanel waits and failures', () => {
+  it('TransferPanel_explains_a_hold_by_the_disk_and_offers_no_resume_that_would_be_refused', async () => {
+    vi.mocked(downloadsApi.list).mockResolvedValue([
+      aTask({
+        state: 'Paused',
+        storageHeld: true,
+        holdCode: 'downloads.storage_low',
+        heldSince: '2026-07-30T10:00:00Z',
+      }),
+    ])
+
+    renderTransfers()
+
+    expect(await screen.findByText('Waiting for disk space')).toBeInTheDocument()
+    expect(screen.getByText(/carries on by itself once there is room again/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Resume' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Resume anyway' })).not.toBeInTheDocument()
+  })
+
+  it('TransferPanel_says_since_when_a_transfer_is_stalled_and_when_it_is_given_up', async () => {
+    vi.mocked(downloadsApi.list).mockResolvedValue([
+      aTask({
+        stalledSince: new Date(Date.now() - 3 * 3600_000).toISOString(),
+        givesUpAt: new Date(Date.now() + 5 * 3600_000).toISOString(),
+      }),
+    ])
+
+    renderTransfers()
+
+    expect(await screen.findByText(/Stalled since 3h ago/)).toBeInTheDocument()
+    expect(screen.getByText(/it is given up on and another release is looked for/)).toBeInTheDocument()
+  })
+
+  it('TransferPanel_names_why_a_transfer_failed_and_what_that_means', async () => {
+    vi.mocked(downloadsApi.list).mockResolvedValue([
+      aTask({
+        state: 'Error',
+        failure: { reason: 'raw', class: 'Environment', code: 'downloads.storage_error' },
+      }),
+    ])
+
+    renderTransfers()
+
+    expect(await screen.findByText('The download could not be written to disk.')).toBeInTheDocument()
+    expect(screen.getByText(/the same release is tried again/i)).toBeInTheDocument()
+  })
+})

@@ -13,9 +13,11 @@ import type {
 import { PageHeader } from '@/components/PageHeader'
 import { PosterArt } from '@/components/media/MediaPoster'
 import { PipelineSteps } from '@/components/media/PipelineSteps'
+import { Badge } from '@/ui/Badge'
 import { TransferPanel } from '@/features/downloads/TransferPanel'
 import { errorMessage } from '@/lib/api'
-import { formatEpisodeCode } from '@/lib/format'
+import { formatEpisodeCode, formatRelative } from '@/lib/format'
+import { failureClassLabel, failureClassTone, failureText, formatDue } from '@/lib/recovery'
 import { workPath } from '@/lib/routes'
 import { intentLabel, intentPipeline } from '@/lib/status'
 import { useFallbackRefetchInterval } from '@/realtime/useRealtimeStatus'
@@ -25,6 +27,7 @@ import { ActivityIcon } from '@/ui/icons'
 import { EmptyState } from '@/ui/EmptyState'
 import { ErrorState } from '@/ui/ErrorState'
 import { Skeleton } from '@/ui/Skeleton'
+import { GoalStatus } from './GoalStatus'
 import { IntentDetail } from './IntentDetail'
 
 type Group = 'attention' | 'progress' | 'done'
@@ -46,7 +49,8 @@ const GROUPS: readonly { key: Group; title: string; description: string }[] = [
   {
     key: 'attention',
     title: 'Needs attention',
-    description: 'Every attempt was used without an acceptable release. Open the attempts to see why, or search yourself.',
+    description:
+      'These gave up, or used every attempt without an acceptable release, and are not searched again until somebody retries. Open one to see why, retry it, or search yourself.',
   },
   { key: 'progress', title: 'In progress', description: 'Searching, downloading or importing right now.' },
   { key: 'done', title: 'Done', description: 'Reached the library.' },
@@ -118,6 +122,15 @@ export function ActivityPage() {
     }
   }, [transfers.data, intents])
 
+  // Releases that were chosen and are not a download yet because the engine, the indexer, the tunnel or
+  // the disk is in the way. They have no transfer to show, so without this list they would look lost.
+  const waiting = useQuery({
+    queryKey: ['downloads', 'waiting'],
+    queryFn: downloadsApi.waiting,
+    refetchInterval: useFallbackRefetchInterval(5_000),
+  })
+  const waitingRows = waiting.data ?? []
+
   const [selectedIntent, setSelectedIntent] = useState<AcquisitionIntentSummary | null>(null)
 
   return (
@@ -131,6 +144,12 @@ export function ActivityPage() {
         <Alert tone="warning" className="mb-6">
           {errorMessage(transfers.error, 'Live transfer figures could not be read.')} Titles below still show
           where each one stands.
+        </Alert>
+      )}
+
+      {waiting.isError && (
+        <Alert tone="warning" className="mb-6">
+          {errorMessage(waiting.error, 'What is waiting to start could not be read.')}
         </Alert>
       )}
 
@@ -154,7 +173,7 @@ export function ActivityPage() {
           message={errorMessage(worksErrorObj)}
           onRetry={() => void refetchWorks()}
         />
-      ) : intents.length === 0 && unclaimed.length === 0 ? (
+      ) : intents.length === 0 && unclaimed.length === 0 && waitingRows.length === 0 ? (
         <EmptyState
           icon={<ActivityIcon className="size-9" />}
           title="Nothing in progress"
@@ -196,6 +215,47 @@ export function ActivityPage() {
               </section>
             )
           })}
+
+          {waitingRows.length > 0 && (
+            <section aria-labelledby="activity-waiting">
+              <div className="mb-2 flex items-baseline gap-3">
+                <h2 id="activity-waiting" className="text-section text-fg">
+                  Waiting to start
+                </h2>
+                <span className="text-meta tabular-nums text-faint">{waitingRows.length}</span>
+              </div>
+              <p className="mb-4 text-meta text-muted">
+                A release was chosen but cannot be handed to the download client yet. Each one is tried again
+                by itself, and nothing is set aside while the cause is outside the release.
+              </p>
+              <ul className="divide-y divide-line-soft">
+                {waitingRows.map((row) => {
+                  const intent = intents.find((candidate) => candidate.id === row.intentId)
+                  const rowTitle = [
+                    workFor(row.workId)?.title ?? 'Unknown title',
+                    intent ? unitLabel(targetById.get(intent.targetId)) : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')
+                  return (
+                    <li key={row.attemptId} className="space-y-1 py-4 text-meta">
+                      <p className="text-card font-semibold text-fg">{rowTitle}</p>
+                      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-fg">
+                        <Badge tone={failureClassTone[row.failure.class]}>
+                          {failureClassLabel[row.failure.class]}
+                        </Badge>
+                        <span className="min-w-0 break-words">{failureText(row.failure)}</span>
+                      </p>
+                      <p className="text-muted">
+                        Waiting since {formatRelative(row.since)}, tried {row.tries} {row.tries === 1 ? 'time' : 'times'}.{' '}
+                        {row.nextTryAt ? `Next try ${formatDue(row.nextTryAt)}.` : 'It is tried again soon.'}
+                      </p>
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+          )}
 
           {unclaimed.length > 0 && (
             <section aria-labelledby="activity-other-transfers">
@@ -268,6 +328,10 @@ function IntentRow({
   return (
     <li className="py-4">
       <IntentSummaryLine intent={intent} work={work} unit={unit} title={title} onOpen={onOpen} />
+      {/* Why it is not further on and what it does next, indented to the text column past the poster. */}
+      <div className="mt-3 sm:pl-15">
+        <GoalStatus intent={intent} compact />
+      </div>
       {isMissingTransfer && (
         <Alert tone="warning" className="mt-4 sm:ml-15">
           No torrent is running for this title in the download client, so there is nothing to show progress

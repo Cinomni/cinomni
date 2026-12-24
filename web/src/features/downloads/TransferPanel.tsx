@@ -6,7 +6,8 @@ import { MediaStatus, StatusGlyph } from '@/components/media/MediaStatus'
 import { DownloadDetail } from '@/features/downloads/DownloadDetail'
 import { ApiError, errorMessage } from '@/lib/api'
 import { cn } from '@/lib/cn'
-import { asPercent, formatRate } from '@/lib/format'
+import { asPercent, formatDateTime, formatRate, formatRelative } from '@/lib/format'
+import { failureClassConsequence, failureText, formatDue } from '@/lib/recovery'
 import { downloadLabel, downloadMediaState } from '@/lib/status'
 import { tunnelPolicyLabel, tunnelReasonSentence } from '@/lib/tunnel'
 import { Alert } from '@/ui/Alert'
@@ -53,6 +54,7 @@ export function TransferPanel({ task, tunnel, variant = 'nested' }: TransferPane
   // becoming held between the last poll and the click.
   const refusedForNetworkHold =
     resume.isError && resume.error instanceof ApiError && resume.error.code === 'downloads.network_held'
+  const isStorageHeld = task.storageHeld === true
   const isHeld = task.networkHeld || refusedForNetworkHold
   const canOverride = tunnel?.policy === 'PauseAndAlert'
   const otherResumeError = resume.isError && !refusedForNetworkHold ? errorMessage(resume.error) : null
@@ -80,6 +82,18 @@ export function TransferPanel({ task, tunnel, variant = 'nested' }: TransferPane
                 Network held
               </span>
             )}
+            {isStorageHeld && (
+              <span className="inline-flex items-center gap-1.5 text-meta text-warning">
+                <StatusGlyph state="missing" />
+                {task.holdCode === 'downloads.storage_unavailable' ? 'Waiting for the disk' : 'Waiting for disk space'}
+              </span>
+            )}
+            {task.stalledSince && (
+              <span className="inline-flex items-center gap-1.5 text-meta text-warning">
+                <StatusGlyph state="missing" />
+                Stalled since {formatRelative(task.stalledSince)}
+              </span>
+            )}
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
@@ -88,7 +102,8 @@ export function TransferPanel({ task, tunnel, variant = 'nested' }: TransferPane
               Pause
             </Button>
           )}
-          {isPaused && !isHeld && (
+          {/* A transfer the disk holds goes on by itself, and a resume is refused until it has room. */}
+          {isPaused && !isHeld && !isStorageHeld && (
             <Button size="sm" variant="ghost" loading={resume.isPending} onClick={() => resume.mutate(false)}>
               Resume
             </Button>
@@ -127,6 +142,42 @@ export function TransferPanel({ task, tunnel, variant = 'nested' }: TransferPane
       </div>
 
       <TransferStats task={task} percent={percent} />
+
+      {isStorageHeld && (
+        <Alert tone="warning" className="mt-3">
+          <p>
+            {task.holdCode === 'downloads.storage_unavailable'
+              ? 'This transfer is paused because the download folder is not there: a disk or mount is missing.'
+              : 'This transfer is paused because the download disk is below its free-space floor.'}{' '}
+            It carries on by itself once there is room again{task.heldSince ? `; it has waited since ${formatDateTime(task.heldSince)}` : ''}.
+            Nothing is given up while the cause is the disk.
+          </p>
+        </Alert>
+      )}
+
+      {task.stalledSince && task.state !== 'Error' && (
+        <Alert tone="warning" className="mt-3">
+          <p>
+            This transfer should be moving and has not since {formatDateTime(task.stalledSince)}.{' '}
+            {task.givesUpAt
+              ? `If it does not move before ${formatDateTime(task.givesUpAt)} (${formatDue(task.givesUpAt)}), it is given up on and another release is looked for.`
+              : 'It is given up on once the stall timeout passes.'}
+          </p>
+        </Alert>
+      )}
+
+      {task.state === 'Error' && task.failure && (
+        <Alert tone="danger" className="mt-3">
+          <p>{failureText(task.failure)}.</p>
+          <p className="mt-1">{failureClassConsequence[task.failure.class]}</p>
+        </Alert>
+      )}
+
+      {task.deletesFilesAfterSeeding && (
+        <p className="mt-3 text-meta text-muted">
+          Its import was discarded: the files are deleted as soon as nothing is owed to the swarm.
+        </p>
+      )}
 
       {isPaused && isHeld && (
         <Alert tone="warning" className="mt-3">
