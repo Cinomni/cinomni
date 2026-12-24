@@ -69,6 +69,7 @@ var resetting = Environment.GetEnvironmentVariable("CINOMNI_E2E_RESET") != "0";
 if (resetting && File.Exists(stateFile))
 {
     File.Delete(stateFile);
+    File.Delete(stateFile + ".hold");
 }
 
 var engine = new FixtureTorrentEngine(fixtures, stateFile);

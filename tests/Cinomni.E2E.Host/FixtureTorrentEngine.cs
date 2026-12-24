@@ -41,8 +41,27 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
     /// <summary>How long an unheld transfer takes from add to finished.</summary>
     public TimeSpan AutoDuration { get; set; } = TimeSpan.FromSeconds(2);
 
-    /// <summary>While true, a transfer only moves when <see cref="Advance"/> moves it.</summary>
-    public bool Hold { get; set; }
+    /// <summary>
+    /// While true, a transfer only moves when <see cref="Advance"/> moves it. Kept beside the torrents: the
+    /// engine this stands for outlives a restart of the backend, and so does a swarm that is "stuck".
+    /// </summary>
+    public bool Hold
+    {
+        get => File.Exists(HoldFile);
+        set
+        {
+            if (value)
+            {
+                File.WriteAllText(HoldFile, "1");
+            }
+            else if (File.Exists(HoldFile))
+            {
+                File.Delete(HoldFile);
+            }
+        }
+    }
+
+    private string HoldFile => _stateFile + ".hold";
 
     public int HeldCount => _torrents.Count;
 
@@ -80,17 +99,24 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
         var offer = World.Offers.FirstOrDefault(o => o.Candidate.Guid == key)
             ?? throw new InvalidOperationException($"The test world has no release for '{request.DownloadUrl}'.");
         var name = offer.Candidate.Title;
-        var source = Path.Combine(_fixtures, offer.Fixture + offer.Extension);
-        if (!File.Exists(source))
-        {
-            throw new FileNotFoundException("The fixture for this release was not generated.", source);
-        }
-
-        // Written before the torrent is registered, so a status that says "finished" never precedes the file.
+        // A single release is one file named like it; a pack is several, each under its own name.
+        var parts = offer.Pack ?? [(name + offer.Extension, offer.Fixture)];
+        // Written before the torrent is registered, so a status that says "finished" never precedes the files.
         var folder = Path.Combine(request.SavePath, name);
         Directory.CreateDirectory(folder);
-        var target = Path.Combine(folder, name + offer.Extension);
-        await Task.Run(() => File.Copy(source, target, overwrite: true), cancellationToken);
+        var files = new List<TorrentPart>();
+        foreach (var (partName, fixture) in parts)
+        {
+            var source = Path.Combine(_fixtures, fixture + offer.Extension);
+            if (!File.Exists(source))
+            {
+                throw new FileNotFoundException("The fixture for this release was not generated.", source);
+            }
+
+            var target = Path.Combine(folder, partName);
+            await Task.Run(() => File.Copy(source, target, overwrite: true), cancellationToken);
+            files.Add(new TorrentPart { Relative = $"{name}/{partName}", Size = new FileInfo(target).Length });
+        }
 
         lock (_gate)
         {
@@ -99,8 +125,8 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
                 InfoHash = infoHash,
                 Name = name,
                 SavePath = request.SavePath,
-                Relative = $"{name}/{name}{offer.Extension}",
-                Size = new FileInfo(target).Length,
+                Files = files,
+                Size = files.Sum(f => f.Size),
                 StartedAt = DateTimeOffset.UtcNow,
             };
             Save();
@@ -154,7 +180,7 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
     public Task<IReadOnlyList<TorrentFileInfo>> ListFilesAsync(string infoHash, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<TorrentFileInfo>>(
             _torrents.TryGetValue(infoHash, out var torrent)
-                ? [new TorrentFileInfo(0, torrent.Relative, torrent.Size, FilePriorityLevel.Normal)]
+                ? [.. torrent.Files.Select((f, i) => new TorrentFileInfo(i, f.Relative, f.Size, FilePriorityLevel.Normal))]
                 : []);
 
     public Task<byte[]?> SaveResumeDataAsync(string infoHash, CancellationToken cancellationToken = default) =>
@@ -243,6 +269,13 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
 
     private void Save() => File.WriteAllText(_stateFile, JsonSerializer.Serialize(_torrents.Values.ToList()));
 
+    private sealed class TorrentPart
+    {
+        public string Relative { get; set; } = string.Empty;
+
+        public long Size { get; set; }
+    }
+
     private sealed class Torrent
     {
         public string InfoHash { get; set; } = string.Empty;
@@ -251,7 +284,7 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
 
         public string SavePath { get; set; } = string.Empty;
 
-        public string Relative { get; set; } = string.Empty;
+        public List<TorrentPart> Files { get; set; } = [];
 
         public long Size { get; set; }
 

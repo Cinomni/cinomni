@@ -49,7 +49,7 @@ internal static class World
     ];
 
     /// <summary>A scripted release and the fixture file its content is.</summary>
-    public sealed record Offer(ReleaseCandidate Candidate, string Fixture, string Extension);
+    public sealed record Offer(ReleaseCandidate Candidate, string Fixture, string Extension, IReadOnlyList<(string Name, string Fixture)>? Pack = null);
 
     public static readonly IReadOnlyList<Offer> Offers =
     [
@@ -69,6 +69,13 @@ internal static class World
         Episode("lantern-s01e01", "Lantern.Bay.S01E01.1080p.WEB-DL.DDP5.1.H.264-NORTH", 1, 1, "episode-1"),
         Episode("lantern-s01e02", "Lantern.Bay.S01E02.1080p.WEB-DL.DDP5.1.H.264-NORTH", 1, 2, "episode-2"),
         Episode("lantern-s01e03", "Lantern.Bay.S01E03.1080p.WEB-DL.DDP5.1.H.264-NORTH", 1, 3, "episode-3"),
+        // The whole of season 1 as one release: three files in a folder, which is what a season pack is.
+        Pack("lantern-s01-pack", "Lantern.Bay.S01.1080p.WEB-DL.DDP5.1.H.264-NORTH", 1,
+        [
+            ("Lantern.Bay.S01E01.1080p.WEB-DL.mkv", "episode-1"),
+            ("Lantern.Bay.S01E02.1080p.WEB-DL.mkv", "episode-2"),
+            ("Lantern.Bay.S01E03.1080p.WEB-DL.mkv", "episode-3"),
+        ]),
         Episode("lantern-s02e01", "Lantern.Bay.S02E01.1080p.WEB-DL.DDP5.1.H.264-NORTH", 2, 1, "episode-1"),
     ];
 
@@ -76,6 +83,12 @@ internal static class World
         new(new ReleaseCandidate(
             key, title, $"magnet:?xt=urn:btih:{key}", ReleaseProtocol.Torrent, size, seeders,
             DateTimeOffset.UtcNow.AddDays(-30), IndexerName, Category: "2000"), fixture, ".mkv");
+
+    private static Offer Pack(string key, string title, int season, IReadOnlyList<(string Name, string Fixture)> files) =>
+        new(new ReleaseCandidate(
+            key, title, $"magnet:?xt=urn:btih:{key}", ReleaseProtocol.Torrent, 2_700_000_000, 90,
+            DateTimeOffset.UtcNow.AddDays(-30), IndexerName, season, EpisodeNumber: null, Category: "5000"),
+            files[0].Fixture, ".mkv", files);
 
     private static Offer Episode(string key, string title, int season, int episode, string fixture) =>
         new(new ReleaseCandidate(
