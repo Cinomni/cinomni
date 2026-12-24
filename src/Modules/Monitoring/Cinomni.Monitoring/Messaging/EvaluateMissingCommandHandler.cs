@@ -1,4 +1,5 @@
 using Cinomni.Catalog.Contracts;
+using Cinomni.Kernel.Acquisition;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Results;
 using Cinomni.Monitoring.Application;
@@ -33,6 +34,7 @@ public sealed class EvaluateMissingCommandHandler(
     IEventBus eventBus,
     ICatalogQuery catalogQuery,
     ILiveOptions<MonitoringSweepOptions> sweep,
+    IAcquisitionAvailability availability,
     ILogger<EvaluateMissingCommandHandler> logger)
     : ICommandHandler<EvaluateMissingCommand>
 {
@@ -40,6 +42,13 @@ public sealed class EvaluateMissingCommandHandler(
         EvaluateMissingCommand command,
         CancellationToken cancellationToken = default)
     {
+        // No engine to hand a release to: a sweep would only find releases that can never start. Nothing
+        // is stamped as searched either, so the first sweep after an engine is configured has all of it to do.
+        if (!availability.IsAvailable)
+        {
+            return Result.Success();
+        }
+
         var now = DateTimeOffset.UtcNow;
         var workIds = await DueWorkIdsAsync(now, cancellationToken);
         if (workIds.Count == 0)

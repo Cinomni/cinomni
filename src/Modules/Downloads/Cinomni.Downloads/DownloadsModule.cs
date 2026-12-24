@@ -250,6 +250,23 @@ public static class DownloadsModule
         return services;
     }
 
+    /// <summary>
+    /// Registers no engine at all, for an installation that plays what it has and acquires nothing
+    /// (<c>Downloads:Engine=None</c>). There is no sidecar to dial and no readiness probe, so nothing
+    /// polls and nothing logs about an engine that was never meant to be there. Only the staging path is
+    /// kept: it is still the folder the startup checks and the backup guard read.
+    /// </summary>
+    public static IServiceCollection AddNoTorrentEngine(
+        this IServiceCollection services,
+        Action<SidecarOptions>? configure = null)
+    {
+        var options = new SidecarOptions();
+        configure?.Invoke(options);
+        services.AddSingleton(options);
+        services.AddSingleton<ITorrentEngine, NoTorrentEngine>();
+        return services;
+    }
+
     /// <summary>Applies pending migrations for the downloads schema (idempotent).</summary>
     public static async Task MigrateDownloadsAsync(this IServiceProvider services, CancellationToken cancellationToken = default)
     {

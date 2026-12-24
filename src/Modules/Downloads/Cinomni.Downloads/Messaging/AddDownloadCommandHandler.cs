@@ -1,5 +1,6 @@
 using Cinomni.Downloads.Application;
 using Cinomni.Downloads.Persistence;
+using Cinomni.Kernel.Acquisition;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Results;
 using Cinomni.Operations.Messaging;
@@ -10,7 +11,11 @@ namespace Cinomni.Downloads.Messaging;
 /// Runs <see cref="AddDownloadCommand"/> through the download service (⇠ DownloadQueued), and says so
 /// when it never can.
 /// </summary>
-public sealed class AddDownloadCommandHandler(DownloadService service, ICommandQueue commandQueue, TimeProvider clock)
+public sealed class AddDownloadCommandHandler(
+    DownloadService service,
+    ICommandQueue commandQueue,
+    TimeProvider clock,
+    IAcquisitionAvailability availability)
     : ICommandHandler<AddDownloadCommand>, ICommandExhaustedHandler<AddDownloadCommand>
 {
     /// <summary>
@@ -22,6 +27,14 @@ public sealed class AddDownloadCommandHandler(DownloadService service, ICommandQ
 
     public async Task<Result> HandleAsync(AddDownloadCommand command, CancellationToken cancellationToken = default)
     {
+        if (!availability.IsAvailable)
+        {
+            // Nothing can take this release, now or on a retry. Saying so once ends the goal's attempt
+            // cleanly; failing the command would leave a failed row behind for every release a sweep found.
+            await service.ReportNotStartedAsync(command.AttemptId, command.IntentId, cancellationToken);
+            return Result.Success();
+        }
+
         try
         {
             await service.AddDownloadAsync(

@@ -2,6 +2,7 @@ using Cinomni.Downloads.Application;
 using Cinomni.Downloads.Contracts;
 using Cinomni.Downloads.Engine;
 using Cinomni.Downloads.Usenet;
+using Cinomni.Kernel.Acquisition;
 using Cinomni.Playback.Application;
 using Cinomni.Playback.Encoding;
 using Cinomni.Subtitles.Application;
@@ -36,6 +37,63 @@ public sealed class ModuleConfigurationTests
 
         Assert.Equal("http://torrent-sidecar:50051", options.Address);
         Assert.Equal("/media/staging", options.StagingPath);
+    }
+
+    [Fact]
+    public void No_download_engine_is_registered_when_the_engine_is_none_and_acquisition_says_why()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IAcquisitionAvailability, AcquisitionAvailable>();
+        services.AddConfiguredDownloadsAdapters(Configuration(new Dictionary<string, string?>
+        {
+            ["Downloads:Engine"] = "None",
+            ["Downloads:Sidecar:StagingPath"] = "/media/staging",
+        }));
+
+        using var provider = services.BuildServiceProvider();
+
+        Assert.IsType<NoTorrentEngine>(provider.GetRequiredService<ITorrentEngine>());
+        Assert.Null(provider.GetService<IDownloadEngineProbe>());
+        Assert.Equal("/media/staging", provider.GetRequiredService<SidecarOptions>().StagingPath);
+        var availability = provider.GetRequiredService<IAcquisitionAvailability>();
+        Assert.False(availability.IsAvailable);
+        Assert.Equal("downloads.not_configured", availability.Reason);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Sidecar")]
+    [InlineData("Qbittorent")]
+    public void Any_other_engine_value_keeps_the_sidecar_and_acquisition_available(string? engine)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IAcquisitionAvailability, AcquisitionAvailable>();
+        services.AddConfiguredDownloadsAdapters(Configuration(new Dictionary<string, string?>
+        {
+            ["Downloads:Engine"] = engine,
+        }));
+
+        using var provider = services.BuildServiceProvider();
+
+        Assert.NotNull(provider.GetService<IDownloadEngineProbe>());
+        Assert.True(provider.GetRequiredService<IAcquisitionAvailability>().IsAvailable);
+    }
+
+    [Fact]
+    public void A_tunnel_device_is_ignored_when_there_is_no_engine()
+    {
+        var options = new TunnelOptions();
+
+        ModuleConfiguration.ApplyTunnelGuard(
+            Configuration(new Dictionary<string, string?>
+            {
+                ["Downloads:Engine"] = "None",
+                ["Downloads:Tunnel:Device"] = "wg0",
+            }),
+            options);
+
+        Assert.False(options.IsConfigured);
     }
 
     [Fact]

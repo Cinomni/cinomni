@@ -6,6 +6,7 @@ using Cinomni.Downloads.Usenet;
 using Cinomni.Import;
 using Cinomni.Import.Application;
 using Cinomni.Import.Probe;
+using Cinomni.Kernel.Acquisition;
 using Cinomni.Metadata;
 using Cinomni.Metadata.Application;
 using Cinomni.Metadata.Providers;
@@ -15,6 +16,7 @@ using Cinomni.Playback.Encoding;
 using Cinomni.Subtitles;
 using Cinomni.Subtitles.Application;
 using Cinomni.Subtitles.Providers;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Cinomni.Host;
 
@@ -143,6 +145,16 @@ internal static class ModuleConfiguration
         var downloads = configuration.GetSection("Downloads");
         var sidecar = downloads.GetSection("Sidecar");
         var engine = Text(downloads, "Engine");
+        if (DownloadEngineModes.Parse(engine) == DownloadEngineMode.None)
+        {
+            // Playback only, on purpose: no engine, no sidecar to dial, nothing to probe. Everything that
+            // would start an acquisition asks this and answers with the reason instead.
+            services.RemoveAll<IAcquisitionAvailability>();
+            services.AddSingleton<IAcquisitionAvailability>(new AcquisitionUnavailable(DownloadEngineModes.NotConfiguredCode));
+            return services.AddNoTorrentEngine(options =>
+                options.StagingPath = Text(sidecar, "StagingPath") ?? options.StagingPath);
+        }
+
         if (string.Equals(engine, "Qbittorrent", StringComparison.OrdinalIgnoreCase))
         {
             // The staging directory is not the sidecar's alone: it is the save path handed to whichever
@@ -191,6 +203,13 @@ internal static class ModuleConfiguration
     /// </summary>
     public static void ApplyTunnelGuard(IConfiguration configuration, TunnelOptions options)
     {
+        // No engine, no egress to guard: a device named for a download engine that is not there would
+        // only make the guard report a loss nobody can act on.
+        if (DownloadEngineModes.Parse(Text(configuration.GetSection("Downloads"), "Engine")) == DownloadEngineMode.None)
+        {
+            return;
+        }
+
         var section = configuration.GetSection("Downloads").GetSection("Tunnel");
 
         options.Device = Text(section, "Device")?.Trim() ?? options.Device;

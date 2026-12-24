@@ -1,5 +1,7 @@
-﻿using Microsoft.AspNetCore.Builder;
+﻿using Cinomni.Kernel.Acquisition;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 
 namespace Cinomni.Host.SystemInfo;
@@ -21,12 +23,13 @@ public static class SystemEndpoints
     {
         var group = endpoints.MapGroup("/api/system").RequireAuthorization();
 
-        group.MapGet("/info", () => Results.Ok(ToDto(BuildInfo.Current)));
+        group.MapGet("/info", ([FromServices] IAcquisitionAvailability acquisition) =>
+            Results.Ok(ToDto(BuildInfo.Current, acquisition)));
 
         return endpoints;
     }
 
-    internal static object ToDto(BuildInfo build) => new
+    internal static object ToDto(BuildInfo build, IAcquisitionAvailability? acquisition = null) => new
     {
         version = build.Version,
         informationalVersion = build.InformationalVersion,
@@ -34,5 +37,12 @@ public static class SystemEndpoints
         // and not an unknown: a client is expected to leave the row out rather than render a blank.
         commit = build.Commit,
         buildDate = build.BuildDate,
+        // Whether this installation can find and download media, and the code that says why not. A
+        // playback-only installation answers false here so the interface can say so once, in one place.
+        acquisition = new
+        {
+            available = acquisition?.IsAvailable ?? true,
+            reason = acquisition?.Reason,
+        },
     };
 }

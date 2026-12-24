@@ -1,3 +1,4 @@
+using Cinomni.Kernel.Acquisition;
 using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Storage;
@@ -64,6 +65,7 @@ public static class OperationsModule
         // What a module asks before it writes to a disk. Everything is allowed until the Host replaces it
         // with the guard that reads the real volumes, so a module's own tests need no setup.
         services.TryAddSingleton<IStorageGuard, AlwaysAllowedStorageGuard>();
+        services.TryAddSingleton<IAcquisitionAvailability, AcquisitionAvailable>();
 
         services.AddSingleton<IMessageTypeRegistry, MessageTypeRegistry>();
         services.AddSingleton<IMessageSerializer, MessageSerializer>();

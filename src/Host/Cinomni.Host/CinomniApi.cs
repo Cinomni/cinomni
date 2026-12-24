@@ -64,25 +64,29 @@ public static class CinomniApi
 
         // What this installation is running. Signed in, no administrator gate, and not on /health:
         // see SystemEndpoints for why each of those three is the way it is.
+        // The routes that start or change an acquisition answer 'not configured' on an installation with no
+        // download engine. The group adds no path of its own and only carries the filter.
+        var acquiring = endpoints.MapGroup(string.Empty).AddEndpointFilter<AcquisitionGate>();
+
         endpoints.MapSystemEndpoints();
 
         endpoints.MapIdentityEndpoints();
         endpoints.MapCatalogEndpoints();
         endpoints.MapMetadataEndpoints();
-        endpoints.MapMonitoringEndpoints();
+        acquiring.MapMonitoringEndpoints();
         endpoints.MapOperationsEndpoints();
         endpoints.MapDiscoveryEndpoints();
         endpoints.MapReleaseParsingEndpoints();
-        endpoints.MapDecisionEndpoints();
-        endpoints.MapAcquisitionEndpoints();
-        endpoints.MapDownloadEndpoints();
+        acquiring.MapDecisionEndpoints();
+        acquiring.MapAcquisitionEndpoints();
+        acquiring.MapDownloadEndpoints();
         endpoints.MapImportEndpoints();
         endpoints.MapLibraryEndpoints();
         endpoints.MapPlaybackEndpoints();
         endpoints.MapPlaybackHardwareEndpoints();
         endpoints.MapPreparedCopyEndpoints();
         endpoints.MapSubtitleEndpoints();
-        endpoints.MapRequestEndpoints();
+        acquiring.MapRequestEndpoints();
         endpoints.MapNotificationEndpoints();
         endpoints.MapRealtimeEndpoints();
 

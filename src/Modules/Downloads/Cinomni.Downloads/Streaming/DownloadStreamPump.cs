@@ -3,6 +3,7 @@ using Cinomni.Downloads.Application;
 using Cinomni.Downloads.Contracts;
 using Cinomni.Downloads.Engine;
 using Cinomni.Downloads.Persistence;
+using Cinomni.Kernel.Acquisition;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -73,6 +74,17 @@ public sealed class DownloadStreamPump(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // An installation with no download engine has nothing to watch and nothing to ask. It stops here
+        // rather than polling a table that can only be empty, and says so once, at the lowest level.
+        await using (var scope = scopeFactory.CreateAsyncScope())
+        {
+            if (scope.ServiceProvider.GetService<IAcquisitionAvailability>() is { IsAvailable: false })
+            {
+                logger.LogDebug("No download engine is configured; the download status pump is not running.");
+                return;
+            }
+        }
+
         while (!stoppingToken.IsCancellationRequested)
         {
             try

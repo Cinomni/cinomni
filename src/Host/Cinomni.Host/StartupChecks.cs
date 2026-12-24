@@ -1,5 +1,6 @@
 using Cinomni.Downloads.Contracts;
 using Cinomni.Downloads.Engine;
+using Cinomni.Kernel.Acquisition;
 using Cinomni.Import.Application;
 using Cinomni.Import.Files;
 using Cinomni.Import.Probe;
@@ -114,17 +115,27 @@ internal static class StartupChecks
         var libraryRoot = services.GetRequiredService<ImportOptions>().LibraryRoot;
         var stagingPath = services.GetRequiredService<SidecarOptions>().StagingPath;
         VerifyWritableRoot("Import:LibraryRoot", libraryRoot);
-        VerifyWritableRoot("Downloads:Sidecar:StagingPath", stagingPath);
+
+        // An installation that deliberately has no download engine has no staging half to the contract:
+        // nothing is downloaded, so nothing is linked, and a folder nothing writes to cannot fail the start.
+        var playbackOnly = services.GetService<IAcquisitionAvailability>() is { IsAvailable: false };
+        if (!playbackOnly)
+        {
+            VerifyWritableRoot("Downloads:Sidecar:StagingPath", stagingPath);
+        }
 
         // A warning: both roots are writable, so imports run — they just stop sharing bytes with the
         // download and start costing a second full copy of everything. An operator who genuinely wants
         // copies must not be locked out of their installation over it.
-        WarnWhenHardlinkNotPossible(
-            logger,
-            "Downloads:Sidecar:StagingPath",
-            stagingPath,
-            "Import:LibraryRoot",
-            libraryRoot);
+        if (!playbackOnly)
+        {
+            WarnWhenHardlinkNotPossible(
+                logger,
+                "Downloads:Sidecar:StagingPath",
+                stagingPath,
+                "Import:LibraryRoot",
+                libraryRoot);
+        }
 
         // A warning: transcode output is scratch. Losing it costs just-in-time transcoding, which already
         // fails one session explainably, while direct play, the library and the whole interface keep working.
@@ -148,6 +159,14 @@ internal static class StartupChecks
             logger,
             "Playback:Ffmpeg:BinaryPath",
             services.GetRequiredService<FfmpegEncoderOptions>().BinaryPath);
+
+        if (playbackOnly)
+        {
+            logger.LogInformation(
+                "Torrent engine: none, by configuration ('Downloads:Engine' is None). This installation plays "
+                + "the media it already has and does not download.");
+            return;
+        }
 
         WarnWhenCredentialUnset(configuration, logger);
         if (services.GetService<QbittorrentOptions>() is not null)
