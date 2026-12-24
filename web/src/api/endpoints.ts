@@ -16,6 +16,7 @@ import type {
   AcquisitionIntentSummary,
   AcquisitionProfile,
   AddChannelRequest,
+  AttentionReport,
   FailedCommand,
   ImportJobDetail,
   LibraryActionResult,
@@ -35,6 +36,7 @@ import type {
   ScheduledJob,
   SetDownloadPrioritiesRequest,
   SetIndexerCapabilitiesRequest,
+  TargetExclusion,
   SetIndexerCredentialRequest,
   UpgradePolicyRequest,
   AddIndexerRequest,
@@ -477,6 +479,15 @@ export const acquisitionApi = {
   intent: (id: string) => api.get<AcquisitionIntentDetail>(`/api/acquisition/intents/${id}`),
   /** Reopens an exhausted goal, or leaves a searching one as it is; the search itself is Monitoring's. */
   retry: (id: string) => api.post<AcquisitionIntentSummary>(`/api/acquisition/intents/${id}/retry`),
+  /**
+   * Calls off the download or import in progress; the goal looks again by itself later and meanwhile takes
+   * only a release somebody chooses. `excludeRelease` also says the release itself was bad. 409 when
+   * nothing is in progress.
+   */
+  cancelAttempt: (id: string, excludeRelease = false) =>
+    api.post<AcquisitionIntentSummary>(
+      `/api/acquisition/intents/${id}/cancel-attempt${excludeRelease ? '?excludeRelease=true' : ''}`,
+    ),
 }
 
 // --- Imports ------------------------------------------------------------------------------------
@@ -537,6 +548,10 @@ export const operationsApi = {
   jobs: () => api.get<ScheduledJob[]>('/api/operations/jobs'),
   /** Newest failure first. The server caps `limit` at 200 whatever is asked for. */
   failedCommands: (limit = 50) => api.get<FailedCommand[]>(`/api/operations/commands/failed?limit=${limit}`),
+  /** Gives a failed command a fresh set of attempts once its cause is put right. 409 when it is not failed. */
+  retryCommand: (id: string) => api.post<void>(`/api/operations/commands/${id}/retry`),
+  /** Everything that needs a person right now, most urgent first. */
+  attention: () => api.get<AttentionReport>('/api/operations/attention'),
   retention: () => api.get<RetentionWindows>('/api/operations/retention'),
   /** The settings store's editable catalogue: only the properties that already had a named key. */
   settings: () => api.get<OperationsSetting[]>('/api/operations/settings'),
@@ -587,6 +602,10 @@ export const decisionApi = {
   block: (evaluationId: string, reason: string) =>
     api.post<ReleaseBlock>(`/api/decision/evaluations/${evaluationId}/block`, { reason }),
   blocks: () => api.get<ReleaseBlockList>('/api/decision/blocks'),
+  /** What a failed attempt put out of reach of this target. */
+  exclusions: (targetId: string) => api.get<TargetExclusion[]>(`/api/decision/targets/${targetId}/exclusions`),
+  /** Lets the release be offered to its target again. */
+  liftExclusion: (id: string) => api.del<void>(`/api/decision/exclusions/${id}`),
   unblock: (id: string) => api.del<void>(`/api/decision/blocks/${id}`),
   /** Everything ever evaluated for a target, newest first. */
   evaluations: (targetId: string) =>

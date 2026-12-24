@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 
 namespace Cinomni.Host.Operations.Attention;
@@ -13,7 +14,7 @@ internal static class AttentionEndpoints
 {
     public static RouteGroupBuilder MapAttentionEndpoints(this RouteGroupBuilder group)
     {
-        group.MapGet("/attention", async (AttentionReader reader, TimeProvider clock, CancellationToken cancellationToken) =>
+        group.MapGet("/attention", async ([FromServices] AttentionReader reader, TimeProvider clock, CancellationToken cancellationToken) =>
         {
             var items = await reader.ReadAsync(cancellationToken);
             return Results.Ok(new

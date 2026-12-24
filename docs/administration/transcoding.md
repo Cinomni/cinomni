@@ -23,7 +23,10 @@ when one is happening anyway.
 | `CINOMNI_MAX_TRANSCODES_PER_ACCOUNT` | 2 | The same, per account. |
 | `CINOMNI_CPUS` / `CINOMNI_MEMORY` | `4.0` / `2g` | Resources for the whole application container. |
 
-A request above a limit is refused with a message saying which one; Direct Play is never limited. On
+A request above a limit is refused with a message saying which one; Direct Play is never limited. Below the
+**Free space floor** (Settings → Storage) no new conversion is started, answered with `503`, `playback.storage_low` and
+a message that says the server is low on disk space; Direct Play and the conversions already running go on, and a
+new prepared copy is not begun either. On
 the default 4 CPUs without a GPU, 2 simultaneous 1080p transcodes is a realistic limit.
 
 A conversion stops when its viewer stops, when nobody has asked for it for five minutes, or after six

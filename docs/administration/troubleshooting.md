@@ -50,6 +50,10 @@ disk).
 | An import ended with `import.unreadable_media` | The release was not a playable video. It is not chosen again, and the title looks for another one. |
 | A download failed with `downloads.metadata_timeout` | Nobody answered for that magnet link. Another release is searched for. See [Downloads](downloads.md#stalls-and-seeding). |
 | A title says it searches again later, with a reason about the disk, the engine or an indexer | Nothing is wrong with the release. Fix what the reason names, or press **Retry now** on the title not to wait. |
+| The player says the server is low on disk space and cannot convert this video | The transcode disk is below the free-space floor. Free space (or lower the floor in Settings → Storage). Videos that play without conversion still work. See [Transcoding](transcoding.md#limits). |
+| A search says an indexer failed or is *backing off* | It failed a recent search and is left out until the time it says; **Test** on it ends the wait. See [Indexers](indexers.md#when-an-indexer-stops-answering). |
+| A title **gave up** and nothing happens | It is not searched again by itself. Fix the cause the goal names and press **Retry now**, or choose a release by hand. `GET /api/operations/attention` lists these. |
+| Failed background tasks in **Console → Operations** | They ran 5 times (12 for imports and downloads) and stopped. `POST /api/operations/commands/{id}/retry` gives one a fresh set once the cause is fixed. |
 | Transcodes fail after changing `CINOMNI_UID` | The transcode volume belongs to the old user: `docker compose down`, `docker volume rm cinomni_cinomni-transcodes`, start again. |
 | *Hardware transcoding: no … backend passed its test* | Expected without a GPU overlay, and on Docker Desktop. Otherwise see [Transcoding](transcoding.md#the-hardware-test). |
 | The player says the server (or your account) is converting as many streams as it can | The transcode limits were reached; see [Transcoding](transcoding.md#limits). |

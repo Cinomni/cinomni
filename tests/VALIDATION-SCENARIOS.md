@@ -256,6 +256,13 @@ and they have their own tests because a failure here would show up as an unexpla
 | A tampered or unreadable checkpoint cannot re-point a task at other content | `Cinomni.Recovery.Tests/RestartDuringDownloadScenarioTests.cs` |
 | A job that can never land is parked instead of re-driven for ever | `Cinomni.Recovery.Tests/RestartDuringImportScenarioTests.cs` |
 | A source path outside the staging root is refused rather than scanned | `Cinomni.Recovery.Tests/RestartDuringImportScenarioTests.cs` |
+| A disk that fills up or goes away pauses downloads and imports and they go on by themselves | `Cinomni.Recovery.Tests/StorageOutageScenarioTests.cs` |
+| A release nobody shares is replaced once, and a transfer the engine lost is given up without blaming the release | `Cinomni.Recovery.Tests/StalledReleaseScenarioTests.cs` |
+| From any state, every failure leaves a goal with a next action; a random history of troubles and administrator actions ends with the film once | `Cinomni.Recovery.Tests/GoalNeverStuckTests.cs`, `Cinomni.Acquisition.Tests/GoalLifecycleTests.cs` |
+| Calling off an attempt, choosing another release, or meeting a goal another way removes its transfer once, unless another goal needs it | `Cinomni.Recovery.Tests/GoalActionsScenarioTests.cs`, `Cinomni.Downloads.Tests/SeasonPackDownloadTests.cs` |
+| An indexer outage costs a handful of calls, ends with the first answer, and a search nobody answered gives the title its turn back | `Cinomni.Discovery.Tests/IndexerHealthTests.cs` |
+| What needs a person is listed once, notified once, and cleared when the cause is gone | `Cinomni.Host.Tests/AttentionHttpTests.cs` |
+| A failed command is retried by an administrator and the activity log says who | `Cinomni.Operations.Tests/CommandQueueTests.cs` |
 
 ---
 

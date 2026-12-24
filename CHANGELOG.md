@@ -81,7 +81,7 @@ under the rules in *Versioning* below.
   floor** (default 5 GiB, the same figure readiness used). A backup refuses to start below it, with the
   reason `backup.storage_low`, and **downloads and imports wait** below it. An installation that has been
   running with less than that free on its media disk will find its downloads paused after the upgrade: free
-  space, or lower the floor in Settings → Storage. Conversions do not check it yet.
+  space, or lower the floor in Settings → Storage. A new conversion is refused below it too.
 
 - Acquisition, Downloads and Import each add columns, and Downloads and Import a small table each. The
   migrations run on the first start and change no existing row. A failure recorded before the upgrade keeps
@@ -146,6 +146,29 @@ under the rules in *Versioning* below.
   `/rematch` says which film or episodes its files are, and `/discard` gives it up, with or without deleting
   the downloaded files. Files a torrent still has to seed go when its seeding limit is met. Each decision is
   in the activity log. The console does not have buttons for them yet.
+- **A conversion is refused on a full disk, and Direct Play is not.** Below the free-space floor a video that
+  needs converting answers `503` with `playback.storage_low` and a message saying why; a video that plays as it
+  is, and the conversions already running, are not touched. A new prepared copy is not begun either.
+- **An administrator can call off an attempt or choose another release, and a title that gave up stays quiet
+  until retried.** `POST /api/acquisition/intents/{id}/cancel-attempt` stops the download or import in progress
+  (the transfer is removed unless another title still needs it, and the release is held against only with
+  `?excludeRelease=true`). Choosing a release by hand now works whatever the title is doing, and answers `409`
+  with the reason when it cannot. A download in flight is also let go of when its title was met another way.
+  `GET /api/decision/targets/{id}/exclusions` and `DELETE /api/decision/exclusions/{id}` list and lift the
+  releases a failed attempt put out of reach.
+- **An indexer that is down is left alone, and a search says so.** After a failed search an indexer waits five
+  minutes, then ten, up to six hours; a search lists which indexers failed or were left out, with a code and
+  never the address. Three failures in a row mark it degraded. A search no indexer could answer no longer uses up
+  the title's turn: it is asked again at the next regular search. Discovery adds columns to `discovery.indexers`;
+  the migration changes no existing row.
+- **Background tasks are retried for longer where it pays.** Commands that wait on the engine, a disk or a mount
+  get 12 attempts with waits up to half an hour instead of 5 and 5 minutes. `POST
+  /api/operations/commands/{id}/retry` gives a failed one a fresh set, recorded in the activity log.
+- **One list of what needs a person.** `GET /api/operations/attention` gathers titles that gave up, imports
+  waiting for a decision, downloads that do not move, indexers that are down, a disk that takes no writes, a
+  failing backup and failed background tasks, each with its cause, since when, what happens next and what to do.
+  Administrators get one notification for each, raised once and removed when the cause is gone. The console does
+  not show this list yet.
 - **A stalled download says since when, and when it is given up.** The stall timeout can be changed while
   Cinomni runs (`downloads.stallTimeout`). A magnet link that never says what it contains is given up after
   two hours instead of a day (`downloads.metadataTimeout`, `Downloads__Transfers__MetadataTimeout`).
@@ -165,7 +188,7 @@ under the rules in *Versioning* below.
   a new one.
 - **A full volume is reported, and what writes to it waits.** A volume below the floor reports low;
   downloads are paused, imports are put off and backups are refused until it has a margin above the floor, so a
-  disk hovering at the limit does not flap. Conversions do not check it yet. A volume that cannot be read is reported as unreadable rather than as full.
+  disk hovering at the limit does not flap, and a new conversion or prepared copy is refused. A volume that cannot be read is reported as unreadable rather than as full.
   `Storage:SimulatedFreeBytes` lets an operator rehearse this without filling a disk; it is refused unless
   `Storage:AllowSimulation=true`, and the host says so at start while it is on.
 - **Backups from the console's API.** `GET /api/operations/backup` shows the last success and failure (with a

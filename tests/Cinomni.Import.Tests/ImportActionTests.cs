@@ -249,6 +249,9 @@ public sealed class ImportActionTests : IAsyncLifetime
 
         await _scenario.AskAsync(a => a.RequestDiscardAsync(job.Id, deleteFiles: false, Admin));
         await _scenario.DrainAsync();
+
+        // The log is read in the order of its ids, which follow the clock: decisions a moment apart.
+        _scenario.Clock.Now += TimeSpan.FromSeconds(1);
         await _scenario.AskAsync(a => a.RequestDiscardAsync(job.Id, deleteFiles: true, Admin));
         await _scenario.DrainAsync();
 

@@ -341,7 +341,8 @@ public sealed class StorageHoldTests : IAsyncLifetime
         Assert.Equal(expectedCode, Assert.Single(await WaitingAsync()).Why.Code);
         Assert.Equal(AttemptDownloadStatus.Waiting, Assert.Single(await FindAsync(goal.AttemptId)).Status);
 
-        for (var round = 0; round < 10; round++)
+        // Twelve tries with waits of up to half an hour: a command that waits on the engine is patient.
+        for (var round = 0; round < 30; round++)
         {
             _clock.Now += TimeSpan.FromMinutes(6);
             await DrainAsync();

@@ -44,6 +44,19 @@ acquire (its *intent*), every attempt, the download with its progress, and the s
 you can see what is happening and why. Downloads can be paused, resumed and retried from there. See
 [Downloads](downloads.md).
 
+For a title in the middle of a download or an import, an administrator can **cancel the attempt**
+(`POST /api/acquisition/intents/{id}/cancel-attempt`; the transfer is removed unless another title still needs it, and the
+release is not held against: `?excludeRelease=true` says it was bad), or **choose another release** with *Find releases* in
+any state. A title that gave up is searched again only once somebody presses **Retry now**. A release a failed attempt put
+out of reach of a title is listed by `GET /api/decision/targets/{id}/exclusions` and offered again with
+`DELETE /api/decision/exclusions/{id}`.
+
+`GET /api/operations/attention` lists everything that needs a person, most urgent first, with the cause, since when,
+what happens next by itself and what to do: titles that gave up, imports waiting for a decision, downloads that do not
+move, indexers that are down, a disk that takes no writes, a failing backup and failed background tasks. A failed
+background task is given a fresh set of attempts with `POST /api/operations/commands/{id}/retry`; it is in the activity
+log. The console does not show this list yet.
+
 ## Live updates
 
 Pages update on their own as things change on the server (downloads progress, imports finish, new

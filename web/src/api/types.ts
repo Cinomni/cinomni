@@ -1166,6 +1166,26 @@ export interface InteractiveSearchResult {
   /** What was searched for, as a person reads it ("Season 2", "S02E05", "Movie"). */
   label: string
   candidates: EvaluatedCandidate[]
+  /** How each indexer took part, so "nothing found" can be told from "nobody could look". */
+  indexers?: SearchIndexerNote[] | null
+}
+
+export type SearchIndexerStatus = 'Answered' | 'Failed' | 'BackingOff' | 'QuotaExhausted'
+export interface SearchIndexerNote {
+  name: string
+  status: SearchIndexerStatus
+  /** The stable name of the failure; never the indexer's address. */
+  code: string | null
+  nextAttemptAt: string | null
+}
+
+/** A release held against one target after an attempt with it failed. */
+export interface TargetExclusion {
+  id: string
+  targetId: string
+  releaseGuid: string
+  reason: string
+  createdAt: string
 }
 
 /** Echo of a hand-picked release, so the UI can say what it just queued. */
@@ -1223,6 +1243,18 @@ export type IndexerCredentialState = 'None' | 'Readable' | 'MasterKeyMissing' | 
  * session signs in with the stored credential and is re-created by the next search whenever the site
  * expires it — 'Active' says a session exists now, not that it will still work later.
  */
+export interface IndexerHealth {
+  /** Searches that failed since it last answered; zero when it is well. */
+  consecutiveFailures: number
+  lastFailureAt: string | null
+  lastFailureCode: string | null
+  lastSuccessAt: string | null
+  /** While in the future, searches leave it out. */
+  nextAttemptAt: string | null
+  /** Failed often enough in a row to be reported. */
+  degraded: boolean
+}
+
 export type IndexerSessionState = 'None' | 'NotLoggedIn' | 'Active' | 'Failed'
 export interface IndexerSummary {
   id: string
@@ -1240,6 +1272,11 @@ export interface IndexerSummary {
   lastTestSucceeded: boolean | null
   lastTestCode: string | null
   lastTestMessage: string | null
+  /**
+   * How it has been answering real searches, as against the one test above. Optional because an older
+   * server does not send it. Never carries an address or the error text.
+   */
+  health?: IndexerHealth | null
   capabilities: IndexerCapabilities
   /** The declarative definition this indexer runs on. Set only for the 'Definition' protocol. */
   definitionId: string | null
@@ -1692,6 +1729,40 @@ export interface FailedCommand {
   maxAttempts: number
   lastAttemptAt: string | null
   error: string | null
+}
+export type AttentionKind =
+  | 'goal_exhausted'
+  | 'import_needs_person'
+  | 'transfer_stalled'
+  | 'indexer_down'
+  | 'storage_paused'
+  | 'backup_failing'
+  | 'command_failed'
+/** Go to the place where it is dealt with (`link`, a console route), or make an API call (`post`). */
+export interface AttentionAction {
+  kind: 'link' | 'post'
+  label: string
+  target: string
+}
+/** One thing that needs a person: what, why, since when, what happens next without anybody, and what to do. */
+export interface AttentionItem {
+  /** Names this occurrence: the same while the condition lasts, new when it comes back. */
+  key: string
+  kind: AttentionKind
+  severity: 'Error' | 'Warning'
+  title: string
+  cause: string
+  code: string | null
+  since: string | null
+  next: string
+  nextAt: string | null
+  action: AttentionAction | null
+}
+export interface AttentionReport {
+  generatedAt: string
+  count: number
+  counts: Partial<Record<AttentionKind, number>>
+  items: AttentionItem[]
 }
 export interface RetentionWindows {
   outboxRetentionSeconds: number

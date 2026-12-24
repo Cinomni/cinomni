@@ -82,6 +82,19 @@ Cinomni refuses to contact an indexer whose address resolves to your own machine
 be reached by a public name, or run where its address is not private. See
 [SECURITY.md](../../SECURITY.md#outbound-http-indexers-subtitles-metadata-torrent-links).
 
+## When an indexer stops answering
+
+An indexer that fails a search is left out of the searches that follow, for five minutes, then ten, then
+longer, up to six hours, so an outage costs a handful of requests and not one for every search. A search
+that left one out says so, and says which ones failed, with a code such as `discovery.indexer.test_timed_out`
+and never with the address, which holds your API key. **Test** on the indexer, or an answer from it, ends the
+wait at once. After three failures in a row the indexer is reported as degraded: it is on the attention list
+(`GET /api/operations/attention`) and in the administrators' notifications, and the notice goes away by
+itself when it answers again.
+
+When no indexer could answer, the title is not marked as searched: the next regular search, within a quarter
+of an hour, asks again, instead of leaving it for six hours as if it had been looked for and not found.
+
 ## When searches find nothing
 
 - Check that the indexer supports the kind you are searching for (movie or TV) and has the right
