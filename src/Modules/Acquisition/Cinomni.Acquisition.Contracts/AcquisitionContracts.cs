@@ -136,6 +136,30 @@ public sealed record AcquisitionIntentSummary(
     DateTimeOffset? NextActionAt = null,
     int OutsideFailures = 0);
 
+/// <summary>One page of goals; <see cref="Total"/> counts every goal in the states asked for, not just this page.</summary>
+public sealed record AcquisitionIntentPage(IReadOnlyList<AcquisitionIntentSummary> Items, int Total, int Offset, int Limit);
+
+/// <summary>Bounds for the paged list of goals.</summary>
+public static class IntentPaging
+{
+    /// <summary>Page size applied when a caller does not ask for one.</summary>
+    public const int DefaultPageSize = 50;
+
+    /// <summary>Hard ceiling: a caller asking for more gets this.</summary>
+    public const int MaxPageSize = 200;
+
+    /// <summary>The most goals one read by id answers.</summary>
+    public const int MaxIds = 100;
+
+    /// <summary>Clamps a requested page size into <c>[1, <see cref="MaxPageSize"/>]</c>; below 1 reads as the default.</summary>
+    public static int Clamp(int limit) => limit switch
+    {
+        < 1 => DefaultPageSize,
+        > MaxPageSize => MaxPageSize,
+        _ => limit,
+    };
+}
+
 /// <summary>What a tried release was, as the indexer described it when it was chosen.</summary>
 /// <param name="Seeders">Seeders the indexer reported, or null when it did not say.</param>
 /// <param name="Leechers">Leechers the indexer reported, or null when it did not say.</param>

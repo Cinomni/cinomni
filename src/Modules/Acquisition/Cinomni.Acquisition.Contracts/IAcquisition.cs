@@ -175,6 +175,22 @@ public interface IAcquisitionQuery
 {
     Task<IReadOnlyList<AcquisitionIntentSummary>> ListAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// One page of the goals in any of <paramref name="states"/> (every goal when none is named), the newest first,
+    /// with how many there are in all. There is a goal for everything the library ever acquired, so a page that
+    /// only shows some of them must not read the rest.
+    /// </summary>
+    Task<AcquisitionIntentPage> PageAsync(
+        IReadOnlyCollection<IntentState> states,
+        int offset,
+        int limit,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>The goals with these ids, the newest first. Unknown ids are absent.</summary>
+    Task<IReadOnlyList<AcquisitionIntentSummary>> GetByIdsAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default);
+
     Task<AcquisitionIntentSummary?> GetByTargetAsync(Guid targetId, CancellationToken cancellationToken = default);
 
     Task<AcquisitionIntentDetail?> GetAsync(Guid intentId, CancellationToken cancellationToken = default);

@@ -111,4 +111,78 @@ public sealed class AcquisitionIntentHttpTests : IAsyncLifetime
         var unknown = await _client.PostAsync($"/api/acquisition/intents/{Guid.NewGuid()}/retry", content: null);
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
     }
+
+    [Fact]
+    public async Task A_page_of_goals_holds_the_states_asked_for_newest_first_with_how_many_there_are()
+    {
+        // Arrange — four goals being searched for, next to the one with a download in flight.
+        var searching = new List<string>();
+        for (var i = 0; i < 4; i++)
+        {
+            searching.Add((await CreateGoalAsync()).ToString());
+        }
+
+        searching.Reverse();
+
+        // Act
+        var first = await PageAsync("state=Requested&state=Searching&limit=3");
+        var second = await PageAsync("state=Requested&state=Searching&limit=3&offset=3");
+        var inFlight = await PageAsync("state=downloading&state=CandidateSelected");
+        var closed = await PageAsync("state=Available&state=Cancelled");
+        var every = await PageAsync(string.Empty);
+
+        // Assert — in the order of the whole list, and counted whole on every page.
+        Assert.Equal(searching.Take(3), Ids(first));
+        Assert.Equal(searching.Skip(3), Ids(second));
+        Assert.Equal((4, 4), (Total(first), Total(second)));
+        Assert.Equal([_intentId.ToString()], Ids(inFlight));
+        Assert.Equal((0, 0), (Ids(closed).Count, Total(closed)));
+        var whole = await _client.GetFromJsonAsync<JsonElement>("/api/acquisition/intents");
+        Assert.Equal(whole.EnumerateArray().Select(Id), Ids(every));
+    }
+
+    [Theory]
+    [InlineData("state=Nonsense")]
+    [InlineData("state=5")]
+    [InlineData("state=Searching&state=")]
+    public async Task A_state_that_does_not_exist_is_refused_rather_than_read_as_every_goal(string query)
+    {
+        var refused = await _client.GetAsync($"/api/acquisition/intents/page?{query}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal(
+            "acquisition.invalid_filter",
+            (await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task Goals_can_be_asked_for_by_id_and_only_so_many_at_once()
+    {
+        var other = await CreateGoalAsync();
+        await CreateGoalAsync();
+
+        var found = await _client.GetFromJsonAsync<JsonElement>(
+            $"/api/acquisition/intents/by-ids?ids={_intentId}&ids={Guid.NewGuid()}&ids={other}");
+        Assert.Equal([other.ToString(), _intentId.ToString()], found.EnumerateArray().Select(Id));
+
+        var tooMany = string.Join('&', Enumerable.Range(0, IntentPaging.MaxIds + 1).Select(_ => $"ids={Guid.NewGuid()}"));
+        var refused = await _client.GetAsync($"/api/acquisition/intents/by-ids?{tooMany}");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+    }
+
+    private static string Id(JsonElement goal) => goal.GetProperty("id").GetString()!;
+
+    private static List<string> Ids(JsonElement page) => [.. page.GetProperty("items").EnumerateArray().Select(Id)];
+
+    private static int Total(JsonElement page) => page.GetProperty("total").GetInt32();
+
+    private async Task<JsonElement> PageAsync(string query) =>
+        await _client.GetFromJsonAsync<JsonElement>($"/api/acquisition/intents/page?{query}");
+
+    private async Task<Guid> CreateGoalAsync()
+    {
+        await using var scope = _app.Services.CreateAsyncScope();
+        return (await scope.ServiceProvider.GetRequiredService<IAcquisitionCommands>()
+            .CreateIntentAsync(Guid.NewGuid(), Guid.NewGuid(), "All")).Value;
+    }
 }

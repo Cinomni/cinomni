@@ -18,6 +18,48 @@ public sealed class AcquisitionIntentQuery(AcquisitionDbContext dbContext) : IAc
         return intents.Select(ToSummary).ToList();
     }
 
+    public async Task<AcquisitionIntentPage> PageAsync(
+        IReadOnlyCollection<IntentState> states,
+        int offset,
+        int limit,
+        CancellationToken cancellationToken = default)
+    {
+        var skip = Math.Max(offset, 0);
+        var take = IntentPaging.Clamp(limit);
+        var matching = dbContext.Intents.AsNoTracking();
+        if (states.Count > 0)
+        {
+            matching = matching.Where(i => states.Contains(i.State));
+        }
+
+        var total = await matching.CountAsync(cancellationToken);
+        var intents = await matching
+            .OrderByDescending(i => i.CreatedAt)
+            .ThenByDescending(i => i.Id)
+            .Skip(skip)
+            .Take(take)
+            .ToListAsync(cancellationToken);
+        return new AcquisitionIntentPage(intents.Select(ToSummary).ToList(), total, skip, take);
+    }
+
+    public async Task<IReadOnlyList<AcquisitionIntentSummary>> GetByIdsAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        var intents = await dbContext.Intents
+            .AsNoTracking()
+            .Where(i => ids.Contains(i.Id))
+            .OrderByDescending(i => i.CreatedAt)
+            .ThenByDescending(i => i.Id)
+            .ToListAsync(cancellationToken);
+        return intents.Select(ToSummary).ToList();
+    }
+
     public async Task<AcquisitionIntentSummary?> GetByTargetAsync(Guid targetId, CancellationToken cancellationToken = default)
     {
         var intent = await dbContext.Intents
