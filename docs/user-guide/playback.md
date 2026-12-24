@@ -40,6 +40,18 @@ per device.
 **Watch history** lists what you have watched, newest first; removing an entry also forgets its
 position and that you watched it.
 
+### Jumping around
+
+Jump to any point with the timeline or the arrow keys. In a file played as it is, or in the part of a stream
+the server has already prepared, the picture moves again within half a second. Further on, or behind the point
+where the stream began, the server starts the stream again from the place you asked for: a few seconds, longer
+on a busy server.
+
+A broadcast recording (`.ts`, `.m2ts`, `.mpg`, `.vob`) has no index of the points where its picture can begin,
+so the server looks for the nearest one before it starts, and the picture and the sound begin together at the
+place you asked for. In a recording with its picture damaged, or with more than 40 seconds between those
+points, a jump can still show a still picture until the next one arrives; it moves by itself.
+
 ## When an episode ends
 
 The final position is saved, then a card shows what comes next: **Up next · S01E03 · title**, with a ten
@@ -61,6 +73,10 @@ randomised so many tabs do not call at once) and opens the stream again at the s
 audio and subtitles. The moment the network is back it tries at once. After six tries it stops and shows
 **Playback stopped** with **Retry**. If your session has ended, you are taken to sign in and come back to the
 same title.
+
+If you had paused the film, nothing is opened again until you press play: it then carries on where you were. A
+computer that wakes up, or a tab the browser had put to sleep, after longer than the server keeps a stream
+(below) does the same: a film that was playing reconnects, and a paused one waits for you.
 
 ## The controls
 
@@ -116,8 +132,12 @@ codec (the *why* panel names it).
 
 - **"The server is converting as many streams as it can right now"** or **"You already have as many
   streams being converted as your account allows"**: the server limits how many videos it converts at
-  once, in total and per account. Direct Play is never limited. Stop another stream, or try again
-  later. A stream left open by a device that was switched off ends by itself after about five minutes.
+  once, in total and per account. Direct Play is never limited. Under the message are **your own** streams that
+  take up a place, with the title, whether each is paused and how long nothing has been heard from it. **End and
+  play here** ends that one and starts this film. If none of them is yours, it says so and nothing about whose
+  they are; try again when somebody has stopped watching.
+- **"You ended this stream"**: you ended it from another device or tab, and this one did not take the place
+  back by itself. **Retry** plays here again, from where you were.
 - **"This title is not available right now"**: the file is not where the library says it is. The
   administrator sees what to check: that the library folder is mounted and the file is still there.
 - **"Playing at 1080p: this 2160p video is converted…"**: a line under the title says the server converts
@@ -129,5 +149,14 @@ codec (the *why* panel names it).
 - **Colours look washed out**: an HDR film is being converted without tone mapping. Ask your
   administrator.
 
-A stream that nobody watches for a few minutes (a closed tab, for instance) is stopped by the server.
-Pressing play again starts a new one from where you were.
+Closing the tab or leaving the player ends its stream at once. A player that disappears without a word (the
+browser crashed, the device was switched off, the network went away) cannot say so, and the server notices by
+its silence:
+
+- One that was on the screen gives up its place **after one minute** if somebody is waiting for it, you
+  included, and after two to two and a half minutes in any case.
+- One in a background tab or on a locked phone keeps its place for **five minutes**, because browsers slow
+  such pages down, or put them to sleep, while you may still come back to them. A film paused in a background
+  tab that is still awake keeps its place for as long as you leave it there, up to six hours.
+
+Your position is kept either way, and pressing play starts a new stream from where you were.

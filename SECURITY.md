@@ -90,6 +90,10 @@ traversal**, **command/argument injection** into external processes, **XXE** in 
 - A stream cannot hold its slot for ever: access to the title is checked again on every progress
   report (a viewer who lost it has the session closed at once), and every stream ends at
   `Playback:MaxTranscodeLifetime` however busy its client keeps it.
+- An account lists and ends only its own streams, administrators included. Ending somebody else's answers
+  exactly like ending one that never existed, and a refusal because the server is full says neither who is
+  watching nor what. What a player reports of itself (in sight or not) can only shorten how long its own
+  stream outlives it: a client that lies gets the ordinary idle timeout at most.
 - The transcode root is a directory Playback deletes in on its own initiative, so it must not share
   a tree with the library or the staging area: startup refuses it (`TranscodeRootStartup`), and a
   session-named directory no row names is removed only when it holds nothing but HLS output.

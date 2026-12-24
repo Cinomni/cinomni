@@ -323,9 +323,16 @@ two cores, so without a hardware overlay (section 9) and on the default `CINOMNI
 honest node limit. `cinomni.transcode.refused` counts the refusals: a steady trickle of them in the
 evenings means the limit is lower than the household needs.
 
-A conversion ends when its viewer stops, and also when nothing has asked for it for five minutes
-(`Playback__TranscodeIdleTimeout`, two minutes at the least): a closed tab never says goodbye. Its
-FFmpeg process is stopped and its output removed at that moment, not when the session row ages out.
+A conversion ends when its viewer stops, and also when its player goes silent, because one that
+crashed never says goodbye. Players report every ten seconds and say whether their page is in sight.
+One that was on the screen is ended after two minutes of silence, or after one if somebody would
+otherwise be refused. One in the background, which a browser slows down or suspends, and a client
+that does not say, are ended after five minutes and never for somebody else's sake
+(`Playback__TranscodeIdleTimeout`, two minutes at the least). Its FFmpeg process is stopped and its
+output removed at that moment, not when the session row ages out. An account sees its own streams
+with `GET /api/playback/streams` and ends one with `DELETE /api/playback/streams/{sessionId}`, which
+is what the player offers when a request is refused; nobody, administrators included, sees or ends
+another account's there.
 A conversion that fails part way ends the same way, and the reason (FFmpeg's last words) is on the
 transcode job in the database, never in the log.
 
@@ -340,7 +347,7 @@ mistaken for it.
 No stream holds its slot for ever: one that reaches `Playback__MaxTranscodeLifetime` (6 hours, one
 at the least) is ended however busy its player keeps it, and a viewer who loses access to the title
 has the stream closed at their next progress report. Every session records why it ended (watched,
-stopped, idle, expired, access revoked, failed, restarted) on the session row, and
+stopped, ended elsewhere, idle, expired, access revoked, failed, restarted) on the session row, and
 `GET /api/playback/sessions/{id}` returns it as `endReason`.
 
 Every service writes its output through Docker's `json-file` driver, capped at three 10 MB files per

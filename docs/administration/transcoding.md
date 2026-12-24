@@ -30,8 +30,50 @@ new prepared copy is not begun either. On
 the default 4 CPUs without a GPU, 2 simultaneous 1080p transcodes is a realistic limit, or one of a 4K HDR film
 ([measured](performance.md#converting-on-the-processor)).
 
-A conversion stops when its viewer stops, when nobody has asked for it for five minutes, or after six
-hours at most.
+A conversion stops when its viewer stops, when its player has gone silent, or after six hours at most. Its
+FFmpeg process and its files go with it.
+
+Silence is measured against what the player last said of itself, because a page on the screen reports every
+10 seconds and one in the background may not be able to:
+
+| The player was last seen | Its place is given to somebody who would be refused | It ends by itself |
+|---|---|---|
+| on the screen, playing or paused | after 1 minute | after 2 minutes |
+| in a background tab, on a locked phone, or in a client that does not say | never | after 5 minutes (`Playback__TranscodeIdleTimeout`) |
+
+The check for the last column runs every 30 seconds. The five minutes are for pages the browser slows down:
+in Chromium 160 the 10-second timer of a hidden tab with nothing playing kept its pace for five minutes, and
+ran once a minute from then on; a tab put to sleep reports nothing. A shorter time would end the
+stream of somebody who switched tabs. A player that comes back later than that is told so, and opens the
+stream again from the same position.
+
+Anyone refused for want of a place sees their own streams and can end one of them. Nobody sees or ends another
+account's there, administrators included: **Sign out everywhere** in **Console → Users** is what ends whatever
+an account is playing.
+
+## Where a stream starts
+
+A remux or a transcode that does not begin at the start of the film (a resume, a jump to a part that is not
+prepared) begins as near the place asked for as the file allows:
+
+- A transcode shows its first picture at the place itself.
+- A remux copies the picture, so it can only begin at a keyframe: the last one before the place. The player
+  then goes to the place inside the stream. This costs reading and copying up to one keyframe interval.
+- Transport and program streams (`.ts`, `.m2ts`, `.mpg`, `.vob`) have no index of their keyframes. Cinomni
+  reads the stretch before the place to find one: 3 seconds, then 12, then 40, and no longer than 5 seconds of
+  work in all.
+
+Measured in Chromium with a 150-second transport stream of 1280×720 H.264, a keyframe every 10 seconds,
+converted on the processor of a server that was busy with other work. The resumes include opening the page:
+
+| | Picture moving after | Longest still picture | Picture and sound, from the place asked for |
+|---|---|---|---|
+| A jump inside what is prepared | 0.1 to 0.4 s | 0.2 s | within 0.1 s |
+| A resume or a jump outside it, remux | 1.7 to 2.2 s | 0.1 s | within 0.1 s |
+| A resume or a jump outside it, transcode | 1.0 to 3.1 s | 0.3 s | within 0.1 s |
+
+Where no keyframe is found in those 40 seconds, a remux begins at the start of the film and the player waits
+until it reaches the place, and a transcode may show a still picture until the next keyframe.
 
 ## Using a GPU
 
