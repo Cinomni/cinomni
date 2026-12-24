@@ -1,6 +1,6 @@
 import type { Locator } from '@playwright/test'
 import { expect, expectNoHorizontalOverflow, openSignedIn, test } from '../support/fixtures'
-import { setIndexer, type Work } from '../support/world'
+import { removeTitle, setIndexer } from '../support/world'
 
 // T05: add a series and select a season.
 // Expected: correct units, policy and aired states persist.
@@ -13,8 +13,7 @@ test('T05 a series is added with its seasons and episodes, and the chosen season
   await setIndexer(admin, false)
 
   // Independent of leftovers: a series of the same name from another journey is removed first.
-  const earlier = (await admin.get<Work[]>('/api/catalog/works')).filter((w) => w.title === 'Lantern Bay')
-  for (const work of earlier) await admin.request('DELETE', `/api/catalog/works/${work.id}?deleteFiles=true`)
+  await removeTitle(admin, 'Lantern Bay')
 
   await openSignedIn(page, admin.token!, '/add/series')
   await page.getByLabel('Search by title').fill('Lantern')

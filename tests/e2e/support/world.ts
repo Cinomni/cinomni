@@ -72,8 +72,20 @@ export async function addTitle(api: Api, kind: 'Movie' | 'Series', title: string
   return { id: created.workId, kind, title }
 }
 
+/** The target Monitoring opened for a work. It is made by an event after the work is added, so this waits for it. */
 export async function targetOf(api: Api, workId: string): Promise<Target> {
-  return api.get<Target>(`/api/monitoring/works/${workId}/target`)
+  let target: Target | undefined
+  await expect
+    .poll(
+      async () => {
+        const answer = await api.request('GET', `/api/monitoring/works/${workId}/target`)
+        if (answer.status === 200) target = answer.json as Target
+        return answer.status
+      },
+      { message: `a monitoring target for ${workId}`, timeout: 30_000 },
+    )
+    .toBe(200)
+  return target!
 }
 
 export async function assetsOf(api: Api, workId: string): Promise<Asset[]> {
@@ -178,4 +190,10 @@ export async function adoptOwnMovie(api: Api, folder: string, fixture: string, t
     )
     .toBe(true)
   return waitForAsset(api, work!.id)
+}
+
+/** Removes every work of this name, files included, so a journey starts from a title nobody has touched. */
+export async function removeTitle(api: Api, title: string): Promise<void> {
+  const works = (await api.get<Work[]>('/api/catalog/works')).filter((w) => w.title === title)
+  for (const work of works) await api.request('DELETE', `/api/catalog/works/${work.id}?deleteFiles=true`)
 }
