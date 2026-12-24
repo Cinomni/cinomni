@@ -172,6 +172,20 @@ export function RequestsPage() {
   )
 }
 
+/** The member's own words for each state: what happened, and what, if anything, happens next. */
+function outcomeSentence(request: MediaRequest): string {
+  switch (request.status) {
+    case 'Pending':
+      return 'Waiting for an administrator to decide.'
+    case 'Approved':
+      return 'Approved. It is being searched for and will appear in the library when it arrives.'
+    case 'Available':
+      return 'It is in the library now.'
+    case 'Rejected':
+      return request.decisionNote ? `Not added. Reason given: “${request.decisionNote}”` : 'Not added. No reason was given.'
+  }
+}
+
 function RequestRow({ request, canDecide }: { request: MediaRequest; canDecide: boolean }) {
   const queryClient = useQueryClient()
   const [rejecting, setRejecting] = useState(false)
@@ -198,9 +212,14 @@ function RequestRow({ request, canDecide }: { request: MediaRequest; canDecide: 
           <Badge tone={requestTone[request.status]}>{request.status}</Badge>
         </div>
         <p className="mt-1 text-sm text-muted">
-          Requested by {request.requestedByUsername} · {formatRelative(request.requestedAt)}
+          {canDecide ? `Requested by ${request.requestedByUsername} · ` : 'Requested '}
+          {formatRelative(request.requestedAt)}
         </p>
-        {request.decisionNote && <p className="mt-1 text-sm text-muted">“{request.decisionNote}”</p>}
+        {/* A member reads where their own request stands; an administrator sees the decision on the badge. */}
+        {!canDecide && <p className="mt-1 text-sm text-fg">{outcomeSentence(request)}</p>}
+        {request.decisionNote && request.status !== 'Rejected' && (
+          <p className="mt-1 text-sm text-muted">“{request.decisionNote}”</p>
+        )}
         {error && (
           <Alert tone="danger" className="mt-2">
             {error}

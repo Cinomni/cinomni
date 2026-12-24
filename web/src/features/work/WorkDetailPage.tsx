@@ -428,7 +428,9 @@ function VersionDetail({ version, current }: { version: MediaVersion; current: b
         <span className="text-muted">{formatBytes(version.size)}</span>
         {version.releaseGroup && <span className="text-muted">Release group {version.releaseGroup}</span>}
       </p>
-      <p className="break-all font-mono text-meta text-muted">{version.fullPath ?? version.relativePath}</p>
+      {(version.fullPath ?? version.relativePath) && (
+        <p className="break-all font-mono text-meta text-muted">{version.fullPath ?? version.relativePath}</p>
+      )}
       <ul className="flex flex-col gap-1 font-mono text-meta text-faint">
         {version.streams.map((stream) => (
           <li key={stream.streamIndex}>

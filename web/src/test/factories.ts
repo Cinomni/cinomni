@@ -114,6 +114,8 @@ export function aCurrentUser(overrides: Partial<CurrentUser> = {}): CurrentUser 
       contentCeilingApplies: false,
     },
     twoFactorEnabled: false,
+    mustChangePassword: false,
+    recoveryNotice: null,
     ...overrides,
   }
 }

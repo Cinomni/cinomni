@@ -1,4 +1,5 @@
-import { Navigate, Route, Routes } from 'react-router'
+import { useEffect, useRef } from 'react'
+import { Navigate, Route, Routes, useNavigate } from 'react-router'
 import { useAuth } from './auth/useAuth'
 import { RealtimeProvider } from './realtime/RealtimeProvider'
 import { AppLayout } from './components/AppLayout'
@@ -6,6 +7,7 @@ import { PageFrame } from './components/PageFrame'
 import { ErrorState } from './ui/ErrorState'
 import { ApertureMark } from './ui/Brand'
 import { AuthPage } from './features/auth/AuthPage'
+import { ChooseNewPasswordPage } from './features/auth/ChooseNewPasswordPage'
 import { AccountPage } from './features/account/AccountPage'
 import { HistoryPage } from './features/history/HistoryPage'
 import { CalendarPage } from './features/calendar/CalendarPage'
@@ -34,6 +36,18 @@ import { PlayerPage } from './features/player/PlayerPage'
 
 export function App() {
   const { status, user, retrySession } = useAuth()
+  const navigate = useNavigate()
+
+  // Whoever signs in next on this browser starts from the front page, not from the address the previous
+  // account left open: a watch or title link of theirs would otherwise be asked of the next viewer.
+  const wasSignedIn = useRef(false)
+  useEffect(() => {
+    if (status === 'authed') wasSignedIn.current = true
+    else if ((status === 'anon' || status === 'setup') && wasSignedIn.current) {
+      wasSignedIn.current = false
+      navigate('/', { replace: true })
+    }
+  }, [status, navigate])
 
   if (status === 'loading') {
     return (
@@ -59,6 +73,11 @@ export function App() {
 
   if (status === 'setup' || status === 'anon') {
     return <AuthPage mode={status === 'setup' ? 'setup' : 'login'} />
+  }
+
+  // An administrator's recovery is unanswered: the server refuses everything else until it is.
+  if (user?.mustChangePassword) {
+    return <ChooseNewPasswordPage />
   }
 
   // The API refuses these to a regular account, so the client does not offer them either.

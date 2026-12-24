@@ -5,6 +5,7 @@ import { catalogApi, identityApi } from '@/api/endpoints'
 import { useAuth } from '@/auth/useAuth'
 import type { UserAccount } from '@/api/types'
 import { aCurrentUser, anAuthContext } from '@/test/factories'
+import { ApiError } from '@/lib/api'
 import { renderWithProviders } from '@/test/render'
 import { UsersPage } from './UsersPage'
 
@@ -15,6 +16,9 @@ vi.mock('@/api/endpoints', () => ({
     setUserRole: vi.fn(),
     setUserPermissions: vi.fn(),
     setUserDisabled: vi.fn(),
+    resetUserPassword: vi.fn(),
+    resetUserTwoFactor: vi.fn(),
+    signUserOutEverywhere: vi.fn(),
   },
   catalogApi: {
     contentRatings: vi.fn(),
@@ -344,5 +348,49 @@ describe('UsersPage permission changes', () => {
         contentCeiling: '12',
       }),
     )
+  })
+})
+
+describe('UsersPage recovery', () => {
+  it('UsersPage_resets_a_members_password_after_confirming_and_shows_the_temporary_one', async () => {
+    const user = userEvent.setup()
+    vi.mocked(identityApi.users).mockResolvedValue([aMember()])
+    vi.mocked(identityApi.resetUserPassword).mockResolvedValue({ temporaryPassword: 'abcd-efgh-jkmn-pqrs' })
+
+    renderWithProviders(<UsersPage />)
+    await user.click(await screen.findByRole('button', { name: 'Reset password' }))
+    // Asked first: nothing has been sent yet.
+    expect(identityApi.resetUserPassword).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Reset password' }))
+
+    expect(await screen.findByTestId('temporary-password')).toHaveTextContent('abcd-efgh-jkmn-pqrs')
+    expect(identityApi.resetUserPassword).toHaveBeenCalledWith('user-1')
+  })
+
+  it('UsersPage_offers_no_recovery_on_the_administrators_own_row', async () => {
+    vi.mocked(identityApi.users).mockResolvedValue([
+      aMember({ id: 'admin-1', username: 'root', role: 'Administrator', isAdministrator: true }),
+    ])
+
+    renderWithProviders(<UsersPage />)
+
+    await screen.findByText('root')
+    expect(screen.queryByRole('button', { name: 'Reset password' })).not.toBeInTheDocument()
+  })
+
+  it('UsersPage_says_when_the_account_has_no_second_factor_to_reset', async () => {
+    const user = userEvent.setup()
+    vi.mocked(identityApi.users).mockResolvedValue([aMember()])
+    vi.mocked(identityApi.resetUserTwoFactor).mockRejectedValue(
+      new ApiError(409, 'identity.two_factor_not_enrolled', 'Two-step sign-in is not set up for this account.'),
+    )
+
+    renderWithProviders(<UsersPage />)
+    await user.click(await screen.findByRole('button', { name: 'Reset two-step sign-in' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Reset two-step sign-in' }))
+
+    expect(await screen.findByText('nadia does not use two-step sign-in.')).toBeInTheDocument()
   })
 })

@@ -94,6 +94,8 @@ import type {
   SystemInfo,
   TwoFactorEnrollment,
   SubmitRequestBody,
+  SubmitRequestResult,
+  AccountSession,
   SubtitleSearchSummary,
   UpdateSettingRequest,
   UserAccount,
@@ -156,6 +158,16 @@ export const identityApi = {
     api.put<void>(`/api/identity/users/${id}/permissions`, permissions),
   setUserDisabled: (id: string, disabled: boolean) =>
     api.put<void>(`/api/identity/users/${id}/disabled`, { disabled }),
+  /** Puts a temporary password on somebody else's account; the one in force comes back once, here. */
+  resetUserPassword: (id: string, temporaryPassword?: string) =>
+    api.post<{ temporaryPassword: string }>(`/api/identity/users/${id}/password-reset`, {
+      temporaryPassword: temporaryPassword ?? null,
+    }),
+  resetUserTwoFactor: (id: string) => api.post<void>(`/api/identity/users/${id}/two-factor/reset`),
+  signUserOutEverywhere: (id: string) => api.post<void>(`/api/identity/users/${id}/sessions/revoke`),
+  sessions: () => api.get<AccountSession[]>('/api/identity/sessions'),
+  endSession: (id: string) => api.del<void>(`/api/identity/sessions/${id}`),
+  endOtherSessions: () => api.post<{ ended: number }>('/api/identity/sessions/revoke-others'),
 
   /**
    * Begins enrolment. The password is asked for again because turning the second factor on is a
@@ -594,7 +606,7 @@ export const requestsApi = {
     return api.get<MediaRequest[]>(`/api/requests/?${params.toString()}`)
   },
   pendingCount: () => api.get<{ count: number }>('/api/requests/pending-count'),
-  submit: (body: SubmitRequestBody) => api.post<{ requestId: string }>('/api/requests/', body),
+  submit: (body: SubmitRequestBody) => api.post<SubmitRequestResult>('/api/requests/', body),
   approve: (id: string) => api.post<void>(`/api/requests/${id}/approve`),
   reject: (id: string, reason: string | null) => api.post<void>(`/api/requests/${id}/reject`, { reason }),
 }

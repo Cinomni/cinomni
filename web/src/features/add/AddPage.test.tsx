@@ -93,7 +93,7 @@ describe('Add pages request kind', () => {
     signedInAsMember()
     vi.mocked(metadataApi.search).mockResolvedValue([aCandidate()])
     vi.mocked(catalogApi.getByExternalId).mockResolvedValue(null)
-    vi.mocked(requestsApi.submit).mockResolvedValue({ requestId: 'req-1' })
+    vi.mocked(requestsApi.submit).mockResolvedValue({ requestId: 'req-1', alreadyRequested: false })
 
     renderWithProviders(<AddMoviePage />)
     await search(user, 'Matrix')
@@ -111,7 +111,7 @@ describe('Add pages request kind', () => {
       aCandidate({ kind: 'Series', externalId: '1399', title: 'Game of Thrones', year: 2011 }),
     ])
     vi.mocked(catalogApi.getByExternalId).mockResolvedValue(null)
-    vi.mocked(requestsApi.submit).mockResolvedValue({ requestId: 'req-2' })
+    vi.mocked(requestsApi.submit).mockResolvedValue({ requestId: 'req-2', alreadyRequested: false })
 
     renderWithProviders(<AddSeriesPage />)
     await search(user, 'Thrones')

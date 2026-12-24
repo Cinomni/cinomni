@@ -97,6 +97,26 @@ export interface CurrentUser {
    * that was issued before the account enrolled — which is every session that enrols.
    */
   twoFactorEnabled: boolean
+  /**
+   * True while an administrator set this account's password: every route but this one, the password
+   * change and sign-out answers 403 `identity.password_change_required` until a new password is chosen.
+   */
+  mustChangePassword: boolean
+  /** What an administrator did to the account since its member last chose a password; null otherwise. */
+  recoveryNotice: RecoveryNotice | null
+}
+export interface RecoveryNotice {
+  kind: 'PasswordReset' | 'TwoFactorReset'
+  at: string
+}
+/** One signed-in browser of the caller's own account. The label is a short derived name, never the raw agent. */
+export interface AccountSession {
+  id: string
+  label: string
+  createdAt: string
+  lastActiveAt: string
+  expiresAt: string
+  isCurrent: boolean
 }
 export interface UserAccount {
   id: string
@@ -1357,6 +1377,11 @@ export interface MediaRequest {
   decisionNote: string | null
   requestedAt: string
   decidedAt: string | null
+}
+export interface SubmitRequestResult {
+  requestId: string
+  /** True when this account had already asked for the title: the answer is that request, not a new one. */
+  alreadyRequested: boolean
 }
 export interface SubmitRequestBody {
   title: string

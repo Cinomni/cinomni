@@ -101,7 +101,12 @@ export function CandidateRow({
           </Link>
         </div>
       ) : done ? (
-        <Badge tone="success">Requested</Badge>
+        <div className="flex flex-col items-end gap-1.5">
+          <Badge tone="success">Requested</Badge>
+          <Link to="/requests" className="text-sm font-medium text-accent hover:underline">
+            See your requests
+          </Link>
+        </div>
       ) : (
         <Button size="sm" variant="subtle" loading={busy} disabled={!allowed} onClick={onPick}>
           {action}

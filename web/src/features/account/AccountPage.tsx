@@ -5,6 +5,7 @@ import { ButtonLink } from '@/ui/Button'
 import { Card } from '@/ui/Card'
 import { PasswordSection } from './PasswordSection'
 import { PlaybackSection } from './PlaybackSection'
+import { SessionsSection } from './SessionsSection'
 import { TwoFactorSection } from './TwoFactorSection'
 
 /**
@@ -101,6 +102,8 @@ export function AccountPage() {
         </Card>
 
         <PasswordSection />
+
+        <SessionsSection />
 
         <TwoFactorSection enabled={user?.twoFactorEnabled ?? false} onChanged={refreshUser} />
       </div>

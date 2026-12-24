@@ -16,6 +16,7 @@ import { Select } from '@/ui/Select'
 import { PlusIcon } from '@/ui/icons'
 import { Spinner } from '@/ui/Spinner'
 import { TextField } from '@/ui/TextField'
+import { AccountRecovery } from './AccountRecovery'
 import { ContentCeilingField } from './ContentCeilingField'
 import { OpenRequestLimitField } from './OpenRequestLimitField'
 
@@ -215,6 +216,8 @@ function UserRow({
           )}
         </div>
       )}
+
+      {!isSelf && <AccountRecovery user={user} disabled={busy} />}
 
       {error && (
         <Alert tone="danger" className="mt-2">
