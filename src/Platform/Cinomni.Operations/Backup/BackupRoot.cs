@@ -8,8 +8,7 @@ namespace Cinomni.Operations.Backup;
 /// own settings file, and the question being answered is "did they put the dumps somewhere that will
 /// hurt them later". Import's <c>PathGuard</c> answers the different, hostile-input question, and it
 /// stays where <c>SECURITY.md</c> puts it — the platform kernel may not reference a module, so reaching
-/// for it here is not available in any case. The handoff records folding the two together in the kernel
-/// as follow-up work.
+/// for it here is not available in any case.
 /// </para>
 /// <para>
 /// The store itself never accepts a caller-supplied path at all: it enumerates its own root and matches

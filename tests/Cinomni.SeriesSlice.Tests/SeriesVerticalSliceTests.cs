@@ -10,8 +10,8 @@ namespace Cinomni.SeriesSlice.Tests;
 
 /// <summary>
 /// The acceptance suite of the series slice: every fact here crosses at least four module boundaries,
-/// and the headline one crosses nine. Waves 1-3 built each module against the contracts in isolation,
-/// so this is the first place the seams between them are exercised at all.
+/// and the headline one crosses nine. Each module's own tests hold it to its contracts; this is where the
+/// seams between them are exercised.
 /// <para>
 /// One class, one database. xUnit gives each fact its own instance (so each starts from a freshly
 /// migrated schema) but runs the facts of a class serially, which is what makes a single hard-coded

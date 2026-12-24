@@ -63,13 +63,11 @@ tmp/
 # What a drill run records.
 /evidence/
 
-# ---- Claude Code ----
-# Agent configuration and instruction files stay local to each checkout. Matches at any depth, so
-# src/, tests/ and web/ are covered too.
+# ---- Editor and tool configuration ----
+# Local to each checkout. Matches at any depth, so src/, tests/ and web/ are covered too.
 .claude/
 CLAUDE.md
 CLAUDE.local.md
 
 # ---- Local tooling state ----
-# CodeGraph indexes this checkout on the machine that runs it; its own .gitignore says as much.
 .codegraph/

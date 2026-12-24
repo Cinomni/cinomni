@@ -65,7 +65,7 @@ public sealed class SubtitleSearchService(
         var release = Path.GetFileNameWithoutExtension(version.FullPath);
         var present = await PresentAsync(assetId, version, cancellationToken);
 
-        // The asset carries the catalog units it serves (wave 3), so the episode is resolved once per
+        // The asset carries the catalog units it serves, so the episode is resolved once per
         // asset rather than once per language — and never by reaching back into Library per unit.
         var episode = await episodeContext.ResolveAsync(asset, cancellationToken);
 
