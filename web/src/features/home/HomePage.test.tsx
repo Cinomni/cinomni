@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import { administrationApi, catalogApi, libraryApi, monitoringApi, playbackApi } from '@/api/endpoints'
 import { useAuth } from '@/auth/useAuth'
 import { ApiError } from '@/lib/api'
@@ -144,6 +144,17 @@ describe('HomePage', () => {
 
     expect(await screen.findByRole('link', { name: 'View details' })).toHaveAttribute('href', '/works/w1')
     expect(screen.queryByRole('link', { name: /^Play/ })).not.toBeInTheDocument()
+  })
+
+  it('HomePage_says_the_file_of_the_featured_film_is_missing_as_its_own_page_does', async () => {
+    vi.mocked(catalogApi.list).mockResolvedValue([aWork({ id: 'w1', title: 'Dune', hasAsset: false, missingFileCount: 1 })])
+
+    renderWithProviders(<HomePage />)
+
+    const hero = (await screen.findByRole('heading', { name: 'Dune', level: 2 })).closest('section')!
+    expect(within(hero).getByText('File missing')).toBeInTheDocument()
+    expect(screen.queryByText('Just added')).not.toBeInTheDocument()
+    expect(screen.queryByText('Not downloaded')).not.toBeInTheDocument()
   })
 
   it('HomePage_keeps_the_page_when_only_the_progress_row_fails', async () => {

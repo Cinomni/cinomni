@@ -162,6 +162,11 @@ export interface Work {
   seasonCount: number
   episodeCount: number
   availableEpisodeCount: number
+  /**
+   * What had a file that is no longer where it was, with no other copy to play: episodes of a series, 0 or
+   * 1 for a movie. The library still expects it back, so this is not the same as never having had one.
+   */
+  missingFileCount: number
   collectionId: string | null
   /**
    * Placed on its shelf by hand. Rules leave a pinned title alone until the pin is released.
@@ -198,7 +203,7 @@ export interface WorkPage {
   offset: number
   limit: number
 }
-export type WorkAvailabilityFilter = 'Complete' | 'Partial' | 'None'
+export type WorkAvailabilityFilter = 'Complete' | 'Partial' | 'None' | 'Missing'
 export type WorkSortKey = 'Title' | 'Year' | 'Added'
 /** The server-side filters of the paged list; every one optional, combined with AND. */
 export interface WorkPageQuery {
@@ -351,6 +356,8 @@ export interface Season {
   episodeCount: number
   /** How many of them have a file to play right now. */
   availableEpisodeCount: number
+  /** How many of them had a file that is no longer where it was. */
+  missingFileCount: number
   posterUrl: string | null
   /** A 342 px rendition of `posterUrl` where the provider offers one; otherwise the same url. */
   posterSmallUrl: string | null
@@ -371,6 +378,8 @@ export interface Episode {
   airDateTime: string | null
   runtimeMinutes: number | null
   hasAsset: boolean
+  /** It had a file, and the file is not where it was. Never true together with `hasAsset`. */
+  fileMissing: boolean
 }
 
 // --- Metadata -----------------------------------------------------------------------------------

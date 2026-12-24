@@ -58,6 +58,18 @@ describe('SeasonAccordion', () => {
     expect(screen.getByText('1 missing')).toBeInTheDocument()
   })
 
+  it('says how many files of the season are missing', () => {
+    renderWithProviders(
+      <SeasonAccordion
+        workId="work-1"
+        season={{ ...season, season: aSeason({ number: 1, episodeCount: 14, availableEpisodeCount: 12, missingFileCount: 2 }) }}
+        canManage={false}
+      />,
+    )
+
+    expect(screen.getByText('12 of 14 in library · 2 files missing')).toBeInTheDocument()
+  })
+
   it('counts what can be played even when nothing about the season is monitored', () => {
     // Arrange — a series adopted from a folder: there is no target, and one of its files is off the disk.
     renderWithProviders(

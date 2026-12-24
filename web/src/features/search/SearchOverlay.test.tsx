@@ -62,6 +62,17 @@ describe('SearchOverlay', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('/series/w2')
   })
 
+  it('SearchOverlay_says_a_film_is_missing_its_file_rather_than_not_downloaded', async () => {
+    signedIn()
+    vi.mocked(catalogApi.list).mockResolvedValue([aWork({ id: 'w1', title: 'Arrival', missingFileCount: 1 })])
+    const user = userEvent.setup()
+    renderOverlay()
+
+    await user.type(await screen.findByRole('combobox'), 'arr')
+
+    expect((await screen.findAllByRole('option'))[0]).toHaveTextContent('File missing')
+  })
+
   it('SearchOverlay_hands_the_term_to_the_add_page_instead_of_calling_providers_per_keystroke', async () => {
     // Arrange
     signedIn()

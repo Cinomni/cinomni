@@ -67,6 +67,7 @@ export function WorkDetailPage() {
   // A file the library lists but the disk lost is not offered to play; the file panel says what to do.
   const playableAsset = assets.data?.find((a) => a.state === 'Active')
   // The title was in the library and its file is gone: that is not the same as never having been downloaded.
+  // The files, once they are here, are the closest word on it; until then the title itself says the same.
   const fileLost = !playableAsset && (assets.data?.some((a) => a.state === 'Missing') ?? false)
 
   // Where this viewer stopped, so the hero can offer to resume rather than start over.

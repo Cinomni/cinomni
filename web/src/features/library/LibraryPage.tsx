@@ -31,7 +31,7 @@ function isSortKey(value: string | null): value is SortKey {
 }
 
 type AvailabilityFilter = 'all' | Availability
-const AVAILABILITY_VALUES: readonly string[] = ['all', 'complete', 'partial', 'none']
+const AVAILABILITY_VALUES: readonly string[] = ['all', 'complete', 'partial', 'missing', 'none']
 function isAvailabilityFilter(value: string): value is AvailabilityFilter {
   return AVAILABILITY_VALUES.includes(value)
 }
@@ -41,6 +41,7 @@ const SORT_ON_WIRE: Record<SortKey, WorkSortKey> = { title: 'Title', year: 'Year
 const AVAILABILITY_ON_WIRE: Record<Availability, WorkAvailabilityFilter> = {
   complete: 'Complete',
   partial: 'Partial',
+  missing: 'Missing',
   none: 'None',
 }
 
@@ -340,6 +341,7 @@ export function LibraryPage({ kind: lockedKind }: { kind?: WorkKind }) {
                   { value: 'all', label: 'Any' },
                   { value: 'complete', label: 'In library' },
                   { value: 'partial', label: 'Partly in library' },
+                  { value: 'missing', label: 'File missing' },
                   { value: 'none', label: 'Not in library' },
                 ]}
                 value={availability}

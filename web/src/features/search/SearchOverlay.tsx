@@ -9,7 +9,7 @@ import { PosterArt } from '@/components/media/MediaPoster'
 import { CONSOLE_SECTIONS } from '@/features/console/ConsoleLayout'
 import { cn } from '@/lib/cn'
 import { workPath } from '@/lib/routes'
-import { availabilityLabel, availabilityOf, mediaStateFromAvailability } from '@/lib/status'
+import { availabilityOf, availabilityWords, mediaStateFromAvailability } from '@/lib/status'
 import { ArrowRightIcon, PlusIcon, SearchIcon } from '@/ui/icons'
 import { Modal } from '@/ui/Modal'
 
@@ -232,7 +232,6 @@ function ResultOption({
   onChoose: () => void
 }) {
   const work = result.work
-  const availability = work ? availabilityOf(work) : null
   return (
     <li
       id={id}
@@ -259,10 +258,10 @@ function ResultOption({
         <span className={cn('block truncate text-card', active ? 'text-fg' : 'text-fg/90')}>{result.label}</span>
         {result.hint && <span className="block truncate text-meta text-faint">{result.hint}</span>}
       </span>
-      {availability && (
+      {work && (
         <span className="inline-flex shrink-0 items-center gap-1.5 text-meta text-faint">
-          <StatusGlyph state={mediaStateFromAvailability[availability]} />
-          <span className="sr-only sm:not-sr-only">{availabilityLabel[availability]}</span>
+          <StatusGlyph state={mediaStateFromAvailability[availabilityOf(work)]} />
+          <span className="sr-only sm:not-sr-only">{availabilityWords(work).label}</span>
         </span>
       )}
     </li>

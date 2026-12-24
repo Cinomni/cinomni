@@ -2,7 +2,7 @@ import { Link } from 'react-router'
 import type { Work } from '@/api/types'
 import { cn } from '@/lib/cn'
 import { workPath } from '@/lib/routes'
-import { availabilityLabel, availabilityOf, mediaStateFromAvailability } from '@/lib/status'
+import { availabilityOf, availabilityWords, mediaStateFromAvailability } from '@/lib/status'
 import { CheckIcon, FilmIcon, TvIcon } from '@/ui/icons'
 import { StatusGlyph } from './MediaStatus'
 
@@ -64,7 +64,7 @@ export function PosterArt({
 /**
  * The poster tile — the unit of every media surface. Borderless 2:3 artwork with a hairline inner edge
  * (the "print edge"), title and year set below it rather than boxed with it. State is quiet by default:
- * a title that is fully here shows nothing extra; one that is partly here or absent carries a glyph in
+ * a title that is fully here shows nothing extra; one that is partly here, gone or absent carries a glyph in
  * the corner, and the full sentence is always available to assistive technology and on hover.
  */
 export function MediaPoster({
@@ -83,12 +83,9 @@ export function MediaPoster({
   subtitle?: string
   className?: string
 }) {
-  const isSeries = work.kind === 'Series'
   const availability = availabilityOf(work)
-  const availabilityText =
-    isSeries && work.episodeCount > 0
-      ? `${availabilityLabel[availability]} — ${work.availableEpisodeCount} of ${work.episodeCount} episodes`
-      : availabilityLabel[availability]
+  const { label, detail } = availabilityWords(work)
+  const availabilityText = detail ? `${label} — ${detail}` : label
   const statusText = watched ? `${availabilityText} — watched` : availabilityText
 
   return (

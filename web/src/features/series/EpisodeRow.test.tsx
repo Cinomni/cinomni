@@ -32,6 +32,38 @@ describe('EpisodeRow', () => {
     expect(screen.queryByRole('button', { name: 'Play S03E04' })).not.toBeInTheDocument()
   })
 
+  it('EpisodeRow_says_the_file_is_missing_from_the_episode_itself', () => {
+    renderWithProviders(
+      <EpisodeRow workId="work-1" episode={{ ...episode, fileMissing: true }} target={target} canManage={false} />,
+    )
+
+    expect(screen.getByText('File missing')).toBeInTheDocument()
+    expect(screen.queryByText('Missing')).not.toBeInTheDocument()
+  })
+
+  it('EpisodeRow_offers_no_play_for_a_file_the_library_gave_up', async () => {
+    const user = userEvent.setup()
+    const asset = { id: 'asset-4', workId: 'work-1', state: 'Removed' as const, primaryVersionId: null, createdAt: '2026-12-01T00:00:00Z', unitIds: ['e-4'] }
+    const progress = { assetId: 'asset-4', positionTicks: 100, durationTicks: 1000, played: false, playCount: 0, resumable: true, unitId: 'e-4', workId: 'work-1', finishedAt: null, updatedAt: '2026-12-01T00:00:00Z' }
+    renderWithProviders(
+      <EpisodeRow workId="work-1" episode={episode} target={null} asset={asset} progress={progress} canManage={false} />,
+    )
+
+    expect(screen.queryByRole('button', { name: /^Play/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Actions for S03E04' }))
+    expect(screen.queryByRole('menuitem', { name: 'Start from the beginning' })).not.toBeInTheDocument()
+  })
+
+  it('EpisodeRow_plays_the_copy_that_is_there', () => {
+    const asset = { id: 'asset-4', workId: 'work-1', state: 'Active' as const, primaryVersionId: null, createdAt: '2026-12-01T00:00:00Z', unitIds: ['e-4'] }
+    renderWithProviders(
+      <EpisodeRow workId="work-1" episode={{ ...episode, hasAsset: true }} target={null} asset={asset} canManage={false} />,
+    )
+
+    expect(screen.getByRole('button', { name: 'Play S03E04' })).toBeInTheDocument()
+    expect(screen.queryByText('File missing')).not.toBeInTheDocument()
+  })
+
   it('EpisodeRow_toggle_calls_set_monitored_and_invalidates_the_season_key', async () => {
     // Arrange — the row's own season subtree is what a toggle may invalidate; the other seasons of a
     // twenty-season show must stay in cache.

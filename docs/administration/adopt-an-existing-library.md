@@ -148,8 +148,9 @@ A file you adopted counts as satisfied. Cinomni does not look for a better versi
 
 ## When a file goes missing
 
-When a scan finds that a file is gone, the file is shown as **Missing**. Its title says so on its page, with
-what to do, it cannot be played, and nothing is downloaded again, even if the title is monitored. Put the
+When a scan finds that a file is gone, the file is shown as **Missing**. Its title says **File missing**
+wherever it appears, with what to do on its page, it cannot be played, and nothing is downloaded again, even
+if the title is monitored. The library's availability filter lists every title in that state. Put the
 file back and the next scan offers it again with the same identity and everybody's watch progress. A file
 that was renamed or moved inside the folder is followed, not lost. **Forget** drops the record of a file
 that will not come back.

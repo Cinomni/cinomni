@@ -19,6 +19,7 @@ export function aWork(overrides: Partial<Work> = {}): Work {
     seasonCount: 0,
     episodeCount: 0,
     availableEpisodeCount: 0,
+    missingFileCount: 0,
     collectionId: 'collection-1',
     collectionPinned: false,
     awaitingMetadata: false,
@@ -43,6 +44,7 @@ export function aSeason(overrides: Partial<Season> = {}): Season {
     expectedEpisodeCount: 2,
     episodeCount: 2,
     availableEpisodeCount: 0,
+    missingFileCount: 0,
     posterUrl: null,
     posterSmallUrl: null,
     ...overrides,
@@ -62,6 +64,7 @@ export function anEpisode(overrides: Partial<Episode> = {}): Episode {
     airDateTime: null,
     runtimeMinutes: 45,
     hasAsset: false,
+    fileMissing: false,
     ...overrides,
   }
 }

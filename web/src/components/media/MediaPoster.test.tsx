@@ -32,6 +32,25 @@ describe('MediaPoster', () => {
   })
 })
 
+describe('MediaPoster of a title whose file is missing', () => {
+  it('says so instead of calling the film not downloaded', () => {
+    renderWithProviders(<MediaPoster work={aWork({ kind: 'Movie', missingFileCount: 1 })} />)
+
+    expect(screen.getByText('File missing')).toBeInTheDocument()
+    expect(screen.queryByText(/Not downloaded/)).not.toBeInTheDocument()
+  })
+
+  it('counts the episodes of a series, whether or not others still play', () => {
+    const { rerender } = renderWithProviders(
+      <MediaPoster work={aWork({ kind: 'Series', episodeCount: 10, availableEpisodeCount: 7, missingFileCount: 2 })} />,
+    )
+    expect(screen.getByText('Partly in library — 7 of 10 episodes, 2 files missing')).toBeInTheDocument()
+
+    rerender(<MediaPoster work={aWork({ kind: 'Series', episodeCount: 10, availableEpisodeCount: 0, missingFileCount: 9 })} />)
+    expect(screen.getByText('Files missing — 9 of 10 episodes')).toBeInTheDocument()
+  })
+})
+
 describe('MediaPoster progress', () => {
   it('MediaPoster_draws_watch_progress_only_when_there_is_some', () => {
     const { rerender } = renderWithProviders(<MediaPoster work={aWork({ title: 'Arrival' })} progress={0.4} />)

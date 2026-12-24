@@ -86,6 +86,10 @@ export function SeasonAccordion({
       : []),
   ]
 
+  const missingFiles =
+    season.missingFileCount > 0
+      ? ` · ${season.missingFileCount} ${season.missingFileCount === 1 ? 'file' : 'files'} missing`
+      : ''
   const fraction = season.episodeCount > 0 ? season.availableEpisodeCount / season.episodeCount : 0
 
   return (
@@ -107,7 +111,7 @@ export function SeasonAccordion({
             <span className="mt-1 flex items-center gap-3 text-meta tabular-nums text-faint">
               <span>
                 {season.episodeCount > 0
-                  ? `${season.availableEpisodeCount} of ${season.episodeCount} in library`
+                  ? `${season.availableEpisodeCount} of ${season.episodeCount} in library${missingFiles}`
                   : season.expectedEpisodeCount != null
                     ? `${season.expectedEpisodeCount} episodes`
                     : 'No episodes listed yet'}

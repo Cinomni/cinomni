@@ -14,9 +14,10 @@ import { Menu, type MenuItem } from '@/ui/Menu'
 import { Switch } from '@/ui/Switch'
 import { useSetEpisodeMonitored } from './useSeries'
 
-/** What the row reports about the episode: on disk, wanted but absent, or not broadcast yet. */
+/** What the row reports about the episode: on disk, gone from it, wanted but absent, or not broadcast yet. */
 export function availabilityOfEpisode(episode: Episode): EpisodeAvailability {
   if (episode.hasAsset) return 'InLibrary'
+  if (episode.fileMissing) return 'FileMissing'
   return isUnaired(episode.airDate, episode.airDateTime) ? 'Unaired' : 'Missing'
 }
 
@@ -53,9 +54,10 @@ export function EpisodeRow({
       : null
 
   // The library knows this file, and the disk no longer has it: nothing to play, and not the same
-  // thing as an episode that was never obtained.
-  const fileMissing = asset?.state === 'Missing'
-  const availability = availabilityOfEpisode(episode)
+  // thing as an episode that was never obtained. Its file, where the row has one, is the closest word on it.
+  const availability = asset?.state === 'Missing' ? 'FileMissing' : availabilityOfEpisode(episode)
+  const fileMissing = availability === 'FileMissing'
+  const playable = asset?.state === 'Active'
   const code = formatEpisodeCode(episode.seasonNumber, episode.number)
   const airDate = formatAirDate(episode.airDate)
 
@@ -68,7 +70,7 @@ export function EpisodeRow({
             disabled: setWatched.isPending,
             onSelect: (played) => setWatched.mutate({ assetIds: [asset.id], played }),
           }),
-          ...(progress?.resumable
+          ...(playable && progress?.resumable
             ? [
                 {
                   label: 'Start from the beginning',
@@ -87,7 +89,7 @@ export function EpisodeRow({
   return (
     <li className="group/row -mx-3 flex items-center gap-3 rounded-control px-3 py-2 transition-colors hover:bg-surface sm:gap-4">
       {/* Play leads the row: it is the one action everyone has, and it sits where the eye starts. */}
-      {asset && !fileMissing ? (
+      {playable ? (
         <button
           onClick={() => navigate(`/watch/${asset.id}`)}
           aria-label={`Play ${code}${watched ? ' again' : ''}`}
@@ -137,8 +139,8 @@ export function EpisodeRow({
       </div>
 
       <MediaStatus
-        state={mediaStateFromEpisode[fileMissing ? 'Missing' : availability]}
-        label={fileMissing ? 'File missing' : episodeAvailabilityLabel[availability]}
+        state={mediaStateFromEpisode[availability]}
+        label={episodeAvailabilityLabel[availability]}
         className="shrink-0"
       />
 
