@@ -95,7 +95,7 @@ public sealed class ScanLifecycleTests : IAsyncLifetime
         using var stop = new CancellationTokenSource();
         _lab.Probe.OnProbe = _ =>
         {
-            if (_lab.Probe.Asked.Count == 13)
+            if (_lab.Probe.Asked.Count >= 13)
             {
                 stop.Cancel();
             }

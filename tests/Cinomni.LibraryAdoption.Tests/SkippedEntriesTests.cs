@@ -97,7 +97,7 @@ public sealed class SkippedEntriesTests : IAsyncLifetime
         using var stop = new CancellationTokenSource();
         _lab.Probe.OnProbe = _ =>
         {
-            if (_lab.Probe.Asked.Count == 8)
+            if (_lab.Probe.Asked.Count >= 8)
             {
                 stop.Cancel();
             }
