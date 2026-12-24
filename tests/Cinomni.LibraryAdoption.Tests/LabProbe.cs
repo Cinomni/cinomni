@@ -48,7 +48,13 @@ internal sealed class LabProbe : IMediaProbe
             }
 
             using var reader = File.OpenText(filePath);
-            var match = Header.Match(await reader.ReadLineAsync(cancellationToken) ?? string.Empty);
+            var header = await reader.ReadLineAsync(cancellationToken) ?? string.Empty;
+            if (header == "audio only")
+            {
+                return new MediaProbeResult(MediaProbeOutcome.Read, new MediaInfo("matroska,webm", 60, 1, [Audio(0)]));
+            }
+
+            var match = Header.Match(header);
             return match.Success
                 ? new MediaProbeResult(MediaProbeOutcome.Read, Video(Number(match, 1), Number(match, 2)))
                 : new MediaProbeResult(MediaProbeOutcome.Unreadable, MediaInfo.Empty);
@@ -60,13 +66,15 @@ internal sealed class LabProbe : IMediaProbe
     }
 
     private static MediaInfo Video(int seconds, int height) => new(
-        "mov,mp4,m4a,3gp,3g2,mj2",
+        "matroska,webm",
         seconds,
         4_000_000,
         [
             new MediaStreamInfo(0, MediaStreamKind.Video, "h264", null, height * 16 / 9, height, null, true, false, "Sdr"),
-            new MediaStreamInfo(1, MediaStreamKind.Audio, "aac", "eng", null, null, 2, true, false),
+            Audio(1),
         ]);
+
+    private static MediaStreamInfo Audio(int index) => new(index, MediaStreamKind.Audio, "aac", "eng", null, null, 2, true, false);
 
     private static int Number(Match match, int group) => int.Parse(match.Groups[group].Value, CultureInfo.InvariantCulture);
 

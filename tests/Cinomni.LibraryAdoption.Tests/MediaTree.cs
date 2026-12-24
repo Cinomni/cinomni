@@ -1,5 +1,10 @@
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
+
+// Permissions, links and names that are not text are what a library folder really brings, and they are the
+// ones of the system Cinomni runs on.
+[assembly: SupportedOSPlatform("linux")]
 
 namespace Cinomni.LibraryAdoption.Tests;
 
@@ -50,6 +55,21 @@ internal sealed class MediaTree
     }
 
     public void Delete(string relative) => File.Delete(PathOf(relative));
+
+    /// <summary>
+    /// Takes the permission to write away from every folder and file, or gives it back. A folder adopted
+    /// from a read-only mount is like this, and whatever tries to write into it fails out loud.
+    /// </summary>
+    public void SetWritable(bool writable)
+    {
+        const UnixFileMode Write = UnixFileMode.UserWrite | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite;
+        var folders = Directory.EnumerateDirectories(Root, "*", SearchOption.AllDirectories).Append(Root);
+        foreach (var path in folders.Concat(Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories)))
+        {
+            var mode = File.GetUnixFileMode(path);
+            File.SetUnixFileMode(path, writable ? mode | UnixFileMode.UserWrite : mode & ~Write);
+        }
+    }
 
     /// <summary>
     /// Everything there is below the folder: each name, and for a file its size, its time and the digest of

@@ -4,13 +4,16 @@ using Cinomni.Catalog.Persistence;
 using Cinomni.Downloads.Persistence;
 using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Contracts;
+using Cinomni.Import.Messaging;
 using Cinomni.Import.Persistence;
+using Cinomni.Kernel.Identifiers;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Results;
 using Cinomni.Library.Persistence;
 using Cinomni.Monitoring.Contracts;
 using Cinomni.Monitoring.Messaging;
 using Cinomni.Notifications.Persistence;
+using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -91,6 +94,28 @@ internal static class LabActions
         Assert.True(result.IsSuccess, result.IsSuccess ? null : result.Error.Message);
         await lab.SettleAsync();
         return result.Value;
+    }
+
+    /// <summary>
+    /// A download of a title that has just finished: writes its file where the torrent engine would and
+    /// lets the import take it from there. Returns the name it was downloaded under.
+    /// </summary>
+    public static async Task<string> FinishDownloadAsync(this LibraryLab lab, Guid workId, string name, int height = 1080)
+    {
+        var staging = new MediaTree(lab.PathOf("staging"));
+        var path = staging.Video(name, height: height);
+        await lab.WithAsync<ICommandQueue>(queue => queue.EnqueueAsync(
+            new ProcessCompletedDownloadCommand(Uuid7.New(), Uuid7.New(), Uuid7.New(), workId, workId, path, [workId]),
+            idempotencyKey: $"process-completed-download:{name}"));
+        await lab.SettleAsync();
+        return name;
+    }
+
+    public static async Task RemoveWorkAsync(this LibraryLab lab, Guid workId, bool deleteFiles)
+    {
+        await lab.WithAsync<ICatalogCommands>(async catalog =>
+            Assert.True((await catalog.RemoveWorkAsync(new WorkId(workId), deleteFiles)).IsSuccess));
+        await lab.SettleAsync();
     }
 
     /// <summary>The administrator asks Cinomni to look after a title from now on.</summary>

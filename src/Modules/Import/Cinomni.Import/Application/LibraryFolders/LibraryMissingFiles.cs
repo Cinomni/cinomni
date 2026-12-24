@@ -127,7 +127,7 @@ public sealed class LibraryMissingFiles(
                     && file.State != LibraryFileState.Missing && file.State != LibraryFileState.Ignored)
                 .OrderBy(file => file.Id)
                 .Take(LookBatch)
-                .Select(file => new { file.Id, file.RelativePath, file.State, file.AssetId, file.AssetRevision })
+                .Select(file => new { file.Id, file.RelativePath, file.State, file.Reason, file.AssetId, file.AssetRevision })
                 .ToListAsync(cancellationToken);
             if (files.Count == 0)
             {
@@ -135,7 +135,7 @@ public sealed class LibraryMissingFiles(
             }
 
             registered += files.Count(file => file.State == LibraryFileState.Registered);
-            var absent = files.Where(file => reader.LookAtFile(root.FullPathOf(file.RelativePath)).Status == LibraryFileStatus.Gone).ToList();
+            var absent = files.Where(file => IsGone(root.FullPathOf(file.RelativePath), file.Reason)).ToList();
             var played = absent.Where(file => file.State == LibraryFileState.Registered).ToDictionary(file => file.AssetId, file => file.AssetRevision);
             gone.AddRange(absent.Select(file => file.Id));
             registeredGone += played.Count - (await FindLetGoAsync(played, cancellationToken)).Count;
@@ -147,6 +147,14 @@ public sealed class LibraryMissingFiles(
             }
         }
     }
+
+    /// <summary>
+    /// A folder nobody may read is on record until it can be read. One whose path is too long can be read
+    /// all along, so for that one it is enough that it exists.
+    /// </summary>
+    private bool IsGone(string fullPath, string? reason) =>
+        reader.LookAtFile(fullPath).Status == LibraryFileStatus.Gone
+        && !(reason == LibraryReasons.PathTooLong && reader.LookAtFolder(fullPath).Status == LibraryFolderStatus.Available);
 
     /// <param name="RegisteredGone">Of the files the library plays, how many are gone without Cinomni having replaced them.</param>
     private sealed record GoneFiles(List<Guid> Gone, int Registered, int RegisteredGone);
@@ -204,7 +212,7 @@ public sealed class LibraryMissingFiles(
         {
             // Looked at once more, right before saying it: a copy that was being replaced is back by now.
             if (file.State is LibraryFileState.Missing or LibraryFileState.Ignored
-                || reader.LookAtFile(root.FullPathOf(file.RelativePath)).Status != LibraryFileStatus.Gone)
+                || !IsGone(root.FullPathOf(file.RelativePath), file.Reason))
             {
                 continue;
             }
