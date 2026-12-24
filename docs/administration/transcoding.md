@@ -64,13 +64,16 @@ prepared) begins as near the place asked for as the file allows:
   work in all.
 
 Measured in Chromium with a 150-second transport stream of 1280×720 H.264, a keyframe every 10 seconds,
-converted on the processor of a server that was busy with other work. The resumes include opening the page:
+converted on the processor of a server that was busy with other work. The lowest and highest of several runs;
+the resumes include opening the page:
 
-| | Picture moving after | Longest still picture | Picture and sound, from the place asked for |
-|---|---|---|---|
-| A jump inside what is prepared | 0.1 to 0.4 s | 0.2 s | within 0.1 s |
-| A resume or a jump outside it, remux | 1.7 to 2.2 s | 0.1 s | within 0.1 s |
-| A resume or a jump outside it, transcode | 1.0 to 3.1 s | 0.3 s | within 0.1 s |
+| | Picture moving after | Longest still picture |
+|---|---|---|
+| A jump inside what is prepared | 0.1 to 0.7 s | 0.3 s |
+| A resume or a jump outside it, remux | 1.7 to 2.6 s | 0.1 s |
+| A resume or a jump outside it, transcode | 1.0 to 3.3 s | 0.3 s |
+
+In all of them the picture was within 0.1 s of the place it was asked for, and the sound within 0.2 s.
 
 Where no keyframe is found in those 40 seconds, a remux begins at the start of the film and the player waits
 until it reaches the place, and a transcode may show a still picture until the next keyframe.

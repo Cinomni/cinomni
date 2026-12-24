@@ -43,7 +43,7 @@ position and that you watched it.
 ### Jumping around
 
 Jump to any point with the timeline or the arrow keys. In a file played as it is, or in the part of a stream
-the server has already prepared, the picture moves again within half a second. Further on, or behind the point
+the server has already prepared, the picture moves again in under a second. Further on, or behind the point
 where the stream began, the server starts the stream again from the place you asked for: a few seconds, longer
 on a busy server.
 
