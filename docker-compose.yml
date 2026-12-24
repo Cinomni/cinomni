@@ -1,16 +1,21 @@
 # Cinomni, production. One node, linux/amd64 (MVP scope).
 #
-#   cp .env.example .env      # then set POSTGRES_PASSWORD and CINOMNI_TORRENT_EGRESS
+#   scripts/init-env.sh --playback-only     # or: --acquisition --egress direct|vpn
 #   docker compose pull
 #   docker compose up -d
+#
+# By hand instead of the script: cp .env.example .env, then set POSTGRES_PASSWORD,
+# CINOMNI_TORRENT_EGRESS and CINOMNI_SIDECAR_CONTROL_TOKEN.
 #
 # Every image comes from GitHub Container Registry at the version CINOMNI_IMAGE_TAG names; nothing is
 # built on this machine. To build from a checkout of the source instead (development, or a modified
 # image), add docker-compose.build.yml: `docker compose -f docker-compose.yml -f
-# docker-compose.build.yml up -d --build`.
+# docker-compose.build.yml up -d --build`. Overlays are best listed once in COMPOSE_FILE in .env; a `-f`
+# on the command line replaces that variable, so with `-f` name every file you use.
 #
-# Two variables have no default and abort the start until you set them. The second one is a decision, not
-# a setting: CINOMNI_TORRENT_EGRESS declares how the torrent sidecar reaches the swarm.
+# Three variables have no default and abort the start until you set them: POSTGRES_PASSWORD,
+# CINOMNI_SIDECAR_CONTROL_TOKEN and CINOMNI_TORRENT_EGRESS. The last is a decision, not a setting: it
+# declares how the torrent sidecar reaches the swarm.
 #
 #   direct — the sidecar talks to trackers and peers over this machine's own internet connection. Your
 #            household's public address is what the swarm sees and what a tracker records. Nothing here

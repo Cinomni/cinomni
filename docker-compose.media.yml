@@ -1,7 +1,12 @@
 # Opt-in media overlay: lets Cinomni read films and series you already have, where they are. Never
 # applied by default.
 #
-#   docker compose -f docker-compose.yml -f docker-compose.media.yml up -d
+# Add it to COMPOSE_FILE in .env, so that a plain `docker compose up -d` is always right (";" instead
+# of ":" as the separator on Windows). List every overlay you use, the playback-only file included:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.media.yml
+#
+# A `-f` on the command line replaces COMPOSE_FILE instead of adding to it, so with `-f` name every file.
 #
 # ---------------------------------------------------------------------------
 # WHAT THIS DOES, AND WHAT IT DOES NOT
@@ -27,7 +32,7 @@
 #    folder when it is added, because it deletes files by itself in those.
 # 2. The container runs as a fixed, non-root user (CINOMNI_UID, default 1654). It must be allowed to
 #    read the folder and everything in it; the tree needs no write permission for anybody.
-# 3. Use the same list of -f files for every later `docker compose` command.
+# 3. `scripts/init-env.sh --media <folder>` does all of this, and writes COMPOSE_FILE.
 
 services:
   cinomni:

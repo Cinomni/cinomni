@@ -1,12 +1,17 @@
 # Opt-in VAAPI/QSV overlay: Intel and AMD hardware transcoding via /dev/dri. Never applied by default.
 #
-#   docker compose -f docker-compose.yml -f docker-compose.hwaccel.yml pull
-#   docker compose -f docker-compose.yml -f docker-compose.hwaccel.yml up -d
+# Add it to COMPOSE_FILE in .env, so that a plain `docker compose up -d` is always right (";" instead
+# of ":" as the separator on Windows). List every overlay you use, the playback-only file included:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.hwaccel.yml
+#
+# A `-f` on the command line replaces COMPOSE_FILE instead of adding to it, so with `-f` name every file.
+# Then `docker compose pull` and `docker compose up -d`. The image tag follows CINOMNI_IMAGE_TAG.
 #
 # ---------------------------------------------------------------------------
 # WHAT THIS DOES, AND WHAT IT DOES NOT
 # ---------------------------------------------------------------------------
-# Runs the `-hwaccel` image (the Dockerfile's `runtime-hwaccel` target) instead of the base one, the
+# Runs the `-hwaccel` image (published beside the base one, built from the Dockerfile's `runtime-hwaccel` target) instead of the base one, the
 # same image plus the VAAPI drivers and Intel's QSV runtime, and passes the host's render node through
 # as a device. Nothing about the application changes: the probe that runs at every start
 # (StartupChecks.ReportHardwareCapabilitiesAsync) decides on its own whether VAAPI or QSV is actually

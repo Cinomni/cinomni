@@ -1,9 +1,9 @@
 # Playback only: the stack for an installation that plays the media it already has and downloads nothing.
 #
-#   docker compose -f docker-compose.yml -f docker-compose.playback-only.yml up -d
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.playback-only.yml   # in .env; ";" on Windows
 #
-# `scripts/init-env.sh --playback-only` writes a `.env` that already selects this file (COMPOSE_FILE), so
-# afterwards a plain `docker compose up -d` is enough.
+# `scripts/init-env.sh --playback-only` writes that line, so a plain `docker compose up -d` is enough. A
+# `-f` on the command line replaces COMPOSE_FILE: with `-f`, name this file too, or the sidecar starts.
 #
 # What starts: PostgreSQL and the application. What does not: the torrent sidecar, the indexer egress
 # guard and FlareSolverr. The application is told, with Downloads__Engine=None, that this is on purpose,
@@ -20,7 +20,7 @@
 #
 # Going back to downloading: remove COMPOSE_FILE and the two lines above, set a real egress decision
 # (see docker-compose.yml) and a generated token, and set `Downloads__Engine` back by deleting this
-# overlay from the command. Nothing in the database changes between the two modes.
+# overlay from COMPOSE_FILE. Nothing in the database changes between the two modes.
 
 services:
   cinomni:

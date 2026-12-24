@@ -1,6 +1,11 @@
 # Opt-in VPN overlay for the torrent sidecar. Never applied by default.
 #
-#   docker compose -f docker-compose.yml -f docker-compose.vpn.yml up -d
+# Add it to COMPOSE_FILE in .env, so that a plain `docker compose up -d` is always right (";" instead
+# of ":" as the separator on Windows). List every overlay you use, the playback-only file included:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.vpn.yml
+#
+# A `-f` on the command line replaces COMPOSE_FILE instead of adding to it, so with `-f` name every file.
 #
 # ---------------------------------------------------------------------------
 # WHAT THIS DOES, AND WHAT IT DOES NOT
