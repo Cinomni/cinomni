@@ -8,6 +8,9 @@ export interface PlayerKeyHandlers {
   onToggleFullscreen: () => void
   /** Absent when there are no subtitles to turn on. */
   onToggleSubtitles?: () => void
+  /** Present for a series: the previous and the next episode. */
+  onPrevious?: () => void
+  onNext?: () => void
   /** Present while something can be closed. */
   onEscape?: () => void
   /** Any handled key counts as the viewer being there: the controls come back. */
@@ -43,7 +46,7 @@ export function ownedByFocus(event: KeyboardEvent): boolean {
 /**
  * The player's keyboard shortcuts, the ones video players share: Space or K to play and pause, the
  * arrows to skip and change the volume, J and L to skip, M to mute, F for full screen, C for subtitles,
- * Escape to close the settings.
+ * N and P for the next and previous episode, Escape to close the settings.
  */
 export function usePlayerKeys(handlers: PlayerKeyHandlers): void {
   // Read through a ref so the listener is attached once, not on every render.
@@ -75,6 +78,8 @@ export function usePlayerKeys(handlers: PlayerKeyHandlers): void {
         m: h.onToggleMute,
         f: h.onToggleFullscreen,
         c: h.onToggleSubtitles,
+        p: h.onPrevious,
+        n: h.onNext,
       }
       const action = actions[event.key.length === 1 ? event.key.toLowerCase() : event.key]
       if (!action) return

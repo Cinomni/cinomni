@@ -10,6 +10,8 @@ import {
   PictureInPictureIcon,
   PlayIcon,
   SettingsIcon,
+  SkipNextIcon,
+  SkipPreviousIcon,
   SubtitlesIcon,
   VolumeIcon,
   VolumeMutedIcon,
@@ -46,6 +48,9 @@ export interface PlayerControlsProps {
   onToggleSettings: () => void
   onToggleFullscreen: () => void
   onPictureInPicture: () => void
+  /** Previous and next episode of a series; absent where there is none to go to. */
+  onPrevious?: () => void
+  onNext?: () => void
 }
 
 /** The bar along the bottom of the picture: the timeline, then transport on the left and the rest on the right. */
@@ -63,9 +68,19 @@ export function PlayerControls(props: PlayerControlsProps) {
         onSeek={props.onSeek}
       />
       <div className="flex items-center gap-1 sm:gap-2">
+        {props.onPrevious && (
+          <ControlButton label="Previous episode" onClick={props.onPrevious} shortcut="P">
+            <SkipPreviousIcon className="size-6" />
+          </ControlButton>
+        )}
         <ControlButton label={props.paused ? 'Play' : 'Pause'} onClick={props.onTogglePlay} shortcut="K">
           {props.paused ? <PlayIcon className="size-6" /> : <PauseIcon className="size-6" />}
         </ControlButton>
+        {props.onNext && (
+          <ControlButton label="Next episode" onClick={props.onNext} shortcut="N">
+            <SkipNextIcon className="size-6" />
+          </ControlButton>
+        )}
         <ControlButton label={`Back ${SKIP_SECONDS} seconds`} onClick={() => props.onSkip(-SKIP_SECONDS)} shortcut="ArrowLeft">
           <BackTenIcon className="size-6" />
         </ControlButton>

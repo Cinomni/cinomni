@@ -1,5 +1,9 @@
 import { ApiError, api, postOnUnload } from '@/lib/api'
 import type {
+  ContinueWatchingItem,
+  HistoryPage,
+  PlaybackSettings,
+  WorkWatchState,
   AcquisitionIntentDetail,
   AcquisitionIntentSummary,
   AcquisitionProfile,
@@ -378,7 +382,39 @@ export const playbackApi = {
     for (const assetId of assetIds) params.append('assetIds', assetId)
     return api.get<PlaybackProgressView[]>(`/api/playback/progress?${params.toString()}`)
   },
+  /** The final position of a session as the page goes away: it must survive the unload, token in a header. */
+  progressOnUnload: (sessionId: string, body: ProgressBody) =>
+    postOnUnload(`/api/playback/sessions/${sessionId}/progress`, body),
   nextUp: (workId: string) => api.get<NextUpEpisode | undefined>(`/api/playback/next-up/${workId}`),
+  /** The next episode with a file after this one, finished or not; undefined for a film or the last episode. */
+  nextAfter: (assetId: string) => api.get<NextUpEpisode | undefined>(`/api/playback/next-after/${assetId}`),
+  /** The previous episode with a file before this one; undefined for a film or the first episode. */
+  previousBefore: (assetId: string) =>
+    api.get<NextUpEpisode | undefined>(`/api/playback/previous-before/${assetId}`),
+  /** Marks one file watched or not; the answer is its new state. */
+  setWatched: (assetId: string, played: boolean) =>
+    api.put<PlaybackProgressView>(`/api/playback/progress/${assetId}/watched`, { played }),
+  /** The same for several files at once (a season); at most 200. Returns the ones changed. */
+  setWatchedMany: (assetIds: readonly string[], played: boolean) =>
+    api.post<PlaybackProgressView[]>('/api/playback/progress/watched', { assetIds, played }),
+  /** "Continue watching": one tile per title, with the episode named and next-up tiles for finished series. */
+  continueWatching: (limit = 20, signal?: AbortSignal) =>
+    api.get<ContinueWatchingItem[]>(`/api/playback/continue?limit=${limit}`, signal),
+  /** Where the viewer stands on each of these works, for the badge on a card. At most 200. */
+  watchStates: (workIds: readonly string[], signal?: AbortSignal) => {
+    const params = new URLSearchParams()
+    for (const workId of workIds) params.append('workIds', workId)
+    return api.get<WorkWatchState[]>(`/api/playback/watch-states?${params.toString()}`, signal)
+  },
+  history: (cursor?: string | null, limit = 30, signal?: AbortSignal) =>
+    api.get<HistoryPage>(
+      `/api/playback/history?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+      signal,
+    ),
+  removeFromHistory: (assetIds: readonly string[]) => api.post<void>('/api/playback/history/remove', { assetIds }),
+  settings: (signal?: AbortSignal) => api.get<PlaybackSettings>('/api/playback/settings', signal),
+  saveSettings: (settings: Omit<PlaybackSettings, 'saved'>) =>
+    api.put<PlaybackSettings>('/api/playback/settings', settings),
   /**
    * "Continue watching": the caller's started, unfinished items, most recent first, already narrowed to
    * the titles they may still see. The server caps `limit` at 50.

@@ -28,6 +28,10 @@ vi.mock('@/api/endpoints', () => ({
     progress: vi.fn(),
     stop: vi.fn(),
     stopOnUnload: vi.fn(),
+    progressOnUnload: vi.fn(),
+    settings: vi.fn(),
+    nextAfter: vi.fn(),
+    previousBefore: vi.fn(),
     subtitles: vi.fn(),
     chooseSubtitle: vi.fn(),
   },
@@ -93,6 +97,15 @@ function aTicket(overrides: Partial<PlaybackTicket> = {}): PlaybackTicket {
 }
 
 beforeEach(() => {
+  vi.mocked(playbackApi.settings).mockResolvedValue({
+    audioLanguage: null,
+    subtitleMode: 'Forced',
+    subtitleLanguage: null,
+    autoplayNext: true,
+    saved: false,
+  })
+  vi.mocked(playbackApi.nextAfter).mockResolvedValue(undefined)
+  vi.mocked(playbackApi.previousBefore).mockResolvedValue(undefined)
   vi.mocked(libraryApi.asset).mockResolvedValue({
     asset: {
       id: 'asset-1',

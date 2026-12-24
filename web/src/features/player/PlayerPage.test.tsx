@@ -9,6 +9,7 @@ import { RealtimeProvider } from '@/realtime/RealtimeProvider'
 import { renderWithProviders } from '@/test/render'
 import { aWork } from '@/test/factories'
 import { PlayerPage } from './PlayerPage'
+import { reconnectPolicy } from './reconnect'
 
 vi.mock('@/lib/realtime', () => ({ openRealtimeStream: vi.fn(() => () => undefined) }))
 
@@ -46,7 +47,17 @@ vi.mock('hls.js', () => {
 vi.mock('@/api/endpoints', () => ({
   catalogApi: { get: vi.fn(), episode: vi.fn() },
   libraryApi: { asset: vi.fn() },
-  playbackApi: { start: vi.fn(), progress: vi.fn(), stop: vi.fn(), stopOnUnload: vi.fn(), session: vi.fn() },
+  playbackApi: {
+    start: vi.fn(),
+    progress: vi.fn(),
+    progressOnUnload: vi.fn(),
+    stop: vi.fn(),
+    stopOnUnload: vi.fn(),
+    session: vi.fn(),
+    settings: vi.fn(),
+    nextAfter: vi.fn(),
+    previousBefore: vi.fn(),
+  },
 }))
 
 function anAssetDetail(overrides: Partial<MediaAssetDetail> = {}): MediaAssetDetail {
@@ -86,6 +97,17 @@ function aTicket(overrides: Partial<PlaybackTicket> = {}): PlaybackTicket {
 }
 
 beforeEach(() => {
+  // These tests are about what a failure looks like; recovery has its own file, and no attempts means none.
+  reconnectPolicy.delaysMs = []
+  vi.mocked(playbackApi.settings).mockResolvedValue({
+    audioLanguage: null,
+    subtitleMode: 'Forced',
+    subtitleLanguage: null,
+    autoplayNext: true,
+    saved: false,
+  })
+  vi.mocked(playbackApi.nextAfter).mockResolvedValue(undefined)
+  vi.mocked(playbackApi.previousBefore).mockResolvedValue(undefined)
   vi.mocked(libraryApi.asset).mockResolvedValue(anAssetDetail())
   vi.mocked(catalogApi.get).mockResolvedValue(aWork({ id: 'work-1', kind: 'Movie', title: 'A Title' }))
   vi.mocked(playbackApi.progress).mockResolvedValue(undefined)
@@ -501,10 +523,14 @@ describe('PlayerPage', () => {
 
     hls.startLoad.mockClear()
 
-    // Act — a non-fatal hiccup, then a fatal one that gets one reload, then a second fatal one.
+    // Act — a non-fatal hiccup, then a fatal one that gets a reload at once, two more that get one after a
+    // short wait each, and a fourth that ends it.
     act(() => hls.errorHandler?.('hlsError', { fatal: false, type: 'networkError' }))
     act(() => hls.errorHandler?.('hlsError', { fatal: true, type: 'networkError' }))
     expect(hls.startLoad).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('Video player')).toBeInTheDocument()
+    act(() => hls.errorHandler?.('hlsError', { fatal: true, type: 'networkError' }))
+    act(() => hls.errorHandler?.('hlsError', { fatal: true, type: 'networkError' }))
     expect(screen.getByLabelText('Video player')).toBeInTheDocument()
     act(() => hls.errorHandler?.('hlsError', { fatal: true, type: 'networkError' }))
 
@@ -537,9 +563,8 @@ describe('PlayerPage', () => {
     renderWithProviders(<PlayerPage />)
     await waitFor(() => expect(hls.errorHandler).not.toBeNull())
 
-    // Act — the playlist is gone, so hls.js gives up after its one reload.
-    act(() => hls.errorHandler?.('hlsError', { fatal: true, type: 'networkError' }))
-    act(() => hls.errorHandler?.('hlsError', { fatal: true, type: 'networkError' }))
+    // Act — the playlist is gone, so hls.js gives up after its reloads.
+    for (let i = 0; i < 4; i++) act(() => hls.errorHandler?.('hlsError', { fatal: true, type: 'networkError' }))
 
     // Assert
     expect(await screen.findByText(explanation)).toBeInTheDocument()

@@ -127,13 +127,19 @@ function parseBody(text: string): unknown {
  * `sendBeacon` was used for — but a beacon cannot carry a header, so its token rode in the URL, and a
  * URL ends up in proxy and access logs. Fire-and-forget: nobody is left to read the answer.
  */
-export function postOnUnload(path: string): void {
+export function postOnUnload(path: string, body?: unknown): void {
   const headers: Record<string, string> = {}
   const token = tokenStore.get()
   if (token) {
     headers.Authorization = `Bearer ${token}`
   }
-  void fetch(path, { method: 'POST', headers, keepalive: true }).catch(() => undefined)
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  void fetch(path, {
+    method: 'POST',
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    keepalive: true,
+  }).catch(() => undefined)
 }
 
 /** Build a media URL that authenticates via the access_token query param (for <video>/HLS requests). */

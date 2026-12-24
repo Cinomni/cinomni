@@ -814,6 +814,8 @@ export interface ProgressBody {
   positionTicks: number
   durationTicks: number
   isPaused: boolean
+  /** Raised with every report of a session, so the server can tell a late one from a newer one. */
+  sequence?: number
 }
 export interface PlaybackProgressView {
   assetId: string
@@ -827,6 +829,10 @@ export interface PlaybackProgressView {
   /** The catalog work the row belongs to; null for rows written before the series slice. */
   workId: string | null
   updatedAt: string | null
+  /** The server's answer to "offer Resume?": part way in on a title not finished. */
+  resumable: boolean
+  /** When the viewer last finished it; kept while a later watch is under way. */
+  finishedAt: string | null
 }
 /** The episode a viewer should watch next in a series. Null for a movie. */
 export interface NextUpEpisode {
@@ -836,7 +842,59 @@ export interface NextUpEpisode {
   seasonNumber: number
   episodeNumber: number
   episodeTitle: string | null
+  /** Where it resumes; 0 when it starts from the beginning. */
   resumePositionTicks: number
+}
+
+export type SubtitleMode = 'Off' | 'Forced' | 'Always'
+/** A viewer's playback settings. Languages are codes (`en`, `spa`, `pt-BR`); null plays whatever the file does. */
+export interface PlaybackSettings {
+  audioLanguage: string | null
+  subtitleMode: SubtitleMode
+  subtitleLanguage: string | null
+  autoplayNext: boolean
+  /** False until the viewer saves once; the file's own defaults apply until then. */
+  saved: boolean
+}
+/** One "continue watching" tile: a title part way through, or the next episode of a series just finished. */
+export interface ContinueWatchingItem {
+  workId: string
+  assetId: string
+  unitId: string
+  seasonNumber: number | null
+  episodeNumber: number | null
+  episodeTitle: string | null
+  positionTicks: number
+  durationTicks: number
+  isNextUp: boolean
+  updatedAt: string
+}
+export interface HistoryEntry {
+  assetId: string
+  workId: string
+  unitId: string | null
+  seasonNumber: number | null
+  episodeNumber: number | null
+  episodeTitle: string | null
+  played: boolean
+  resumable: boolean
+  positionTicks: number
+  durationTicks: number
+  playCount: number
+  watchedAt: string
+}
+export interface HistoryPage {
+  entries: HistoryEntry[]
+  nextCursor: string | null
+}
+/** Where the viewer stands on one work, for a badge on a card. */
+export interface WorkWatchState {
+  workId: string
+  assetId: string
+  played: boolean
+  resumable: boolean
+  positionTicks: number
+  durationTicks: number
 }
 
 // --- Downloads ----------------------------------------------------------------------------------
