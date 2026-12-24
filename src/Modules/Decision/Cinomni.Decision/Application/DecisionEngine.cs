@@ -59,6 +59,11 @@ public sealed class DecisionEngine(
         {
             await PersistAndAnnounceAsync(run, targetId, token);
 
+            if (run.GoodEnough is { } held)
+            {
+                await eventBus.PublishAsync(new UpgradeAssessed(searchId, held.WorkId, [], held.UnitIds), token);
+            }
+
             if (run.Winner is { } winner)
             {
                 await eventBus.PublishAsync(
@@ -141,7 +146,13 @@ public sealed class DecisionEngine(
                 current, blocks, exclusions, cancellationToken));
         }
 
-        return new DecisionRun(evaluations, SelectWinner(evaluations, request), request);
+        // The search was made because the file was once found wanting. What a file counts as can change without
+        // another import, and then nothing else would take that back: the title would be searched every week.
+        var goodEnough = current?.Rank >= profile.CutoffRank && context?.WorkId is { } workId
+            ? new HeldUnits(workId, requestedUnitIds)
+            : null;
+
+        return new DecisionRun(evaluations, SelectWinner(evaluations, request), request, goodEnough);
     }
 
     /// <summary>
@@ -476,5 +487,9 @@ public sealed class DecisionEngine(
     private sealed record DecisionRun(
         IReadOnlyList<Evaluated> Evaluations,
         Evaluated? Winner,
-        EvaluationRequest? Request);
+        EvaluationRequest? Request,
+        HeldUnits? GoodEnough);
+
+    /// <summary>The units a search was for, when what the library holds of every one already reaches the cutoff.</summary>
+    private sealed record HeldUnits(Guid WorkId, IReadOnlyList<Guid> UnitIds);
 }

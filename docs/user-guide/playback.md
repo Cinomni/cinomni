@@ -71,8 +71,11 @@ A short network cut, a server that restarts, or a stream the server closed does 
 player says **Reconnecting…**, waits a moment (1, 2, 4, 8, 15 and 30 seconds between tries, a little
 randomised so many tabs do not call at once) and opens the stream again at the same place with the same
 audio and subtitles. The moment the network is back it tries at once. After six tries it stops and shows
-**Playback stopped** with **Retry**. If your session has ended, you are taken to sign in and come back to the
-same title.
+**Playback stopped** with **Retry**; a stream that comes back and is lost again within a minute counts as
+another try. If your session has ended, you are taken to sign in and come back to the same title.
+
+When the server ended a conversion because it could not keep up or ran out of memory, nothing is tried again by
+itself: **Playback stopped** says why, and what an administrator can change.
 
 If you had paused the film, nothing is opened again until you press play: it then carries on where you were. A
 computer that wakes up, or a tab the browser had put to sleep, after longer than the server keeps a stream

@@ -76,14 +76,15 @@ public sealed record NoAcceptableRelease(
 /// <summary>
 /// Decision has judged what an import landed against the profile's cutoff and says, per catalog unit,
 /// whether it is still worth looking for something better. Emitted after every registration, so the
-/// answer is refreshed by the very upgrade that may have settled the question.
+/// answer is refreshed by the very upgrade that may have settled the question, and by a search for something
+/// better that finds the file already good enough.
 /// <para>
 /// Only Decision can answer this: it takes the acquisition profile, which no other module reads. It is
 /// announced rather than asked for because the answer changes rarely and is needed often — the sweep
 /// consults it on every tick, and a synchronous call per target would put Decision in that loop.
 /// </para>
 /// </summary>
-/// <param name="AssetId">The registration that prompted the assessment; also what makes it idempotent.</param>
+/// <param name="AssetId">The registration, or the search, that prompted the assessment; also what makes it idempotent.</param>
 /// <param name="UnitsWantingUpgrade">Units whose current file sits below the cutoff.</param>
 /// <param name="UnitsSatisfied">
 /// Units that have reached it, or that upgrades do not apply to. Carried explicitly because the
