@@ -1,3 +1,12 @@
+import os
+import pathlib
+import queue
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
 import unittest
 from datetime import timedelta
 from types import SimpleNamespace
@@ -519,6 +528,33 @@ class PrivateAddressFilterTests(unittest.TestCase):
         server._download_session(None)
 
         session.return_value.set_ip_filter.assert_called_once()
+
+
+class StoppingTests(unittest.TestCase):
+    """The first process of a container ignores SIGTERM unless it says otherwise, and `docker stop` sends one."""
+
+    def test_being_asked_to_stop_ends_the_process_in_order(self):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        with tempfile.TemporaryDirectory() as data:
+            process = subprocess.Popen(
+                [sys.executable, "-u", "server.py"],
+                cwd=pathlib.Path(server.__file__).parent,
+                env={**os.environ, "SIDECAR_LISTEN": f"127.0.0.1:{port}", "SIDECAR_DATA": data,
+                     "SIDECAR_CONTROL_TOKEN": "t" * 64, "SIDECAR_TUNNEL_DEVICE": ""},
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            self.addCleanup(process.stdout.close)
+            self.addCleanup(process.kill)
+            lines = queue.Queue()
+            threading.Thread(target=lambda: [lines.put(line) for line in process.stdout], daemon=True).start()
+            said = []
+            while not any("listening on" in line for line in said):
+                said.append(lines.get(timeout=30))
+
+            process.send_signal(signal.SIGTERM)
+
+            self.assertEqual(0, process.wait(timeout=20))
 
 
 if __name__ == "__main__":

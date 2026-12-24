@@ -13,6 +13,7 @@ import math
 import os
 import queue
 import secrets
+import signal
 import tempfile
 import threading
 import time
@@ -29,6 +30,9 @@ import torrent_pb2_grpc as pb_grpc
 
 LISTEN_ADDRESS = os.environ.get("SIDECAR_LISTEN", "[::]:50051")
 DATA_ROOT = os.environ.get("SIDECAR_DATA", "/data")
+# How long a call in progress may still take once the container is asked to stop. Status streams never end by
+# themselves, so this is also how long every stop takes; it has to stay well under stop_grace_period.
+STOP_GRACE_SECONDS = 5
 
 # How often the egress guard re-observes. Five seconds is short enough that a dropped tunnel is
 # caught before a meaningful amount of data leaves, and the observation costs three syscalls.
@@ -1054,6 +1058,9 @@ def serve():
     # serving nothing at all. A control port that is not listening must be a crash, not a silent no-op.
     if server.add_insecure_port(LISTEN_ADDRESS) == 0:
         raise SystemExit(f"cannot bind the control port to {LISTEN_ADDRESS}")
+    # As the first process of its container this one would ignore SIGTERM, and every stop would wait out the
+    # grace period and end in a kill.
+    signal.signal(signal.SIGTERM, lambda *_: server.stop(STOP_GRACE_SECONDS))
     server.start()
     print(
         f"torrent sidecar listening on {LISTEN_ADDRESS} (libtorrent {lt.version}, "
