@@ -212,7 +212,8 @@ test('T10 a jump in a recording shows moving pictures from that place, repackage
   await opened(converting, 'Transcode')
   await jumpAround()
 
-  // The other journeys find this title as they expect it.
-  await page.goto('/')
+  // The other journeys find this title as they expect it. No page of the application is open meanwhile: Home
+  // would be looking up the film it offers to continue as it is deleted.
+  await page.goto('about:blank')
   await removeTitle(admin, 'Glass Meridian')
 })
