@@ -103,3 +103,19 @@ public interface IReleaseBlocklist
 
     Task<ReleaseBlockList> ListAsync(CancellationToken cancellationToken = default);
 }
+
+/// <summary>A release a goal no longer takes because an attempt with it failed.</summary>
+/// <param name="Reason">What the failed attempt recorded.</param>
+public sealed record TargetExclusion(Guid Id, Guid TargetId, string ReleaseGuid, string Reason, DateTimeOffset CreatedAt);
+
+/// <summary>
+/// The releases held against one target after a failed attempt, and the way back: an administrator who
+/// knows the cause is fixed can let a release be offered again. Unlike a block it concerns one target only.
+/// </summary>
+public interface ITargetExclusions
+{
+    Task<IReadOnlyList<TargetExclusion>> ListAsync(Guid targetId, CancellationToken cancellationToken = default);
+
+    /// <summary>Lifts one exclusion. Missing is success: the release is already eligible again.</summary>
+    Task<Result> LiftAsync(Guid exclusionId, CancellationToken cancellationToken = default);
+}

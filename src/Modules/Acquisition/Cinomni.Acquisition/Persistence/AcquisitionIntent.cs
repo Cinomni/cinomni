@@ -238,6 +238,22 @@ public sealed class AcquisitionIntent
     /// <summary>The same for a release that was simply bad.</summary>
     public void MarkDownloadFailed(string reason, DateTimeOffset now) => MarkDownloadFailed(new Failure(reason), now);
 
+    /// <summary>
+    /// A person called the attempt in progress off: closes it and sends the goal back to searching. What the
+    /// failure costs is the failure's own business, so a manual stop is free and a release called bad is not.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">There is no attempt in progress.</exception>
+    public void AbandonAttempt(Failure failure, DateTimeOffset now)
+    {
+        if (State is not (IntentState.CandidateSelected or IntentState.Downloading or IntentState.Importing))
+        {
+            throw new InvalidOperationException($"Cannot abandon an attempt: intent {Id} is {State}, with none in progress.");
+        }
+
+        CurrentAttempt().Close(State == IntentState.Importing ? AttemptState.FailedImport : AttemptState.FailedDownload, failure, now);
+        RetryOrExhaust(failure, now);
+    }
+
     /// <summary>⇠ ImportCompleted: Importing → Available. The goal is met.</summary>
     public void MarkImported(DateTimeOffset now)
     {

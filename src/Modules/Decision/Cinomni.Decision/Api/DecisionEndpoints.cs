@@ -1,4 +1,6 @@
+using System.Security.Claims;
 using Cinomni.Decision.Contracts;
+using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -56,6 +58,32 @@ public static class DecisionEndpoints
                 ? Results.Ok(ToDto(result.Value))
                 : Results.Json(new { error = result.Error.Code, message = result.Error.Message },
                     statusCode: StatusCodes.Status404NotFound);
+        });
+
+        // What a failed attempt put out of reach of this target, and the way to offer it again.
+        group.MapGet("/targets/{targetId:guid}/exclusions", async (
+            Guid targetId, ITargetExclusions exclusions, CancellationToken cancellationToken) =>
+            Results.Ok((await exclusions.ListAsync(targetId, cancellationToken)).Select(x => new
+            {
+                id = x.Id.ToString(),
+                targetId = x.TargetId.ToString(),
+                releaseGuid = x.ReleaseGuid,
+                reason = x.Reason,
+                createdAt = x.CreatedAt,
+            })));
+
+        group.MapDelete("/exclusions/{id:guid}", async (
+            Guid id,
+            ITargetExclusions exclusions,
+            IAdminAudit audit,
+            ClaimsPrincipal principal,
+            CancellationToken cancellationToken) =>
+        {
+            await exclusions.LiftAsync(id, cancellationToken);
+            await audit.RecordAsync(
+                new AdminAuditEntry(Viewer.From(principal)?.UserId, "decision.exclusion_lifted", "release-exclusion", id.ToString()),
+                cancellationToken);
+            return Results.NoContent();
         });
 
         group.MapGet("/blocks", async (IReleaseBlocklist blocks, CancellationToken cancellationToken) =>

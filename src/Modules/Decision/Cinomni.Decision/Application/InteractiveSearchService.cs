@@ -1,3 +1,4 @@
+using Cinomni.Acquisition.Contracts;
 using Cinomni.Catalog.Contracts;
 using Cinomni.Decision.Contracts;
 using Cinomni.Decision.Persistence;
@@ -26,7 +27,8 @@ public sealed class InteractiveSearchService(
     IReleaseSearchResults searchResults,
     IReleaseParser parser,
     ICatalogSeriesQuery seriesQuery,
-    DecisionEngine engine)
+    DecisionEngine engine,
+    IGoalChoice goalChoice)
     : IInteractiveSearch
 {
     /// <summary>The rule name under which a manual override is recorded on the evaluation it overrode.</summary>
@@ -120,6 +122,15 @@ public sealed class InteractiveSearchService(
         }
 
         var unitIds = await ResolveUnitsAsync(evaluation, candidate, cancellationToken);
+
+        // A goal busy with another attempt lets it go and an exhausted one is reopened, or the person is told
+        // why it cannot take this release. Said now: handed over blind, the choice would vanish in a log line.
+        var clear = await goalChoice.ClearTheWayAsync(targetId, unitIds.Count > 0 ? unitIds : null, cancellationToken);
+        if (clear.IsFailure)
+        {
+            return Result<ManualSelection>.Failure(clear.Error);
+        }
+
         var blockedMeanwhile = false;
         var purgedMeanwhile = false;
 

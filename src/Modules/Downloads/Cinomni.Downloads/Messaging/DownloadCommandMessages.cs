@@ -73,7 +73,16 @@ public sealed record AdvanceUsenetCommand : ICommand;
 /// Idempotent: a task already removed is skipped, so a redelivery changes nothing.
 /// </summary>
 /// <param name="DeleteFiles">Whether the downloaded files are deleted along with the torrent.</param>
-public sealed record RemoveGoalDownloadsCommand(Guid IntentId, bool DeleteFiles) : ICommand;
+/// <param name="AttemptId">
+/// Only this attempt's claim: an attempt a person called off, with the goal still wanting content. Null,
+/// on a command queued by an earlier version, means every claim of the goal.
+/// </param>
+/// <param name="InFlightOnly">
+/// Leave finished and seeding downloads alone: the goal was met some other way, and only a transfer still
+/// moving is wasted.
+/// </param>
+public sealed record RemoveGoalDownloadsCommand(
+    Guid IntentId, bool DeleteFiles, Guid? AttemptId = null, bool InFlightOnly = false) : ICommand;
 
 /// <summary>
 /// Deletes the files of a finished download whose import an administrator discarded, once nothing has to be

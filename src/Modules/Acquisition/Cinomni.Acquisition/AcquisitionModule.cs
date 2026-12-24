@@ -51,7 +51,9 @@ public static class AcquisitionModule
         services.AddCommand<CancelWorkGoalsCommand>(AcquisitionCommandNames.CancelWorkGoals);
         services.AddCommand<SuperviseGoalsCommand>(AcquisitionCommandNames.SuperviseGoals);
 
-        services.AddScoped<IAcquisitionCommands, AcquisitionService>();
+        services.AddScoped<AcquisitionService>();
+        services.AddScoped<IAcquisitionCommands>(sp => sp.GetRequiredService<AcquisitionService>());
+        services.AddScoped<IGoalChoice>(sp => sp.GetRequiredService<AcquisitionService>());
         services.AddScoped<IAcquisitionQuery, AcquisitionIntentQuery>();
         services.AddScoped<GoalSupervisor>();
 

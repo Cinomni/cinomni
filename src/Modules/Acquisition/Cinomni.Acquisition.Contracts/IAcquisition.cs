@@ -23,6 +23,19 @@ public interface IAcquisitionCommands
     Task<Result<AcquisitionIntentSummary>> RetryAsync(Guid intentId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// An administrator called off the attempt in progress (candidate selected, downloading or importing).
+    /// The goal goes back to searching, its transfer is removed unless another goal still needs it, and the
+    /// release is not held against: it is excluded only when <paramref name="excludeRelease"/> says it was
+    /// bad, which also spends the attempt. Until the wait runs out the goal takes only what a person chooses.
+    /// </summary>
+    /// <returns>
+    /// The goal as it now stands; <see cref="AcquisitionErrors.IntentNotFound"/> or
+    /// <see cref="AcquisitionErrors.NoAttemptInProgress"/> otherwise.
+    /// </returns>
+    Task<Result<AcquisitionIntentSummary>> CancelAttemptAsync(
+        Guid intentId, bool excludeRelease = false, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Cancels every goal of a work removed from the catalog. Idempotent: a goal already cancelled is left
     /// as it is, so a redelivery changes nothing. Each goal it cancels is announced with
     /// <c>AcquisitionCancelled</c>, which is what makes Downloads drop the goal's torrents.
@@ -164,4 +177,21 @@ public interface IAcquisitionQuery
     Task<AcquisitionIntentSummary?> GetByTargetAsync(Guid targetId, CancellationToken cancellationToken = default);
 
     Task<AcquisitionIntentDetail?> GetAsync(Guid intentId, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// What a release chosen by hand needs from the goal it is for before it is handed over: a goal that is busy
+/// with another attempt lets it go, an exhausted one is reopened. Asked by Decision, which answers the
+/// person at once instead of letting the choice vanish in a goal that cannot take it.
+/// </summary>
+public interface IGoalChoice
+{
+    /// <param name="targetId">The monitored target the release was found for.</param>
+    /// <param name="unitIds">The units the release covers, when it covers more than the target's own.</param>
+    /// <returns>
+    /// Success when the goal is ready to take the release; otherwise
+    /// <see cref="AcquisitionErrors.CannotTakeRelease"/> with the reason in the message.
+    /// </returns>
+    Task<Result> ClearTheWayAsync(
+        Guid targetId, IReadOnlyList<Guid>? unitIds = null, CancellationToken cancellationToken = default);
 }

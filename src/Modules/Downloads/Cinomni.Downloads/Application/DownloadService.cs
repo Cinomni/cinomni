@@ -578,28 +578,62 @@ public sealed class DownloadService(
     }
 
     /// <summary>
-    /// Removes every task a cancelled goal claimed that is not already gone, each exactly as an operator's
-    /// remove would. One task at a time, so a failure part-way leaves the rest for the retry rather than
-    /// rolling back torrents the engine has already dropped.
+    /// Lets go of what a goal had claimed: a cancelled goal's work left the catalog, so every task goes; an
+    /// attempt that was called off or a goal met some other way releases only a transfer still in flight.
+    /// A task another goal also waits on is never dropped from under it — only this goal's claim is withdrawn,
+    /// and the transfer goes on for the others. One task at a time, so a failure part-way leaves the rest for
+    /// the retry rather than rolling back torrents the engine has already dropped.
     /// </summary>
-    public async Task RemoveForGoalAsync(Guid intentId, bool deleteFiles, CancellationToken cancellationToken = default)
+    /// <param name="attemptId">Only the claim of this attempt; null means every claim of the goal.</param>
+    /// <param name="inFlightOnly">Leave finished and seeding tasks alone: their files are somebody's, or owed to the swarm.</param>
+    public async Task RemoveForGoalAsync(
+        Guid intentId,
+        bool deleteFiles,
+        Guid? attemptId = null,
+        bool inFlightOnly = false,
+        CancellationToken cancellationToken = default)
     {
         var taskIds = await dbContext.Tasks
             .AsNoTracking()
-            .Where(t => t.State != DownloadState.Removed && t.Claims.Any(c => c.IntentId == intentId))
-            .Select(t => t.Id)
+            .Where(t => t.State != DownloadState.Removed
+                && t.Claims.Any(c => c.IntentId == intentId && (attemptId == null || c.AttemptId == attemptId)))
+            .Select(t => new { t.Id, t.State })
             .ToListAsync(cancellationToken);
 
-        foreach (var taskId in taskIds)
+        foreach (var found in taskIds)
         {
-            await RemoveAsync(new DownloadTaskId(taskId), deleteFiles, cancellationToken);
+            var id = new DownloadTaskId(found.Id);
+            if (inFlightOnly && found.State is DownloadState.Completed or DownloadState.Seeding or DownloadState.Error)
+            {
+                continue;
+            }
+
+            // Somebody else's claim keeps the transfer alive: a season pack serves every episode goal in it.
+            var others = await dbContext.Claims
+                .AsNoTracking()
+                .AnyAsync(
+                    c => c.DownloadTaskId == found.Id
+                        && !(c.IntentId == intentId && (attemptId == null || c.AttemptId == attemptId)),
+                    cancellationToken);
+            if (others)
+            {
+                await unitOfWork.ExecuteAsync(
+                    token => dbContext.Claims
+                        .Where(c => c.DownloadTaskId == found.Id
+                            && c.IntentId == intentId && (attemptId == null || c.AttemptId == attemptId))
+                        .ExecuteDeleteAsync(token),
+                    cancellationToken);
+                continue;
+            }
+
+            await RemoveAsync(id, deleteFiles, cancellationToken);
         }
 
         // One still waiting to start has no torrent to drop, but its add is queued and would start it.
         var now = clock.GetUtcNow();
         await unitOfWork.ExecuteAsync(
             token => dbContext.Waiting
-                .Where(w => w.IntentId == intentId && w.AbandonedAt == null)
+                .Where(w => w.IntentId == intentId && w.AbandonedAt == null && (attemptId == null || w.AttemptId == attemptId))
                 .ExecuteUpdateAsync(setters => setters.SetProperty(w => w.AbandonedAt, now), token),
             cancellationToken);
     }

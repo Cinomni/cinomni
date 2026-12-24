@@ -25,7 +25,7 @@ public sealed class AcquisitionService(
     IUnitOfWork unitOfWork,
     IEventBus eventBus,
     TimeProvider clock,
-    ILogger<AcquisitionService> logger) : IAcquisitionCommands
+    ILogger<AcquisitionService> logger) : IAcquisitionCommands, IGoalChoice
 {
     // The goal outlives any single download; a handful of attempts before it gives up (case #6).
     private const int DefaultMaxAttempts = 5;
@@ -97,6 +97,94 @@ public sealed class AcquisitionService(
         }
 
         return Result<AcquisitionIntentSummary>.Success(AcquisitionIntentQuery.ToSummary(intent));
+    }
+
+    public async Task<Result<AcquisitionIntentSummary>> CancelAttemptAsync(
+        Guid intentId, bool excludeRelease = false, CancellationToken cancellationToken = default)
+    {
+        var intent = await LoadAsync(intentId, cancellationToken);
+        if (intent is null)
+        {
+            return Result<AcquisitionIntentSummary>.Failure(
+                new Error(AcquisitionErrors.IntentNotFound, "No acquisition goal has this id."));
+        }
+
+        var historyBefore = intent.History.Count;
+        if (!AbandonAttempt(intent, excludeRelease, out var events))
+        {
+            return Result<AcquisitionIntentSummary>.Failure(new Error(
+                AcquisitionErrors.NoAttemptInProgress,
+                "This goal has no download or import in progress to cancel."));
+        }
+
+        await SaveAsync(intent, historyBefore, events, cancellationToken);
+        logger.LogInformation("Attempt of goal {IntentId} cancelled by an administrator.", intent.Id);
+        return Result<AcquisitionIntentSummary>.Success(AcquisitionIntentQuery.ToSummary(intent));
+    }
+
+    public async Task<Result> ClearTheWayAsync(
+        Guid targetId, IReadOnlyList<Guid>? unitIds = null, CancellationToken cancellationToken = default)
+    {
+        var intent = await ResolveGoalAsync(targetId, unitIds, cancellationToken);
+        if (intent is null)
+        {
+            return Result.Failure(new Error(
+                AcquisitionErrors.CannotTakeRelease, "Nothing is waiting for this title, so there is no goal to give it to."));
+        }
+
+        var now = clock.GetUtcNow();
+        var historyBefore = intent.History.Count;
+        switch (intent.State)
+        {
+            case IntentState.Searching or IntentState.Available:
+                return Result.Success();
+
+            case IntentState.Exhausted:
+                intent.RetryNow(now, DefaultMaxAttempts);
+                await SaveAsync(intent, historyBefore, [], cancellationToken);
+                return Result.Success();
+
+            case IntentState.CandidateSelected or IntentState.Downloading or IntentState.Importing:
+                var abandoned = AbandonAttempt(intent, excludeRelease: false, out var events);
+                if (abandoned)
+                {
+                    await SaveAsync(intent, historyBefore, events, cancellationToken);
+                }
+
+                return Result.Success();
+
+            case IntentState.Cancelled:
+                return Result.Failure(new Error(
+                    AcquisitionErrors.CannotTakeRelease, "This title was removed from the catalog, so it takes no release."));
+
+            default:
+                return Result.Failure(new Error(
+                    AcquisitionErrors.CannotTakeRelease, "This goal is still being set up. Try again in a moment."));
+        }
+    }
+
+    /// <summary>
+    /// Calls off the attempt in progress as a person's decision. A release called bad is a failure of the
+    /// release, which spends the attempt and keeps it from being offered again; any other stop is free.
+    /// </summary>
+    private bool AbandonAttempt(AcquisitionIntent intent, bool excludeRelease, out List<IDomainEvent> events)
+    {
+        events = [];
+        if (intent.State is not (IntentState.CandidateSelected or IntentState.Downloading or IntentState.Importing)
+            || intent.LatestAttempt is null)
+        {
+            return false;
+        }
+
+        var failure = new Failure(
+            excludeRelease
+                ? "An administrator cancelled this attempt and refused the release."
+                : "An administrator cancelled this attempt.",
+            excludeRelease ? FailureClass.Release : FailureClass.Manual,
+            AcquisitionFailureCodes.CancelledByPerson);
+        intent.AbandonAttempt(failure, clock.GetUtcNow());
+        events = FailureEventsOf(intent, failure);
+        return true;
     }
 
     public async Task<AcquisitionIntentId> CreateIntentAsync(

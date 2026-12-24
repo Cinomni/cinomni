@@ -9,6 +9,12 @@ public static class AcquisitionErrors
     public const string IntentNotFound = "acquisition.intent_not_found";
 
     public const string NotRetryable = "acquisition.not_retryable";
+
+    /// <summary>The goal has no attempt in progress to call off.</summary>
+    public const string NoAttemptInProgress = "acquisition.no_attempt_in_progress";
+
+    /// <summary>The goal cannot take a release chosen by hand right now; the message says why.</summary>
+    public const string CannotTakeRelease = "acquisition.cannot_take_release";
 }
 
 /// <summary>
@@ -22,6 +28,9 @@ public static class AcquisitionFailureCodes
 
     /// <summary>The download finished and no import ever took it.</summary>
     public const string ImportVanished = "acquisition.import_vanished";
+
+    /// <summary>A person called off the attempt in progress, or chose another release over it.</summary>
+    public const string CancelledByPerson = "acquisition.cancelled_by_person";
 }
 
 /// <summary>Stable internal identity of an acquisition intent (UUIDv7).</summary>

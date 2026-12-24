@@ -163,6 +163,8 @@ public static class DownloadsModule
         // Consumes Acquisition's DownloadQueued → enqueue an AddDownload command.
         services.AddScoped<IEventHandler<DownloadQueued>, DownloadQueuedHandler>();
         services.AddScoped<IEventHandler<AcquisitionCancelled>, AcquisitionCancelledHandler>();
+        services.AddScoped<IEventHandler<AcquisitionAttemptFailed>, GoalNoLongerNeedsTransferHandlers>();
+        services.AddScoped<IEventHandler<AcquisitionSucceeded>, GoalNoLongerNeedsTransferHandlers>();
         services.AddScoped<IEventHandler<ImportDiscarded>, ImportDiscardedHandler>();
 
         // Live status pump — the first hosted service outside the platform kernel.

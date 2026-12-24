@@ -1,4 +1,6 @@
+using System.Security.Claims;
 using Cinomni.Acquisition.Contracts;
+using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -28,11 +30,38 @@ public static class AcquisitionEndpoints
             });
 
         group.MapPost("/intents/{id:guid}/retry",
-            async (Guid id, IAcquisitionCommands commands, CancellationToken cancellationToken) =>
+            async (Guid id, IAcquisitionCommands commands, IAdminAudit audit, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
             {
                 var result = await commands.RetryAsync(id, cancellationToken);
                 if (result.IsSuccess)
                 {
+                    await audit.RecordAsync(
+                        new AdminAuditEntry(Viewer.From(principal)?.UserId, "acquisition.goal_retried", "goal", id.ToString()),
+                        cancellationToken);
+                    return Results.Ok(ToSummaryDto(result.Value));
+                }
+
+                return Results.Json(
+                    new { error = result.Error.Code, message = result.Error.Message },
+                    statusCode: result.Error.Code == AcquisitionErrors.IntentNotFound
+                        ? StatusCodes.Status404NotFound
+                        : StatusCodes.Status409Conflict);
+            });
+
+        // Calls off the download or import in progress. The goal looks again by itself later; until then it
+        // takes only a release a person chooses. ?excludeRelease=true says the release itself was bad.
+        group.MapPost("/intents/{id:guid}/cancel-attempt",
+            async (Guid id, bool? excludeRelease, IAcquisitionCommands commands, IAdminAudit audit,
+                ClaimsPrincipal principal, CancellationToken cancellationToken) =>
+            {
+                var result = await commands.CancelAttemptAsync(id, excludeRelease ?? false, cancellationToken);
+                if (result.IsSuccess)
+                {
+                    await audit.RecordAsync(
+                        new AdminAuditEntry(
+                            Viewer.From(principal)?.UserId, "acquisition.attempt_cancelled", "goal", id.ToString(),
+                            Detail: excludeRelease == true ? "release_refused" : null),
+                        cancellationToken);
                     return Results.Ok(ToSummaryDto(result.Value));
                 }
 
