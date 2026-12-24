@@ -221,8 +221,11 @@ jobs:
 
           ## Install or upgrade
 
-          Download \`docker-compose.yml\` and \`.env.example\` from this release, copy \`.env.example\` to
-          \`.env\`, set it up as [DEPLOYMENT.md]($REPO/blob/$VERSION/DEPLOYMENT.md) describes, and run:
+          Download \`docker-compose.yml\`, \`init-env.sh\`, \`env.example\` and the overlays you use
+          (\`docker-compose.playback-only.yml\`, \`docker-compose.media.yml\`, \`docker-compose.vpn.yml\`) from this
+          release into one empty folder, then run \`sh ./init-env.sh --playback-only\` (or \`--acquisition --egress direct|vpn\`) there. It writes
+          \`.env\`, creates the data folders and names the overlays it needs. Set it up further as
+          [DEPLOYMENT.md]($REPO/blob/$VERSION/DEPLOYMENT.md) describes, and run:
 
           \`\`\`bash
           docker compose pull
@@ -251,8 +254,11 @@ jobs:
           [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
           cp .env.example env.example
           # What an operator runs: the compose file and its opt-in overlays, not the development ones.
-          assets=(docker-compose.yml env.example docker-compose.hwaccel.yml docker-compose.nvidia.yml
-                  docker-compose.vpn.yml docker-compose.dns.yml docker-compose.media.yml)
+          # init-env.sh and the playback-only overlay are what the installation guide tells a reader without
+          # a clone to use.
+          assets=(docker-compose.yml env.example scripts/init-env.sh docker-compose.playback-only.yml
+                  docker-compose.hwaccel.yml docker-compose.nvidia.yml docker-compose.vpn.yml
+                  docker-compose.dns.yml docker-compose.media.yml)
           if gh release view "$VERSION" >/dev/null 2>&1; then
             gh release edit "$VERSION" --notes-file notes.md "${flags[@]}"
             gh release upload "$VERSION" "${assets[@]}" --clobber
