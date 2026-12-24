@@ -58,7 +58,8 @@ Select the method badge (*Transcode*) at the top of the player: it lists the rea
 
 ### How do I change my password?
 
-Not possible from the interface in this version; it is planned before the beta.
+In **Your account → Password**: enter the current one and the new one twice. Your other sessions are
+signed out. See [Your account](user-guide/account.md#passwords).
 
 ### Can a child's account be restricted?
 

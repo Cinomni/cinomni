@@ -784,11 +784,11 @@ published image; to stamp one by hand:
 
 ```bash
 docker build \
-  --build-arg CINOMNI_VERSION=0.1.0-alpha.1 \
+  --build-arg CINOMNI_VERSION=0.1.0-alpha.5 \
   --build-arg CINOMNI_COMMIT="$(git rev-parse HEAD)" \
   --build-arg CINOMNI_BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --build-arg CINOMNI_SOURCE_URL="https://github.com/Cinomni/cinomni/tree/$(git rev-parse HEAD)" \
-  -t cinomni:0.1.0-alpha.1 .
+  -t cinomni:0.1.0-alpha.5 .
 ```
 
 `CINOMNI_VERSION` is the version exactly as *Versioning* in [CHANGELOG.md](./CHANGELOG.md) spells it

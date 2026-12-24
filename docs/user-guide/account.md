@@ -36,8 +36,9 @@ password alone signs the account in, and every other session of the account is s
 
 ## Passwords
 
-An account cannot change its own password from the interface yet; it is on the
-[roadmap](../../ROADMAP.md). Your password is set by whoever created your account.
+Your first password is set by whoever created your account. Change it under **Your account →
+Password**: it asks for the current one, so a session left open is not enough to take the account over.
+Every other session of the account is signed out; this one stays.
 
 ## Signing out
 

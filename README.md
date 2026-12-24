@@ -7,11 +7,11 @@
 **Your movies and series, from discovery to playback, in one self-hosted app.**
 
 [![CI](https://github.com/Cinomni/cinomni/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Cinomni/cinomni/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.1.0--alpha.1-f5b544)](./CHANGELOG.md)
+[![Version](https://img.shields.io/github/v/release/Cinomni/cinomni?include_prereleases&label=version&color=f5b544)](./CHANGELOG.md)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)](./LICENSE)
 [![.NET 10](https://img.shields.io/badge/.NET-10-512bd4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169e1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![React 18](https://img.shields.io/badge/React-18-61dafb?logo=react&logoColor=black)](https://react.dev/)
+[![React 19](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=black)](https://react.dev/)
 [![Docker](https://img.shields.io/badge/docker-linux%2Famd64-2496ed?logo=docker&logoColor=white)](./DEPLOYMENT.md)
 
 [Website](https://cinomni.com) · [Quick start](#quick-start-docker) · [Deployment](./DEPLOYMENT.md) ·

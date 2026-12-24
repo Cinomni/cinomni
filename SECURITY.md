@@ -328,10 +328,9 @@ written down because a gap nobody records is indistinguishable from one nobody n
   anonymous, as it has to be, and it creates the administrator for whoever calls it first. An
   installation published before its owner completes setup can be claimed by a stranger.
 
-A reverse proxy supplies all four, which is what makes this a documented deployment requirement
+A reverse proxy answers the last two, which is what makes this a documented deployment requirement
 rather than an open defect: see *Publishing beyond loopback* in [DEPLOYMENT.md](./DEPLOYMENT.md) for
-what it has to do. Two of them belong in the application eventually (rate limiting on the anonymous
-routes, and the response headers) and are on the post-MVP backlog rather than done.
+what it has to do. The other two the application does itself, and a proxy only adds to them.
 
 ## The short version
 

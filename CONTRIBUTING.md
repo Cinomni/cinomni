@@ -423,7 +423,8 @@ the package without a version: `<PackageReference Include="AngleSharp" />`.
 Actions are pinned by commit SHA, so Dependabot is what stops those pins going stale. A dependency
 bump still needs its licence and provenance recorded (see *Clean-room implementation* in §9).
 
-> **These checks do not block a merge yet.** The repository is private on a plan without branch
-> protection, so the jobs advise rather than gate until required status checks can be configured.
+> **These checks block a merge.** A ruleset on `main` requires a pull request with `web`, `gates`,
+> `migrations` and `backend-integration` green on a branch that is up to date, keeps history linear and
+> refuses force-pushes and deletion.
 
 Thanks for contributing to Cinomni.
