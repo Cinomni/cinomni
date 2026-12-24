@@ -184,6 +184,8 @@ public static class CatalogPaging
 }
 
 /// <summary>Minimal projection of a season of a series.</summary>
+/// <param name="EpisodeCount">Episodes Catalog knows for the season; zero until they are synchronised.</param>
+/// <param name="AvailableEpisodeCount">How many of them have a file to play right now.</param>
 public sealed record SeasonSummary(
     SeasonId Id,
     WorkId WorkId,
@@ -191,7 +193,9 @@ public sealed record SeasonSummary(
     string? Title,
     DateOnly? AirDate,
     int? ExpectedEpisodeCount,
-    string? PosterUrl);
+    string? PosterUrl,
+    int EpisodeCount = 0,
+    int AvailableEpisodeCount = 0);
 
 /// <summary>
 /// Minimal projection of an episode. Carries both air-date representations on purpose:

@@ -418,6 +418,12 @@ public sealed class SeriesFlowTests : IAsyncLifetime
         await DeliverAsync(gone with { UnitIds = [units[0]], Revision = 4 });
         await DrainAsync();
         Assert.Equal((true, 1), await AvailabilityAsync(workId));
+
+        // The season says the same as the series it belongs to.
+        await using var scope = _provider.CreateAsyncScope();
+        var seasons = await scope.ServiceProvider.GetRequiredService<ICatalogSeriesQuery>().GetSeasonsAsync(new WorkId(workId));
+        Assert.Equal(1, seasons.Sum(season => season.AvailableEpisodeCount));
+        Assert.Equal(units.Count, seasons.Sum(season => season.EpisodeCount));
     }
 
     [Fact]

@@ -17,7 +17,7 @@ vi.mock('@/api/endpoints', () => ({
 }))
 
 const season: SeasonWithTargets = {
-  season: aSeason({ number: 3 }),
+  season: aSeason({ number: 3, availableEpisodeCount: 1 }),
   target: aTarget({ id: 'season-target', kind: 'Season', seasonNumber: 3, missingCount: 1, totalCount: 2 }),
   targetByEpisodeId: new Map(),
 }
@@ -56,6 +56,23 @@ describe('SeasonAccordion', () => {
 
     expect(screen.getByText('1 of 2 in library')).toBeInTheDocument()
     expect(screen.getByText('1 missing')).toBeInTheDocument()
+  })
+
+  it('counts what can be played even when nothing about the season is monitored', () => {
+    // Arrange — a series adopted from a folder: there is no target, and one of its files is off the disk.
+    renderWithProviders(
+      <SeasonAccordion
+        workId="work-1"
+        season={{
+          season: aSeason({ number: 1, episodeCount: 14, availableEpisodeCount: 13 }),
+          target: null,
+          targetByEpisodeId: new Map(),
+        }}
+        canManage={false}
+      />,
+    )
+
+    expect(screen.getByText('13 of 14 in library')).toBeInTheDocument()
   })
 
   it('offers no monitoring or search control to a regular account', () => {

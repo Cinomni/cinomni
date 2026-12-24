@@ -607,6 +607,8 @@ public static class CatalogEndpoints
         title = season.Title,
         airDate = season.AirDate,
         expectedEpisodeCount = season.ExpectedEpisodeCount,
+        episodeCount = season.EpisodeCount,
+        availableEpisodeCount = season.AvailableEpisodeCount,
         posterUrl = season.PosterUrl,
         posterSmallUrl = ArtworkVariants.Resize(season.PosterUrl, ArtworkSize.PosterSmall),
     };

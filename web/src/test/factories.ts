@@ -41,6 +41,8 @@ export function aSeason(overrides: Partial<Season> = {}): Season {
     title: null,
     airDate: '2020-01-05',
     expectedEpisodeCount: 2,
+    episodeCount: 2,
+    availableEpisodeCount: 0,
     posterUrl: null,
     posterSmallUrl: null,
     ...overrides,

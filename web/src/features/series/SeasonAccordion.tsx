@@ -53,7 +53,6 @@ export function SeasonAccordion({
   const watchedCount = assetIds.filter((id) => progress.data?.get(id)?.played).length
 
   const heading = season.number === 0 ? 'Specials' : `Season ${season.number}`
-  const inLibrary = target ? target.totalCount - target.missingCount : 0
 
   // Everyone with files in the season can mark it; searching for releases is the administrator's.
   const seasonMenu: MenuItem[] = [
@@ -87,7 +86,7 @@ export function SeasonAccordion({
       : []),
   ]
 
-  const fraction = target && target.totalCount > 0 ? inLibrary / target.totalCount : 0
+  const fraction = season.episodeCount > 0 ? season.availableEpisodeCount / season.episodeCount : 0
 
   return (
     <section className="border-t border-line-soft">
@@ -107,13 +106,13 @@ export function SeasonAccordion({
             </span>
             <span className="mt-1 flex items-center gap-3 text-meta tabular-nums text-faint">
               <span>
-                {target
-                  ? `${inLibrary} of ${target.totalCount} in library`
+                {season.episodeCount > 0
+                  ? `${season.availableEpisodeCount} of ${season.episodeCount} in library`
                   : season.expectedEpisodeCount != null
                     ? `${season.expectedEpisodeCount} episodes`
-                    : 'Not monitored'}
+                    : 'No episodes listed yet'}
               </span>
-              {target && target.totalCount > 0 && (
+              {season.episodeCount > 0 && (
                 // The season's share on disk, as the same thin line the posters use for progress.
                 <span aria-hidden="true" className="hidden h-0.75 w-24 overflow-hidden rounded-full bg-line sm:block">
                   <span className="block h-full rounded-full bg-success/80" style={{ width: `${fraction * 100}%` }} />

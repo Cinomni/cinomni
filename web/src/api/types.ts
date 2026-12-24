@@ -347,6 +347,10 @@ export interface Season {
   title: string | null
   airDate: string | null
   expectedEpisodeCount: number | null
+  /** Episodes known for the season; zero until they are synchronised. */
+  episodeCount: number
+  /** How many of them have a file to play right now. */
+  availableEpisodeCount: number
   posterUrl: string | null
   /** A 342 px rendition of `posterUrl` where the provider offers one; otherwise the same url. */
   posterSmallUrl: string | null
