@@ -62,4 +62,5 @@ artwork from the candidates the providers offer.
 
 **Remove** takes the title out of the catalog and stops everything in flight for it. By default the
 files stay on disk; tick **Also delete the files from disk** to remove them as well. This cannot be
-undone.
+undone. Files that Cinomni did not import, or that another title plays, stay
+([what is deleted](../administration/import-and-storage.md#delete-a-titles-files)).

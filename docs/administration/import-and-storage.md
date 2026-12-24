@@ -62,11 +62,31 @@ Once a day Cinomni compares the library with the disk (**Console → Settings �
 scan**). A file that is gone is marked as missing: its title is no longer offered as playable, and it is
 **not** downloaded again by itself. Put the file back and the next scan offers it again, with everybody's
 progress. A video that was placed in the library folder by hand is listed for review and is never
-renamed or deleted by Cinomni.
+renamed or deleted by Cinomni. That includes one you put in the place of a file Cinomni imported, under the
+same name: its title plays it from the next scan on, and it is yours. An upgrade lands beside it instead of
+moving it to the recycle folder.
 
 When the folder cannot be read, or many files are gone at once, nothing is marked: the scan says so and
 waits for an administrator to confirm. A disk that was not mounted does not empty the library. The page for
 this is **Console → Library folders** ([Adopt an existing library](adopt-an-existing-library.md)).
+
+## Delete a title's files
+
+**Remove** on a title, with **Also delete the files from disk**, deletes the files Cinomni imported for it: the
+one that plays and any older copy that an upgrade left elsewhere in the library. What is in the recycle folder
+stays there. Three kinds of file are never deleted, even if they are at a path the title used:
+
+- a file that you gave to another title since, or that another title was imported to;
+- a file you put there yourself;
+- a file in a folder you [adopted](adopt-an-existing-library.md).
+
+Cinomni looks at each file again at the moment it deletes it, so this also holds when the deletion had to wait.
+It waits while the disk is not mounted, is read-only or cannot be written to: it is tried again for some hours and
+is then listed under **Console → System → Needs attention**, where it can be repeated. Until then the files are
+listed as left out in **Console → Library folders**, and the title does not come back because of them.
+
+An empty library folder looks the same as a disk that is not mounted, so nothing counts as deleted while it is
+empty.
 
 ## Move the library
 
