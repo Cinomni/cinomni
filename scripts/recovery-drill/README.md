@@ -61,8 +61,10 @@ $DRILL_COMPOSE restart cinomni      # a second start must change nothing
 python3 $drill snapshot second.json && python3 $drill compare before.json second.json
 ```
 
-To prove the way back, go back to the older version's images, never pointing them at the upgraded
-database, and restore: `PGPASSWORD=… python3 $drill restore <timestamp>`, then compare again.
+To prove the way back, give the older version a clean database, never the upgraded one: `down`, remove
+the project's `cinomni-pgdata` volume, switch back to the older tag and its images, start only
+`postgres`, and `PGPASSWORD=… python3 $drill restore <timestamp>`. Then take a snapshot and compare it
+with `before.json`.
 
 Each command writes its results to `$DRILL_EVIDENCE/<command>.json` and exits 1 when a check fails.
 `$DRILL_COMPOSE down -v` removes the containers, networks and volumes; the data directory is yours to

@@ -122,6 +122,9 @@ def assets():
 
 
 def arrange():
+    # The seeder publishes its releases once the films have been generated.
+    seeded = until(lambda: "releases.json" in compose("exec", "-T", "drill-seeder", "ls", "/swarm"), 900)
+    check("the swarm seeds the three films", seeded)
     api.grab_films()
     auth = api.token()
     users = api.call("GET", "/api/identity/users", token=auth)[1]
@@ -136,8 +139,9 @@ def arrange():
     finish_run("arrange")
 
 
-def slow_goes_on(before, what):
-    """The slow transfer carries on from its checkpoint: same task, never back to the start."""
+def slow_goes_on(before, what, listed=3):
+    """The slow transfer carries on from its checkpoint: same task, never back to the start, and no other
+    download appears. A closed download is no longer listed, so there are fewer once one has been closed."""
     lowest = [1.0]
 
     def moving():
@@ -150,7 +154,8 @@ def slow_goes_on(before, what):
     check(f"after {what}, the transfer in flight goes on", after, f"{before['progress']:.3f} -> {after and round(after['progress'], 3)}")
     check(f"after {what}, it is the same task", after and after["id"] == before["id"])
     check(f"after {what}, it did not start again", lowest[0] >= before["progress"] - 0.10, f"lowest progress seen {lowest[0]:.3f}")
-    check(f"after {what}, there are still three downloads", len(api.downloads(api.token())) == 3)
+    names = [t["name"] for t in api.downloads(api.token())]
+    check(f"after {what}, no other download appeared", len(names) == listed, str(names))
 
 
 def interruptions():
@@ -173,7 +178,7 @@ def interruptions():
     compose("up", "-d", "--no-deps", "torrent-sidecar")
     closed = until(lambda: next((h for h in history(deleted["id"]) if h["trigger"] == "SeedingLost"), None), 600)
     check("a finished download whose file is gone is closed, saying why", closed and closed.get("note"), str(closed and closed.get("note")))
-    slow_goes_on(before, "deleting a finished file")
+    slow_goes_on(before, "deleting a finished file", listed=2)
     check("the deleted file was not fetched again", uploaded(DELETED) == sent and not staged(DELETED))
     check("the film it belonged to is still in the library", len(assets()) == 2 and len(library_files()) == 2)
 
@@ -181,12 +186,12 @@ def interruptions():
     compose("kill", "cinomni")
     compose("up", "-d", "--no-deps", "cinomni")
     check("the application comes back after being killed", until(ready, 300))
-    slow_goes_on(before, "killing the application")
+    slow_goes_on(before, "killing the application", listed=2)
 
     before = task(SLOW)
     compose("restart", "postgres")
     check("the application answers after the database restarts", until(ready, 300))
-    slow_goes_on(before, "restarting the database")
+    slow_goes_on(before, "restarting the database", listed=2)
     finish_run("interruptions")
 
 
@@ -202,7 +207,8 @@ def finish():
     auth = api.token()
     works = {a["workId"] for a in assets()}
     check("each film has exactly one file", len(assets()) == 3 and len(works) == 3 and len(library_files()) == 3, str(library_files()))
-    check("nothing was searched for and downloaded twice", len(api.downloads(auth)) == 3)
+    names = [t["name"] for t in api.downloads(auth)]
+    check("nothing was searched for and downloaded twice", len(names) == len(set(names)) and len(names) <= 3, str(names))
     failed = api.call("GET", "/api/operations/commands/failed", token=auth)[1]
     count = len(failed if isinstance(failed, list) else (failed or {}).get("items", []))
     check("no background command failed for good", count == 0, str(count))
@@ -234,13 +240,17 @@ def read_snapshot():
     def pick(rows, *keys):
         return sorted(({k: r.get(k) for k in keys} for r in rows or []), key=lambda r: json.dumps(r, sort_keys=True))
 
-    # A download that ended is trimmed by retention later; its identity and outcome are what matter here.
+    listed = get("/api/downloads/")
+    # Two questions, because the older version of an upgrade may answer them differently: 0.1.0-alpha.5
+    # and earlier stop seeding when the sidecar is recreated.
+    seeding = [d for d in listed if d["state"] in ("Completed", "Seeding")]
     return {
         "users": pick(get("/api/identity/users"), "id", "username", "role", "isDisabled"),
         "works": pick(get("/api/catalog/works"), "id", "title", "year", "kind"),
         "assets": pick(get("/api/library/assets/"), "id", "workId", "state", "unitIds"),
         "progress": pick(get("/api/playback/in-progress?limit=50"), "assetId", "positionTicks", "played"),
-        "downloads": pick(get("/api/downloads/"), "id", "infoHash", "name", "state"),
+        "downloads in flight": pick([d for d in listed if d not in seeding], "id", "infoHash", "name"),
+        "finished downloads": pick(seeding, "id", "infoHash", "name"),
         "indexers": pick(get("/api/discovery/indexers"), "id", "name", "baseUrl", "priority"),
         "settings": pick([s for s in get("/api/operations/settings") if s["source"] == "database"], "key", "value"),
     }
@@ -250,7 +260,7 @@ def snapshot(path):
     auth = api.token()
     if not api.call("GET", "/api/playback/in-progress?limit=50", token=auth)[1]:
         print("watched", watch(auth, sorted(a["id"] for a in assets())[0]))
-        api.call("PUT", "/api/operations/settings/backup.keepCount", {"value": "5", "expectedVersion": 0}, token=auth)
+        api.call("PUT", "/api/operations/settings/requests.defaultOpenRequestLimit", {"value": "5", "expectedVersion": 0}, token=auth)
     with open(path, "w", encoding="utf-8") as stream:
         json.dump(read_snapshot(), stream, indent=2)
     print({k: len(v) for k, v in read_snapshot().items()})
@@ -278,8 +288,12 @@ def backup():
 
 
 def restore(stamp):
-    host_command("backup", "check", stamp)
-    compose("stop", "cinomni")
+    # Works from a running installation and from a new, empty one where the application never started.
+    if compose("ps", "-q", "cinomni"):
+        host_command("backup", "check", stamp)
+        compose("stop", "cinomni")
+    else:
+        compose("run", "--rm", "--no-deps", "-T", "cinomni", "backup", "check", stamp)
     print(compose(
         "run", "--rm", "--no-deps", "-T", "-e", "PGPASSWORD", "-e", "CINOMNI_HEALTH_URL=http://cinomni:8080/health",
         "--entrypoint", "/bin/sh", "cinomni", "-c",
@@ -296,4 +310,6 @@ COMMANDS = {"arrange": arrange, "interruptions": interruptions, "finish": finish
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
         sys.exit(__doc__)
+    if sys.argv[1] not in ("compare", "restore") and not until(ready, 300):
+        sys.exit(f"nothing healthy answers at {api.BASE}")
     COMMANDS[sys.argv[1]](*sys.argv[2:])
