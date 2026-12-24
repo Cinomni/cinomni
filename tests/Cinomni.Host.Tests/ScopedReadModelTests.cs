@@ -48,13 +48,8 @@ public sealed class ScopedReadModelTests
     }
 
     /// <summary>
-    /// Route parameters that name something a viewer may not be allowed to see: a work, an episode, a
-    /// file or a playback session (which belongs to a work).
-    /// </summary>
-    private static readonly string[] WorkLinkedParameters = ["id", "workId", "assetId", "episodeId", "sessionId"];
-
-    /// <summary>
-    /// Routes that take such an id and are still fine without asking who may see the work, each with
+    /// Routes that take an id (any Guid in the path, whatever it is called, since a new route's parameter name
+    /// is not something a guard can rely on) and are still fine without asking who may see the work, each with
     /// the reason. Everything else has to be answered through something that knows the viewer.
     /// </summary>
     private static readonly Dictionary<string, string> Exempt = new(StringComparer.Ordinal)
@@ -71,7 +66,7 @@ public sealed class ScopedReadModelTests
         var offenders = ApiAuthorizationTests.Surface()
             .Where(route => !route.RequiresAdministrator
                 && route.Handler is not null
-                && TakesWorkLinkedId(route.Key)
+                && TakesAnId(route)
                 && !Exempt.ContainsKey(route.Key)
                 && !route.Handler.GetParameters().Any(parameter => KnowsTheViewer(parameter.ParameterType)))
             .Select(route => route.Key)
@@ -92,7 +87,7 @@ public sealed class ScopedReadModelTests
         {
             Assert.True(routes.TryGetValue(key, out var route), $"{key} is no longer mapped; remove it from the exemptions");
             Assert.False(route!.RequiresAdministrator, $"{key} is operator-only and needs no exemption");
-            Assert.True(TakesWorkLinkedId(key), $"{key} takes no work-linked id and needs no exemption");
+            Assert.True(TakesAnId(route), $"{key} takes no id and needs no exemption");
         }
     }
 
@@ -122,9 +117,59 @@ public sealed class ScopedReadModelTests
         Assert.Empty(BareUserIdMethods.Keys.Except(found));
     }
 
-    private static bool TakesWorkLinkedId(string routeKey) =>
-        Regex.Matches(routeKey, @"\{(?<name>[A-Za-z]+)\}")
-            .Any(match => WorkLinkedParameters.Contains(match.Groups["name"].Value, StringComparer.Ordinal));
+    /// <summary>
+    /// Methods of a viewer-aware contract that take an id and no <see cref="Viewer"/>, and why that is safe.
+    /// A route that binds such a contract instead of <see cref="IContentAccess"/> passes the check above, so a
+    /// new method taking only an id would let it call the unscoped one by mistake.
+    /// </summary>
+    private static readonly Dictionary<string, string> IdMethodsWithoutViewer = new(StringComparer.Ordinal)
+    {
+        ["IPlaybackSessionCommands.RemoveFromHistoryAsync"] = "Deletes the caller's own rows; nothing is read back.",
+        ["IPlaybackSessionCommands.SaveSettingsAsync"] = "The caller's own preferences; no title is involved.",
+        ["IPlaybackSessionCommands.StopPlaybackAsync"] = "Ends the caller's own session; always allowed, it releases a stream.",
+        ["IPlaybackQuery.GetSettingsAsync"] = "The caller's own preferences; no title is involved.",
+        ["ISessionService.IssueAsync"] = "Identity's own sign-ins, keyed by the caller's account.",
+        ["ISessionService.ListAsync"] = "Identity's own sign-ins, keyed by the caller's account.",
+        ["ISessionService.RevokeOneAsync"] = "Identity's own sign-ins, matched to the caller's account.",
+        ["ISessionService.RevokeOthersAsync"] = "Identity's own sign-ins, matched to the caller's account.",
+    };
+
+    [Fact]
+    public void A_viewer_aware_contract_a_route_relies_on_has_no_unlisted_method_that_takes_only_an_id()
+    {
+        var types = ApiAuthorizationTests.Surface()
+            .Where(route => !route.RequiresAdministrator && route.Handler is not null && TakesAnId(route))
+            .Select(route => route.Handler!.GetParameters().Select(parameter => parameter.ParameterType).ToList())
+            // A route that also binds IContentAccess asks the question itself; the check is for those that do not.
+            .Where(bound => !bound.Contains(typeof(IContentAccess)))
+            .SelectMany(bound => bound)
+            .Where(type => KnowsTheViewer(type) && type.Namespace?.StartsWith("Cinomni", StringComparison.Ordinal) == true)
+            .Distinct()
+            .ToList();
+
+        var offenders = types
+            .SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                .Where(method => method.GetParameters().Any(parameter => parameter.ParameterType == typeof(Guid) || parameter.ParameterType.Name.EndsWith("Id", StringComparison.Ordinal))
+                    && method.GetParameters().All(parameter => parameter.ParameterType != typeof(Viewer)))
+                .Select(method => $"{type.Name}.{method.Name}"))
+            .Where(name => !IdMethodsWithoutViewer.ContainsKey(name))
+            .ToList();
+
+        Assert.True(
+            offenders.Count == 0,
+            "These methods of a contract that routes rely on for the viewer's access take an id and no Viewer. Give them a "
+            + $"Viewer, or list them with the reason:{Environment.NewLine}{string.Join(Environment.NewLine, offenders)}");
+    }
+
+    /// <summary>A path placeholder the handler binds to a <see cref="Guid"/>, under whatever name.</summary>
+    private static bool TakesAnId(ApiAuthorizationTests.Route route)
+    {
+        var placeholders = Regex.Matches(route.Key, @"\{(?<name>[A-Za-z]+)(:[^}]*)?\}")
+            .Select(match => match.Groups["name"].Value)
+            .ToHashSet(StringComparer.Ordinal);
+        return route.Handler?.GetParameters()
+            .Any(parameter => parameter.Name is { } name && placeholders.Contains(name) && parameter.ParameterType == typeof(Guid)) == true;
+    }
 
     /// <summary>
     /// The content-access authority itself, or a type that is only ever asked on behalf of a viewer: a
