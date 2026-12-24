@@ -1,3 +1,4 @@
+using Cinomni.Identity.Contracts;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Operations;
 using Cinomni.Operations.Settings;
@@ -36,6 +37,7 @@ public static class PlaybackModule
 
         services.AddCommand<PurgePlaybackSessionsCommand>(PlaybackCommandNames.PurgeSessions);
         services.AddCommand<RequestPictureAreaCommand>(PlaybackCommandNames.RequestPictureArea);
+        services.AddCommand<EndAccountSessionsCommand>(PlaybackCommandNames.EndAccountSessions);
 
         // Pure, no external config: safe to register unconditionally so a test host that skips
         // AddPlaybackAdapters (and therefore never runs the real probe) still resolves the planner,
@@ -105,6 +107,9 @@ public static class PlaybackModule
         services.AddSingleton<TranscodeWorkspace>();
         services.AddScoped<ICommandHandler<PurgePlaybackSessionsCommand>, PurgePlaybackSessionsCommandHandler>();
         services.AddScoped<ICommandHandler<RequestPictureAreaCommand>, RequestPictureAreaCommandHandler>();
+        services.AddScoped<ICommandHandler<EndAccountSessionsCommand>, EndAccountSessionsCommandHandler>();
+        // An account that was disabled, recovered or signed out everywhere stops watching at once.
+        services.AddScoped<IEventHandler<AccountAccessRevoked>, AccountAccessRevokedHandler>();
         // A file just imported has its black bars looked for before anyone presses play.
         services.AddScoped<IEventHandler<MediaAssetRegistered>, MediaAssetRegisteredHandler>();
 

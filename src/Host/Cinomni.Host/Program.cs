@@ -26,7 +26,11 @@ using Cinomni.Requests;
 // configuration command line so only real overrides reach the builder. Null means a normal start.
 var backupCommand = BackupCommandLine.TryParse(args);
 
-var builder = WebApplication.CreateBuilder(backupCommand?.HostArguments ?? args);
+// Same for `identity reset-password` and `identity reset-two-factor`, the way back for a locked-out
+// administrator. They run once the identity schema is current (see below).
+var identityCommand = IdentityCommandLine.TryParse(args);
+
+var builder = WebApplication.CreateBuilder(backupCommand?.HostArguments ?? identityCommand?.HostArguments ?? args);
 
 // Telemetry first, so a startup failure is already correlated. Log correlation is always on and costs
 // nothing; the OpenTelemetry providers are registered only when an OTLP endpoint is configured, so a
@@ -137,6 +141,14 @@ await app.Services.MigrateOperationsAsync();
 await app.Services.LoadSettingsAsync();
 
 await app.Services.MigrateIdentityAsync();
+
+// An `identity` verb needs the accounts table and the outbox, and nothing else: it ends here without
+// starting the rest of the installation, so it can run beside a running one.
+if (identityCommand is not null)
+{
+    return await identityCommand.RunAsync(app.Services, Console.In);
+}
+
 await app.Services.MigrateCatalogAsync();
 await app.Services.MigrateMetadataAsync();
 await app.Services.MigrateMonitoringAsync();

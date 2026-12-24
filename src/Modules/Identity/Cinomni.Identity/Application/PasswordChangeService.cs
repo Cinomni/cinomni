@@ -82,15 +82,12 @@ public sealed class PasswordChangeService(
         user.PasswordHash = newHash;
         await dbContext.RevokeOtherSessionsAsync(userId, tokenFactory.Hash(currentToken), now, cancellationToken);
 
-        // A sign-in that got past the old password and is waiting for its code was earned with a
-        // credential that no longer exists, so it does not get to finish.
-        var pending = await dbContext.LoginChallenges
-            .Where(c => c.UserId == userId.Value && c.ConsumedAt == null && c.ExpiresAt > now)
-            .ToListAsync(cancellationToken);
-        foreach (var challenge in pending)
-        {
-            challenge.ConsumedAt = now;
-        }
+        await dbContext.SpendPendingChallengesAsync(userId, now, cancellationToken);
+
+        // Choosing a password is what answers a recovery: the forced change and the notice end here.
+        user.MustChangePassword = false;
+        user.RecoveryNotice = null;
+        user.RecoveryNoticeAt = null;
 
         // The new hash, the revoked sessions, the spent challenges and the event commit together.
         await unitOfWork.ExecuteAsync(async token =>

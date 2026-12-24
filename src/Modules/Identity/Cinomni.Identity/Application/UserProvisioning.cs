@@ -242,6 +242,16 @@ public sealed class UserProvisioning(
             }
 
             user.IsDisabled = disabled;
+            if (disabled)
+            {
+                // Closing the account closes what it was signed in with, for good: enabling it again
+                // starts from a fresh sign-in rather than waking tokens that were handed out before.
+                var now = DateTimeOffset.UtcNow;
+                await dbContext.RevokeAllSessionsAsync(new UserId(user.Id), now, token);
+                await dbContext.SpendPendingChallengesAsync(new UserId(user.Id), now, token);
+                await eventBus.PublishAsync(new AccountAccessRevoked(user.Id, "disabled"), token);
+            }
+
             return Result.Success();
         });
 
