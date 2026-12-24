@@ -129,7 +129,17 @@ public sealed class LibraryRivals(
             .Select(asset => asset.Id.Value)
             .Distinct()
             .ToList();
-        return assets.Count == 0 ? [] : await library.FindFilesOfAssetsAsync(assets, cancellationToken);
+        if (assets.Count == 0)
+        {
+            return [];
+        }
+
+        // What the library has at the very path of this file is this file, under the asset it had before an
+        // administrator corrected it. The library lets go of that one a moment later.
+        var root = await dbContext.LibraryRoots.AsNoTracking().FirstAsync(candidate => candidate.Id == file.RootId, cancellationToken);
+        var own = root.FullPathOf(file.RelativePath);
+        var held = await library.FindFilesOfAssetsAsync(assets, cancellationToken);
+        return [.. held.Where(asset => !string.Equals(asset.FullPath, own, StringComparison.Ordinal))];
     }
 
     /// <summary>The catalogue units a file holds; empty when its episodes are not known there.</summary>

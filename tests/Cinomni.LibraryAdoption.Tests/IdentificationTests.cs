@@ -290,6 +290,49 @@ public sealed class IdentificationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Saying_again_what_a_file_in_the_library_is_leaves_it_there()
+    {
+        const string Path = "Northern Line/Season 01/Northern Line S01E01.mkv";
+        _lab.Media.Video(Path);
+        await _lab.ScanAsync(_folder);
+        await _lab.AdoptEverythingAsync(_folder);
+        var before = await _lab.FileAsync(Path);
+        Assert.Equal((LibraryFileState.Registered, false), (before.State, before.MatchLocked));
+
+        await _lab.ActAsync(
+            (actions, ids) => actions.AssignAsync(
+                ids, new LibraryAssignment(LibraryFileKind.Series, Provider: _lab.Shows.Name, ExternalId: "201"), adopt: true),
+            Path);
+
+        var file = await _lab.FileAsync(Path);
+        Assert.Equal((LibraryFileState.Registered, true, before.AssetId), (file.State, file.MatchLocked, file.AssetId));
+        Assert.Equal(before.UnitIds, file.UnitIds);
+        Assert.Equal(Cinomni.Library.Contracts.MediaAssetState.Active, (await _lab.AssetAsync(file.AssetId)).State);
+        await _lab.AssertNothingBrokeAsync();
+    }
+
+    [Fact]
+    public async Task A_file_said_to_hold_fewer_episodes_is_not_a_copy_of_itself()
+    {
+        const string Path = "Northern Line/Season 01/Northern Line S01E01-E02.mkv";
+        _lab.Media.Video(Path);
+        await _lab.ScanAsync(_folder);
+        await _lab.AdoptEverythingAsync(_folder);
+        var before = await _lab.FileAsync(Path);
+        Assert.Equal((LibraryFileState.Registered, 2), (before.State, before.UnitIds.Length));
+
+        var assignment = new LibraryAssignment(LibraryFileKind.Series, Provider: _lab.Shows.Name, ExternalId: "201", Season: 1, Episodes: [1]);
+        await _lab.ActAsync((actions, ids) => actions.AssignAsync(ids, assignment), Path);
+
+        var file = await _lab.FileAsync(Path);
+        Assert.Equal(LibraryFileState.Registered, file.State);
+        Assert.Equal(before.UnitIds[0], Assert.Single(file.UnitIds));
+        Assert.NotEqual(Cinomni.Library.Contracts.MediaAssetState.Active, (await _lab.AssetAsync(before.AssetId)).State);
+        Assert.Equal(Cinomni.Library.Contracts.MediaAssetState.Active, (await _lab.AssetAsync(file.AssetId)).State);
+        await _lab.AssertNothingBrokeAsync();
+    }
+
+    [Fact]
     public async Task Naming_one_episode_proposes_the_same_series_for_the_ones_still_waiting()
     {
         _lab.Shows.Add("88", "The Night Shift", 2005, seasons: [3]);

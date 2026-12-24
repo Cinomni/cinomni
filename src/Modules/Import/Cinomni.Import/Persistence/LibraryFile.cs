@@ -315,6 +315,18 @@ public sealed class LibraryFile
         Version++;
     }
 
+    /// <summary>
+    /// An administrator says it is what it was already taken for: nothing about the file changes, and no
+    /// later scan may think otherwise.
+    /// </summary>
+    public void Confirm()
+    {
+        MatchSource = LibraryMatchSource.Administrator;
+        Confidence = LibraryMatchConfidence.High;
+        MatchLocked = true;
+        Version++;
+    }
+
     /// <summary>Forgets an administrator's choice, so that the next identification starts from the name.</summary>
     public void Unlock()
     {

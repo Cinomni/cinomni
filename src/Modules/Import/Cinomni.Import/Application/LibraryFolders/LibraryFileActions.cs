@@ -165,6 +165,12 @@ public sealed class LibraryFileActions(
                     return LibraryFolderErrors.EpisodesRequired;
                 }
 
+                if (file.State == LibraryFileState.Registered && IsWhatItIs(file, target, season, episodes))
+                {
+                    file.Confirm();
+                    return null;
+                }
+
                 var isUnderWay = file.State is LibraryFileState.Registered or LibraryFileState.Adopting;
                 if (file.State == LibraryFileState.Registered)
                 {
@@ -193,6 +199,15 @@ public sealed class LibraryFileActions(
 
         return result;
     }
+
+    /// <summary>Whether a file in the library is in it as exactly this title and these episodes.</summary>
+    private static bool IsWhatItIs(LibraryFile file, LibraryTarget target, int? season, IReadOnlyCollection<int> episodes) =>
+        file.Kind == target.Kind
+        && (target.WorkId is { } workId
+            ? file.WorkId == workId
+            : target.ExternalId is not null && file.MatchExternalId == target.ExternalId && file.MatchProvider == target.Provider)
+        && (file.Kind == LibraryFileKind.Movie
+            || (file.SeasonNumber == season && file.EpisodeNumbers.ToHashSet().SetEquals(episodes)));
 
     /// <summary>
     /// What an administrator says one file is answers for the other files of the folder with the same title
