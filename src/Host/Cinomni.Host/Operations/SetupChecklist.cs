@@ -1,0 +1,310 @@
+using Cinomni.Downloads.Contracts;
+using Cinomni.Host.Health;
+using Cinomni.Host.Storage;
+using Cinomni.Kernel.Audit;
+using Cinomni.Kernel.Storage;
+using Cinomni.Operations.Backup;
+using Cinomni.Operations.Persistence;
+using Cinomni.Operations.Settings;
+using Microsoft.EntityFrameworkCore;
+
+namespace Cinomni.Host.Operations;
+
+/// <summary>The four states a step can be in.</summary>
+internal static class SetupStates
+{
+    public const string Done = "done";
+    public const string Todo = "todo";
+    public const string Skipped = "skipped";
+
+    /// <summary>The answer could not be worked out right now. It is not a failure of the step.</summary>
+    public const string Unavailable = "unavailable";
+}
+
+/// <summary>One step of the first-run checklist as the console shows it.</summary>
+/// <param name="Id">Stable name of the step.</param>
+/// <param name="State">One of <see cref="SetupStates"/>.</param>
+/// <param name="Reason">A code that says why it is not done; <c>null</c> when it is.</param>
+/// <param name="Link">The console route where the step is dealt with.</param>
+/// <param name="Group"><c>core</c> for what every installation needs, <c>acquisition</c> for what finding and downloading needs.</param>
+/// <param name="Skippable">Whether the operator may decide to leave it.</param>
+internal sealed record SetupStepView(string Id, string State, string? Reason, string Link, string Group, bool Skippable);
+
+/// <summary>The whole checklist.</summary>
+/// <param name="PlaybackOnly">Whether the operator said they only want to play media they already have.</param>
+/// <param name="Complete">Whether no step is left to do.</param>
+/// <param name="Steps">The steps, in the order to do them.</param>
+internal sealed record SetupView(bool PlaybackOnly, bool Complete, IReadOnlyList<SetupStepView> Steps);
+
+/// <summary>
+/// The first-run checklist. Whether a step is done is always worked out from what the installation
+/// holds right now: nothing is stored to say "done". The only thing stored is what the operator decided
+/// to skip, so a step that was skipped and then done by hand shows as done, and one that stops being true
+/// shows as to do again.
+/// </summary>
+internal sealed class SetupChecklist(
+    OperationsDbContext dbContext,
+    InstallationFacts facts,
+    StorageGuard storage,
+    StorageSpaceSampler sampler,
+    SettingsSecretCipher cipher,
+    SettingsQuery settings,
+    BackupAdministration backups,
+    IConfiguration configuration,
+    Cinomni.Downloads.Contracts.IDownloadQuery downloads,
+    WritableProbe writable,
+    IAdminAudit audit,
+    TimeProvider clock)
+{
+    /// <summary>The decision that skips every acquisition step at once.</summary>
+    public const string PlaybackOnlyId = "playback_only";
+
+    private const string Core = "core";
+    private const string Acquisition = "acquisition";
+
+    private static readonly SetupStepDefinition[] Definitions =
+    [
+        new("storage", Core, false, "/console"),
+        new("secrets", Core, false, "/console/settings"),
+        new("metadata", Core, true, "/console/settings"),
+        new("backups", Core, true, "/console"),
+        new("second_factor", Core, true, "/account"),
+        new("adoption", Core, true, "/console/imports"),
+        new("sources", Acquisition, true, "/console/indexers"),
+        new("engine", Acquisition, true, "/console"),
+        new("profile", Acquisition, true, "/console/profiles"),
+        new("subtitles", Acquisition, true, "/console/settings"),
+    ];
+
+    public static bool IsStep(string id) => Definitions.Any(d => d.Id == id);
+
+    public static bool IsSkippable(string id) => Definitions.FirstOrDefault(d => d.Id == id)?.Skippable == true;
+
+    public async Task<SetupView> ReadAsync(CancellationToken cancellationToken)
+    {
+        var decisions = (await dbContext.SetupDecisions.AsNoTracking().Select(d => d.Step).ToListAsync(cancellationToken))
+            .ToHashSet(StringComparer.Ordinal);
+        var playbackOnly = decisions.Contains(PlaybackOnlyId);
+        var counts = await facts.ReadAsync(cancellationToken);
+        var summaries = (await settings.ListAsync(cancellationToken)).ToDictionary(s => s.Key, StringComparer.Ordinal);
+        var backup = await backups.StatusAsync(cancellationToken);
+        var mode = DownloadEngineModes.Parse(configuration[DownloadEngineModes.ConfigurationKey]);
+
+        var steps = new List<SetupStepView>();
+        foreach (var definition in Definitions)
+        {
+            var (done, reason) = await EvaluateAsync(definition.Id, counts, summaries, backup, mode, cancellationToken);
+            var skipped = decisions.Contains(definition.Id)
+                || (playbackOnly && definition.Group == Acquisition);
+
+            var state = done == Outcome.Unknown ? SetupStates.Unavailable
+                : done == Outcome.Done ? SetupStates.Done
+                : skipped && definition.Skippable ? SetupStates.Skipped
+                : SetupStates.Todo;
+
+            steps.Add(new SetupStepView(
+                definition.Id, state, state == SetupStates.Done ? null : reason, definition.Link, definition.Group, definition.Skippable));
+        }
+
+        return new SetupView(
+            playbackOnly,
+            steps.All(s => s.State is SetupStates.Done or SetupStates.Skipped),
+            steps);
+    }
+
+    /// <summary>Skips or un-skips a step, or the whole acquisition side. Returns false for a step that does not exist.</summary>
+    public async Task<bool?> DecideAsync(string id, bool skipped, Guid? actor, CancellationToken cancellationToken)
+    {
+        if (id != PlaybackOnlyId && !IsStep(id))
+        {
+            return null;
+        }
+
+        var existing = await dbContext.SetupDecisions.FirstOrDefaultAsync(d => d.Step == id, cancellationToken);
+        if (skipped && existing is null)
+        {
+            dbContext.SetupDecisions.Add(new SetupDecision
+            {
+                Step = id,
+                DecidedAt = clock.GetUtcNow(),
+                DecidedBy = actor ?? Guid.Empty,
+            });
+        }
+        else if (!skipped && existing is not null)
+        {
+            dbContext.SetupDecisions.Remove(existing);
+        }
+        else
+        {
+            return true;
+        }
+
+        await dbContext.SaveChangesAsync(cancellationToken);
+        await audit.RecordAsync(
+            new AdminAuditEntry(actor, skipped ? "setup.step_skipped" : "setup.step_restored", "setup_step", id),
+            cancellationToken);
+        return true;
+    }
+
+    private enum Outcome
+    {
+        Todo,
+        Done,
+        Unknown,
+    }
+
+    private async Task<(Outcome Outcome, string? Reason)> EvaluateAsync(
+        string id,
+        InstallationCounts counts,
+        IReadOnlyDictionary<string, SettingSummary> summaries,
+        BackupStatusView backup,
+        DownloadEngineMode mode,
+        CancellationToken cancellationToken)
+    {
+        switch (id)
+        {
+            case "storage":
+                return Storage();
+
+            case "secrets":
+                return cipher.IsAvailable
+                    ? (Outcome.Done, null)
+                    : (Outcome.Todo, SettingsSecretCipher.SecretsUnavailableErrorCode);
+
+            case "metadata":
+                return Supplied(summaries, "metadata.tmdb.apiKey", "metadata.tvdb.apiKey")
+                    ? (Outcome.Done, null)
+                    : (Outcome.Todo, "metadata.no_provider");
+
+            case "backups":
+                if (!backup.Enabled)
+                {
+                    return (Outcome.Todo, "backup.disabled");
+                }
+
+                return backup.LastSuccess is not null
+                    ? (Outcome.Done, null)
+                    : (Outcome.Todo, backup.LastFailure is { RecoveredSince: false } failure ? failure.ReasonCode : "backup.none_yet");
+
+            case "second_factor":
+                return counts.AdministratorsWithSecondFactor > 0
+                    ? (Outcome.Done, null)
+                    : (Outcome.Todo, "account.no_second_factor");
+
+            case "adoption":
+                return counts.LibraryAssets > 0 ? (Outcome.Done, null) : (Outcome.Todo, "library.empty");
+
+            case "sources":
+                return counts.EnabledIndexers > 0 ? (Outcome.Done, null) : (Outcome.Todo, "discovery.no_indexer");
+
+            case "engine":
+                return await EngineAsync(mode, cancellationToken);
+
+            case "profile":
+                return counts.Profiles > 0 ? (Outcome.Done, null) : (Outcome.Todo, "decision.no_profile");
+
+            case "subtitles":
+                return Supplied(summaries, "subtitles.wantedLanguages")
+                    ? (Outcome.Done, null)
+                    : (Outcome.Todo, "subtitles.no_language");
+
+            default:
+                return (Outcome.Unknown, "setup.unknown_step");
+        }
+    }
+
+    private (Outcome, string?) Storage()
+    {
+        var verdict = storage.Check(StorageArea.Library);
+        if (verdict.Reason == StorageReasons.Unreadable)
+        {
+            return (Outcome.Unknown, verdict.Reason);
+        }
+
+        if (!verdict.Allowed)
+        {
+            return (Outcome.Todo, verdict.Reason);
+        }
+
+        if (sampler.RootFor(StorageArea.Library) is { } root && !writable.IsWritable(root.Path))
+        {
+            return (Outcome.Todo, "storage.not_writable");
+        }
+
+        return (Outcome.Done, null);
+    }
+
+    private async Task<(Outcome, string?)> EngineAsync(DownloadEngineMode mode, CancellationToken cancellationToken)
+    {
+        if (mode == DownloadEngineMode.None)
+        {
+            return (Outcome.Todo, DownloadEngineModes.NotConfiguredCode);
+        }
+
+        var tunnel = await downloads.GetTunnelStatusAsync(cancellationToken);
+        if (!tunnel.Configured)
+        {
+            return (Outcome.Todo, "downloads.egress_not_configured");
+        }
+
+        return tunnel.Verified ? (Outcome.Done, null) : (Outcome.Todo, "downloads.egress_unverified");
+    }
+
+    private static bool Supplied(IReadOnlyDictionary<string, SettingSummary> summaries, params string[] keys) =>
+        keys.Any(key => summaries.TryGetValue(key, out var summary)
+            && !string.Equals(summary.Source, SettingSource.Default, StringComparison.Ordinal));
+
+    private sealed record SetupStepDefinition(string Id, string Group, bool Skippable, string Link);
+}
+
+/// <summary>
+/// Whether a folder can be written to, found out by writing a file that deletes itself when closed and
+/// remembering the answer for a minute, so a status page that is polled does not write on every poll.
+/// </summary>
+internal sealed class WritableProbe(TimeProvider clock)
+{
+    private static readonly TimeSpan KeepFor = TimeSpan.FromSeconds(60);
+
+    private readonly object _gate = new();
+    private readonly Dictionary<string, (bool Writable, DateTimeOffset At)> _answers = new(StringComparer.Ordinal);
+
+    public bool IsWritable(string directory)
+    {
+        lock (_gate)
+        {
+            if (_answers.TryGetValue(directory, out var known) && clock.GetUtcNow() - known.At < KeepFor)
+            {
+                return known.Writable;
+            }
+
+            var writable = Try(directory);
+            _answers[directory] = (writable, clock.GetUtcNow());
+            return writable;
+        }
+    }
+
+    private static bool Try(string directory)
+    {
+        try
+        {
+            if (!Directory.Exists(directory))
+            {
+                return false;
+            }
+
+            using var probe = new FileStream(
+                Path.Combine(directory, $".cinomni-write-check-{Guid.NewGuid():N}"),
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                bufferSize: 1,
+                FileOptions.DeleteOnClose);
+            probe.WriteByte(0);
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+}

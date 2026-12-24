@@ -63,6 +63,8 @@ internal static class HealthRegistration
         // What the diagnostic report and the setup checklist count, read from the modules' contracts.
         services.AddScoped<InstallationFacts>();
         services.AddSingleton<LibraryAssetCount>();
+        services.AddSingleton<WritableProbe>();
+        services.AddScoped<SetupChecklist>();
         services.AddSingleton<StorageSimulation>();
         services.AddSingleton<StorageGuard>();
 
