@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { e2eDir, scalar } from '../support/env'
+import { e2eDir, keepOutOfTheLog, scalar } from '../support/env'
 import { expect, expectNoHorizontalOverflow, openSignedIn, test } from '../support/fixtures'
 
 // T18: create and verify a backup with the documented tools (the console; the command line is the other documented
@@ -43,7 +43,7 @@ test('T18 a backup is taken and checked from the console, the dump matches its m
   expect(status).toContain(stamp.replace('cinomni-', ''))
   const shown = (await page.getByRole('main').innerText()) + status
   // The values, not the names: the page may explain what a master key is, but must never hold one.
-  const masterKey = (await readFile(join(e2eDir, 'master.key'), 'utf8')).trim()
+  const masterKey = keepOutOfTheLog((await readFile(join(e2eDir, 'master.key'), 'utf8')).trim())
   for (const secret of [DATABASE_PASSWORD, 'Password=', masterKey, e2eDir]) expect(shown).not.toContain(secret)
   // The audit names this very set: it was created and then checked, both under the stamp of the dump, after the test began.
   const subject = stamp.replace('cinomni-', '')

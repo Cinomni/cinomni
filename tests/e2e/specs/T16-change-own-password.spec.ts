@@ -1,5 +1,5 @@
 import { Api } from '../support/api'
-import { newSecret, scalar } from '../support/env'
+import { keepOutOfTheLog, newSecret, scalar } from '../support/env'
 import { expect, openSignedIn, test } from '../support/fixtures'
 import { createMember } from '../support/world'
 
@@ -75,6 +75,7 @@ test('T16 a password an administrator reset must be replaced at the next sign-in
   const reset = await admin.post<{ temporaryPassword: string }>(`/api/identity/users/${member.id}/password-reset`, {
     temporaryPassword: null,
   })
+  keepOutOfTheLog(reset.temporaryPassword)
   expect(reset.temporaryPassword.length).toBeGreaterThanOrEqual(12)
   expect(scalar(`select must_change_password from identity.users where id = '${member.id}'`)).toBe('t')
   // The secret it had before no longer opens the account.
