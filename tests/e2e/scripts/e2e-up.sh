@@ -88,6 +88,7 @@ if [ "$reset" = "1" ] && [ -f "$marker" ]; then
   done
 fi
 touch "$marker"
+[ "$reset" = "1" ] && rm -f "$base/storage-simulation.txt"
 mkdir -p "$base/library" "$base/downloads" "$base/transcodes" "$base/prepared" "$base/backups" "$base/media" "$base/trees"
 
 # Created when missing, so a developer machine needs only the server running.
@@ -114,6 +115,11 @@ export Backup__Enabled=false
 # Every journey signs in through the real login route from one address; the default of ten a minute is
 # the product's guard against guessing and is covered by its own tests, so the suite raises it to the ceiling.
 export Security__AnonymousRateLimit__Permits=1000
+# The storage drill the product ships (docs/administration/storage-and-cleanup.md): the free space of each
+# area comes from this file, which does not exist until a journey writes it, so nothing is simulated until
+# then. The product's own default is off; only this host turns the drill tool on.
+export Storage__AllowSimulation=true
+export Storage__SimulationFile="$base/storage-simulation.txt"
 export CINOMNI_SECRET_KEY
 CINOMNI_SECRET_KEY="$(cat "$key_file")"
 export CINOMNI_E2E_WEB_ROOT="$web_root"

@@ -39,6 +39,7 @@ internal sealed class FakeMetadataSource(string name, MetadataMediaKind kind, Pr
         MetadataMediaKind requested,
         CancellationToken cancellationToken = default)
     {
+        provider.Count();
         if (provider.IsDown)
         {
             return Task.FromResult<IReadOnlyList<ProviderMetadataCandidate>?>(null);
@@ -69,12 +70,20 @@ internal sealed class ProviderSwitch
 {
     private volatile bool _down;
 
+    private int _calls;
+
     public bool IsDown => _down;
+
+    /// <summary>How many questions the providers were asked since the process began, answered or not.</summary>
+    public int Calls => Volatile.Read(ref _calls);
 
     public void Set(bool down) => _down = down;
 
+    public void Count() => Interlocked.Increment(ref _calls);
+
     public void ThrowIfDown()
     {
+        Count();
         if (_down)
         {
             throw new HttpRequestException("The metadata provider is switched off by the test host.");

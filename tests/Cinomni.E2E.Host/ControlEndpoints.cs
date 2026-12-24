@@ -1,3 +1,6 @@
+using Cinomni.Operations.Persistence;
+using Microsoft.EntityFrameworkCore;
+
 namespace Cinomni.E2E.Host;
 
 /// <summary>
@@ -13,7 +16,9 @@ internal static class ControlEndpoints
         FixtureTorrentEngine engine,
         ProviderSwitch provider,
         IndexerSwitch indexer,
-        WalkSwitch walks)
+        WalkSwitch walks,
+        ShiftableClock clock,
+        CopySwitch copies)
     {
         var control = app.MapGroup("/__e2e").AddEndpointFilter(LoopbackOnly);
 
@@ -64,6 +69,30 @@ internal static class ControlEndpoints
             return Results.Ok(new { indexerStalled = false });
         });
 
+        // Time passes: every wait the modules compute is arithmetic on this clock. Only forward.
+        control.MapPost("/clock/advance", (ClockBody body) =>
+        {
+            clock.Advance(TimeSpan.FromMinutes(Math.Clamp(body.Minutes, 0, 24 * 60)));
+            return Results.Ok(new { offsetMinutes = clock.Offset.TotalMinutes });
+        });
+
+        // The scheduler runs on the real clock, so a job that is only due in a quarter of an hour is made due
+        // now: the quarter of an hour having gone by. Only the named job moves.
+        control.MapPost("/scheduler/due", async (JobBody body, OperationsDbContext operations) =>
+        {
+            var moved = await operations.ScheduledJobs
+                .Where(j => j.Name == body.Job)
+                .ExecuteUpdateAsync(set => set.SetProperty(j => j.NextDue, DateTimeOffset.UtcNow));
+            return moved == 0 ? Results.NotFound() : Results.Ok(new { job = body.Job });
+        });
+
+        // Imports copy instead of linking, as they do when the library is on another disk than the downloads.
+        control.MapPost("/import/copy-only", (CopyBody body) =>
+        {
+            copies.Set(body.CopyOnly);
+            return Results.Ok(new { copyOnly = copies.CopyOnly });
+        });
+
         // Facts that live on disk or in the engine, which the product shows only indirectly.
         control.MapGet("/state", (IConfiguration configuration) => Results.Ok(new
         {
@@ -78,7 +107,11 @@ internal static class ControlEndpoints
             },
             walks = new { stalled = walks.Stalled, waiting = walks.Waiting },
             providerDown = provider.IsDown,
+            providerCalls = provider.Calls,
             indexerStalled = indexer.Stalled,
+            indexerCalls = indexer.Calls,
+            clockOffsetMinutes = clock.Offset.TotalMinutes,
+            copyOnly = copies.CopyOnly,
             transcodeEntries = CountEntries(configuration["Playback:TranscodeRoot"]),
             libraryFiles = CountFiles(configuration["Import:LibraryRoot"]),
         }));
@@ -107,4 +140,10 @@ internal static class ControlEndpoints
     private sealed record StallBody(bool Stall);
 
     private sealed record AdvanceBody(double Fraction);
+
+    private sealed record ClockBody(double Minutes);
+
+    private sealed record JobBody(string Job);
+
+    private sealed record CopyBody(bool CopyOnly);
 }

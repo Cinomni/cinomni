@@ -19,9 +19,13 @@ internal sealed class FakeIndexerClient(IndexerSwitch indexerSwitch) : IIndexerC
         SearchCriterion criterion,
         CancellationToken cancellationToken = default)
     {
+        indexerSwitch.Count();
         if (indexerSwitch.Stalled)
         {
-            await Task.Delay(Timeout.Infinite, cancellationToken);
+            // A real client gives up after its own timeout; waiting for ever would hang the search the
+            // journey is looking at instead of failing it the way an unresponsive indexer does.
+            await Task.Delay(IndexerSwitch.TimeOut, cancellationToken);
+            throw new TimeoutException("The indexer fake did not answer in time.");
         }
 
         var term = criterion.Term.Trim();
@@ -48,9 +52,18 @@ internal sealed class FakeIndexerClient(IndexerSwitch indexerSwitch) : IIndexerC
 /// <summary>Whether the indexer fake answers or hangs.</summary>
 internal sealed class IndexerSwitch
 {
+    /// <summary>How long a stalled indexer keeps a search waiting before the search gives up on it.</summary>
+    public static readonly TimeSpan TimeOut = TimeSpan.FromSeconds(2);
+
     private volatile bool _stalled;
+    private int _calls;
 
     public bool Stalled => _stalled;
+
+    /// <summary>How many searches reached the indexer since the process began, answered or not.</summary>
+    public int Calls => Volatile.Read(ref _calls);
+
+    public void Count() => Interlocked.Increment(ref _calls);
 
     public void Set(bool stalled) => _stalled = stalled;
 }

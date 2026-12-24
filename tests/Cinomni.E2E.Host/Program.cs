@@ -75,6 +75,8 @@ if (resetting && File.Exists(stateFile))
 }
 
 var engine = new FixtureTorrentEngine(fixtures, stateFile);
+var clock = new ShiftableClock();
+var copies = new CopySwitch();
 
 builder.Services.RemoveAll<IMetadataSource>();
 builder.Services.AddSingleton<IMetadataSource>(new FakeMetadataSource("tmdb", MetadataMediaKind.Movie, provider));
@@ -87,6 +89,10 @@ builder.Services.AddSingleton<IIndexerClient, FakeIndexerClient>();
 builder.Services.RemoveAll<ILibraryFileReader>();
 builder.Services.AddSingleton(walks);
 builder.Services.AddSingleton<ILibraryFileReader>(new StallingLibraryFileReader(new LocalLibraryFileReader(), walks));
+builder.Services.RemoveAll<TimeProvider>();
+builder.Services.AddSingleton<TimeProvider>(clock);
+builder.Services.RemoveAll<IImportFileSystem>();
+builder.Services.AddSingleton<IImportFileSystem>(new CopyingImportFileSystem(new LocalImportFileSystem(), copies));
 builder.Services.RemoveAll<ITorrentEngine>();
 builder.Services.AddSingleton<ITorrentEngine>(engine);
 
@@ -102,6 +108,6 @@ HostStartup.VerifySettingsContracts(app.Services);
 await HostStartup.MigrateFoundationAsync(app.Services);
 await HostStartup.MigrateModulesAndRecoverAsync(app.Services);
 HostStartup.UseCinomniPipeline(app, builder.Configuration);
-app.MapE2EControl(engine, provider, indexer, walks);
+app.MapE2EControl(engine, provider, indexer, walks, clock, copies);
 
 app.Run();
