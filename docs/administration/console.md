@@ -19,6 +19,7 @@ account whatever the interface shows.
 |---|---|
 | **Collections** | Groups of titles, open to everyone or restricted to the accounts you grant, the rules that place titles in them, the order those rules are applied in, and placing one title by hand or releasing its pin. See [Users and access](users-and-access.md#collections). |
 | **Wanted** | Monitored titles and episodes that are not in the library yet, with a **Search** button. An episode that has not aired is listed as unaired, not missing. |
+| **Library folders** | Folders of films and series you already have: add one, scan it, review what each file was taken for, and add the files to the library. Also files that went missing. See [Adopt an existing library](adopt-an-existing-library.md). |
 | **Imports** | Every import job: which files it matched, what it did to each (hardlink, copy, rename), and its history. Also *Library path repair*. See [Import and storage](import-and-storage.md). |
 | **Trending** | An optional list that adds TMDB trending titles to the catalog, unmonitored. Off until you enable **Add trending titles** in Settings → Catalog. |
 

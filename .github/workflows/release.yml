@@ -252,7 +252,7 @@ jobs:
           cp .env.example env.example
           # What an operator runs: the compose file and its opt-in overlays, not the development ones.
           assets=(docker-compose.yml env.example docker-compose.hwaccel.yml docker-compose.nvidia.yml
-                  docker-compose.vpn.yml docker-compose.dns.yml)
+                  docker-compose.vpn.yml docker-compose.dns.yml docker-compose.media.yml)
           if gh release view "$VERSION" >/dev/null 2>&1; then
             gh release edit "$VERSION" --notes-file notes.md "${flags[@]}"
             gh release upload "$VERSION" "${assets[@]}" --clobber

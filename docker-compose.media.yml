@@ -1,0 +1,37 @@
+# Opt-in media overlay: lets Cinomni read films and series you already have, where they are. Never
+# applied by default.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.media.yml up -d
+#
+# ---------------------------------------------------------------------------
+# WHAT THIS DOES, AND WHAT IT DOES NOT
+# ---------------------------------------------------------------------------
+# Mounts the folder CINOMNI_MEDIA_DIR on the host at /media inside the `cinomni` container, READ-ONLY,
+# and nowhere else. The mount is read-only at the container boundary, so even a defect in Cinomni
+# could not write to it. Console -> Library folders then offers the folders directly under /media (the
+# adoption base, Import__AdoptionBase) as shortcuts when you add one.
+#
+# It does not copy, move or index anything by itself. Cinomni reads a folder only after an administrator
+# adds it, proposes what each file is, and adds files to the library only when told to. Nothing is
+# searched for or downloaded because a file was adopted. docs/administration/adopt-an-existing-library.md
+# walks through it.
+#
+# Only the application sees it: the torrent engine, the database and the other containers get no access
+# to your media.
+#
+# ---------------------------------------------------------------------------
+# BEFORE YOU APPLY IT
+# ---------------------------------------------------------------------------
+# 1. Put the host path in .env as CINOMNI_MEDIA_DIR. It must not be, hold or sit inside CINOMNI_DATA_DIR
+#    (the managed library, downloads and transcodes), nor the backup folder: Cinomni refuses such a
+#    folder when it is added, because it deletes files by itself in those.
+# 2. The container runs as a fixed, non-root user (CINOMNI_UID, default 1654). It must be allowed to
+#    read the folder and everything in it; the tree needs no write permission for anybody.
+# 3. Use the same list of -f files for every later `docker compose` command.
+
+services:
+  cinomni:
+    environment:
+      Import__AdoptionBase: /media
+    volumes:
+      - ${CINOMNI_MEDIA_DIR:?set CINOMNI_MEDIA_DIR in .env to the folder that holds your films and series}:/media:ro

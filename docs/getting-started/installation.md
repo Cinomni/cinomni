@@ -122,6 +122,7 @@ Overlays are extra compose files added with another `-f`. Use the same list of f
 | `docker-compose.vpn.yml` | The torrent engine sealed inside a VPN tunnel | [Downloads](../administration/downloads.md) |
 | `docker-compose.hwaccel.yml` | Intel/AMD GPU transcoding (VAAPI, Quick Sync) | [Transcoding](../administration/transcoding.md) |
 | `docker-compose.nvidia.yml` | NVIDIA GPU transcoding (NVENC) | [Transcoding](../administration/transcoding.md) |
+| `docker-compose.media.yml` | Read films and series you already have, mounted read-only | [Adopt an existing library](../administration/adopt-an-existing-library.md) |
 | `docker-compose.build.yml` | Build every image from the source checkout instead of pulling | [CONTRIBUTING.md](../../CONTRIBUTING.md) |
 
 For example, with a VPN:

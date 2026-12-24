@@ -65,7 +65,8 @@ progress. A video that was placed in the library folder by hand is listed for re
 renamed or deleted by Cinomni.
 
 When the folder cannot be read, or many files are gone at once, nothing is marked: the scan says so and
-waits for an administrator to confirm. A disk that was not mounted does not empty the library.
+waits for an administrator to confirm. A disk that was not mounted does not empty the library. The page for
+this is **Console → Library folders** ([Adopt an existing library](adopt-an-existing-library.md)).
 
 ## Library path repair
 

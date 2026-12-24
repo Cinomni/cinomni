@@ -41,6 +41,7 @@ For the person who runs the installation.
 | [Profiles and decisions](administration/profiles-and-decisions.md) | Quality, cutoff, upgrades, interactive search |
 | [Downloads](administration/downloads.md) | The torrent client, the Activity page, egress and the VPN |
 | [Import and storage](administration/import-and-storage.md) | Hardlinks, naming, the recycle folder, path repair |
+| [Adopt an existing library](administration/adopt-an-existing-library.md) | Use films and series you already have, where they are |
 | [Users and access](administration/users-and-access.md) | Roles, request permissions, collections, content ceiling |
 | [Notifications](administration/notifications.md) | Discord and webhook channels |
 | [Settings reference](administration/settings.md) | Every page under **Console → Settings** |
