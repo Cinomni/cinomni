@@ -12,7 +12,8 @@ internal static class ControlEndpoints
         this WebApplication app,
         FixtureTorrentEngine engine,
         ProviderSwitch provider,
-        IndexerSwitch indexer)
+        IndexerSwitch indexer,
+        WalkSwitch walks)
     {
         var control = app.MapGroup("/__e2e").AddEndpointFilter(LoopbackOnly);
 
@@ -27,6 +28,16 @@ internal static class ControlEndpoints
         {
             engine.Advance(Math.Clamp(body.Fraction, 0.0, 1.0));
             return Results.Ok(new { held = engine.HeldCount });
+        });
+
+        // The staged files of every transfer go from disk while the engine still lists them: a payload that was lost.
+        control.MapPost("/engine/lose-payload", () => Results.Ok(new { removed = engine.LosePayload() }));
+
+        // Library scans stand still a few entries into their walk, or run on.
+        control.MapPost("/library/stall", (StallBody body) =>
+        {
+            walks.Set(body.Stall);
+            return Results.Ok(new { stalled = walks.Stalled });
         });
 
         control.MapPost("/provider/down", () =>
@@ -56,7 +67,16 @@ internal static class ControlEndpoints
         // Facts that live on disk or in the engine, which the product shows only indirectly.
         control.MapGet("/state", (IConfiguration configuration) => Results.Ok(new
         {
-            engine = new { held = engine.HeldCount, adds = engine.AddCount, hold = engine.Hold },
+            engine = new
+            {
+                held = engine.HeldCount,
+                adds = engine.AddCount,
+                // Adds that arrived with the checkpoint the platform stored, as opposed to from the release's URL again.
+                resumedAdds = engine.ResumedAddCount,
+                hold = engine.Hold,
+                payloadFiles = engine.PayloadFileCount,
+            },
+            walks = new { stalled = walks.Stalled, waiting = walks.Waiting },
             providerDown = provider.IsDown,
             indexerStalled = indexer.Stalled,
             transcodeEntries = CountEntries(configuration["Playback:TranscodeRoot"]),
@@ -83,6 +103,8 @@ internal static class ControlEndpoints
             : 0;
 
     private sealed record HoldBody(bool Hold);
+
+    private sealed record StallBody(bool Stall);
 
     private sealed record AdvanceBody(double Fraction);
 }

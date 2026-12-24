@@ -61,7 +61,8 @@ test('T11 audio, quality and subtitles follow what was chosen, and the position 
   const spanish = (await (await audio).json()) as Ticket
   expect(spanish.selection.audio).toBe(2)
   expect(spanish.sessionId).not.toBe(opening.sessionId)
-  expect(spanish.resumePositionTicks / TICKS).toBeGreaterThan(before - 4)
+  // Where the viewer was, give or take the moments the clicks took; neither far back nor ahead.
+  expect(Math.abs(spanish.resumePositionTicks / TICKS - before)).toBeLessThanOrEqual(4)
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState >= 2), { timeout: 45_000 }).toBe(true)
   await expect.poll(() => time(page), { timeout: 30_000 }).toBeGreaterThan(before - 4)
   const stored = await admin.get<{ selection: { audio: number | null } }>(`/api/playback/sessions/${spanish.sessionId}`)
@@ -71,7 +72,8 @@ test('T11 audio, quality and subtitles follow what was chosen, and the position 
   // The lowest rung of the ladder is below the 720p picture of the file, so it has to be converted.
   const rung = (q: { id: string }) => Number(q.id.match(/\d+/)?.[0] ?? Infinity)
   const lower = [...spanish.media.qualities].filter((q) => Number.isFinite(rung(q))).sort((a, b) => rung(a) - rung(b))[0]
-  test.skip(!lower, 'The file offers no lower quality to switch to.')
+  // A ladder without a lower rung is a failure of this journey, not a reason to skip the quality leg.
+  expect(lower, 'the ladder offers a lower quality than the file').toBeDefined()
   const beforeQuality = await time(page)
   const quality = page.waitForResponse(isSession)
   await choose(page, 'Quality', new RegExp(lower!.label ?? lower!.id, 'i'))
@@ -79,7 +81,7 @@ test('T11 audio, quality and subtitles follow what was chosen, and the position 
   expect(converted.media.quality).toBe(lower!.id)
   expect(converted.method).toBe('Transcode')
   expect(converted.selection.audio).toBe(2)
-  expect(converted.resumePositionTicks / TICKS).toBeGreaterThan(beforeQuality - 4)
+  expect(Math.abs(converted.resumePositionTicks / TICKS - beforeQuality)).toBeLessThanOrEqual(4)
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState >= 2 && v.currentTime > 0), { timeout: 60_000 }).toBe(true)
   await expect.poll(() => time(page), { timeout: 30_000 }).toBeGreaterThan(beforeQuality - 4)
 })

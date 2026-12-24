@@ -17,6 +17,8 @@ test('T12 cancelling the countdown keeps the next episode from starting by itsel
     return started
   }
   const nextStarts = sessionsFor(second!.id)
+  // Time on the page can be run forward, so the countdown is waited out by the clock rather than by sleeping.
+  await page.clock.install()
 
   await openSignedIn(page, admin.token!, `/watch/${first!.id}`)
   const video = page.locator('video')
@@ -31,11 +33,14 @@ test('T12 cancelling the countdown keeps the next episode from starting by itsel
   await expect(endCard).toContainText('Up next')
   await expect(endCard).toContainText('S01E02')
   await expect(endCard.getByText(/Starts in \d+ s/)).toBeVisible()
+  // How long the countdown is comes from the card itself, so the wait below follows the product's constant.
+  const countdown = Number((await endCard.textContent())?.match(/starts in (\d+) seconds/i)?.[1])
+  expect(countdown, 'the card says how long the countdown is').toBeGreaterThan(0)
 
   // Cancelled with the keyboard: the card says so, and nothing starts, however long it is left alone.
   await page.keyboard.press('Escape')
   await expect(endCard.getByText('Automatic start cancelled.')).toBeVisible()
-  await page.waitForTimeout(12_000)
+  await page.clock.runFor((countdown + 5) * 1_000)
   await expect(page).toHaveURL(new RegExp(`/watch/${first!.id}`))
   expect(nextStarts).toHaveLength(0)
 

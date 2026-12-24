@@ -67,6 +67,40 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
 
     public int AddCount { get; private set; }
 
+    public int ResumedAddCount { get; private set; }
+
+    /// <summary>Files of the held torrents that are on disk right now.</summary>
+    public int PayloadFileCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _torrents.Values.Sum(t => t.Files.Count(f => File.Exists(Path.Combine(t.SavePath, f.Relative))));
+            }
+        }
+    }
+
+    /// <summary>Deletes what the torrents wrote, keeping them listed, as a disk that lost its data would.</summary>
+    public int LosePayload()
+    {
+        lock (_gate)
+        {
+            var removed = 0;
+            foreach (var torrent in _torrents.Values)
+            {
+                var folder = Path.Combine(torrent.SavePath, torrent.Name);
+                if (Directory.Exists(folder))
+                {
+                    removed += Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Count();
+                    Directory.Delete(folder, recursive: true);
+                }
+            }
+
+            return removed;
+        }
+    }
+
     public void Advance(double fraction)
     {
         lock (_gate)
@@ -89,6 +123,9 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
         {
             return new TorrentAdded(string.Empty, string.Empty, false);
         }
+
+        // Counted only when the checkpoint was read back as one this engine wrote.
+        ResumedAddCount += resumed ? 1 : 0;
 
         if (_torrents.TryGetValue(infoHash, out var known))
         {

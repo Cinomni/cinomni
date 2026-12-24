@@ -54,14 +54,17 @@ test('T07 a transfer interrupted by a restart continues from its checkpoint, onc
 
   restartHost({ reset: false })
 
-  // One transfer, the same one, still where it was; nothing was added a second time to the engine.
+  // One transfer, the same one, still where it was.
   const afterRestart = await taskOf()
   expect(afterRestart).toHaveLength(1)
   expect(afterRestart[0]!.id).toBe(before.id)
   await expect.poll(async () => (await taskOf())[0]?.state, { timeout: 60_000 }).toBe('Downloading')
   expect((await taskOf())[0]!.progress).toBeGreaterThanOrEqual(0.5)
-  const state = await control<{ engine: { held: number; hold: boolean } }>('GET', '/state')
-  expect(state.engine).toMatchObject({ held: 1, hold: true })
+  // The host took it up again from the checkpoint it had stored, not from the release's address: the engine
+  // counts the adds of this process, and the one add it saw carried a checkpoint it recognised.
+  const state = await control<{ engine: { held: number; hold: boolean; adds: number; resumedAdds: number } }>('GET', '/state')
+  expect(state.engine).toMatchObject({ held: 1, hold: true, adds: 1, resumedAdds: 1 })
+  expect(Number(scalar(`select checkpoint_seq from downloads.download_tasks where id = '${before.id}'`))).toBeGreaterThanOrEqual(Number(checkpoint))
   expect(scalar(`select count(*) from downloads.download_tasks where release_guid = 'glass-1080'`)).toBe('1')
 
   // Finishing it: the file is imported once and the totals are those of the file.

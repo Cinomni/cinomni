@@ -6,6 +6,7 @@ using Cinomni.Discovery.Indexers;
 using Cinomni.Host;
 using Cinomni.Host.Health;
 using Cinomni.Host.Observability;
+using Cinomni.Import.Files;
 using Cinomni.Host.RateLimiting;
 using Cinomni.Metadata.Contracts;
 using Cinomni.Metadata.Providers;
@@ -62,6 +63,7 @@ var stateFile = Environment.GetEnvironmentVariable("CINOMNI_E2E_STATE")
 
 var provider = new ProviderSwitch();
 var indexer = new IndexerSwitch();
+var walks = new WalkSwitch();
 
 // A fresh installation holds no torrents: what an earlier run left in the engine's state file is forgotten
 // before the engine reads it, or it would answer "already have it" for a download that has no file here.
@@ -82,6 +84,9 @@ builder.Services.AddSingleton<IMetadataLists, NoTrendingLists>();
 builder.Services.RemoveAll<IIndexerClient>();
 builder.Services.AddSingleton(indexer);
 builder.Services.AddSingleton<IIndexerClient, FakeIndexerClient>();
+builder.Services.RemoveAll<ILibraryFileReader>();
+builder.Services.AddSingleton(walks);
+builder.Services.AddSingleton<ILibraryFileReader>(new StallingLibraryFileReader(new LocalLibraryFileReader(), walks));
 builder.Services.RemoveAll<ITorrentEngine>();
 builder.Services.AddSingleton<ITorrentEngine>(engine);
 
@@ -97,6 +102,6 @@ HostStartup.VerifySettingsContracts(app.Services);
 await HostStartup.MigrateFoundationAsync(app.Services);
 await HostStartup.MigrateModulesAndRecoverAsync(app.Services);
 HostStartup.UseCinomniPipeline(app, builder.Configuration);
-app.MapE2EControl(engine, provider, indexer);
+app.MapE2EControl(engine, provider, indexer, walks);
 
 app.Run();

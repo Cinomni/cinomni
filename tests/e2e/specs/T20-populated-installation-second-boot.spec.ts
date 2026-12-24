@@ -19,7 +19,20 @@ const COUNTS = [
   ['requests', 'select count(*) from requests.media_requests'],
 ] as const
 
-const snapshot = () => Object.fromEntries(COUNTS.map(([name, query]) => [name, scalar(query)]))
+// What each row says, not only how many there are: a digest per table over the columns a boot must leave alone.
+// (Times that move with use, such as a last login or an update stamp, are left out on purpose.)
+const CONTENT = [
+  ['accounts', "select md5(coalesce(string_agg(concat_ws('|', id, username, password_hash, is_disabled, role, can_request), ';' order by id), '')) from identity.users"],
+  ['assets', "select md5(coalesce(string_agg(concat_ws('|', id, work_id, state, primary_version_id), ';' order by id), '')) from library.media_assets"],
+  ['progress', "select md5(coalesce(string_agg(concat_ws('|', user_id, asset_id, position_ticks, duration_ticks, played, play_count), ';' order by user_id, asset_id), '')) from playback.playback_progress"],
+  ['settings', "select md5(coalesce(string_agg(concat_ws('|', key, value, fingerprint, version), ';' order by key), '')) from operations.setting"],
+  ['transfers', "select md5(coalesce(string_agg(concat_ws('|', id, state, info_hash, content_path, round(progress::numeric, 3), all_time_download), ';' order by id), '')) from downloads.download_tasks"],
+] as const
+
+const snapshot = () => ({
+  ...Object.fromEntries(COUNTS.map(([name, query]) => [name, scalar(query)])),
+  ...Object.fromEntries(CONTENT.map(([name, query]) => [`${name} content`, scalar(query)])),
+})
 
 test('T20 a populated installation, backed up first, comes back from two further boots with the same accounts, assets, progress and transfers', async ({ admin }) => {
   const { asset } = await ensureMovie(admin, 'Glass Meridian', 2021, '90002', 'glass-1080')
@@ -32,8 +45,11 @@ test('T20 a populated installation, backed up first, comes back from two further
   })
   await viewerApi.post(`/api/playback/sessions/${ticket.sessionId}/progress`, { positionTicks: 120_000_000, durationTicks: 400_000_000, isPaused: true, sequence: 1 })
   await expect.poll(() => scalar(`select count(*) from playback.playback_progress where user_id = '${viewer.id}'`)).toBe('1')
+  // The backup that comes first is this one: the count of good runs has to grow past what it was before the request.
+  const backups = () => Number(scalar("select count(*) from operations.backup_run where outcome = 'Succeeded'"))
+  const backupsBefore = backups()
   await admin.request('POST', '/api/operations/backup')
-  await expect.poll(() => scalar("select count(*) from operations.backup_run where outcome = 'Succeeded'"), { timeout: 120_000 }).not.toBe('0')
+  await expect.poll(backups, { message: 'a new successful backup', timeout: 120_000 }).toBeGreaterThan(backupsBefore)
 
   const before = snapshot()
   expect(Number(before.accounts)).toBeGreaterThanOrEqual(2)
