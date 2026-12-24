@@ -69,7 +69,8 @@ test('T17 each viewer sees their own library, what is hidden answers like what i
   await page.getByRole('link', { name: /Cobalt Fields/ }).first().click()
   await page.getByRole('link', { name: 'Play' }).first().click()
   const video = page.locator('video')
-  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState >= 2 && v.currentTime > 2), { timeout: 60_000 }).toBe(true)
+  // Well past the first twentieth of the film (two seconds of this one), under which leaving it means starting over.
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState >= 2 && v.currentTime > 4), { timeout: 60_000 }).toBe(true)
   await page.mouse.move(300, 300)
   await page.mouse.move(320, 320)
   await page.getByRole('button', { name: 'Pause' }).click()
