@@ -77,20 +77,29 @@ public sealed class LibraryAssetTests
     }
 
     [Theory]
-    [InlineData(2160, "2160p")]
-    [InlineData(1080, "1080p")]
-    [InlineData(720, "720p")]
-    [InlineData(480, "480p")]
-    public void MediaQuality_derives_resolution_from_height(int height, string expected)
+    [InlineData(3840, 2160, "2160p")]
+    [InlineData(4096, 1716, "2160p")]
+    [InlineData(3440, 1440, "1080p")]
+    [InlineData(1920, 1080, "1080p")]
+    [InlineData(1920, 804, "1080p")]
+    [InlineData(null, 1080, "1080p")]
+    [InlineData(1280, 720, "720p")]
+    [InlineData(960, 720, "720p")]
+    [InlineData(1024, 576, "576p")]
+    [InlineData(720, 576, "576p")]
+    [InlineData(720, 480, "480p")]
+    [InlineData(854, 356, "480p")]
+    [InlineData(640, 360, "SD")]
+    public void MediaQuality_derives_resolution_from_the_size_of_the_picture(int? width, int? height, string expected)
     {
-        Assert.Equal(expected, MediaQuality.FromHeight(height).Resolution);
+        Assert.Equal(expected, MediaQuality.FromPicture(width, height).Resolution);
     }
 
     [Fact]
-    public void MediaQuality_is_unknown_without_height()
+    public void MediaQuality_is_unknown_without_a_size()
     {
-        Assert.Null(MediaQuality.FromHeight(null).Resolution);
-        Assert.Null(MediaQuality.FromHeight(0).Resolution);
+        Assert.Null(MediaQuality.FromPicture(null, null).Resolution);
+        Assert.Null(MediaQuality.FromPicture(0, 0).Resolution);
     }
 
     [Fact]

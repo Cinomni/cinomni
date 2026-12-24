@@ -78,27 +78,41 @@ public sealed class LibraryQuery(LibraryDbContext dbContext) : ILibraryQuery
         // Active only, and the primary version only: an upgraded-away version is history, and a
         // secondary one is not what plays. Newest first, because a unit served by more than one active
         // asset (a re-import that has not been reconciled) should answer with what arrived last.
-        var quality = await dbContext.Assets
+        var held = await dbContext.Assets
             .AsNoTracking()
             .Where(a => a.State == MediaAssetState.Active && a.UnitLinks.Any(l => l.UnitId == unitId))
             .OrderByDescending(a => a.CreatedAt)
             .SelectMany(a => a.Versions.Where(v => v.Id == a.PrimaryVersionId))
-            .Select(v => v.QualityJson)
+            .Select(v => new
+            {
+                v.QualityJson,
+                Picture = v.Streams
+                    .Where(s => s.Type == MediaStreamType.Video && s.Height > 0)
+                    .OrderBy(s => s.StreamIndex)
+                    .Select(s => new { s.Width, s.Height })
+                    .FirstOrDefault(),
+            })
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (quality is null)
+        if (held is null)
         {
             return null;
         }
 
-        var stored = MediaQuality.FromJson(quality);
+        var stored = MediaQuality.FromJson(held.QualityJson);
 
         // A version with no source was imported before the release name was carried through, or from a
         // name that never said. Answering with a half-known quality would let a caller read "unknown"
         // as "poor" and replace a perfectly good file; answering null says plainly that we do not know.
+        // The resolution is read off the picture again: rows written before its width counted have a wide
+        // film a class below the one it was made in.
         return stored.Source is null
             ? null
-            : new ReleaseQuality(stored.Source, stored.Resolution, stored.Modifier, stored.Revision);
+            : new ReleaseQuality(
+                stored.Source,
+                MediaQuality.FromPicture(held.Picture?.Width, held.Picture?.Height).Resolution ?? stored.Resolution,
+                stored.Modifier,
+                stored.Revision);
     }
 
     public async Task<IReadOnlyList<MediaVersionPath>> ListActiveVersionPathsAsync(

@@ -367,7 +367,7 @@ internal sealed class Seeder(Options options)
         {
             var oldPath = Path.Combine(settings.LibraryRoot, "Movies", folder, folder + ".old.mkv");
             var old = MediaVersion.Create(
-                assetId, Path.GetFileName(oldPath), oldPath, profile.Size / 2, MediaQuality.FromHeight(720), null,
+                assetId, Path.GetFileName(oldPath), oldPath, profile.Size / 2, MediaQuality.FromPicture(1280, 720), null,
                 ProfileOf(number + 7, isEpisode: false).Streams, profile.Duration, profile.Bitrate / 2);
             asset.AddVersion(old);
             counts.Versions++;
@@ -376,7 +376,7 @@ internal sealed class Seeder(Options options)
         }
 
         var current = MediaVersion.Create(
-            assetId, relative, full, profile.Size, MediaQuality.FromHeight(profile.Height), null, profile.Streams, profile.Duration, profile.Bitrate);
+            assetId, relative, full, profile.Size, MediaQuality.FromPicture(null, profile.Height), null, profile.Streams, profile.Duration, profile.Bitrate);
         if (versionIndex == 0)
         {
             asset.AddVersion(current);
@@ -540,7 +540,7 @@ internal sealed class Seeder(Options options)
                 var profile = ProfileOf((int)key, isEpisode: true);
                 var asset = MediaAsset.Create(assetId, series.Id, air.AddDays(1));
                 var version = MediaVersion.Create(
-                    assetId, relative, full, profile.Size, MediaQuality.FromHeight(profile.Height), null, profile.Streams, profile.Duration, profile.Bitrate);
+                    assetId, relative, full, profile.Size, MediaQuality.FromPicture(null, profile.Height), null, profile.Streams, profile.Duration, profile.Bitrate);
                 asset.AddVersion(version);
                 asset.LinkTarget(targetId);
                 asset.LinkUnit(episodeId);

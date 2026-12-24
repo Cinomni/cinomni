@@ -454,7 +454,7 @@ public sealed class LibraryService(
     /// </summary>
     private static MediaQuality QualityOf(IReadOnlyList<MediaStreamInput> streams, ReleaseQuality? stated)
     {
-        var measured = MediaQuality.FromHeight(PrimaryVideoHeight(streams));
+        var measured = MeasuredQuality(streams);
         if (stated is not { } release)
         {
             return measured;
@@ -471,16 +471,16 @@ public sealed class LibraryService(
         };
     }
 
-    private static int? PrimaryVideoHeight(IReadOnlyList<MediaStreamInput> streams)
+    private static MediaQuality MeasuredQuality(IReadOnlyList<MediaStreamInput> streams)
     {
         foreach (var stream in streams)
         {
             if (stream.Type == MediaStreamType.Video && stream.Height is > 0)
             {
-                return stream.Height;
+                return MediaQuality.FromPicture(stream.Width, stream.Height);
             }
         }
 
-        return null;
+        return MediaQuality.Unknown;
     }
 }
