@@ -18,7 +18,7 @@ This is a proposed product plan. The root `ROADMAP.md` owns public scope and rel
 | M8 — Recover without guesswork | Done | EV-015, EV-024, EV-030 |
 | M9 — Everyday viewing | Done for G08. Personal lists, cast and related titles were left out | EV-013, EV-014, EV-030 |
 | M10 — Household access | Done | EV-010, EV-030 |
-| M11 — Reproducible product journeys | Done. The new CI job has not run on GitHub yet | EV-026, EV-030 |
+| M11 — Reproducible product journeys | Done | EV-026, EV-030, EV-031 |
 | M12 — Performance and operating limits | Done on one machine | EV-022 |
 | M13 — Candidate validation | Done as far as this repository allows. O01, O04, P01 and P02 need people, devices and time | [Decision](BETA-READINESS-REPORT.md) |
 

@@ -30,7 +30,7 @@ These are additional acceptance decisions for this plan. Keep them distinct from
 | G07 | M8 | Interrupted operations recover or give a bounded, actionable resolution | T06, T08, T19, T23, T24 | VERIFIED | EV-024, EV-030 (T06, T08, T19, T23, T24) |
 | G08 | M9 | Movie and episode progress survive reload, next episode and cancellation work | T09–T12, T25 | VERIFIED | EV-013, EV-030 (T09 to T12, T25). Chromium only |
 | G09 | M10 | Requests, access, recovery and progress respect each viewer | T13–T17, R5 | VERIFIED | EV-029, EV-030 (T13 to T17) |
-| G10 | M11 | Repeatable critical paths and applicable CI jobs pass on the integrated revision | T01–T25, C1 | VERIFIED | EV-026, EV-029, EV-030. The jobs were reproduced locally; they have not run on GitHub for this branch |
+| G10 | M11 | Repeatable critical paths and applicable CI jobs pass on the integrated revision | T01–T25, C1 | VERIFIED | EV-026, EV-029, EV-030, EV-031 (on GitHub) |
 | G11 | M12 | Repeatable load, measured limits and cleanup recorded | L2 | VERIFIED | EV-022, `docs/administration/performance.md` |
 | G12 | M13 | Candidate reviewed, all blocking issues closed, limits and recovery documented | R6 | VERIFIED | EV-027, EV-028. No S0 or S1 open; limits in the user documentation and in the release notes |
 

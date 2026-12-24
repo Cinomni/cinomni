@@ -207,10 +207,16 @@ jobs:
       # would be fine and the restore would abort on a preamble the server has never heard of, which
       # is the exact failure this drill exists to catch rather than to suffer. The step fails outright
       # if the pinned client is not where the package puts it.
-      - name: Install the PostgreSQL client (the restore drill launches it)
+      #
+      # FFmpeg is here for the playback tests that run the real one: where a repackaged stream begins and
+      # how a prepared copy carries on. Without it they skip themselves, which is right on a contributor
+      # machine and proves nothing here. The four that need the libplacebo of the image's own FFmpeg 8
+      # still skip on the runner's.
+      - name: Install the PostgreSQL client and FFmpeg (the restore drill and the playback tests launch them)
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends postgresql-client-16
+          sudo apt-get install --yes --no-install-recommends postgresql-client-16 ffmpeg
+          command -v ffmpeg && command -v ffprobe || { echo "Missing FFmpeg after installing it."; exit 1; }
           test -x "${PG_DUMP}" || { echo "Missing ${PG_DUMP} after installing postgresql-client-16."; exit 1; }
           test -x "${PG_RESTORE}" || { echo "Missing ${PG_RESTORE} after installing postgresql-client-16."; exit 1; }
           "${PG_DUMP}" --version
