@@ -63,9 +63,9 @@ if [ -d "$work/pb/data/library" ] && [ -d "$work/pb/data/downloads" ] && [ -d "$
 
 # Everything the script did not mean to change is still the example's (blank lines aside: the block it
 # appends is set off by one).
-carried() { grep -vE "$1" "$2" | grep -v '^$'; }
+carried() { sed '/^# Added by init-env/,$d' "$2" | grep -vE "$1" | grep -v '^$'; }
 generated='^#?(POSTGRES_PASSWORD|CINOMNI_SIDECAR_CONTROL_TOKEN|CINOMNI_SECRET_KEY|CINOMNI_UID|CINOMNI_GID|CINOMNI_TORRENT_EGRESS)='
-appended='^COMPOSE_FILE=|^# (Playback only: the overlay|FlareSolverr\. With|this line)'
+appended='^$'
 if diff <(carried "$generated" "$work/pb/.env.example") <(carried "$generated|$appended" "$work/pb/.env") >/dev/null; then
   pass "the rest of the example is carried over unchanged"; else
   fail "the rest of the example is carried over unchanged" "$(diff <(carried "$generated" "$work/pb/.env.example") <(carried "$generated|$appended" "$work/pb/.env") | head -5)"
@@ -93,6 +93,7 @@ fresh vpn
 run vpn --acquisition --egress vpn
 if [ $rc -eq 0 ] && [ "$(value vpn CINOMNI_TORRENT_EGRESS)" = vpn ] && printf '%s' "$out" | grep -q 'docker-compose.vpn.yml'; then
   pass "vpn egress points at the overlay"; else fail "vpn egress points at the overlay" "$out"; fi
+if grep -q '^COMPOSE_FILE=docker-compose.yml:docker-compose.vpn.yml$' "$work/vpn/.env"; then pass "vpn egress selects the overlay in COMPOSE_FILE"; else fail "vpn egress selects the overlay in COMPOSE_FILE"; fi
 
 fresh noegress
 run noegress --acquisition
@@ -138,6 +139,59 @@ fresh second
 run second --playback-only
 if [ "$(value pb POSTGRES_PASSWORD)" != "$(value second POSTGRES_PASSWORD)" ] && [ "$(value pb CINOMNI_SECRET_KEY)" != "$(value second CINOMNI_SECRET_KEY)" ]; then
   pass "every run generates different secrets"; else fail "every run generates different secrets"; fi
+
+# --- The media folder --------------------------------------------------------------------------
+mkdir -p "$work/films/shows"
+compose_line() { sed -n 's/^COMPOSE_FILE=//p' "$work/$1/.env"; }
+
+fresh mpb
+run mpb --playback-only --media "$work/films"
+if [ $rc -eq 0 ] && [ "$(value mpb CINOMNI_MEDIA_DIR)" = "$work/films" ] \
+   && [ "$(compose_line mpb)" = docker-compose.yml:docker-compose.playback-only.yml:docker-compose.media.yml ]; then
+  pass "--media with playback only lists both overlays"; else fail "--media with playback only lists both overlays" "$out"; fi
+if [ -z "$(ls -A "$work/films/shows")" ] && [ "$(ls "$work/films")" = shows ]; then pass "the media folder is not written to"; else fail "the media folder is not written to"; fi
+
+fresh macq
+run macq --acquisition --egress direct --media "$work/films"
+if [ $rc -eq 0 ] && [ "$(compose_line macq)" = docker-compose.yml:docker-compose.media.yml ]; then
+  pass "--media with acquisition adds only the media overlay"; else fail "--media with acquisition adds only the media overlay" "$out"; fi
+
+fresh mvpn
+run mvpn --acquisition --egress vpn --media "$work/films"
+if [ $rc -eq 0 ] && [ "$(compose_line mvpn)" = docker-compose.yml:docker-compose.vpn.yml:docker-compose.media.yml ]; then
+  pass "--media with vpn lists the vpn and media overlays"; else fail "--media with vpn lists the vpn and media overlays" "$out"; fi
+
+refused() { # refused <name> <label> <args...>
+  local name="$1" label="$2"; shift 2
+  fresh "$name"
+  run "$name" --playback-only "$@"
+  if [ $rc -ne 0 ] && [ ! -e "$work/$name/.env" ]; then pass "$label"; else fail "$label" "rc=$rc"; fi
+}
+refused mmissing "a media folder that does not exist is refused" --media "$work/nowhere"
+refused mrel "a relative media folder is refused" --media films
+mkdir -p "$work/mdata/data/inner" "$work/mdata/backups"
+refused msame "the data folder as media is refused" --data-dir "$work/mdata/data" --media "$work/mdata/data"
+refused minside "a folder inside the data folder as media is refused" --data-dir "$work/mdata/data" --media "$work/mdata/data/inner"
+refused mholds "a folder that holds the data folder as media is refused" --data-dir "$work/mdata/data" --media "$work/mdata"
+refused mbackup "the backup folder as media is refused" --backup-dir "$work/mdata/backups" --media "$work/mdata/backups"
+ln -s "$work/mdata/data" "$work/datalink"
+refused mlink "a link into the data folder as media is refused" --data-dir "$work/mdata/data" --media "$work/datalink"
+mkdir -p "$work/mdefault/data"
+refused mdefault "the default data folder as media is refused" --media "$work/mdefault/data"
+
+fresh mask
+out="$(printf 'yes\n%s\n' "$work/films" | INIT_ENV_EXAMPLE="$work/mask/.env.example" sh "$script" --output "$work/mask/.env" --ask 2>&1)"; rc=$?
+if [ $rc -eq 0 ] && [ "$(value mask CINOMNI_MEDIA_DIR)" = "$work/films" ]; then pass "it asks for a media folder and uses the answer"; else fail "it asks for a media folder and uses the answer" "$out"; fi
+
+# --- Beside the compose files of a release, not in a checkout ------------------------------------
+mkdir -p "$work/release"
+cp "$script" "$work/release/init-env.sh"
+cp "$root/docker-compose.yml" "$work/release/docker-compose.yml"
+cp "$root/.env.example" "$work/release/env.example"
+out="$(cd "$work/release" && sh ./init-env.sh --playback-only 2>&1 </dev/null)"; rc=$?
+if [ $rc -eq 0 ] && [ -f "$work/release/.env" ] && [ -d "$work/release/data/library" ] \
+   && grep -q '^COMPOSE_FILE=docker-compose.yml:docker-compose.playback-only.yml$' "$work/release/.env"; then
+  pass "it works beside the compose files, with env.example"; else fail "it works beside the compose files, with env.example" "$out"; fi
 
 printf '\n%d passed, %d failed\n' "$passes" "$failures"
 [ "$failures" -eq 0 ]

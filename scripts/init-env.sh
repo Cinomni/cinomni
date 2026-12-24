@@ -3,9 +3,12 @@
 #
 #   scripts/init-env.sh --playback-only
 #   scripts/init-env.sh --acquisition --egress direct
+#   scripts/init-env.sh --playback-only --media /srv/films
 #   scripts/init-env.sh                       # asks, when it is run from a terminal
 #
-# It starts from .env.example and fills in what must not be invented by hand: a database password, the
+# It works from a clone (scripts/init-env.sh) and from a folder that holds only the files a release
+# attaches (./init-env.sh beside docker-compose.yml). It starts from .env.example, or env.example as the
+# release names it, and fills in what must not be invented by hand: a database password, the
 # control token of the torrent sidecar and the key stored secrets are encrypted with, each generated
 # here from the system's random source. It also records the account the containers run as, creates the
 # data folders with that owner, and says which choice it made about torrent traffic.
@@ -14,12 +17,17 @@
 # with a hard link, which fails when the name is taken, so two runs at once cannot both win. The result
 # is readable by its owner only, because it holds the database password and the secret key.
 #
+# The overlays this installation needs are written once, as COMPOSE_FILE, so that a plain
+# `docker compose up -d` is always right. A `-f` on the command line replaces COMPOSE_FILE.
+#
 # Options:
 #   --playback-only        play the media you already have; nothing is downloaded and no sidecar runs
 #   --acquisition          also find and download titles (the torrent sidecar runs)
 #   --egress direct|vpn    how torrent traffic leaves, required with --acquisition (see .env.example)
 #   --data-dir DIR         where library/ and downloads/ live (default ./data, next to the compose file)
 #   --backup-dir DIR       a host folder for database backups (default: a Docker volume)
+#   --media DIR            a folder of films and series to read where it is, read-only (full path, must
+#                          exist, and must not be, hold or sit inside the data or backup folder)
 #   --uid N --gid N        the account the containers run as (default: yours, or 1654 when run as root)
 #   --output FILE          where to write (default: .env next to docker-compose.yml)
 #   --ask                  ask the questions even when standard input is not a terminal
@@ -29,13 +37,27 @@
 set -eu
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
-root="$(cd "$script_dir/.." && pwd)"
-example="${INIT_ENV_EXAMPLE:-$root/.env.example}"
+# Beside the compose file (a release download) or one folder up (scripts/ in a clone).
+if [ -f "$script_dir/docker-compose.yml" ]; then
+    root="$script_dir"
+else
+    root="$(cd "$script_dir/.." && pwd)"
+fi
+example="${INIT_ENV_EXAMPLE:-}"
+if [ -z "$example" ]; then
+    for candidate in "$root/.env.example" "$root/env.example"; do
+        if [ -f "$candidate" ]; then
+            example="$candidate"
+            break
+        fi
+    done
+fi
 
 mode=""
 egress=""
 data_dir=""
 backup_dir=""
+media_dir=""
 uid_value=""
 gid_value=""
 output=""
@@ -63,6 +85,7 @@ while [ "$#" -gt 0 ]; do
         --egress) need_value "$@"; egress="$2"; shift ;;
         --data-dir) need_value "$@"; data_dir="$2"; shift ;;
         --backup-dir) need_value "$@"; backup_dir="$2"; shift ;;
+        --media) need_value "$@"; media_dir="$2"; shift ;;
         --uid) need_value "$@"; uid_value="$2"; shift ;;
         --gid) need_value "$@"; gid_value="$2"; shift ;;
         --output) need_value "$@"; output="$2"; shift ;;
@@ -74,7 +97,7 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-[ -f "$example" ] || fail "cannot find $example."
+[ -n "$example" ] && [ -f "$example" ] || fail "cannot find .env.example (or env.example) next to docker-compose.yml."
 
 [ -n "$output" ] || output="$root/.env"
 out_dir="$(dirname "$output")"
@@ -126,6 +149,55 @@ case "$mode" in
         esac
         ;;
 esac
+
+# --- The media folder ------------------------------------------------------------------------------
+
+canon() {
+    # An absolute path with links resolved, also when its last parts do not exist yet.
+    path="$1"
+    rest=""
+    while [ ! -d "$path" ]; do
+        rest="/$(basename "$path")$rest"
+        path="$(dirname "$path")"
+    done
+    printf '%s%s' "$(cd "$path" && pwd -P | sed 's|/$||')" "$rest"
+}
+
+if [ -z "$media_dir" ] && [ -n "$interactive" ]; then
+    printf '%s ' 'Do you have a folder of films and series to read where it is? Its full path, or Enter for none:' >&2
+    IFS= read -r media_dir || media_dir=""
+    case "$media_dir" in
+        [Nn] | [Nn][Oo]) media_dir="" ;;
+    esac
+fi
+
+if [ -n "$media_dir" ]; then
+    case "$media_dir" in
+        /*) ;;
+        *) fail "--media needs a full path (it starts with /): $media_dir" 2 ;;
+    esac
+    [ -d "$media_dir" ] || fail "the media folder does not exist: $media_dir. Cinomni reads it; it does not create it." 2
+    chosen_data_early="${data_dir:-./data}"
+    case "$chosen_data_early" in
+        /*) ;;
+        *) chosen_data_early="$out_dir/${chosen_data_early#./}" ;;
+    esac
+    media_real="$(canon "$media_dir")"
+    for guarded in "$chosen_data_early" "$backup_dir"; do
+        [ -n "$guarded" ] || continue
+        case "$guarded" in
+            /*) ;;
+            *) guarded="$out_dir/${guarded#./}" ;;
+        esac
+        guarded_real="$(canon "$guarded")"
+        case "$media_real/" in
+            "$guarded_real"/*) fail "the media folder $media_dir is, or sits inside, $guarded. Cinomni deletes files by itself there; pick a folder of its own." 2 ;;
+        esac
+        case "$guarded_real/" in
+            "$media_real"/*) fail "the media folder $media_dir holds $guarded. Cinomni deletes files by itself there; pick a folder of its own." 2 ;;
+        esac
+    done
+fi
 
 case "$uid_value$gid_value" in
     *[!0-9]*) fail "--uid and --gid are numbers." 2 ;;
@@ -185,6 +257,7 @@ else
 fi
 [ -z "$data_dir" ] || export V_CINOMNI_DATA_DIR="$data_dir"
 [ -z "$backup_dir" ] || export V_CINOMNI_BACKUP_DIR="$backup_dir"
+[ -z "$media_dir" ] || export V_CINOMNI_MEDIA_DIR="$media_dir"
 
 awk '
     function env_value(name) { return ENVIRON["V_" name] }
@@ -206,7 +279,7 @@ awk '
         print line
     }
     END {
-        n = split("POSTGRES_PASSWORD CINOMNI_SIDECAR_CONTROL_TOKEN CINOMNI_SECRET_KEY CINOMNI_UID CINOMNI_GID CINOMNI_TORRENT_EGRESS CINOMNI_DATA_DIR CINOMNI_BACKUP_DIR", keys, " ")
+        n = split("POSTGRES_PASSWORD CINOMNI_SIDECAR_CONTROL_TOKEN CINOMNI_SECRET_KEY CINOMNI_UID CINOMNI_GID CINOMNI_TORRENT_EGRESS CINOMNI_DATA_DIR CINOMNI_BACKUP_DIR CINOMNI_MEDIA_DIR", keys, " ")
         for (i = 1; i <= n; i++) {
             k = keys[i]
             if (("V_" k) in ENVIRON && !(k in done)) print k "=" env_value(k)
@@ -214,12 +287,23 @@ awk '
     }
 ' "$example" >"$tmp"
 
-if [ "$mode" = playback ]; then
+# Everything the installation needs beyond the base file, named once.
+overlays="docker-compose.yml"
+[ "$mode" != playback ] || overlays="$overlays:docker-compose.playback-only.yml"
+[ "$egress" != vpn ] || overlays="$overlays:docker-compose.vpn.yml"
+[ -z "$media_dir" ] || overlays="$overlays:docker-compose.media.yml"
+
+if [ "$overlays" != docker-compose.yml ]; then
     {
-        printf '\n# Playback only: the overlay leaves out the torrent sidecar, the indexer egress guard and\n'
-        printf '# FlareSolverr. With this line a plain `docker compose up -d` uses it. To download later, take\n'
-        printf '# this line out and set CINOMNI_TORRENT_EGRESS to direct or vpn.\n'
-        printf 'COMPOSE_FILE=docker-compose.yml:docker-compose.playback-only.yml\n'
+        printf '\n# Added by init-env. These overlays are part of this installation. With this line a plain\n'
+        printf '# `docker compose up -d` is always right; a `-f` on the command line replaces it, so do not mix\n'
+        printf '# the two. The separator is ":" (";" on Windows). Add docker-compose.hwaccel.yml, nvidia, dns here too.\n'
+        if [ "$mode" = playback ]; then
+            printf '# Playback only: the overlay leaves out the torrent sidecar, the indexer egress guard and\n'
+            printf '# FlareSolverr. To download later, take the playback-only file out and set\n'
+            printf '# CINOMNI_TORRENT_EGRESS to direct or vpn.\n'
+        fi
+        printf 'COMPOSE_FILE=%s\n' "$overlays"
     } >>"$tmp"
 fi
 
@@ -278,15 +362,21 @@ printf '  4. follow the checklist on Console -> System\n'
 
 case "$mode" in
     playback)
-        printf '\nMode: playback only. Put your media under %s/library and add it from Console -> Imports.\n' "$data_path"
+        printf '\nMode: playback only. Put files you want Cinomni to manage under %s/library and review them on\n' "$data_path"
+        printf 'Console -> Library folders (the entry "Cinomni library").\n'
         ;;
     acquisition)
         if [ "$egress" = direct ]; then
             printf '\nMode: acquisition, egress direct. Torrent traffic leaves over this machine'"'"'s own connection\n'
             printf 'and your public address is visible in the swarm.\n'
         else
-            printf '\nMode: acquisition, egress vpn. Fill in the VPN section of %s, then start with the overlay:\n' "$output"
-            printf '  docker compose -f docker-compose.yml -f docker-compose.vpn.yml up -d\n'
+            printf '\nMode: acquisition, egress vpn. Fill in the VPN section of %s before step 1: the VPN overlay\n' "$output"
+            printf '(docker-compose.vpn.yml, already in COMPOSE_FILE) refuses to start without it.\n'
         fi
         ;;
 esac
+
+if [ -n "$media_dir" ]; then
+    printf '\nMedia: %s is mounted read-only at /media (docker-compose.media.yml, already in COMPOSE_FILE).\n' "$media_dir"
+    printf 'The account %s:%s must be able to read it. Add it from Console -> Library folders.\n' "$uid_value" "$gid_value"
+fi
