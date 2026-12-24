@@ -15,21 +15,29 @@ namespace Cinomni.Import.Probe;
 /// </summary>
 public sealed class FfprobeMediaProbe(FfprobeOptions options, ILogger<FfprobeMediaProbe> logger) : IMediaProbe
 {
-    public async Task<MediaInfo> ProbeAsync(string filePath, CancellationToken cancellationToken = default)
+    public async Task<MediaInfo> ProbeAsync(string filePath, CancellationToken cancellationToken = default) =>
+        (await InspectAsync(filePath, cancellationToken)).Info;
+
+    public async Task<MediaProbeResult> InspectAsync(string filePath, CancellationToken cancellationToken = default)
     {
         try
         {
             return await RunAsync(filePath, cancellationToken);
         }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            logger.LogWarning(ex, "ffprobe could not be started; {FilePath} has no media streams.", filePath);
+            return new MediaProbeResult(MediaProbeOutcome.Unavailable, MediaInfo.Empty);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Probe failure is not fatal: register the asset without streams and move on.
             logger.LogWarning(ex, "ffprobe failed for {FilePath}; registering without media streams.", filePath);
-            return MediaInfo.Empty;
+            return new MediaProbeResult(MediaProbeOutcome.Unreadable, MediaInfo.Empty);
         }
     }
 
-    private async Task<MediaInfo> RunAsync(string filePath, CancellationToken cancellationToken)
+    private async Task<MediaProbeResult> RunAsync(string filePath, CancellationToken cancellationToken)
     {
         var startInfo = new ProcessStartInfo
         {
@@ -67,12 +75,14 @@ public sealed class FfprobeMediaProbe(FfprobeOptions options, ILogger<FfprobeMed
         {
             TryKill(process);
             logger.LogWarning("ffprobe timed out after {Timeout} for {FilePath}.", options.Timeout, filePath);
-            return MediaInfo.Empty;
+            return new MediaProbeResult(MediaProbeOutcome.TimedOut, MediaInfo.Empty);
         }
 
         var json = await stdoutTask;
         await stderrTask;
-        return process.ExitCode == 0 ? Parse(json) : MediaInfo.Empty;
+        return process.ExitCode == 0
+            ? new MediaProbeResult(MediaProbeOutcome.Read, Parse(json))
+            : new MediaProbeResult(MediaProbeOutcome.Unreadable, MediaInfo.Empty);
     }
 
     private static void TryKill(Process process)

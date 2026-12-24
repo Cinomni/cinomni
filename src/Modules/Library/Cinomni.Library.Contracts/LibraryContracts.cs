@@ -111,6 +111,10 @@ public sealed record MediaVersionPath(
 /// </summary>
 /// <param name="FullPath">The path of the version: the live one when the asset has one, or the last it had.</param>
 /// <param name="FileRevision">The last event about this asset's file that the library applied.</param>
+/// <param name="IsCurrent">
+/// Whether the asset plays from this file, or did last. False for a file it played before another one
+/// took its place.
+/// </param>
 public sealed record TrackedMediaFile(
     Guid AssetId,
     Guid WorkId,
@@ -118,7 +122,8 @@ public sealed record TrackedMediaFile(
     string FullPath,
     MediaFileOrigin Origin,
     IReadOnlyList<Guid> UnitIds,
-    int FileRevision);
+    int FileRevision,
+    bool IsCurrent = true);
 
 /// <summary>
 /// Projection of one media version (an edition/stack of a file) and its streams.

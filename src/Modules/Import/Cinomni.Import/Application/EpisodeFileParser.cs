@@ -42,14 +42,15 @@ public sealed class EpisodeFileParser(IEpisodeNumberParser numberParser)
 
     private const int MaxPathLength = 4096;
 
-    // FOLDER context only — never numbering. "Season 2", "Season.02", "S02" as a whole directory name.
+    // FOLDER context only — never numbering. "Season 2", "Season.02", "S02" as a whole directory name, and
+    // the same word in the languages people sort their own folders in.
     private static readonly Regex SeasonFolder = new(
-        @"^(?:season|series|s)[. _-]?(\d{1,3})$",
+        @"^(?:season|series|temporada|saison|staffel|stagione|seizoen|s)[. _-]?(\d{1,3})$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
         TimeSpan.FromMilliseconds(250));
 
     private static readonly Regex SpecialsFolder = new(
-        @"^(?:specials?|season[. _-]?0+)$",
+        @"^(?:specials?|especiales|season[. _-]?0+)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
         TimeSpan.FromMilliseconds(250));
 
@@ -68,9 +69,16 @@ public sealed class EpisodeFileParser(IEpisodeNumberParser numberParser)
             return null;
         }
 
-        var fileName = Path.GetFileNameWithoutExtension(filePath);
+        return Read(Path.GetFileNameWithoutExtension(filePath), SeasonFromFolder(filePath));
+    }
+
+    /// <summary>
+    /// <see cref="Parse"/> for a caller that has already decided the file is not a sample or an extra, and
+    /// knows which season folder it is in.
+    /// </summary>
+    internal EpisodeFileNumbering? Read(string fileName, int? folderSeason)
+    {
         var numbering = numberParser.Parse(fileName);
-        var folderSeason = SeasonFromFolder(filePath);
         if (numbering is null)
         {
             return null;
@@ -95,24 +103,21 @@ public sealed class EpisodeFileParser(IEpisodeNumberParser numberParser)
     public static bool IsExcluded(string filePath, string? contentRoot = null) =>
         ImportFileFilter.IsSample(filePath) || ImportFileFilter.IsExtras(filePath, contentRoot);
 
-    private static int? SeasonFromFolder(string filePath)
-    {
+    private static int? SeasonFromFolder(string filePath) =>
         // Nearest folder wins: <Series>/Season 02/<file>.
-        var folders = ImportFileFilter.Segments(filePath).SkipLast(1).Reverse();
-        foreach (var folder in folders)
-        {
-            if (SpecialsFolder.IsMatch(folder))
-            {
-                return SpecialsSeasonNumber;
-            }
+        ImportFileFilter.Segments(filePath).SkipLast(1).Reverse()
+            .Select(SeasonOfFolder)
+            .FirstOrDefault(season => season is not null);
 
-            var match = SeasonFolder.Match(folder);
-            if (match.Success && int.TryParse(match.Groups[1].Value, out var season))
-            {
-                return season;
-            }
+    /// <summary>The season a folder's whole name stands for, or null when it is not a season folder.</summary>
+    internal static int? SeasonOfFolder(string folder)
+    {
+        if (SpecialsFolder.IsMatch(folder))
+        {
+            return SpecialsSeasonNumber;
         }
 
-        return null;
+        var match = SeasonFolder.Match(folder);
+        return match.Success && int.TryParse(match.Groups[1].Value, out var season) ? season : null;
     }
 }

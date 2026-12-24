@@ -156,6 +156,13 @@ public sealed class LibraryScan
         Phase = LibraryScanPhase.Reconciling;
     }
 
+    /// <summary>Something worth saying about a scan that otherwise goes well.</summary>
+    public void Remark(string reason, string detail)
+    {
+        Reason = Text.Truncate(reason, ReasonMaxLength);
+        Detail = Text.Truncate(detail, DetailMaxLength);
+    }
+
     /// <summary>Too many files are gone at once: nothing is marked until somebody confirms it.</summary>
     public void AskAboutMissing(int gone, string detail)
     {

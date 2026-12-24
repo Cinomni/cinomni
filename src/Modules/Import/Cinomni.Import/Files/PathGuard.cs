@@ -130,7 +130,7 @@ public static class PathGuard
     /// points; the part that does not exist yet (a destination about to be created) is kept as written.
     /// Null when a link cannot be followed.
     /// </summary>
-    private static string? RealPath(string fullPath)
+    internal static string? RealPath(string fullPath)
     {
         try
         {

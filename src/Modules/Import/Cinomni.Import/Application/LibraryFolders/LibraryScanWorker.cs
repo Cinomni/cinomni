@@ -1,0 +1,67 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Cinomni.Import.Application.LibraryFolders;
+
+/// <summary>
+/// Runs the scans of the library folders in the background, one at a time: two of them would only make
+/// the same disk do both slowly. The queue is the rows themselves, so it survives a restart. A test host
+/// does not start hosted services and drives <see cref="LibraryScanner"/> itself.
+/// </summary>
+public sealed class LibraryScanWorker(
+    IServiceScopeFactory scopeFactory, LibraryWorkSignal signal, ILogger<LibraryScanWorker> logger) : BackgroundService
+{
+    private static readonly TimeSpan IdleDelay = TimeSpan.FromSeconds(10);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var isPrepared = false;
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                // Retried until it succeeds: the database may not be up yet when the host starts.
+                isPrepared = isPrepared || await PrepareAsync(stoppingToken);
+                if (await ProcessNextAsync(stoppingToken))
+                {
+                    continue;
+                }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Scanning the library folders failed; will retry.");
+            }
+
+            try
+            {
+                await signal.WaitForScanAsync(IdleDelay, stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+    }
+
+    private async Task<bool> PrepareAsync(CancellationToken stoppingToken)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<LibraryRootService>().EnsureManagedAsync(stoppingToken);
+        await scope.ServiceProvider.GetRequiredService<LibraryScanner>().ReleaseClaimsAsync(stoppingToken);
+        return true;
+    }
+
+    private async Task<bool> ProcessNextAsync(CancellationToken stoppingToken)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+
+        // What somebody asked about single files first: it is a moment's work and a scan can be hours.
+        return await scope.ServiceProvider.GetRequiredService<LibraryRematch>().ProcessNextAsync(stoppingToken)
+            || await scope.ServiceProvider.GetRequiredService<LibraryScanner>().ProcessNextAsync(stoppingToken);
+    }
+}

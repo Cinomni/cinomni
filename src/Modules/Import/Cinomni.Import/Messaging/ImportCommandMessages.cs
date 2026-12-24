@@ -14,6 +14,10 @@ public static class ImportCommandNames
     public const string DeleteWorkFiles = "import.delete-work-files";
 
     public const string PurgeRecycle = "import.purge-recycle";
+
+    public const string EnqueueLibraryScans = "import.enqueue-library-scans";
+
+    public const string ReleaseWorkFiles = "import.release-work-files";
 }
 
 /// <summary>
@@ -72,3 +76,13 @@ public sealed record DeleteWorkFilesCommand(Guid WorkId) : ICommand;
 /// Scheduled daily and a no-op while the window is zero, which is the default and means keep everything.
 /// </summary>
 public sealed record PurgeRecycleCommand : ICommand;
+
+/// <summary>Queues a scan of every library folder that is due one (scheduled). It scans nothing itself.</summary>
+public sealed record EnqueueLibraryScansCommand : ICommand;
+
+/// <summary>
+/// Leaves out the library folders' files of a work that was removed from the catalog. Idempotent by
+/// <c>release-work-files:{workId}</c>.
+/// </summary>
+/// <param name="FilesDeleted">Whether the files Import landed are being deleted, so that nothing is left to leave out.</param>
+public sealed record ReleaseWorkFilesCommand(Guid WorkId, bool FilesDeleted = false) : ICommand;

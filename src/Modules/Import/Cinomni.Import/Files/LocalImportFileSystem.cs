@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using Cinomni.Import.Contracts;
 
 namespace Cinomni.Import.Files;
@@ -16,9 +15,6 @@ namespace Cinomni.Import.Files;
 /// </summary>
 public sealed class LocalImportFileSystem : IImportFileSystem
 {
-    // A partial content hash is enough to fingerprint by content without reading a whole 40 GB file.
-    private const int FingerprintPrefixBytes = 1 * 1024 * 1024;
-
     public bool DirectoryExists(string path) => Directory.Exists(path);
 
     public bool FileExists(string path) => File.Exists(path);
@@ -66,27 +62,8 @@ public sealed class LocalImportFileSystem : IImportFileSystem
         MatchType = MatchType.Win32,
     };
 
-    public async Task<string> ComputeFingerprintAsync(string path, CancellationToken cancellationToken = default)
-    {
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var length = stream.Length;
-        var toRead = (int)Math.Min(length, FingerprintPrefixBytes);
-        var buffer = new byte[toRead];
-        var read = 0;
-        while (read < toRead)
-        {
-            var n = await stream.ReadAsync(buffer.AsMemory(read, toRead - read), cancellationToken);
-            if (n == 0)
-            {
-                break;
-            }
-
-            read += n;
-        }
-
-        var hash = SHA256.HashData(buffer.AsSpan(0, read));
-        return $"{length:x}-{Convert.ToHexString(hash)}";
-    }
+    public Task<string> ComputeFingerprintAsync(string path, CancellationToken cancellationToken = default) =>
+        ContentFingerprint.ComputeAsync(path, FileShare.Read, cancellationToken);
 
     public async Task<bool> HasSameContentAsync(string first, string second, CancellationToken cancellationToken = default)
     {

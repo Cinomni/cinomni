@@ -64,14 +64,33 @@ public sealed class WorkFileRemovalTests
         Assert.Empty(files.Deleted);
     }
 
-    private static WorkFileRemoval Build(FakeLibrary library, FakeImportFileSystem files) => new(
-        library, files, new ImportOptions { LibraryRoot = LibraryRoot }, NullLogger<WorkFileRemoval>.Instance);
+    [Fact]
+    public async Task A_file_cinomni_did_not_put_there_is_never_deleted()
+    {
+        // One the library records as adopted, one it wrongly believes Import landed, and one it did.
+        var recorded = Under("Film (2013)", "by hand.mkv");
+        var mistaken = Under("Film (2013)", "also by hand.mkv");
+        var landed = Under("Film (2013)", "Film (2013).mkv");
+        var library = new FakeLibrary(
+            Asset(MediaAssetState.Removed, recorded, MediaFileOrigin.Adopted),
+            Asset(MediaAssetState.Removed, mistaken),
+            Asset(MediaAssetState.Removed, landed));
+        var files = new FakeImportFileSystem();
 
-    private static MediaAssetDetail Asset(MediaAssetState state, string fullPath)
+        await Build(library, files, mistaken).RemoveAsync(WorkId);
+
+        Assert.Equal([landed], files.Deleted);
+    }
+
+    private static WorkFileRemoval Build(FakeLibrary library, FakeImportFileSystem files, params string[] adopted) => new(
+        library, files, new FakeAdoptedFiles(adopted), new ImportOptions { LibraryRoot = LibraryRoot }, NullLogger<WorkFileRemoval>.Instance);
+
+    private static MediaAssetDetail Asset(
+        MediaAssetState state, string fullPath, MediaFileOrigin origin = MediaFileOrigin.Imported)
     {
         var id = new MediaAssetId(Guid.NewGuid());
         var version = new MediaVersionSummary(
-            new MediaVersionId(Guid.NewGuid()), Path.GetFileName(fullPath), fullPath, 1, null, []);
+            new MediaVersionId(Guid.NewGuid()), Path.GetFileName(fullPath), fullPath, 1, null, [], Origin: origin);
         return new MediaAssetDetail(
             new MediaAssetSummary(id, WorkId, state, version.Id, DateTimeOffset.UnixEpoch), [version], []);
     }

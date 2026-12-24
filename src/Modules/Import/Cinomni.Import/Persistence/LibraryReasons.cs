@@ -13,6 +13,9 @@ public static class LibraryReasons
     public const string Interrupted = "interrupted_too_often";
     public const string ScanError = "scan_error";
 
+    /// <summary>Not a failure: files that were still being written were left for the next scan.</summary>
+    public const string FilesSettling = "files_settling";
+
     // -- a file that waits for a person -----------------------------------------------------------
     public const string NoTitle = "no_title";
     public const string NoYear = "no_year";
@@ -28,10 +31,22 @@ public static class LibraryReasons
     public const string EpisodesOverlap = "episodes_overlap";
     public const string StructureUnavailable = "structure_unavailable";
     public const string CatalogRefused = "catalog_refused";
+    public const string AdoptionFailed = "adoption_failed";
+
+    // -- a file being adopted ---------------------------------------------------------------------
+    /// <summary>The series is in the catalogue and its episodes are not yet.</summary>
+    public const string WaitingForEpisodes = "waiting_for_episodes";
+    public const string TryingAgain = "trying_again";
 
     // -- a file that waits for something to work again --------------------------------------------
     public const string NoProvider = "no_provider";
     public const string ProviderUnavailable = "provider_unavailable";
+
+    /// <summary>An administrator asked for it to be identified again; the worker is about to.</summary>
+    public const string MatchRequested = "match_requested";
+
+    /// <summary>It changed between being read and being adopted, so what was read is about something else.</summary>
+    public const string FileChanged = "file_changed";
 
     // -- extra copies -----------------------------------------------------------------------------
     public const string ExtraCopy = "extra_copy";
@@ -58,5 +73,9 @@ public static class LibraryReasons
     /// unchanged file a second time where it is only the identification that is owed.
     /// </summary>
     public static bool IsTransient(string? reason) =>
-        reason is NoProvider or ProviderUnavailable or NotReadable or ProbeUnavailable or ProbeTimedOut;
+        reason is NoProvider or ProviderUnavailable or MatchRequested or FileChanged || NeedsProbe(reason);
+
+    /// <summary>The transient reasons that mean the file itself has to be read again.</summary>
+    public static bool NeedsProbe(string? reason) =>
+        reason is NotReadable or ProbeUnavailable or ProbeTimedOut;
 }

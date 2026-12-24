@@ -81,6 +81,7 @@ public static class CinomniApi
         acquiring.MapAcquisitionEndpoints();
         acquiring.MapDownloadEndpoints();
         endpoints.MapImportEndpoints();
+        endpoints.MapLibraryFolderEndpoints();
         endpoints.MapLibraryEndpoints();
         endpoints.MapPlaybackEndpoints();
         endpoints.MapPlaybackHardwareEndpoints();

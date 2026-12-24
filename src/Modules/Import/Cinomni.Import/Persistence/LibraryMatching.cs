@@ -45,7 +45,8 @@ public sealed record LibraryCandidate(
     string? Provider = null,
     string? ExternalId = null,
     Guid? WorkId = null,
-    string? Overview = null);
+    string? Overview = null,
+    string? PosterUrl = null);
 
 /// <summary>The outcome of identifying a file. <see cref="Reason"/> says why it is not a confident one.</summary>
 public sealed record LibraryMatch(

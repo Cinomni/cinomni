@@ -5,6 +5,7 @@ using Cinomni.Discovery;
 using Cinomni.Downloads;
 using Cinomni.Identity;
 using Cinomni.Import;
+using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Library;
 using Cinomni.Metadata;
 using Cinomni.Monitoring;
@@ -76,6 +77,7 @@ internal static class CinomniModules
         services.AddConfiguredDownloadsAdapters(configuration);
         services.AddImportModule();
         services.AddConfiguredImportAdapters(configuration);
+        services.AddSingleton<IReservedFolders, LibraryReservedFolders>();
         services.AddLibraryModule();
         services.AddPlaybackModule();
         services.AddConfiguredPlaybackAdapters(configuration, retention.Playback);

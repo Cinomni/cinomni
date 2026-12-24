@@ -52,7 +52,7 @@ public sealed class LibraryWork
 
     public DateTimeOffset? NextAttemptAt { get; private set; }
 
-    /// <summary>When the provider last gave the title's record.</summary>
+    /// <summary>When the record the catalogue has of the title was fetched from the provider.</summary>
     public DateTimeOffset? RefreshedAt { get; private set; }
 
     public DateTimeOffset CreatedAt { get; init; }
@@ -94,10 +94,13 @@ public sealed class LibraryWork
         NextAttemptAt = now;
     }
 
-    public void MarkEnriched(DateTimeOffset now)
+    /// <param name="fetchedAt">
+    /// When the provider gave the record, which can be long ago for a title the catalogue already had.
+    /// </param>
+    public void MarkEnriched(DateTimeOffset fetchedAt)
     {
         Enrichment = LibraryEnrichment.Done;
-        RefreshedAt = now;
+        RefreshedAt = fetchedAt;
         NextAttemptAt = null;
     }
 

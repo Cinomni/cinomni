@@ -57,6 +57,7 @@ public sealed class ImportService(
     ReleaseQualityReader qualityReader,
     ImportOptions options,
     ILogger<ImportService> logger,
+    IAdoptedFiles adopted,
     ILiveOptions<MovieNamingOptions>? naming = null) : IImportProcessor
 {
     /// <summary>Library paths compare the way the host filesystem does.</summary>
@@ -340,6 +341,10 @@ public sealed class ImportService(
     /// used to mean filing somebody else's film in the bin as if it were an older copy, then playing
     /// this one under that one's name. This title's files land in a folder of its own instead, tagged
     /// with its work, the same tag every time, so a re-drive and a later upgrade find it again.
+    /// <para>
+    /// The same goes for a name taken by a file somebody put there by hand: it is not a copy of Cinomni's
+    /// to set aside, whatever title it is of, so this one lands beside it.
+    /// </para>
     /// </summary>
     private async Task<(string? Path, string? Refusal)> TargetPathAsync(
         ImportJob job,
@@ -350,21 +355,32 @@ public sealed class ImportService(
         CancellationToken cancellationToken)
     {
         var plain = Compose(ownerTag: null);
-        if (plain is null || !await FolderHeldByAnotherWorkAsync(plain, job, cancellationToken))
+        if (plain is null)
+        {
+            return (null, null);
+        }
+
+        var isTaken = await adopted.IsProtectedAsync(plain, cancellationToken);
+        if (!isTaken && !await FolderHeldByAnotherWorkAsync(plain, job, cancellationToken))
         {
             return (plain, null);
         }
 
         var tagged = Compose(LibraryOrganizer.OwnerTag(OwnerOf(job)));
-        if (tagged is not null && !await FolderHeldByAnotherWorkAsync(tagged, job, cancellationToken))
+        if (tagged is not null
+            && !await FolderHeldByAnotherWorkAsync(tagged, job, cancellationToken)
+            && !await adopted.IsProtectedAsync(tagged, cancellationToken))
         {
             logger.LogInformation(
-                "Import job {JobId} lands a file under a name of its own: its plain library folder belongs to another title.",
-                job.Id);
+                "Import job {JobId} lands a file under a name of its own: its plain library path belongs to {Owner}.",
+                job.Id,
+                isTaken ? "a file that was already there" : "another title");
             return (tagged, null);
         }
 
-        return (null, "its library folder already belongs to another title");
+        return (null, isTaken
+            ? "a file that Cinomni did not put there already has its library path"
+            : "its library folder already belongs to another title");
 
         string? Compose(string? ownerTag) => kind == WorkKind.Series
             ? organizer.BuildEpisodePath(NamingOf(work!, resolution), file.Path, ownerTag)
@@ -483,6 +499,17 @@ public sealed class ImportService(
         string? recyclePath;
         try
         {
+            // Asked before its content is compared: a file somebody put there is theirs even when it holds
+            // the very bytes this download does, and is neither replaced nor taken for this landing.
+            if (!landedByThisJob
+                && fileSystem.FileExists(landing.TargetPath)
+                && await adopted.IsProtectedAsync(landing.TargetPath, cancellationToken))
+            {
+                logger.LogWarning(
+                    "Import job {JobId} refused to replace a file that Cinomni did not put in the library.", job.Id);
+                return false;
+            }
+
             // This landing's own earlier work — interrupted before its row was written — is the same file
             // or the same bytes as the source, compared whole: a matching size and prefix is not proof.
             if (!fileSystem.FileExists(landing.TargetPath)

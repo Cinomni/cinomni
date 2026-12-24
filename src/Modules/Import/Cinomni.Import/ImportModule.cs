@@ -1,6 +1,7 @@
 using Cinomni.Catalog.Contracts;
 using Cinomni.Downloads.Contracts;
 using Cinomni.Import.Application;
+using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Contracts;
 using Cinomni.Import.EventHandlers;
 using Cinomni.Import.Files;
@@ -99,7 +100,65 @@ public static class ImportModule
         services.AddScoped<IEventHandler<DownloadCompleted>, DownloadCompletedHandler>();
         services.AddScoped<IEventHandler<WorkRemoved>, WorkRemovedHandler>();
 
+        AddLibraryFolders(services);
         return services;
+    }
+
+    /// <summary>
+    /// The folders the library keeps track of: scanning them, adopting what is in them, and noticing what
+    /// is not there any more. Scans and adoption each have a worker of their own, because both wait for
+    /// disks and providers and the shared command worker runs everything else.
+    /// </summary>
+    private static void AddLibraryFolders(IServiceCollection services)
+    {
+        LibraryScanOptions BindScans(SettingsView view) =>
+            new() { Interval = view.GetTimeSpan(LibraryScanSettingDefinitions.Interval) ?? TimeSpan.Zero };
+
+        services.AddSettingsCheck([LibraryScanSettingDefinitions.Interval], BindScans, LibraryScanOptions.Check);
+        services.AddLiveOptions(BindScans);
+
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton(new LibraryFolderOptions());
+        services.TryAddSingleton<IReservedFolders, ImportReservedFolders>();
+        services.TryAddSingleton<ILibraryFileReader, LocalLibraryFileReader>();
+        services.AddSingleton<LibraryFolderFilter>();
+        services.AddSingleton<LibraryWorkSignal>();
+
+        services.AddScoped<IAdoptedFiles, AdoptedFiles>();
+        services.AddScoped<LibraryRootRules>();
+        services.AddScoped<LibraryRootService>();
+        services.AddScoped<LibraryScanService>();
+        services.AddScoped<LibraryFolderQuery>();
+        services.AddScoped<LibraryFileActions>();
+
+        services.AddScoped<LibraryNameReader>();
+        services.AddScoped<LibraryMatcher>();
+        services.AddScoped<LibraryIdentification>();
+        services.AddScoped<LibraryRivals>();
+        services.AddScoped<LibraryCopies>();
+        services.AddScoped<LibraryFileEvents>();
+        services.AddScoped<LibraryFileInspector>();
+
+        services.AddScoped<LibraryScanner>();
+        services.AddScoped<LibraryScanBatch>();
+        services.AddScoped<LibraryMissingFiles>();
+        services.AddScoped<LibraryRematch>();
+        services.AddScoped<LibraryAdopter>();
+        services.AddScoped<LibraryWorkLinks>();
+        services.AddScoped<LibraryRootRemoval>();
+        services.AddScoped<LibraryWorkRelease>();
+        services.AddHostedService<LibraryScanWorker>();
+        services.AddHostedService<LibraryAdoptionWorker>();
+
+        services.AddCommand<EnqueueLibraryScansCommand>(ImportCommandNames.EnqueueLibraryScans);
+        services.AddCommand<ReleaseWorkFilesCommand>(ImportCommandNames.ReleaseWorkFiles);
+        services.AddScoped<ICommandHandler<EnqueueLibraryScansCommand>, EnqueueLibraryScansCommandHandler>();
+        services.AddScoped<ICommandHandler<ReleaseWorkFilesCommand>, ReleaseWorkFilesCommandHandler>();
+
+        // Asks far more often than a scan is due, so that the interval stays a setting that can change
+        // while the application runs: a scheduled job's own is fixed when it starts.
+        services.AddScheduledJob<EnqueueLibraryScansCommand>(
+            "import.library-scans", ImportCommandNames.EnqueueLibraryScans, LibraryScanOptions.Tick);
     }
 
     /// <summary>
@@ -109,7 +168,8 @@ public static class ImportModule
     public static IServiceCollection AddImportAdapters(
         this IServiceCollection services,
         Action<ImportOptions>? configureImport = null,
-        Action<FfprobeOptions>? configureFfprobe = null)
+        Action<FfprobeOptions>? configureFfprobe = null,
+        Action<LibraryFolderOptions>? configureFolders = null)
     {
         var importOptions = new ImportOptions();
         configureImport?.Invoke(importOptions);
@@ -118,6 +178,10 @@ public static class ImportModule
         var ffprobeOptions = new FfprobeOptions();
         configureFfprobe?.Invoke(ffprobeOptions);
         services.AddSingleton(ffprobeOptions);
+
+        var folderOptions = new LibraryFolderOptions();
+        configureFolders?.Invoke(folderOptions);
+        services.Replace(ServiceDescriptor.Singleton(folderOptions));
 
         services.AddSingleton<IImportFileSystem, LocalImportFileSystem>();
 

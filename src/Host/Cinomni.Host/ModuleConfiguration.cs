@@ -129,6 +129,16 @@ internal static class ModuleConfiguration
                 var ffprobe = section.GetSection("Ffprobe");
                 options.BinaryPath = Text(ffprobe, "BinaryPath") ?? options.BinaryPath;
                 options.Timeout = Duration(ffprobe, "Timeout", options.Timeout);
+            },
+            configureFolders: options =>
+            {
+                // How often the folders are scanned is not here: it is a live setting of its own, with
+                // this section's ScanInterval as the value the deployment gives it.
+                var folders = section.GetSection("LibraryFolders");
+                options.AdoptionBase = Text(section, "AdoptionBase") ?? options.AdoptionBase;
+                options.MaxFiles = Number(folders, "MaxFiles", options.MaxFiles);
+                options.MaxDepth = Number(folders, "MaxDepth", options.MaxDepth);
+                options.SettleTime = Duration(folders, "SettleTime", options.SettleTime);
             });
     }
 

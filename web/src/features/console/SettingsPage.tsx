@@ -89,6 +89,11 @@ const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
     label: 'Movie file names',
     hint: 'ReleaseName keeps the downloaded file name. TitleYear names the folder and file from the catalog title and year. Series already use the catalog title. Applies to new imports only.',
   },
+  'library.scanInterval': {
+    section: 'Import',
+    label: 'Library folder scan',
+    hint: 'How often each enabled library folder is compared with the disk, to notice files that are new, changed or gone. It never moves or deletes a file. Zero switches the periodic scan off; you can still scan a folder by hand. Applies within five minutes. Format: days.hours:minutes:seconds.',
+  },
   'monitoring.searchDelay': {
     section: 'Monitoring',
     label: 'Search delay after air',

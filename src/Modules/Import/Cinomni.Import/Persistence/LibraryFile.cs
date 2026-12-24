@@ -62,6 +62,8 @@ public sealed class LibraryFile
         [
             LibraryFileState.Matched, LibraryFileState.NeedsReview, LibraryFileState.Duplicate, LibraryFileState.Failed,
             LibraryFileState.Missing,
+            // An import landed another file under the name of the one that was left out.
+            LibraryFileState.Registered,
         ],
         // It returns to whatever it was, or to what its content now says it is.
         [LibraryFileState.Missing] =
@@ -256,7 +258,6 @@ public sealed class LibraryFile
 
     public void RecordName(LibraryNameReading name)
     {
-        Kind = name.Kind;
         ParsedTitle = Text.Truncate(name.Title, TitleMaxLength);
         ParsedYear = name.Year;
         TitleKey = Text.Truncate(name.TitleKey, TitleMaxLength);
@@ -264,6 +265,7 @@ public sealed class LibraryFile
         QualityJson = LibraryJson.Write(name.Quality);
         if (!MatchLocked)
         {
+            Kind = name.Kind;
             SeasonNumber = name.Season;
             EpisodeNumbers = [.. name.Episodes];
             AbsoluteNumbers = [.. name.Absolutes];
@@ -385,9 +387,21 @@ public sealed class LibraryFile
         UnitIds = [.. unitIds];
     }
 
-    /// <summary>Import landed this file: the asset, the work and the units are Library's to say.</summary>
-    public void Recognise(Guid assetId, int assetRevision, Guid workId, IReadOnlyList<Guid> unitIds, LibraryFileOrigin origin)
+    /// <summary>The library already plays this file: the asset, the work and the units are its to say.</summary>
+    public void Recognise(
+        Guid assetId,
+        int assetRevision,
+        Guid workId,
+        IReadOnlyList<Guid> unitIds,
+        LibraryFileOrigin origin,
+        LibraryTarget? target)
     {
+        if (target is not null)
+        {
+            ApplyTarget(target);
+            Kind = target.Kind;
+        }
+
         Register(workId, unitIds);
         AssetId = assetId;
         AssetRevision = Math.Max(AssetRevision, assetRevision);
@@ -397,6 +411,15 @@ public sealed class LibraryFile
             MatchSource = LibraryMatchSource.Import;
             Confidence = LibraryMatchConfidence.High;
         }
+    }
+
+    /// <summary>
+    /// Notes that the file the library plays can no longer be read as a video. It stays registered: a
+    /// scan is no reason to take a title away from somebody, and playing it says what is wrong.
+    /// </summary>
+    public void FlagUnreadable(string reason, string? detail)
+    {
+        Enter(State, reason, detail);
     }
 
     /// <summary>Takes an asset over from the file that was behind it, which gets this row's own id in return.</summary>
@@ -429,6 +452,33 @@ public sealed class LibraryFile
         Enter(LibraryFileState.Missing, LibraryReasons.FileGone, null);
         ReturnsTo = before == LibraryFileState.Missing ? ReturnsTo : before;
         MissingSince ??= now;
+    }
+
+    /// <summary>
+    /// The title it belonged to was removed from the library. If somebody lets it in again it is a new
+    /// asset, because the old one was retired together with its title.
+    /// </summary>
+    public void LoseWork(string detail)
+    {
+        Enter(LibraryFileState.Ignored, LibraryReasons.WorkRemoved, detail);
+        AssetId = Uuid7.New();
+        AssetRevision = 0;
+        UnlinkWork();
+    }
+
+    /// <summary>The work it was thought to be is not in the catalogue any more. What it is has not changed.</summary>
+    public void UnlinkWork()
+    {
+        WorkId = null;
+        UnitIds = [];
+        Version++;
+    }
+
+    /// <summary>Another copy took its place while it was gone, so it comes back as an extra one.</summary>
+    public void ReturnAsCopy()
+    {
+        ReturnsTo = LibraryFileState.Duplicate;
+        Version++;
     }
 
     /// <summary>The file is back. Returns what it was before it went.</summary>

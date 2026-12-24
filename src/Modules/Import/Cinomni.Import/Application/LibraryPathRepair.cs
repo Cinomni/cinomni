@@ -61,9 +61,13 @@ public sealed record PathRepairReport(IReadOnlyList<PathRepairEntry> Entries);
 /// blocked and left alone: two names that differ only by a forbidden character legitimately collapse
 /// onto one, and picking a winner would destroy a household's file to tidy a name.
 /// </para>
+/// <para>
+/// <b>It only renames what Import named.</b> A file somebody already had keeps the name they gave it.
+/// </para>
 /// </summary>
 public sealed class LibraryPathRepair(
     ILibraryQuery library,
+    IAdoptedFiles adopted,
     IImportFileSystem fileSystem,
     LibraryPathSanitizer sanitizer,
     IEventBus eventBus,
@@ -120,11 +124,17 @@ public sealed class LibraryPathRepair(
     private async Task<List<StoredPath>> CandidatesAsync(CancellationToken cancellationToken)
     {
         var paths = await library.ListActiveVersionPathsAsync(cancellationToken);
-        return paths
-            .Select(p => (Path: p, Sanitised: sanitizer.SanitisedPathFor(p.FullPath)))
-            .Where(pair => pair.Sanitised is not null)
-            .Select(pair => new StoredPath(pair.Path.AssetId, pair.Path.FullPath, pair.Sanitised!))
-            .ToList();
+        var candidates = new List<StoredPath>();
+        foreach (var path in paths.Where(path => path.Origin != MediaFileOrigin.Adopted))
+        {
+            if (sanitizer.SanitisedPathFor(path.FullPath) is { } sanitised
+                && !await adopted.IsProtectedAsync(path.FullPath, cancellationToken))
+            {
+                candidates.Add(new StoredPath(path.AssetId, path.FullPath, sanitised));
+            }
+        }
+
+        return candidates;
     }
 
     private PathRepairOutcome Classify(StoredPath stored)

@@ -105,6 +105,7 @@ public sealed class SettingsEndpointsTests : IAsyncLifetime
             "monitoring.searchDelay",
             "catalog.trendingList.enabled",
             "import.movieNaming",
+            "library.scanInterval",
             "subtitles.wantedLanguages",
             "subtitles.hearingImpaired",
             "subtitles.forced",

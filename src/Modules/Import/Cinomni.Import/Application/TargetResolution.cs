@@ -62,11 +62,22 @@ public sealed class TargetResolution(
         CancellationToken cancellationToken = default)
     {
         var numbering = fileParser.Parse(filePath, contentRoot);
-        if (numbering is null)
-        {
-            return Unresolved(filePath, "the file name carries no episode numbering");
-        }
+        return numbering is null
+            ? Unresolved(filePath, "the file name carries no episode numbering")
+            : await ResolveNumberingAsync(workId, filePath, numbering, scope, cancellationToken);
+    }
 
+    /// <summary>
+    /// <see cref="ResolveFileAsync"/> for a file whose numbering is already known: read from its folders,
+    /// or given by an administrator.
+    /// </summary>
+    public async Task<ResolvedUnits> ResolveNumberingAsync(
+        Guid workId,
+        string filePath,
+        EpisodeFileNumbering numbering,
+        IReadOnlyList<Guid> scope,
+        CancellationToken cancellationToken = default)
+    {
         var episodes = await ResolveEpisodesAsync(new WorkId(workId), numbering, cancellationToken);
         if (episodes.Count == 0)
         {

@@ -74,13 +74,17 @@ public sealed class LibraryPathRepairTests
     }
 
     private static (LibraryPathRepair Repair, FakeImportFileSystem Files, RecordingEventBus Events) Build(
-        params MediaVersionPath[] stored)
+        params MediaVersionPath[] stored) => Build(new FakeAdoptedFiles(), stored);
+
+    private static (LibraryPathRepair Repair, FakeImportFileSystem Files, RecordingEventBus Events) Build(
+        IAdoptedFiles adopted, params MediaVersionPath[] stored)
     {
         var options = new ImportOptions { LibraryRoot = LibraryRoot };
         var files = new FakeImportFileSystem();
         var events = new RecordingEventBus();
         var repair = new LibraryPathRepair(
             new FakeLibraryPaths(stored),
+            adopted,
             files,
             new LibraryPathSanitizer(options),
             events,
@@ -89,6 +93,26 @@ public sealed class LibraryPathRepairTests
             NullLogger<LibraryPathRepair>.Instance);
 
         return (repair, files, events);
+    }
+
+    [Fact]
+    public async Task A_file_somebody_already_had_keeps_the_name_they_gave_it()
+    {
+        // One the library records as adopted, and one it wrongly believes Import landed: the folder it is
+        // in, or the file itself, says otherwise.
+        var recorded = Under("Alien: Cut", "Alien: Cut.mkv");
+        var mistaken = Under("Aliens: Cut", "Aliens: Cut.mkv");
+        var (repair, files, events) = Build(
+            new FakeAdoptedFiles(mistaken),
+            new MediaVersionPath(Guid.NewGuid(), Guid.NewGuid(), recorded, MediaFileOrigin.Adopted),
+            new MediaVersionPath(Guid.NewGuid(), Guid.NewGuid(), mistaken));
+        files.SeedContent(Path.GetDirectoryName(recorded)!, new ImportFileEntry(recorded, 1000));
+        files.SeedContent(Path.GetDirectoryName(mistaken)!, new ImportFileEntry(mistaken, 1000));
+
+        Assert.Empty((await repair.PreviewAsync()).Entries);
+        Assert.Empty((await repair.RepairAsync()).Entries);
+        Assert.Empty(files.Moved);
+        Assert.Empty(events.Published);
     }
 
     [Fact]
