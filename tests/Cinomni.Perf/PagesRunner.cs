@@ -16,6 +16,9 @@ internal sealed class PagesRunner(Options options)
     /// <summary>People who open the same page at once, for the memory it takes to answer them.</summary>
     private const int Together = 4;
 
+    /// <summary>The processor time, in cores, below which a Host that nobody asks anything counts as settled.</summary>
+    private const double SettledCores = 0.05;
+
     private readonly WebClient _client = WebClient.From(options);
 
     private readonly int _samples = options.GetInt("samples", 30);
@@ -77,7 +80,7 @@ internal sealed class PagesRunner(Options options)
             await call(i);
         }
 
-        var idle = await measurer.MeasureIdleAsync(TimeSpan.FromSeconds(5));
+        var idle = await measurer.MeasureSettledIdleAsync(TimeSpan.FromSeconds(5), SettledCores, TimeSpan.FromSeconds(60));
         var calm = await measurer.Machine.WaitForCalmAsync(
             options.GetInt("calm-cores-tenths", 5) / 10.0, TimeSpan.FromSeconds(options.GetInt("calm-wait-seconds", 60)));
 
@@ -131,6 +134,8 @@ internal sealed class PagesRunner(Options options)
             ["pagesPerSecondTogether"] = Stats.Round(Together * (_samples / 2) / crowdSeconds),
             ["errors"] = samples.Count(sample => sample.Status != 200),
             ["otherProcessesCores"] = Stats.Round(MachineReading.OtherCores(machineBefore, machineAfter)),
+            ["idleCores"] = Stats.Round(idle.CpuSecondsPerSecond),
+            ["idleRowsPerSecond"] = Stats.Round(idle.ReturnedPerSecond),
             ["waitedForQuietSeconds"] = Stats.Round(calm.WaitedSeconds),
         };
         Console.WriteLine(

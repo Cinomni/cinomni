@@ -208,6 +208,22 @@ internal sealed class Measurer(HostProcess host, Db db, Options options)
             (delta.BlocksHit + delta.BlocksRead) / seconds);
     }
 
+    /// <summary>
+    /// The same floor, taken once the Host has finished what it does after starting: a floor taken in the middle of that work is
+    /// larger than what a page costs and would hide it. After the longest wait the last reading is used as it is.
+    /// </summary>
+    public async Task<IdleRate> MeasureSettledIdleAsync(TimeSpan window, double cores, TimeSpan longest)
+    {
+        var started = DateTimeOffset.UtcNow;
+        var idle = await MeasureIdleAsync(window);
+        while (idle.CpuSecondsPerSecond > cores && DateTimeOffset.UtcNow - started < longest)
+        {
+            idle = await MeasureIdleAsync(window);
+        }
+
+        return idle;
+    }
+
     /// <summary>Runs all scenarios, pass after pass, and returns one result for each.</summary>
     public async Task<JsonArray> RunAllAsync(IEnumerable<ReadScenario> scenarios)
     {
