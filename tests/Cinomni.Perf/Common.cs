@@ -12,7 +12,8 @@ internal static class Defaults
 {
     public const string Host = "127.0.0.1";
 
-    public const int Port = 5442;
+    /// <summary>The development server's port; CINOMNI_PERF_PG_PORT points the tool at a server of its own instead.</summary>
+    public static readonly int Port = int.TryParse(Environment.GetEnvironmentVariable("CINOMNI_PERF_PG_PORT"), out var port) ? port : 5442;
 
     public const string User = "cinomni";
 

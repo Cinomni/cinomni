@@ -22,7 +22,7 @@ dotnet tests/Cinomni.Perf/bin/Release/net10.0/Cinomni.Perf.dll run \
   --host src/Host/Cinomni.Host/bin/Release/net10.0/Cinomni.Host.dll --out ./perf-run-1 --label base
 ```
 
-It needs PostgreSQL 16 on 127.0.0.1:5442 with the development credentials, `ffmpeg` and `ffprobe` on the path, and no network.
+It needs PostgreSQL 16 on 127.0.0.1:5442 with the development credentials (`CINOMNI_PERF_PG_PORT` names another port, which is what a measurement should use: a server of its own, with no other work on it), `ffmpeg` and `ffprobe` on the path, and no network.
 Files go under `~/.cache/cinomni-perf` (`CINOMNI_PERF_DATA` overrides it): the generated media fixtures, a library of
 hard links to them, and two folders of a thousand files each for the scan scenarios. A seed makes the same catalogue every time;
 the ids of accounts, versions and streams come from the product's own factories and are the only thing that differs.
