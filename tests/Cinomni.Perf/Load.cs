@@ -32,7 +32,8 @@ internal sealed class Load(HostProcess host, Db db, Manifest manifest, Options o
     private readonly TimeSpan _beat = TimeSpan.FromSeconds(options.GetInt("progress-seconds", 2));
 
     public async Task<JsonObject> ViewersAsync(
-        string name, IReadOnlyList<(Api Api, string Kind)> viewers, TimeSpan window, Func<Task<JsonObject>>? alongside = null)
+        string name, IReadOnlyList<(Api Api, string Kind)> viewers, TimeSpan window, Func<Task<JsonObject>>? alongside = null,
+        Func<int, Task<Sample>>? openHome = null)
     {
         Console.WriteLine($"  load {name}: {string.Join(", ", viewers.Select(v => v.Kind))} for {window.TotalSeconds:F0}s{(alongside is null ? string.Empty : " with a library scan")}");
         var calm = await new MachineMeter(host).WaitForCalmAsync(options.GetInt("calm-cores-tenths", 5) / 10.0, TimeSpan.FromSeconds(options.GetInt("calm-wait-seconds", 90)));
@@ -44,6 +45,7 @@ internal sealed class Load(HostProcess host, Db db, Manifest manifest, Options o
         var serveMs = new List<double>();
         var startMs = new List<double>();
         var firstMediaMs = new List<double>();
+        var homeMs = new List<double>();
         var failures = new List<string>();
         var reports = 0;
         var errors = 0;
@@ -120,6 +122,25 @@ internal sealed class Load(HostProcess host, Db db, Manifest manifest, Options o
             await session.StopAsync();
         }).ToList();
 
+        // Somebody else opening Home every other second while the rest watch, so a page that is dear to answer shows here.
+        if (openHome is not null)
+        {
+            tasks.Add(Task.Run(async () =>
+            {
+                for (var visit = 0; Stopwatch.GetElapsedTime(started) < window; visit++)
+                {
+                    var sample = await openHome(visit);
+                    lock (gate)
+                    {
+                        homeMs.Add(sample.Ms);
+                        errors += sample.Status is 200 ? 0 : 1;
+                    }
+
+                    await Task.Delay(TimeSpan.FromSeconds(2));
+                }
+            }));
+        }
+
         await Task.WhenAll(tasks);
         JsonObject? scan = null;
         if (scanTask is not null)
@@ -146,6 +167,7 @@ internal sealed class Load(HostProcess host, Db db, Manifest manifest, Options o
             ["firstMediaMs"] = Stats.Summarise(firstMediaMs),
             ["progressReportMs"] = Stats.Summarise(progressMs),
             ["serveMs"] = Stats.Summarise(serveMs),
+            ["homeMs"] = Stats.Summarise(homeMs),
             ["reports"] = reports,
             ["errors"] = errors,
             ["failures"] = new JsonArray(failures.Select(f => (JsonNode)f).ToArray()),

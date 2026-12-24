@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Cinomni.Acquisition.Persistence;
 using Cinomni.Catalog.Contracts;
 using Cinomni.Catalog.Persistence;
 using Cinomni.Host;
@@ -25,16 +26,13 @@ namespace Cinomni.Perf;
 
 /// <summary>
 /// Builds the L2 catalogue: 1,000 films, 100 series, 5,000 episodes and about 6,000 library files with their streams,
-/// targets, progress for three viewers, collections with grants, notifications and requests. Everything goes through the
+/// targets, goals, progress for three viewers, collections with grants, notifications and requests; <c>--films</c> and
+/// <c>--series</c> ask for another size, fifty episodes to a series. Everything goes through the
 /// modules' own contexts, in the rollup state the product itself maintains, and every id and value is a function of
 /// its number, so two seeds are the same catalogue.
 /// </summary>
 internal sealed class Seeder(Options options)
 {
-    private const int Movies = 1_000;
-
-    private const int Series = 100;
-
     private const int SeasonsPerSeries = 5;
 
     private const int EpisodesPerSeason = 10;
@@ -51,6 +49,10 @@ internal sealed class Seeder(Options options)
     private readonly DateTimeOffset _anchor = options.Get("anchor") is { } text
         ? DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal)
         : new DateTimeOffset(DateTimeOffset.UtcNow.Date, TimeSpan.Zero);
+
+    private readonly int _films = options.GetInt("films", 1_000);
+
+    private readonly int _series = options.GetInt("series", 100);
 
     private readonly Dictionary<string, Guid> _ids = [];
 
@@ -103,12 +105,13 @@ internal sealed class Seeder(Options options)
             $"seed: {catalogue.Counts.Movies} films, {catalogue.Counts.Series} series, {catalogue.Counts.Episodes} episodes, {catalogue.Counts.Assets} assets, "
             + $"{catalogue.Counts.Versions} versions, {catalogue.Counts.Streams} streams, {catalogue.Counts.Targets} targets after {watch.Elapsed.TotalSeconds:F1}s");
 
+        var goals = await SeedGoalsAsync(services.GetRequiredService<AcquisitionDbContext>(), catalogue);
         await SeedPictureAreasAsync(playback, catalogue);
         var progress = await SeedProgressAsync(playback, catalogue, users);
         var other = await SeedNotificationsAndRequestsAsync(services, catalogue, users);
-        Console.WriteLine($"seed: {progress} progress rows, {other.Notifications} notifications, {other.Requests} requests");
+        Console.WriteLine($"seed: {goals} goals, {progress} progress rows, {other.Notifications} notifications, {other.Requests} requests");
 
-        var manifest = Manifest(database, catalogue, users, collections, progress, other);
+        var manifest = Manifest(database, catalogue, users, collections, goals, progress, other);
         var manifestPath = Path.Combine(settings.DataRoot, $"manifest-{database}.json");
         await File.WriteAllTextAsync(manifestPath, Json.Write(manifest));
         Console.WriteLine($"seed: done in {watch.Elapsed.TotalSeconds:F1}s, manifest {manifestPath}");
@@ -196,9 +199,10 @@ internal sealed class Seeder(Options options)
         var tiny = Fixtures.PathOf(Fixtures.TinyName);
         var episodeRefs = new List<EpisodeRef>();
 
-        for (var index = 0; index < Movies + Series; index++)
+        for (var index = 0; index < _films + _series; index++)
         {
-            var isSeries = index % 11 == 10;
+            // The series spread evenly among the films: with the usual sizes, every eleventh title.
+            var isSeries = (index + 1L) * _series / (_films + _series) > (long)index * _series / (_films + _series);
             var number = isSeries ? seriesIds.Count + 1 : movieIds.Count + 1;
             var added = _anchor.AddDays(-700).AddHours(index * 11.0);
             var workId = Det.Id(isSeries ? "series" : "movie", number, added);
@@ -406,6 +410,7 @@ internal sealed class Seeder(Options options)
             CreatedAt = movie.AddedAt,
         });
         counts.Targets++;
+        counts.Goals.Add((targetId, movie.Id, movie.Id, assetId, movie.AddedAt));
         return new AssetRef(assetId, movie.Id, current.Id);
     }
 
@@ -528,11 +533,17 @@ internal sealed class Seeder(Options options)
 
                 if (!hasAsset)
                 {
+                    if (aired)
+                    {
+                        counts.Goals.Add((targetId, series.Id, episodeId, null, air));
+                    }
+
                     episodes.Add(new EpisodeRef(episodeId, series.Id, seasonNumber, ep, null, aired));
                     continue;
                 }
 
                 var assetId = Det.Id("asset-episode", key, air.AddDays(1));
+                counts.Goals.Add((targetId, series.Id, episodeId, assetId, air));
                 var folder = Path.Combine("Series", $"{series.Title} ({series.Year})", $"Season {seasonNumber:D2}");
                 var relative = Path.Combine(folder, $"{series.Title} - S{seasonNumber:D2}E{ep:D2}.mp4");
                 var full = Path.Combine(settings.LibraryRoot, relative);
@@ -631,6 +642,46 @@ internal sealed class Seeder(Options options)
         playback.ChangeTracker.Clear();
     }
 
+    /// <summary>
+    /// The library as one that Cinomni acquired itself: a finished goal for everything that has a file, and one for every
+    /// aired episode without: four in five still searching, the rest given up. None is in the middle of a download, so
+    /// nothing is supervised while the tool measures.
+    /// </summary>
+    private async Task<int> SeedGoalsAsync(AcquisitionDbContext acquisition, Catalogue catalogue)
+    {
+        var made = 0;
+        async Task AddAsync(Guid target, Guid work, Guid unit, Guid? asset, DateTimeOffset at)
+        {
+            var goal = AcquisitionIntent.Create(target, work, "All", at, maxAttempts: 1, unit);
+            goal.Plan(at.AddMinutes(1));
+            if (asset is { } arrived)
+            {
+                goal.MarkSatisfiedExternally(arrived, at.AddHours(2));
+            }
+            else if (made % 5 == 0)
+            {
+                goal.SelectCandidate(unit, $"perf:{unit}", "https://indexer.example/release", at.AddHours(1));
+                goal.MarkDownloadFailed("The release could not be downloaded.", at.AddHours(3));
+            }
+
+            acquisition.Intents.Add(goal);
+            if (++made % 500 == 0)
+            {
+                await acquisition.SaveChangesAsync();
+                acquisition.ChangeTracker.Clear();
+            }
+        }
+
+        foreach (var goal in catalogue.Counts.Goals)
+        {
+            await AddAsync(goal.Target, goal.Work, goal.Unit, goal.Asset, goal.At);
+        }
+
+        await acquisition.SaveChangesAsync();
+        acquisition.ChangeTracker.Clear();
+        return made;
+    }
+
     private async Task<int> SeedProgressAsync(PlaybackDbContext playback, Catalogue catalogue, Users users)
     {
         var rows = 0;
@@ -642,7 +693,7 @@ internal sealed class Seeder(Options options)
             // Twelve films part way through, eighty finished.
             for (var i = 0; i < 92; i++)
             {
-                var movie = catalogue.Movies[10 + Det.Pick(v, 1000 + i, Movies - 10)];
+                var movie = catalogue.Movies[10 + Det.Pick(v, 1000 + i, _films - 10)];
                 if (!seen.Add(movie.Asset.Asset))
                 {
                     continue;
@@ -719,7 +770,7 @@ internal sealed class Seeder(Options options)
             var at = _anchor.AddHours(-i * 3);
             var recipient = i % 3 == 0 ? users.Viewers[i / 3 % 3] : (Guid?)null;
             var adminOnly = i % 3 == 1;
-            var movie = catalogue.Movies[Det.Pick(i, 1, Movies)];
+            var movie = catalogue.Movies[Det.Pick(i, 1, _films)];
             made.Add(NotificationRecord.Create(
                 $"perf:{i}", types[i % types.Length], (NotificationSeverity)(1 + i % 4),
                 $"Notice {i}", $"Something happened to a title, number {i}.", movie.Id, adminOnly, at, recipient));
@@ -768,7 +819,7 @@ internal sealed class Seeder(Options options)
     }
 
     private JsonObject Manifest(
-        string database, Catalogue catalogue, Users users, Collections collections, int progress, (int Notifications, int Requests) other)
+        string database, Catalogue catalogue, Users users, Collections collections, int goals, int progress, (int Notifications, int Requests) other)
     {
         var playable = new JsonObject
         {
@@ -792,6 +843,7 @@ internal sealed class Seeder(Options options)
                 ["versions"] = catalogue.Counts.Versions,
                 ["streams"] = catalogue.Counts.Streams,
                 ["targets"] = catalogue.Counts.Targets,
+                ["goals"] = goals,
                 ["progress"] = progress,
                 ["notifications"] = other.Notifications,
                 ["requests"] = other.Requests,
@@ -859,5 +911,8 @@ internal sealed class Seeder(Options options)
 
         /// <summary>The version each asset plays and its frame height, for the picture-area rows an installed library already has.</summary>
         public List<(Guid Version, Guid Asset, int Height)> Current { get; } = [];
+
+        /// <summary>What had to be found: the target, what it is of, and the asset that ended the search if one did.</summary>
+        public List<(Guid Target, Guid Work, Guid Unit, Guid? Asset, DateTimeOffset At)> Goals { get; } = [];
     }
 }

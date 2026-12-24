@@ -157,6 +157,9 @@ internal sealed class HostProcess : IAsyncDisposable
         return new ProcessReading((user + system) / ClockTicksPerSecond, rss, peak, threads, DateTimeOffset.UtcNow);
     }
 
+    /// <summary>Forgets the most memory the process has held, so that <see cref="ProcessReading.PeakRssBytes"/> counts from here.</summary>
+    public void ResetPeakMemory() => File.WriteAllText($"/proc/{Pid}/clear_refs", "5");
+
     private static long Kilobytes(string line) =>
         long.Parse(line.Split(':')[1].Trim().Split(' ')[0], CultureInfo.InvariantCulture) * 1024;
 

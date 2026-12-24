@@ -12,7 +12,7 @@ internal sealed record ReadScenario(string Group, string Name, string Actor, int
 /// </summary>
 internal static class Scenarios
 {
-    private static readonly string[] Words = ["amber", "harbour", "silent", "winter", "copper", "orchard", "lantern", "meridian"];
+    public static readonly string[] Words = ["amber", "harbour", "silent", "winter", "copper", "orchard", "lantern", "meridian"];
 
     public sealed record Inputs(IReadOnlyList<string> Films, IReadOnlyList<string> Series, IReadOnlyList<string> Targets);
 
@@ -27,7 +27,7 @@ internal static class Scenarios
     private static List<string> Ids(JsonNode? items) =>
         items is JsonArray array ? array.Select(i => i!["id"]!.GetValue<string>()).ToList() : [];
 
-    public static List<ReadScenario> Build(Api member, Api ceiling, Api admin, Inputs inputs)
+    public static List<ReadScenario> Build(WebClient client, Api member, Api ceiling, Api admin, Inputs inputs)
     {
         string Film(int i) => inputs.Films[Math.Abs(i * 7 + 3) % inputs.Films.Count];
         string Show(int i) => inputs.Series[Math.Abs(i * 5 + 1) % inputs.Series.Count];
@@ -39,17 +39,15 @@ internal static class Scenarios
             // What any request costs before it does its own work: the session is found and the account read.
             new("floor", "identity.me", "member", 30, Measurer.Get(member, _ => "/api/identity/me")),
 
-            // Home: the four reads its first paint waits for (works, every asset, continue watching, the calendar).
+            // Home, whole and by the reads it is or was made of. The two that answer for the whole library are still served.
+            new("home", "home.page", "member", 30, _ => client.HomeAsync(member, administrator: false)),
+            new("home", "home.page", "admin", 30, _ => client.HomeAsync(admin, administrator: true)),
             new("home", "catalog.works.all", "member", 30, works),
             new("home", "catalog.works.all", "ceiling", 30, Measurer.Get(ceiling, _ => "/api/catalog/works")),
             new("home", "catalog.works.all", "admin", 30, Measurer.Get(admin, _ => "/api/catalog/works")),
             new("home", "library.assets.all", "member", 30, Measurer.Get(member, _ => "/api/library/assets")),
             new("home", "playback.continue", "member", 30, Measurer.Get(member, _ => "/api/playback/continue?limit=24")),
             new("home", "monitoring.calendar", "member", 30, Measurer.Get(member, _ => "/api/monitoring/calendar")),
-            new("home", "home.first-paint", "member", 30, Measurer.Together(member, _ =>
-                ["/api/catalog/works", "/api/library/assets", "/api/playback/continue?limit=24", "/api/monitoring/calendar"])),
-            new("home", "home.first-paint", "admin", 30, Measurer.Together(admin, _ =>
-                ["/api/catalog/works", "/api/library/assets", "/api/playback/continue?limit=24", "/api/monitoring/calendar", "/api/catalog/import-list"])),
 
             // Library: a page at a time, the way the library view walks it.
             new("library", "catalog.page.first", "member", 30, Measurer.Get(member, _ => "/api/catalog/works/page?offset=0&limit=100")),
@@ -60,8 +58,8 @@ internal static class Scenarios
             new("library", "catalog.facets", "member", 30, Measurer.Get(member, _ => "/api/catalog/works/facets")),
             new("library", "catalog.collections", "member", 30, Measurer.Get(member, _ => "/api/catalog/collections")),
 
-            // Search as typed: the web client reads the whole list once and filters it in the browser (that read is
-            // catalog.works.all); these are the same keystrokes asked of the server's own bounded page.
+            // Search: the field as it opens, and as somebody types.
+            new("search", "search.open", "member", 30, _ => client.SearchOpenAsync(member)),
             new("search", "catalog.search.keystroke", "member", 40, Measurer.Get(member, i =>
             {
                 var word = Word(Math.Abs(i) / 6);
@@ -101,16 +99,12 @@ internal static class Scenarios
                 return new Sample(elapsed, all.Max(r => r.HeadersMs), all.Sum(r => r.Bytes), all.FirstOrDefault(r => r.Status >= 500)?.Status ?? 200);
             }),
 
-            // Calendar, activity, bell: each page asks for the whole list of works as well.
-            new("calendar", "calendar.page", "member", 30, Measurer.Together(member, _ => ["/api/monitoring/calendar", "/api/catalog/works"])),
+            // Calendar, activity, bell.
+            new("calendar", "calendar.page", "member", 30, _ => client.CalendarAsync(member)),
             new("activity", "monitoring.targets.all", "admin", 30, Measurer.Get(admin, _ => "/api/monitoring/targets")),
-            new("activity", "activity.page", "admin", 30, Measurer.Together(admin, _ =>
-            [
-                "/api/acquisition/intents", "/api/catalog/works", "/api/monitoring/targets", "/api/downloads/", "/api/downloads/tunnel", "/api/downloads/waiting",
-            ])),
+            new("activity", "activity.page", "admin", 30, _ => client.ActivityAsync(admin)),
             new("bell", "notifications.unread-count", "member", 30, Measurer.Get(member, _ => "/api/notifications/unread-count")),
-            new("bell", "notifications.open", "member", 30, Measurer.Together(member, _ =>
-                ["/api/notifications/?unreadOnly=false&limit=50", "/api/catalog/works"])),
+            new("bell", "notifications.open", "member", 30, _ => client.NotificationsAsync(member)),
             new("bell", "requests.pending-count", "admin", 30, Measurer.Get(admin, _ => "/api/requests/pending-count")),
 
             // Viewing state.

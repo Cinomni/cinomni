@@ -30,6 +30,12 @@ internal static class Compare
 
         Line($"A: {a["label"]} ({a["startedAt"]})   B: {b["label"]} ({b["startedAt"]})");
         Line();
+        if (a["pages"] is JsonArray pagesA && b["pages"] is JsonArray pagesB)
+        {
+            Pages(pagesA, pagesB, Line);
+            return Written(text, markdownPath);
+        }
+
         Line("## Reads (ms; B relative to A)");
         Line();
         Line("| scenario | actor | n | median A | median B | B/A | min A | min B | B/A | p95 A | p95 B | cpu ms A | cpu ms B | rows A | rows B | others A | others B | bytes same | in-run pass spread A | B |");
@@ -130,12 +136,34 @@ internal static class Compare
         Line($"Scan of the first folder: A {a["scan"]!["alone"]!["filesPerSecond"]} files/s, B {b["scan"]!["alone"]!["filesPerSecond"]} files/s.");
         Line($"Drain: A {a["drain"]!["secondsToEmpty"]} s, B {b["drain"]!["secondsToEmpty"]} s.");
 
+        return Written(text, markdownPath);
+    }
+
+    private static int Written(StringBuilder text, string? markdownPath)
+    {
         if (markdownPath is not null)
         {
             File.WriteAllText(markdownPath, text.ToString());
         }
 
         return 0;
+    }
+
+    /// <summary>Two results of <c>pages</c>: every page with what it cost in each, A first.</summary>
+    private static void Pages(JsonArray a, JsonArray b, Action<string> line)
+    {
+        line("| page | account | median ms | p95 ms | bytes | gzip | brotli | requests | commands | rows read | cpu ms | peak MB, one | peak MB, four | errors |");
+        line("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+        var byKey = b.ToDictionary(page => Key(page!), page => page!);
+        foreach (var page in a.OfType<JsonNode>().Where(page => byKey.ContainsKey(Key(page))))
+        {
+            var other = byKey[Key(page)];
+            string Both(Func<JsonNode, JsonNode?> read) => $"{Format(Number(read(page)))} -> {Format(Number(read(other)))}";
+            line(
+                $"| {page["name"]} | {page["actor"]} | {Both(p => p["ms"]!["median"])} | {Both(p => p["ms"]!["p95"])} | {Both(p => p["bytes"])} "
+                + $"| {Both(p => p["bytesGzip"])} | {Both(p => p["bytesBrotli"])} | {Both(p => p["requests"])} | {Both(p => p["commands"])} "
+                + $"| {Both(p => p["rowsRead"])} | {Both(p => p["hostCpuMs"])} | {Both(p => p["peakRssMb"])} | {Both(p => p["peakRssMbTogether"])} | {Both(p => p["errors"])} |");
+        }
     }
 
     private static double Ratio(double a, double b) => a > 0 ? b / a : double.NaN;

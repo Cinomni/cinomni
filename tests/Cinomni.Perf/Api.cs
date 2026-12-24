@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -33,6 +34,9 @@ internal sealed class Api : IDisposable
     public string Username { get; }
 
     public string Token { get; private set; } = string.Empty;
+
+    /// <summary>What the client says it can unpack. Null asks for plain answers, so that a size is the size of the content.</summary>
+    public string? AcceptEncoding { get; set; }
 
     public static async Task<Api> LoginAsync(Uri baseAddress, string username, string? password = null)
     {
@@ -75,9 +79,9 @@ internal sealed class Api : IDisposable
             request.Headers.Range = RangeHeaderValue.Parse(range);
         }
 
-        if (acceptEncoding is not null)
+        if ((acceptEncoding ?? AcceptEncoding) is { } encodings)
         {
-            request.Headers.AcceptEncoding.ParseAdd(acceptEncoding);
+            request.Headers.AcceptEncoding.ParseAdd(encodings);
         }
 
         var start = Stopwatch.GetTimestamp();
@@ -90,12 +94,32 @@ internal sealed class Api : IDisposable
 
             // Bytes on the wire are what the server sent; a client that decodes would hold more.
             var wire = response.Content.Headers.ContentLength ?? bytes.Length;
-            return new Reply((int)response.StatusCode, headers, total, wire, bytes);
+            return new Reply((int)response.StatusCode, headers, total, wire, Unpack(bytes, response.Content.Headers.ContentEncoding.FirstOrDefault()));
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
             return new Reply(0, 0, Stopwatch.GetElapsedTime(start).TotalMilliseconds, 0, Encoding.UTF8.GetBytes(exception.Message));
         }
+    }
+
+    /// <summary>Unpacked after the clock has stopped: a browser does it while the bytes arrive, and this measures the server.</summary>
+    private static byte[] Unpack(byte[] bytes, string? encoding)
+    {
+        using var packed = new MemoryStream(bytes);
+        using Stream? plain = encoding switch
+        {
+            "br" => new BrotliStream(packed, CompressionMode.Decompress),
+            "gzip" => new GZipStream(packed, CompressionMode.Decompress),
+            _ => null,
+        };
+        if (plain is null)
+        {
+            return bytes;
+        }
+
+        using var content = new MemoryStream();
+        plain.CopyTo(content);
+        return content.ToArray();
     }
 
     public void Dispose() => _http.Dispose();

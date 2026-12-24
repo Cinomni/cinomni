@@ -19,6 +19,7 @@ internal sealed class Runner(Options options)
         var seedDb = options.Get("seed-database", Defaults.SeedDatabase);
         var runDb = options.Get("database", Defaults.RunDatabase);
         var port = options.GetInt("port", 5371);
+        var client = WebClient.From(options);
         Directory.CreateDirectory(outFolder);
 
         var settings = new HostSettings(runDb, Defaults.DataRoot);
@@ -32,6 +33,7 @@ internal sealed class Runner(Options options)
             ["label"] = options.Get("label", "run"),
             ["startedAt"] = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
             ["quick"] = _quick,
+            ["client"] = client.Name,
             ["environment"] = await DescribeEnvironmentAsync(hostDll, options),
             ["seed"] = manifest.Raw["counts"]!.DeepClone(),
             ["machineAtStart"] = Machine(),
@@ -94,7 +96,7 @@ internal sealed class Runner(Options options)
         };
 
         var inputs = await Scenarios.DiscoverAsync(viewer1, admin);
-        var reads = Scenarios.Build(viewer1, viewer3, admin, inputs);
+        var reads = Scenarios.Build(client, viewer1, viewer3, admin, inputs);
 
         Console.WriteLine("  reads");
         result["reads"] = await measurer.RunAllAsync(reads);
@@ -110,7 +112,9 @@ internal sealed class Runner(Options options)
         var loads = new JsonArray();
         loads.Add(await load.ViewersAsync("viewers.1.direct", [(viewer1, "direct")], window));
         loads.Add(await load.ViewersAsync("viewers.2.direct", [(viewer1, "direct"), (viewer2, "direct")], window));
-        loads.Add(await load.ViewersAsync("viewers.3.direct", [(viewer1, "direct"), (viewer2, "direct"), (viewer3, "direct")], window));
+        loads.Add(await load.ViewersAsync(
+            "viewers.3.direct", [(viewer1, "direct"), (viewer2, "direct"), (viewer3, "direct")], window,
+            openHome: _ => client.HomeAsync(viewer1, administrator: false)));
         loads.Add(await load.ViewersAsync(
             "viewers.3.mixed", [(viewer1, "direct"), (viewer2, "remux"), (viewer3, "convert")], window));
 
@@ -120,7 +124,8 @@ internal sealed class Runner(Options options)
         var viewers3 = new (Api, string)[] { (viewer1, "direct"), (viewer2, "direct"), (viewer3, "direct") };
         loads.Add(await load.ViewersAsync(
             "viewers.3.direct+scan", viewers3, window,
-            () => Load.ScanAsync(admin, host, "Scan B", Path.Combine(settings.ScanRoot, "b"))));
+            () => Load.ScanAsync(admin, host, "Scan B", Path.Combine(settings.ScanRoot, "b")),
+            _ => client.HomeAsync(viewer1, administrator: false)));
         result["scan"] = new JsonObject { ["alone"] = scanA };
         result["load"] = loads;
 
@@ -135,7 +140,7 @@ internal sealed class Runner(Options options)
         {
             await load.ViewersAsync(
                 $"round.{round}", [(viewer1, "direct"), (viewer2, "remux"), (viewer3, "convert")], TimeSpan.FromSeconds(_quick ? 8 : 15));
-            foreach (var scenario in reads.Where(r => r.Name is "home.first-paint" or "catalog.page.first" or "notifications.open").Take(4))
+            foreach (var scenario in reads.Where(r => r.Name is "home.page" or "catalog.page.first" or "notifications.open").Take(4))
             {
                 for (var i = 0; i < 3; i++)
                 {
@@ -180,7 +185,7 @@ internal sealed class Runner(Options options)
     }
 
     /// <summary>What else the machine was doing: the load average and how many processes of the kinds that matter were not ours.</summary>
-    private static JsonObject Machine()
+    internal static JsonObject Machine()
     {
         var load = File.ReadAllText("/proc/loadavg").Split(' ');
         var others = Directory.EnumerateDirectories("/proc")
@@ -424,7 +429,7 @@ internal sealed class Runner(Options options)
         return new JsonObject { ["checks"] = checks, ["secondsToQuiet"] = Stats.Round(Stopwatch.GetElapsedTime(start).TotalSeconds) };
     }
 
-    private static async Task<JsonObject> DescribeEnvironmentAsync(string hostDll, Options options)
+    internal static async Task<JsonObject> DescribeEnvironmentAsync(string hostDll, Options options)
     {
         string Cpu()
         {
@@ -459,7 +464,7 @@ internal sealed class Runner(Options options)
             ["hostBuild"] = hostDll.Contains("/Release/", StringComparison.Ordinal) ? "Release" : "Debug",
             ["hostDll"] = hostDll,
             ["revision"] = options.Get("revision", revision),
-            ["note"] = "Postgres is shared with whatever else runs on this machine; the tool is started through the build lock so no other build or test suite runs meanwhile",
+            ["note"] = "the server and the processors may be shared: otherProcessesCores says what everything else used during each measurement",
         };
     }
 }

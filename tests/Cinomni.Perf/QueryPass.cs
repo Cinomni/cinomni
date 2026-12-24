@@ -11,30 +11,18 @@ namespace Cinomni.Perf;
 /// </summary>
 internal static partial class QueryPass
 {
+    private const string CountDatabase = "cinomni_perf_count";
+
     public static async Task<JsonObject> RunAsync(
         Options options, string hostDll, HostSettings main, string seedDb, string outFolder, int port, Manifest manifest)
     {
-        var countDb = "cinomni_perf_count";
-        await Db.CloneAsync(seedDb, countDb);
-        var settings = new HostSettings(countDb, main.DataRoot);
-        var logPath = Path.Combine(outFolder, "host-queries.log");
-        if (File.Exists(logPath))
-        {
-            File.Delete(logPath);
-        }
-
-        var extra = new Dictionary<string, string>
-        {
-            ["Logging:LogLevel:Microsoft.EntityFrameworkCore.Database.Command"] = "Information",
-            ["Logging:Console:FormatterOptions:IncludeScopes"] = "true",
-        };
-        await using var host = new HostProcess(hostDll, settings, port, logPath, extra);
-        await host.StartAsync(TimeSpan.FromMinutes(2));
+        await using var host = await StartLoggingHostAsync(hostDll, main, seedDb, outFolder, port);
+        var logPath = host.LogPath;
         using var admin = await Api.LoginAsync(host.BaseAddress, Defaults.AdminName);
         using var viewer1 = await Api.LoginAsync(host.BaseAddress, Defaults.ViewerName(1));
         using var viewer3 = await Api.LoginAsync(host.BaseAddress, Defaults.ViewerName(3));
         var inputs = await Scenarios.DiscoverAsync(viewer1, admin);
-        var scenarios = Scenarios.Build(viewer1, viewer3, admin, inputs);
+        var scenarios = Scenarios.Build(WebClient.From(options), viewer1, viewer3, admin, inputs);
 
         var results = new JsonArray();
         foreach (var scenario in scenarios)
@@ -71,7 +59,43 @@ internal static partial class QueryPass
             return new Sample(reply.TotalMs, reply.HeadersMs, reply.Bytes, reply.Status);
         }));
         await host.StopAsync();
-        return new JsonObject { ["database"] = countDb, ["scenarios"] = results };
+        return new JsonObject { ["database"] = CountDatabase, ["scenarios"] = results };
+    }
+
+    /// <summary>The same count for the pages of the web client alone, by page and account.</summary>
+    public static async Task<Dictionary<string, JsonObject>> CountPagesAsync(
+        WebClient client, string hostDll, HostSettings main, string seedDb, string outFolder, int port)
+    {
+        await using var host = await StartLoggingHostAsync(hostDll, main, seedDb, outFolder, port);
+        using var admin = await Api.LoginAsync(host.BaseAddress, Defaults.AdminName);
+        using var member = await Api.LoginAsync(host.BaseAddress, Defaults.ViewerName(1));
+        var counted = new Dictionary<string, JsonObject>();
+        foreach (var (name, actor, call) in client.Pages(member, admin))
+        {
+            await call(0);
+            counted[$"{name}@{actor}"] = await CountAsync(host.LogPath, $"{name}@{actor}", () => call(1));
+        }
+
+        return counted;
+    }
+
+    private static async Task<HostProcess> StartLoggingHostAsync(string hostDll, HostSettings main, string seedDb, string outFolder, int port)
+    {
+        await Db.CloneAsync(seedDb, CountDatabase);
+        var logPath = Path.Combine(outFolder, "host-queries.log");
+        if (File.Exists(logPath))
+        {
+            File.Delete(logPath);
+        }
+
+        var extra = new Dictionary<string, string>
+        {
+            ["Logging:LogLevel:Microsoft.EntityFrameworkCore.Database.Command"] = "Information",
+            ["Logging:Console:FormatterOptions:IncludeScopes"] = "true",
+        };
+        var host = new HostProcess(hostDll, new HostSettings(CountDatabase, main.DataRoot), port, logPath, extra);
+        await host.StartAsync(TimeSpan.FromMinutes(2));
+        return host;
     }
 
     private static async Task<JsonObject> CountAsync(string logPath, string name, Func<Task<Sample>> call)
