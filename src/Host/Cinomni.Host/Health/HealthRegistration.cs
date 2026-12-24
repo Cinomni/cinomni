@@ -1,5 +1,6 @@
 using Cinomni.Downloads.Engine;
 using Cinomni.Host.Observability;
+using Cinomni.Host.Operations;
 using Cinomni.Host.Storage;
 using Cinomni.Import.Application;
 using Cinomni.Kernel.Storage;
@@ -59,6 +60,9 @@ internal static class HealthRegistration
 
         // What a module asks before it writes. Replaces the always-allowed default the platform registers
         // for compositions that have nothing to watch.
+        // What the diagnostic report and the setup checklist count, read from the modules' contracts.
+        services.AddScoped<InstallationFacts>();
+        services.AddSingleton<LibraryAssetCount>();
         services.AddSingleton<StorageSimulation>();
         services.AddSingleton<StorageGuard>();
 
