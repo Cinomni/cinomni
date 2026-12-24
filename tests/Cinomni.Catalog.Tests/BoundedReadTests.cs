@@ -1,3 +1,4 @@
+using Cinomni.Catalog.Application;
 using Cinomni.Catalog.Contracts;
 using Cinomni.Kernel.Identifiers;
 using Cinomni.Kernel.Security;
@@ -167,6 +168,18 @@ public sealed class BoundedReadTests : IAsyncLifetime
         Assert.Equal(
             ["Star Trek", "Star Wars", "Lone Star", "A Star Is Born"],
             await TitlesAsync(new WorkListQuery(Term: "star", Sort: WorkSort.Relevance)));
+    }
+
+    /// <summary>What PostgreSQL has no text for: a NUL, and half a character left by the limit on the length.</summary>
+    [Fact]
+    public async Task A_search_for_what_cannot_be_text_finds_nothing_instead_of_failing()
+    {
+        await AddMovieAsync("Star Wars");
+
+        Assert.Equal(["Star Wars"], await TitlesAsync(new WorkListQuery(Term: "st\0ar", Sort: WorkSort.Relevance)));
+        Assert.Equal(["Star Wars"], await TitlesAsync(new WorkListQuery(Term: "\0", Sort: WorkSort.Relevance)));
+        Assert.Empty(await TitlesAsync(new WorkListQuery(Term: new string('a', WorkListFilter.MaxTermLength - 1) + "\U0001F600")));
+        Assert.Empty(await TitlesAsync(new WorkListQuery(Genre: "Dra\0ma")));
     }
 
     [Fact]

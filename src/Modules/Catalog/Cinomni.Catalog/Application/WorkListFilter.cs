@@ -32,7 +32,9 @@ internal static class WorkListFilter
 
         if (!string.IsNullOrEmpty(query.Genre))
         {
-            works = works.Where(w => w.Genres.Contains(query.Genre));
+            // No genre has a NUL in its name, and PostgreSQL refuses to be asked for one.
+            var genre = query.Genre.Replace("\0", string.Empty);
+            works = genre.Length == query.Genre.Length ? works.Where(w => w.Genres.Contains(genre)) : works.Where(w => false);
         }
 
         if (query.Pinned is { } pinned)
@@ -85,7 +87,8 @@ internal static class WorkListFilter
 
     private static string? Literal(string? term)
     {
-        var trimmed = term?.Trim();
+        // PostgreSQL has no text with a NUL in it and refuses the query.
+        var trimmed = term?.Replace("\0", string.Empty).Trim();
         if (string.IsNullOrEmpty(trimmed))
         {
             return null;
@@ -93,7 +96,8 @@ internal static class WorkListFilter
 
         if (trimmed.Length > MaxTermLength)
         {
-            trimmed = trimmed[..MaxTermLength];
+            // Never half a character: what is outside the basic plane takes two places.
+            trimmed = trimmed[..(char.IsHighSurrogate(trimmed[MaxTermLength - 1]) ? MaxTermLength - 1 : MaxTermLength)];
         }
 
         return trimmed.Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_");
