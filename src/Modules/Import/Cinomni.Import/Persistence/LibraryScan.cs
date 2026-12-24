@@ -203,6 +203,11 @@ public sealed class LibraryScan
 /// <summary>What one batch of a scan counted.</summary>
 public sealed class ScanTally
 {
+    private readonly Dictionary<LibrarySkipReason, SkippedNames> _leftOut = [];
+
+    /// <summary>What was left out, by reason: every entry counted, and the first names of each.</summary>
+    public IReadOnlyDictionary<LibrarySkipReason, SkippedNames> LeftOut => _leftOut;
+
     public int Seen { get; set; }
 
     public int New { get; set; }
@@ -219,13 +224,44 @@ public sealed class ScanTally
 
     public int Duplicates { get; set; }
 
-    public int Skipped { get; set; }
+    public int Skipped { get; private set; }
 
-    public int Links { get; set; }
+    public int Links { get; private set; }
 
     public int Failed { get; set; }
 
     public int Missing { get; set; }
 
     public int Adopted { get; set; }
+
+    public void LeaveOut(LibrarySkipReason reason, string relativePath)
+    {
+        if (reason is LibrarySkipReason.Link or LibrarySkipReason.OtherName)
+        {
+            Links++;
+        }
+        else
+        {
+            Skipped++;
+        }
+
+        if (!_leftOut.TryGetValue(reason, out var names))
+        {
+            _leftOut[reason] = names = new SkippedNames();
+        }
+
+        names.Add(relativePath);
+    }
+
+    /// <summary>What the walk counted, to add a batch to: the batch may be tried more than once.</summary>
+    public ScanTally Copy()
+    {
+        var copy = new ScanTally { Skipped = Skipped, Links = Links };
+        foreach (var (reason, names) in _leftOut)
+        {
+            copy._leftOut[reason] = names.Copy();
+        }
+
+        return copy;
+    }
 }

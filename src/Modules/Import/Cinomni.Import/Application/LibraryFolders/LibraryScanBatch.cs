@@ -58,7 +58,7 @@ public sealed class LibraryScanBatch(
                 await unitOfWork.ExecuteAsync(
                     async token =>
                     {
-                        var tally = Copy(counted);
+                        var tally = counted.Copy();
                         foreach (var finding in findings)
                         {
                             await ApplyAsync(root, session, finding, tally, token);
@@ -66,6 +66,7 @@ public sealed class LibraryScanBatch(
 
                         var scan = await dbContext.LibraryScans.FirstAsync(row => row.Id == scanId, token);
                         scan.Advance(tally, cursor);
+                        await KeepSkippedAsync(scanId, tally, token);
                         if (findings.Any(finding => finding.Kind == FindingKind.Settling))
                         {
                             scan.Remark(
@@ -426,10 +427,13 @@ public sealed class LibraryScanBatch(
         switch (finding.Kind)
         {
             case FindingKind.OtherName:
-                tally.Links++;
+                tally.LeaveOut(LibrarySkipReason.OtherName, finding.Entry.RelativePath);
                 return;
-            case FindingKind.Tiny or FindingKind.Settling:
-                tally.Skipped++;
+            case FindingKind.Tiny:
+                tally.LeaveOut(LibrarySkipReason.TooSmall, finding.Entry.RelativePath);
+                return;
+            case FindingKind.Settling:
+                tally.LeaveOut(LibrarySkipReason.Settling, finding.Entry.RelativePath);
                 return;
         }
 
@@ -516,6 +520,30 @@ public sealed class LibraryScanBatch(
         return tracked.Version == known.Version
             ? tracked
             : throw new DbUpdateConcurrencyException("A library file changed while the scan was reading it.");
+    }
+
+    /// <summary>
+    /// Adds what the batch left out to what the scan already kept. In the batch's own transaction, with the
+    /// point the scan reached, so a scan that is picked up again counts nothing twice.
+    /// </summary>
+    private async Task KeepSkippedAsync(Guid scanId, ScanTally tally, CancellationToken cancellationToken)
+    {
+        if (tally.LeftOut.Count == 0)
+        {
+            return;
+        }
+
+        var kept = await dbContext.LibraryScanSkips.Where(skip => skip.ScanId == scanId)
+            .ToDictionaryAsync(skip => skip.Reason, cancellationToken);
+        foreach (var (reason, names) in tally.LeftOut)
+        {
+            if (!kept.TryGetValue(reason, out var skip))
+            {
+                skip = dbContext.LibraryScanSkips.Add(new LibraryScanSkip { ScanId = scanId, Reason = reason }).Entity;
+            }
+
+            skip.Add(names);
+        }
     }
 
     private static void Count(LibraryFile file, ScanTally tally)
@@ -743,6 +771,4 @@ public sealed class LibraryScanBatch(
             file.MarkFailed(inspection.Problem!, inspection.Detail);
         }
     }
-
-    private static ScanTally Copy(ScanTally counted) => new() { Skipped = counted.Skipped, Links = counted.Links };
 }

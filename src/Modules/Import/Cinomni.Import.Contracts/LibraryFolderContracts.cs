@@ -41,6 +41,52 @@ public enum LibraryScanState
     Failed = 5,
 }
 
+/// <summary>
+/// Why a scan left an entry of a folder out, in the order a person looking for a film would ask. Persisted as
+/// text, so members are only ever appended with an explicit value.
+/// </summary>
+public enum LibrarySkipReason
+{
+    /// <summary>A video too small to be a film or an episode.</summary>
+    TooSmall = 1,
+
+    /// <summary>A video that was still being written or had just arrived. The next scan looks at it.</summary>
+    Settling = 2,
+
+    /// <summary>A sample, a trailer or another extra, by the name of the file.</summary>
+    ExtraFile = 3,
+
+    /// <summary>A folder of extras, samples or subtitles, by its whole name.</summary>
+    ExtraFolder = 4,
+
+    /// <summary>A second name of a file that is already counted.</summary>
+    OtherName = 5,
+
+    /// <summary>A symbolic link, which is never followed.</summary>
+    Link = 6,
+
+    /// <summary>A folder deeper than a scan goes.</summary>
+    TooDeep = 7,
+
+    /// <summary>A folder Cinomni keeps for itself: downloads, caches or the recycle folder.</summary>
+    ReservedFolder = 8,
+
+    /// <summary>A folder the filesystem or a storage appliance keeps for itself.</summary>
+    SystemFolder = 9,
+
+    /// <summary>A name that starts with a dot.</summary>
+    Hidden = 10,
+
+    /// <summary>A download that is not finished, by its extension.</summary>
+    PartialDownload = 11,
+
+    /// <summary>Not a video by its extension: subtitles, pictures, notes.</summary>
+    NotVideo = 12,
+
+    /// <summary>Neither a file, a folder nor a link: a socket or a device.</summary>
+    SpecialFile = 13,
+}
+
 /// <summary>What a running scan is doing.</summary>
 public enum LibraryScanPhase
 {

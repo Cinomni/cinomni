@@ -115,6 +115,12 @@ public static class LibraryFolderEndpoints
                 ? Results.Ok(ToScanDto(scan))
                 : Failure(LibraryFolderErrors.ScanNotFound));
 
+        // Every entry is counted and only the first names of each reason are kept, so both numbers are said.
+        group.MapGet("/scans/{id:guid}/skipped", async (Guid id, LibraryFolderQuery query, CancellationToken cancellationToken) =>
+            await query.GetScanAsync(id, cancellationToken) is { } scan
+                ? Results.Ok(ToSkippedDto(scan, await query.ListSkippedAsync(id, cancellationToken)))
+                : Failure(LibraryFolderErrors.ScanNotFound));
+
         group.MapPost("/scans/{id:guid}/cancel", async (Guid id, LibraryScanService scans, CancellationToken cancellationToken) =>
         {
             var cancelled = await scans.CancelAsync(id, cancellationToken);
@@ -267,6 +273,15 @@ public static class LibraryFolderEndpoints
         createdAt = scan.CreatedAt,
         startedAt = scan.StartedAt,
         finishedAt = scan.FinishedAt,
+    };
+
+    private static object ToSkippedDto(LibraryScan scan, IReadOnlyList<LibraryScanSkip> skips) => new
+    {
+        total = scan.Skipped + scan.Links,
+        namesPerReason = LibraryScanSkip.PathsKept,
+        // False when part of the scan ran before the names were kept: the total then covers more than the reasons do.
+        complete = skips.Sum(skip => skip.Total) == scan.Skipped + scan.Links,
+        reasons = skips.Select(skip => new { reason = skip.Reason.ToString(), total = skip.Total, paths = skip.Paths }),
     };
 
     private static object ToFileDto(LibraryFile file, IReadOnlyDictionary<Guid, LibraryFileLocation> originals)

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Enumeration;
 using System.Text;
+using Cinomni.Import.Contracts;
 
 namespace Cinomni.Import.Files;
 
@@ -83,9 +84,13 @@ public sealed class LocalLibraryFileReader : ILibraryFileReader
             var outcome = FileStats.TryRead(fullPath, followLinks: false, out var stat);
             if (outcome == FileStatOutcome.Found && stat.Kind == FileStatKind.Directory)
             {
-                if (walk.IsSkippedFolder(name) || excluded.Contains(fullPath) || folder.Depth + 1 >= walk.MaxDepth)
+                var skip = walk.SkipFolder(name)
+                    ?? (excluded.Contains(fullPath) ? LibrarySkipReason.ReservedFolder
+                        : folder.Depth + 1 >= walk.MaxDepth ? LibrarySkipReason.TooDeep
+                        : null);
+                if (skip is not null)
                 {
-                    yield return new LibraryEntry(LibraryEntryKind.Skipped, relativePath);
+                    yield return new LibraryEntry(LibraryEntryKind.Skipped, relativePath, Skip: skip);
                 }
                 else if (Encoding.UTF8.GetByteCount(fullPath) > walk.MaxPathBytes)
                 {
@@ -123,9 +128,11 @@ public sealed class LocalLibraryFileReader : ILibraryFileReader
             return new LibraryEntry(LibraryEntryKind.Link, relativePath);
         }
 
-        if (walk.IsSkippedFile(name) || (outcome == FileStatOutcome.Found && stat.Kind == FileStatKind.Other))
+        var skip = walk.SkipFile(name)
+            ?? (outcome == FileStatOutcome.Found && stat.Kind == FileStatKind.Other ? LibrarySkipReason.SpecialFile : null);
+        if (skip is not null)
         {
-            return new LibraryEntry(LibraryEntryKind.Skipped, relativePath);
+            return new LibraryEntry(LibraryEntryKind.Skipped, relativePath, Skip: skip);
         }
 
         if (outcome != FileStatOutcome.Found)

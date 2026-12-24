@@ -50,6 +50,11 @@ public sealed class LibraryFolderQuery(ImportDbContext dbContext, ManagedLibrary
     public Task<LibraryScan?> GetScanAsync(Guid id, CancellationToken cancellationToken = default) =>
         dbContext.LibraryScans.AsNoTracking().FirstOrDefaultAsync(scan => scan.Id == id, cancellationToken);
 
+    /// <summary>What a scan left out, by reason. Empty for one that left nothing out, and for one that ran before names were kept.</summary>
+    public async Task<IReadOnlyList<LibraryScanSkip>> ListSkippedAsync(Guid scanId, CancellationToken cancellationToken = default) =>
+        [.. (await dbContext.LibraryScanSkips.AsNoTracking().Where(skip => skip.ScanId == scanId).ToListAsync(cancellationToken))
+            .OrderBy(skip => skip.Reason)];
+
     /// <param name="text">Part of the path or of the title, whatever its case.</param>
     public async Task<LibraryFilePage> PageFilesAsync(
         Guid? rootId,

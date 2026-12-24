@@ -15,6 +15,7 @@ vi.mock('@/api/endpoints', () => ({
     updateRoot: vi.fn(),
     removeRoot: vi.fn(),
     scans: vi.fn(),
+    skipped: vi.fn(),
     startScan: vi.fn(),
     cancelScan: vi.fn(),
     confirmMissing: vi.fn(),
@@ -209,6 +210,51 @@ describe('LibraryFoldersPage', () => {
     // Assert
     expect(bar).toHaveAttribute('aria-valuenow', '25')
     expect(libraryFoldersApi.cancelScan).toHaveBeenCalledWith('scan-1')
+  })
+
+  it('names_what_the_last_scan_skipped_under_its_reason_and_says_when_there_is_more', async () => {
+    // Arrange
+    const user = userEvent.setup()
+    vi.mocked(libraryFoldersApi.roots).mockResolvedValue([aRoot({ lastScan: aScan({ skipped: 1201, links: 1 }) })])
+    vi.mocked(libraryFoldersApi.skipped).mockResolvedValue({
+      total: 1202, namesPerReason: 2, complete: true,
+      reasons: [
+        { reason: 'ExtraFile', total: 1, paths: ['Heat (1995)/Heat-trailer.mkv'] },
+        { reason: 'Link', total: 1, paths: ['shortcut.mkv'] },
+        { reason: 'NotVideo', total: 1200, paths: ['a.jpg', 'b.jpg'] },
+      ],
+    })
+    renderWithProviders(<LibraryFoldersPage />)
+
+    // Act
+    await user.click(await screen.findByText('Skipped'))
+
+    // Assert
+    expect(libraryFoldersApi.skipped).toHaveBeenCalledWith('scan-1')
+    const extras = await screen.findByRole('region', { name: /Samples, trailers and other extras/ })
+    expect(within(extras).getByText('Heat (1995)/Heat-trailer.mkv')).toBeInTheDocument()
+    expect(within(extras).queryByText(/The first/)).not.toBeInTheDocument()
+    const others = screen.getByRole('region', { name: /Not videos/ })
+    expect(within(others).getByText('(1200)')).toBeInTheDocument()
+    expect(within(others).getByText('The first 2 of 1200.')).toBeInTheDocument()
+    expect(screen.queryByText(/Scan again to see them/)).not.toBeInTheDocument()
+  })
+
+  it('says_so_when_a_scan_ran_before_the_skipped_names_were_kept', async () => {
+    vi.mocked(libraryFoldersApi.roots).mockResolvedValue([aRoot({ lastScan: aScan({ skipped: 12 }) })])
+    vi.mocked(libraryFoldersApi.skipped).mockResolvedValue({ total: 12, namesPerReason: 50, complete: false, reasons: [] })
+
+    renderWithProviders(<LibraryFoldersPage />)
+
+    expect(await screen.findByText(/This scan skipped 12 entries/)).toHaveTextContent('Scan again to see them')
+  })
+
+  it('offers_no_list_when_the_scan_skipped_nothing', async () => {
+    renderWithProviders(<LibraryFoldersPage />)
+
+    expect(await screen.findByText('Last scan finished')).toBeInTheDocument()
+    expect(screen.queryByText('Skipped')).not.toBeInTheDocument()
+    expect(libraryFoldersApi.skipped).not.toHaveBeenCalled()
   })
 
   it('does_not_say_a_folder_holds_no_video_while_it_is_still_being_read', async () => {

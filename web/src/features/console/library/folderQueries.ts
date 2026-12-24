@@ -8,6 +8,7 @@ export const FOLDER_KEYS = {
   roots: ['library-folders', 'roots'] as const,
   files: ['library-folders', 'files'] as const,
   scans: (rootId: string) => ['library-folders', 'scans', rootId] as const,
+  skipped: (scanId: string) => ['library-folders', 'skipped', scanId] as const,
 }
 
 /** Whether anything about a folder is still moving, which is what makes the page ask again. */

@@ -55,6 +55,10 @@ internal static class LabActions
         lab.WithAsync<ImportDbContext, LibraryScan>(database =>
             database.LibraryScans.AsNoTracking().SingleAsync(scan => scan.Id == scanId));
 
+    /// <summary>What a scan left out, as the console reads it.</summary>
+    public static Task<IReadOnlyList<LibraryScanSkip>> SkippedAsync(this LibraryLab lab, Guid scanId) =>
+        lab.WithAsync<LibraryFolderQuery, IReadOnlyList<LibraryScanSkip>>(query => query.ListSkippedAsync(scanId));
+
     public static Task<List<LibraryFile>> FilesAsync(this LibraryLab lab, Guid rootId) =>
         lab.WithAsync<ImportDbContext, List<LibraryFile>>(database => database.LibraryFiles.AsNoTracking()
             .Where(file => file.RootId == rootId).OrderBy(file => file.RelativePath).ToListAsync());

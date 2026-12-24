@@ -230,6 +230,7 @@ public sealed class ApiAuthorizationTests
             "GET /api/imports/library/roots/{id}",
             "GET /api/imports/library/roots/{id}/scans",
             "GET /api/imports/library/scans/{id}",
+            "GET /api/imports/library/scans/{id}/skipped",
             "GET /api/imports/library/suggestions",
             "PATCH /api/imports/library/roots/{id}",
             "POST /api/imports/library/files/adopt",

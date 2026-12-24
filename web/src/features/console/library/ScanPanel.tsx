@@ -9,6 +9,7 @@ import { Button } from '@/ui/Button'
 import { Disclosure } from '@/ui/Disclosure'
 import { isActiveScan, scanReasonText } from './folderLabels'
 import { FOLDER_KEYS, useInvalidateFolders, useStartScan } from './folderQueries'
+import { SkippedList } from './SkippedList'
 
 const SCAN_TONE: Record<LibraryScan['state'], Tone> = {
   Queued: 'info',
@@ -168,6 +169,7 @@ export function ScanPanel({ root }: { root: LibraryRoot }) {
         </div>
       )}
 
+      {scan && !active && <SkippedList scan={scan} />}
       <ScanHistory rootId={root.id} />
     </section>
   )

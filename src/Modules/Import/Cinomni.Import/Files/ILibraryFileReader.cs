@@ -1,3 +1,5 @@
+using Cinomni.Import.Contracts;
+
 namespace Cinomni.Import.Files;
 
 /// <summary>Whether a library folder can be read at all right now.</summary>
@@ -55,22 +57,26 @@ public enum LibraryEntryKind
 }
 
 /// <param name="ChangedAt">When the file last changed in any way, landing under this name included.</param>
+/// <param name="Skip">Why it was left out; only on a <see cref="LibraryEntryKind.Skipped"/> entry.</param>
 public sealed record LibraryEntry(
     LibraryEntryKind Kind,
     string RelativePath,
     long Size = 0,
     DateTimeOffset ModifiedAt = default,
     string? Identity = null,
-    DateTimeOffset ChangedAt = default);
+    DateTimeOffset ChangedAt = default,
+    LibrarySkipReason? Skip = null);
 
 /// <summary>How to walk a library folder.</summary>
 /// <param name="After">Resume after this path, in the order the walk itself uses.</param>
+/// <param name="SkipFolder">Why a folder of this name is left out, or null to read it.</param>
+/// <param name="SkipFile">Why a file of this name is left out, or null to look at it.</param>
 /// <param name="Excluded">Folders of Cinomni's own that must not be read even if they lie inside.</param>
 public sealed record LibraryWalk(
     string Root,
     string? After,
-    Func<string, bool> IsSkippedFolder,
-    Func<string, bool> IsSkippedFile,
+    Func<string, LibrarySkipReason?> SkipFolder,
+    Func<string, LibrarySkipReason?> SkipFile,
     IReadOnlyCollection<string> Excluded,
     int MaxDepth,
     int MaxPathBytes,

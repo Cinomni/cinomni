@@ -28,6 +28,8 @@ public sealed class ImportDbContext(DbContextOptions<ImportDbContext> options)
 
     public DbSet<LibraryScan> LibraryScans => Set<LibraryScan>();
 
+    public DbSet<LibraryScanSkip> LibraryScanSkips => Set<LibraryScanSkip>();
+
     public DbSet<LibraryFile> LibraryFiles => Set<LibraryFile>();
 
     public DbSet<LibraryWork> LibraryWorks => Set<LibraryWork>();
@@ -138,6 +140,13 @@ public sealed class ImportDbContext(DbContextOptions<ImportDbContext> options)
             .HasFilter("state IN ('Queued', 'Running')")
             .HasDatabaseName("ux_library_scans_active");
         scan.HasIndex(x => new { x.RootId, x.CreatedAt }).HasDatabaseName("ix_library_scans_root_created");
+
+        var skip = modelBuilder.Entity<LibraryScanSkip>();
+        skip.ToTable("library_scan_skips");
+        skip.HasKey(x => new { x.ScanId, x.Reason });
+        skip.Property(x => x.Reason).HasConversion<string>().HasMaxLength(20);
+        // Deleted with its scan: only the last scans of a folder are kept.
+        skip.HasOne<LibraryScan>().WithMany().HasForeignKey(x => x.ScanId).OnDelete(DeleteBehavior.Cascade);
 
         var file = modelBuilder.Entity<LibraryFile>();
         file.ToTable("library_files");

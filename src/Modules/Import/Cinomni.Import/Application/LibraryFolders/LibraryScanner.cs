@@ -154,8 +154,8 @@ public sealed class LibraryScanner(
         var walk = new LibraryWalk(
             root.Path,
             scan.Cursor,
-            filter.IsSkippedFolder,
-            filter.IsSkippedFile,
+            filter.SkipFolder,
+            filter.SkipFile,
             [.. await ReservedPathsAsync(root, cancellationToken)],
             options.MaxDepth,
             options.MaxPathBytes,
@@ -175,11 +175,11 @@ public sealed class LibraryScanner(
                     return ScanOutcome.Failed;
                 case LibraryEntryKind.TooMany:
                     return await FailTooManyAsync(scan.Id, $"One folder has more than {options.MaxEntriesPerFolder} entries.", cancellationToken);
-                case LibraryEntryKind.Skipped:
-                    tally.Skipped++;
+                case LibraryEntryKind.Skipped when entry.Skip is { } reason:
+                    tally.LeaveOut(reason, entry.RelativePath);
                     break;
                 case LibraryEntryKind.Link:
-                    tally.Links++;
+                    tally.LeaveOut(LibrarySkipReason.Link, entry.RelativePath);
                     break;
                 default:
                     entries.Add(entry);

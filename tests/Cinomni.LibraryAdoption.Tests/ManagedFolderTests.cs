@@ -90,6 +90,8 @@ public sealed class ManagedFolderTests : IAsyncLifetime
 
         Assert.Equal((1, LibraryReasons.FilesSettling), (scan.Seen, scan.Reason));
         Assert.DoesNotContain(await _lab.FilesAsync(_managed), known => known.RelativePath == Path);
+        var arriving = Assert.Single(await _lab.SkippedAsync(scan.Id));
+        Assert.Equal((LibrarySkipReason.Settling, Path), (arriving.Reason, Assert.Single(arriving.Paths)));
 
         _lab.Clock.Advance(TimeSpan.FromMinutes(10));
         scan = await _lab.ScanAsync(_managed);

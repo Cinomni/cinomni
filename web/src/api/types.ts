@@ -2079,6 +2079,33 @@ export interface LibraryScan {
   finishedAt: string | null
 }
 
+/** Why a scan skipped an entry of the folder. */
+export type LibrarySkipReason =
+  | 'TooSmall'
+  | 'Settling'
+  | 'ExtraFile'
+  | 'ExtraFolder'
+  | 'OtherName'
+  | 'Link'
+  | 'TooDeep'
+  | 'ReservedFolder'
+  | 'SystemFolder'
+  | 'Hidden'
+  | 'PartialDownload'
+  | 'NotVideo'
+  | 'SpecialFile'
+
+/**
+ * What a scan skipped. Totals are exact; `paths` holds the first `namesPerReason` names of each reason,
+ * relative to the folder. `complete` is false when part of the scan ran before the names were kept.
+ */
+export interface LibraryScanSkipped {
+  total: number
+  namesPerReason: number
+  complete: boolean
+  reasons: { reason: LibrarySkipReason; total: number; paths: string[] }[]
+}
+
 /** File counts by state, keyed by the state's name with a lower-case first letter. */
 export type LibraryStateCounts = Record<
   'matched' | 'needsReview' | 'adopting' | 'registered' | 'duplicate' | 'ignored' | 'missing' | 'failed',

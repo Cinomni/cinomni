@@ -132,6 +132,30 @@ public sealed class LibraryFolderHttpTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task What_a_scan_left_out_is_named_with_its_reason_and_never_with_an_absolute_path()
+    {
+        var films = Path.Combine(Media, "films");
+        await File.WriteAllTextAsync(Path.Combine(films, "notes.txt"), "notes");
+        await File.WriteAllTextAsync(Path.Combine(films, "Paper Lantern (2004)-trailer.mkv"), "a trailer");
+        var root = await SendAsync(HttpMethod.Post, "/roots", new { name = "Old films", path = films }, HttpStatusCode.Created);
+        var scan = await SendAsync(HttpMethod.Post, $"/roots/{Text(root, "id")}/scans", null, HttpStatusCode.Accepted);
+        var finished = await UntilAsync($"/scans/{Text(scan, "id")}", state => Text(state, "phase") == "Done");
+
+        var skipped = await GetAsync($"/scans/{Text(scan, "id")}/skipped");
+
+        Assert.Equal((3, 3), (Number(finished, "skipped"), Number(skipped, "total")));
+        Assert.True(skipped.GetProperty("complete").GetBoolean());
+        Assert.Equal(
+            ["ExtraFile 1 Paper Lantern (2004)-trailer.mkv", "ExtraFolder 1 extra", "NotVideo 1 notes.txt"],
+            skipped.GetProperty("reasons").EnumerateArray().Select(group =>
+                $"{Text(group, "reason")} {Number(group, "total")} {string.Join('|', group.GetProperty("paths").EnumerateArray().Select(path => path.GetString()))}"));
+        Assert.DoesNotContain(_directory.FullName, skipped.GetRawText(), StringComparison.Ordinal);
+        Assert.Equal(
+            "import.library_scan_not_found",
+            await RefusalAsync(HttpMethod.Get, $"/scans/{Guid.NewGuid()}/skipped", null, HttpStatusCode.NotFound));
+    }
+
+    [Fact]
     public async Task Whatever_cannot_be_done_says_so_with_its_own_status()
     {
         Assert.Equal("import.library_path_system", await RefusalAsync(HttpMethod.Post, "/roots", new { path = "/etc" }, HttpStatusCode.BadRequest));

@@ -1,4 +1,5 @@
 using System.Runtime.Versioning;
+using Cinomni.Import.Contracts;
 using Cinomni.Import.Files;
 
 namespace Cinomni.Import.Tests;
@@ -64,7 +65,9 @@ public sealed class LibraryFileReaderTests : IDisposable
     {
         Write("1/2/3/deep.mkv");
         Write("1/2/fine.mkv");
-        Assert.Equal(["1/2/fine.mkv"], Files(Walk(maxDepth: 3)));
+        var shallow = Walk(maxDepth: 3).ToList();
+        Assert.Equal(["1/2/fine.mkv"], Files(shallow));
+        Assert.Equal(["TooDeep 1/2/3"], Skipped(shallow));
 
         Write($"{new string('x', 200)}.mkv");
         Assert.Contains(Walk(maxPathBytes: _root.Length + 100), entry => entry.Kind == LibraryEntryKind.PathTooLong);
@@ -87,7 +90,7 @@ public sealed class LibraryFileReaderTests : IDisposable
         var entries = Walk(excluded: [Path.Combine(_root, "staging")]).ToList();
 
         Assert.Equal(["films/film.mkv"], Files(entries));
-        Assert.Equal(["skip me", "staging"], entries.Where(entry => entry.Kind == LibraryEntryKind.Skipped).Select(entry => entry.RelativePath));
+        Assert.Equal(["ExtraFolder skip me", "ReservedFolder staging"], Skipped(entries));
     }
 
     [Fact]
@@ -160,12 +163,15 @@ public sealed class LibraryFileReaderTests : IDisposable
         _reader.Walk(new LibraryWalk(
             _root,
             after,
-            IsSkippedFolder: name => name == "skip me",
-            IsSkippedFile: name => !name.EndsWith(".mkv", StringComparison.Ordinal),
+            SkipFolder: name => name == "skip me" ? LibrarySkipReason.ExtraFolder : null,
+            SkipFile: name => name.EndsWith(".mkv", StringComparison.Ordinal) ? null : LibrarySkipReason.NotVideo,
             excluded ?? [],
             maxDepth,
             maxPathBytes,
             maxEntries));
+
+    private static IEnumerable<string> Skipped(IEnumerable<LibraryEntry> entries) =>
+        entries.Where(entry => entry.Kind == LibraryEntryKind.Skipped).Select(entry => $"{entry.Skip} {entry.RelativePath}");
 
     private static List<string> Files(IEnumerable<LibraryEntry> entries) =>
         [.. entries.Where(entry => entry.Kind == LibraryEntryKind.File).Select(entry => entry.RelativePath)];

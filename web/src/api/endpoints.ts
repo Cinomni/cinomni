@@ -27,6 +27,7 @@ import type {
   LibraryFolderSuggestions,
   LibraryRoot,
   LibraryScan,
+  LibraryScanSkipped,
   ImportJobSummary,
   PathRepairReport,
   PathRepairRunAccepted,
@@ -520,6 +521,7 @@ export const libraryFoldersApi = {
   /** Answers 202: the folder's files leave the library in the background. Nothing is deleted from the disk. */
   removeRoot: (id: string) => api.del<void>(`${LIBRARY_FOLDERS}/roots/${id}`),
   scans: (rootId: string) => api.get<LibraryScan[]>(`${LIBRARY_FOLDERS}/roots/${rootId}/scans`),
+  skipped: (scanId: string) => api.get<LibraryScanSkipped>(`${LIBRARY_FOLDERS}/scans/${scanId}/skipped`),
   startScan: (rootId: string) => api.post<LibraryScan>(`${LIBRARY_FOLDERS}/roots/${rootId}/scans`),
   cancelScan: (scanId: string) => api.post<void>(`${LIBRARY_FOLDERS}/scans/${scanId}/cancel`),
   /** Starts a new scan that looks again and then marks what it still does not find. */

@@ -74,6 +74,11 @@ very small files (under 50 MiB for a film and 8 MiB for an episode, `Import__Min
 `Import__MinEpisodeBytes`). Links to a file already seen count as the same file, and a link that leaves the folder is
 skipped.
 
+**Skipped**, under the result of the last scan, lists these entries by reason. Look there first when a file you
+expected is not in the table. Each reason has its exact total and the first 50 names, relative to the folder. The
+list is kept with the scan, so it is still there after a restart, and only administrators can read it. A scan made
+before this release has the totals and no names; scan again to get them.
+
 ## Review what Cinomni understood
 
 The table shows each file with the path inside the folder, **Understood as** (title, year, season and

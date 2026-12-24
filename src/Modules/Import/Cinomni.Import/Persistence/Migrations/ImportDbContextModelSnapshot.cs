@@ -797,6 +797,32 @@ namespace Cinomni.Import.Persistence.Migrations
                     b.ToTable("library_scans", "import");
                 });
 
+            modelBuilder.Entity("Cinomni.Import.Persistence.LibraryScanSkip", b =>
+                {
+                    b.Property<Guid>("ScanId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("scan_id");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("reason");
+
+                    b.PrimitiveCollection<string[]>("Paths")
+                        .IsRequired()
+                        .HasColumnType("text[]")
+                        .HasColumnName("paths");
+
+                    b.Property<int>("Total")
+                        .HasColumnType("integer")
+                        .HasColumnName("total");
+
+                    b.HasKey("ScanId", "Reason")
+                        .HasName("pk_library_scan_skips");
+
+                    b.ToTable("library_scan_skips", "import");
+                });
+
             modelBuilder.Entity("Cinomni.Import.Persistence.LibraryWork", b =>
                 {
                     b.Property<Guid>("Id")
@@ -950,6 +976,16 @@ namespace Cinomni.Import.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_library_scans_library_roots_root_id");
+                });
+
+            modelBuilder.Entity("Cinomni.Import.Persistence.LibraryScanSkip", b =>
+                {
+                    b.HasOne("Cinomni.Import.Persistence.LibraryScan", null)
+                        .WithMany()
+                        .HasForeignKey("ScanId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_library_scan_skips_library_scans_scan_id");
                 });
 
             modelBuilder.Entity("Cinomni.Import.Persistence.ImportJob", b =>

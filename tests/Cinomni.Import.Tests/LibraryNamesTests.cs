@@ -39,31 +39,32 @@ public sealed class LibraryNamesTests
         Assert.Equal(isGeneric, LibraryTitles.IsGeneric(key));
 
     [Theory]
-    [InlineData("Extras", true)]
-    [InlineData("behind-the-scenes", true)]
-    [InlineData(".recycle", true)]
-    [InlineData("@eaDir", true)]
-    [InlineData("lost+found", true)]
+    [InlineData("Extras", LibrarySkipReason.ExtraFolder)]
+    [InlineData("behind-the-scenes", LibrarySkipReason.ExtraFolder)]
+    [InlineData(".recycle", LibrarySkipReason.ReservedFolder)]
+    [InlineData(".git", LibrarySkipReason.Hidden)]
+    [InlineData("@eaDir", LibrarySkipReason.SystemFolder)]
+    [InlineData("lost+found", LibrarySkipReason.SystemFolder)]
     // Titles that hold one of the words.
-    [InlineData("The Interview (2014)", false)]
-    [InlineData("Trailer Park Boys", false)]
-    [InlineData("Extras (2005)", false)]
-    public void Only_a_folder_whose_whole_name_says_extras_is_one(string folder, bool isSkipped) =>
-        Assert.Equal(isSkipped, new LibraryFolderFilter(new ImportOptions()).IsSkippedFolder(folder));
+    [InlineData("The Interview (2014)", null)]
+    [InlineData("Trailer Park Boys", null)]
+    [InlineData("Extras (2005)", null)]
+    public void Only_a_folder_whose_whole_name_says_extras_is_one(string folder, LibrarySkipReason? skip) =>
+        Assert.Equal(skip, new LibraryFolderFilter(new ImportOptions()).SkipFolder(folder));
 
     [Theory]
-    [InlineData("film.mkv", false)]
-    [InlineData("Sample Size (2010).mkv", true)]
-    [InlineData("Free Sample People (2010).mkv", false)]
-    [InlineData("film-sample.mkv", true)]
-    [InlineData("film-trailer.mp4", true)]
-    [InlineData("film.mkv.part", true)]
-    [InlineData("film.mkv.!qB", true)]
-    [InlineData(".film.mkv", true)]
-    [InlineData("film.srt", true)]
-    [InlineData("film", true)]
-    public void What_is_not_a_film_or_an_episode_is_left_out(string file, bool isSkipped) =>
-        Assert.Equal(isSkipped, new LibraryFolderFilter(new ImportOptions()).IsSkippedFile(file));
+    [InlineData("film.mkv", null)]
+    [InlineData("Sample Size (2010).mkv", LibrarySkipReason.ExtraFile)]
+    [InlineData("Free Sample People (2010).mkv", null)]
+    [InlineData("film-sample.mkv", LibrarySkipReason.ExtraFile)]
+    [InlineData("film-trailer.mp4", LibrarySkipReason.ExtraFile)]
+    [InlineData("film.mkv.part", LibrarySkipReason.PartialDownload)]
+    [InlineData("film.mkv.!qB", LibrarySkipReason.PartialDownload)]
+    [InlineData(".film.mkv", LibrarySkipReason.Hidden)]
+    [InlineData("film.srt", LibrarySkipReason.NotVideo)]
+    [InlineData("film", LibrarySkipReason.NotVideo)]
+    public void What_is_not_a_film_or_an_episode_is_left_out(string file, LibrarySkipReason? skip) =>
+        Assert.Equal(skip, new LibraryFolderFilter(new ImportOptions()).SkipFile(file));
 
     // -- information files ------------------------------------------------------------------------
 

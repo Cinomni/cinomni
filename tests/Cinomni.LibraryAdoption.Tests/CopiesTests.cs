@@ -154,6 +154,7 @@ public sealed class CopiesTests : IAsyncLifetime
 
         Assert.Equal((LibraryScanState.Completed, 1, 1), (scan.State, scan.Seen, scan.New));
         Assert.Equal(5, scan.Links);
+        Assert.Equal([(LibrarySkipReason.OtherName, 1), (LibrarySkipReason.Link, 4)], (await _lab.SkippedAsync(scan.Id)).Select(skip => (skip.Reason, skip.Total)));
         Assert.Single(await _lab.FilesAsync(_folder));
         Assert.Single(_lab.Probe.Asked);
 
