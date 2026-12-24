@@ -131,5 +131,5 @@ public sealed class User
         : new UserPermissions(CanRequest, RequestsAutoApproved, OpenRequestLimit, ContentCeiling, ContentCeilingRegion);
 
     public UserAccount ToAccount() =>
-        new(new UserId(Id), Username, Role, Permissions, IsDisabled, CreatedAt, LastLoginAt);
+        new(new UserId(Id), Username, Role, Permissions, IsDisabled, CreatedAt, LastLoginAt, TwoFactorEnabled);
 }

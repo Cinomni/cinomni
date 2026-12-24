@@ -73,7 +73,8 @@ public sealed record UserAccount(
     UserPermissions Permissions,
     bool IsDisabled,
     DateTimeOffset CreatedAt,
-    DateTimeOffset? LastLoginAt)
+    DateTimeOffset? LastLoginAt,
+    bool TwoFactorEnabled = false)
 {
     public bool IsAdministrator => Role == UserRole.Administrator;
 }

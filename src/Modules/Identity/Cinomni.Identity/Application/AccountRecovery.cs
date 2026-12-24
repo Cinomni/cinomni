@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using Cinomni.Identity.Contracts;
 using Cinomni.Identity.Persistence;
 using Cinomni.Identity.Security;
+using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Results;
 using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Transactions;
@@ -12,7 +13,7 @@ namespace Cinomni.Identity.Application;
 /// <summary>What the recovery of one account did, for the caller to audit without knowing how it was done.</summary>
 public sealed record RecoveryOutcome(string Username, bool IsAdministrator);
 
-/// <summary>What happened (<c>PasswordReset</c> or <c>TwoFactorReset</c>) and when.</summary>
+/// <summary>What happened (<c>PasswordReset</c>, <c>TwoFactorReset</c> or <c>BothReset</c>) and when.</summary>
 public sealed record RecoveryNotice(string Kind, DateTimeOffset At);
 
 /// <summary>
@@ -25,16 +26,17 @@ public interface IAccountRecovery
 {
     /// <summary>
     /// Puts a temporary password on the account. When <paramref name="temporaryPassword"/> is null one is
-    /// generated; the one in force is returned, and it is the only time it can be read.
+    /// generated; the one in force is returned, and it is the only time it can be read. The activity log
+    /// entry is written in the same transaction as the change, so neither exists without the other.
     /// </summary>
     Task<Result<string>> ResetPasswordAsync(
-        UserId target, UserId? actor, string? temporaryPassword, CancellationToken cancellationToken = default);
+        UserId target, UserId? actor, string? temporaryPassword, string? auditDetail = null, CancellationToken cancellationToken = default);
 
     /// <summary>Removes the second factor and its recovery codes.</summary>
-    Task<Result> ResetTwoFactorAsync(UserId target, UserId? actor, CancellationToken cancellationToken = default);
+    Task<Result> ResetTwoFactorAsync(UserId target, UserId? actor, string? auditDetail = null, CancellationToken cancellationToken = default);
 
     /// <summary>Ends every session of the account, including the playback running on them.</summary>
-    Task<Result> SignOutEverywhereAsync(UserId target, UserId? actor, CancellationToken cancellationToken = default);
+    Task<Result> SignOutEverywhereAsync(UserId target, UserId? actor, string? auditDetail = null, CancellationToken cancellationToken = default);
 
     /// <summary>What was done to the account that its member has not yet answered, or null.</summary>
     Task<RecoveryNotice?> GetNoticeAsync(UserId userId, CancellationToken cancellationToken = default);
@@ -47,12 +49,16 @@ public sealed class AccountRecovery(
     IdentityDbContext dbContext,
     IUnitOfWork unitOfWork,
     IEventBus eventBus,
+    IAdminAudit audit,
     IPasswordHasher passwordHasher,
     TimeProvider clock)
     : IAccountRecovery
 {
     public const string PasswordResetNotice = "PasswordReset";
     public const string TwoFactorResetNotice = "TwoFactorReset";
+
+    /// <summary>Both happened before the member answered: one notice has to say both.</summary>
+    public const string BothResetNotice = "BothReset";
 
     // Without the letters and digits that read alike (0/O, 1/l/I), since somebody reads this out loud.
     private const string TemporaryAlphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -88,7 +94,7 @@ public sealed class AccountRecovery(
     }
 
     public async Task<Result<string>> ResetPasswordAsync(
-        UserId target, UserId? actor, string? temporaryPassword, CancellationToken cancellationToken = default)
+        UserId target, UserId? actor, string? temporaryPassword, string? auditDetail = null, CancellationToken cancellationToken = default)
     {
         if (actor == target)
         {
@@ -108,6 +114,9 @@ public sealed class AccountRecovery(
             target,
             PasswordResetNotice,
             "password_reset",
+            "account.password_reset",
+            actor,
+            auditDetail,
             user =>
             {
                 user.PasswordHash = hash;
@@ -117,7 +126,7 @@ public sealed class AccountRecovery(
         return applied ? Result<string>.Success(password) : Result<string>.Failure(NotFound);
     }
 
-    public async Task<Result> ResetTwoFactorAsync(UserId target, UserId? actor, CancellationToken cancellationToken = default)
+    public async Task<Result> ResetTwoFactorAsync(UserId target, UserId? actor, string? auditDetail = null, CancellationToken cancellationToken = default)
     {
         if (actor == target)
         {
@@ -129,6 +138,9 @@ public sealed class AccountRecovery(
             target,
             TwoFactorResetNotice,
             "two_factor_reset",
+            "account.two_factor_reset",
+            actor,
+            auditDetail,
             user =>
             {
                 // A secret never confirmed is an abandoned enrollment: clearing it is still worth doing.
@@ -153,7 +165,7 @@ public sealed class AccountRecovery(
         return enrolled ? Result.Success() : Result.Failure(NotEnrolled);
     }
 
-    public async Task<Result> SignOutEverywhereAsync(UserId target, UserId? actor, CancellationToken cancellationToken = default)
+    public async Task<Result> SignOutEverywhereAsync(UserId target, UserId? actor, string? auditDetail = null, CancellationToken cancellationToken = default)
     {
         if (actor == target)
         {
@@ -175,6 +187,8 @@ public sealed class AccountRecovery(
             await dbContext.SpendPendingChallengesAsync(target, now, token);
             await dbContext.SaveChangesAsync(token);
             await eventBus.PublishAsync(new AccountAccessRevoked(target.Value, "signed_out"), token);
+            await audit.RecordAsync(
+                new AdminAuditEntry(actor?.Value, "account.signed_out_everywhere", "user", target.ToString(), Detail: auditDetail), token);
         }, cancellationToken);
 
         return found ? Result.Success() : Result.Failure(NotFound);
@@ -182,12 +196,15 @@ public sealed class AccountRecovery(
 
     /// <summary>
     /// The shared transaction: the change, every session and pending sign-in ended, the notice and the
-    /// forced change recorded, and the event that tells Playback — committed together, or not at all.
+    /// forced change recorded, the activity log entry, and the event that tells Playback — committed together, or not at all.
     /// </summary>
     private async Task<bool> ApplyAsync(
         UserId target,
         string notice,
         string reason,
+        string auditAction,
+        UserId? actor,
+        string? auditDetail,
         Func<User, bool> change,
         CancellationToken cancellationToken,
         Func<CancellationToken, Task>? beforeSave = null)
@@ -210,8 +227,19 @@ public sealed class AccountRecovery(
 
             var now = clock.GetUtcNow();
             user.MustChangePassword = true;
-            user.RecoveryNotice = notice;
-            user.RecoveryNoticeAt = now;
+            // A second recovery before the first was answered must not hide it: the member is told of both,
+            // and of the first one's date.
+            if (user.RecoveryNotice is null || user.RecoveryNotice == notice)
+            {
+                user.RecoveryNotice = notice;
+                user.RecoveryNoticeAt = now;
+            }
+            else
+            {
+                user.RecoveryNotice = BothResetNotice;
+                user.RecoveryNoticeAt ??= now;
+            }
+
             if (beforeSave is not null)
             {
                 await beforeSave(token);
@@ -221,6 +249,8 @@ public sealed class AccountRecovery(
             await dbContext.SpendPendingChallengesAsync(target, now, token);
             await dbContext.SaveChangesAsync(token);
             await eventBus.PublishAsync(new AccountAccessRevoked(target.Value, reason), token);
+            await audit.RecordAsync(
+                new AdminAuditEntry(actor?.Value, auditAction, "user", target.ToString(), Detail: auditDetail), token);
         }, cancellationToken);
 
         return found;

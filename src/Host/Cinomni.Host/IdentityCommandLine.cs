@@ -1,6 +1,5 @@
 using Cinomni.Identity.Application;
 using Cinomni.Identity.Contracts;
-using Cinomni.Kernel.Audit;
 
 namespace Cinomni.Host;
 
@@ -59,7 +58,6 @@ internal sealed record IdentityCommandLine(string Verb, string? Username, bool P
 
         await using var scope = services.CreateAsyncScope();
         var recovery = scope.ServiceProvider.GetRequiredService<IAccountRecovery>();
-        var audit = scope.ServiceProvider.GetRequiredService<IAdminAudit>();
 
         if (await recovery.FindAsync(Username, cancellationToken) is not { } target)
         {
@@ -72,16 +70,19 @@ internal sealed record IdentityCommandLine(string Verb, string? Username, bool P
             // Read from standard input, never from the argument list: arguments are visible to every
             // user of the machine in the process table.
             var chosen = PasswordFromStandardInput ? await input.ReadLineAsync(cancellationToken) : null;
-            var result = await recovery.ResetPasswordAsync(target, actor: null, chosen, cancellationToken);
+            if (PasswordFromStandardInput && chosen is null)
+            {
+                // Nothing was piped in. Going on would set a random password that nobody is shown.
+                Console.Error.WriteLine("No password was given on standard input. Nothing was changed.");
+                return UsageExitCode;
+            }
+
+            var result = await recovery.ResetPasswordAsync(target, actor: null, chosen, "command line", cancellationToken);
             if (result.IsFailure)
             {
                 Console.Error.WriteLine($"Not changed: {result.Error.Message}");
                 return 1;
             }
-
-            await audit.RecordAsync(
-                new AdminAuditEntry(null, "account.password_reset", "user", target.ToString(), Detail: "command line"),
-                cancellationToken);
 
             if (PasswordFromStandardInput)
             {
@@ -96,16 +97,13 @@ internal sealed record IdentityCommandLine(string Verb, string? Username, bool P
             return 0;
         }
 
-        var cleared = await recovery.ResetTwoFactorAsync(target, actor: null, cancellationToken);
+        var cleared = await recovery.ResetTwoFactorAsync(target, actor: null, "command line", cancellationToken);
         if (cleared.IsFailure)
         {
             Console.Error.WriteLine($"Not changed: {cleared.Error.Message}");
             return 1;
         }
 
-        await audit.RecordAsync(
-            new AdminAuditEntry(null, "account.two_factor_reset", "user", target.ToString(), Detail: "command line"),
-            cancellationToken);
         Console.WriteLine("Two-step sign-in was removed. The account was signed out everywhere and must choose a new password.");
         return 0;
     }

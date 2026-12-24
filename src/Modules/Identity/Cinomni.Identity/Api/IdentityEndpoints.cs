@@ -439,7 +439,7 @@ public static class IdentityEndpoints
             .RequireAuthorization(AuthorizationPolicies.Administrator);
 
         // Recovering somebody else's account. All three end every session the account holds and the
-        // sign-ins waiting on a code, and say so in the activity log. Never on your own account: the
+        // sign-ins waiting on a code, and say so in the activity log (written by the recovery itself, in its transaction). Never on your own account: the
         // normal password change and the sessions list are the way to do that, and a slip here would
         // otherwise lock the administrator who made it out of their own session.
         group.MapPost("/users/{id:guid}/password-reset", async (
@@ -447,17 +447,11 @@ public static class IdentityEndpoints
             ResetPasswordRequest? request,
             ClaimsPrincipal principal,
             IAccountRecovery recovery,
-            IAdminAudit audit,
             CancellationToken cancellationToken) =>
         {
             var result = await recovery.ResetPasswordAsync(
                 new UserId(id), Viewer.From(principal) is { } actor ? new UserId(actor.UserId) : null,
-                request?.TemporaryPassword, cancellationToken);
-            if (result.IsSuccess)
-            {
-                await audit.RecordAsync(Admin(principal, "account.password_reset", id.ToString()), cancellationToken);
-            }
-
+                request?.TemporaryPassword, cancellationToken: cancellationToken);
             // The temporary password is in this reply and nowhere else, ever: the audit and the log
             // carry only the fact.
             return result.IsSuccess
@@ -470,16 +464,10 @@ public static class IdentityEndpoints
             Guid id,
             ClaimsPrincipal principal,
             IAccountRecovery recovery,
-            IAdminAudit audit,
             CancellationToken cancellationToken) =>
         {
             var result = await recovery.ResetTwoFactorAsync(
-                new UserId(id), Viewer.From(principal) is { } actor ? new UserId(actor.UserId) : null, cancellationToken);
-            if (result.IsSuccess)
-            {
-                await audit.RecordAsync(Admin(principal, "account.two_factor_reset", id.ToString()), cancellationToken);
-            }
-
+                new UserId(id), Viewer.From(principal) is { } actor ? new UserId(actor.UserId) : null, cancellationToken: cancellationToken);
             return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
         })
             .RequireAuthorization(AuthorizationPolicies.Administrator);
@@ -488,16 +476,10 @@ public static class IdentityEndpoints
             Guid id,
             ClaimsPrincipal principal,
             IAccountRecovery recovery,
-            IAdminAudit audit,
             CancellationToken cancellationToken) =>
         {
             var result = await recovery.SignOutEverywhereAsync(
-                new UserId(id), Viewer.From(principal) is { } actor ? new UserId(actor.UserId) : null, cancellationToken);
-            if (result.IsSuccess)
-            {
-                await audit.RecordAsync(Admin(principal, "account.signed_out_everywhere", id.ToString()), cancellationToken);
-            }
-
+                new UserId(id), Viewer.From(principal) is { } actor ? new UserId(actor.UserId) : null, cancellationToken: cancellationToken);
             return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
         })
             .RequireAuthorization(AuthorizationPolicies.Administrator);
@@ -635,6 +617,7 @@ public static class IdentityEndpoints
         isDisabled = user.IsDisabled,
         createdAt = user.CreatedAt,
         lastLoginAt = user.LastLoginAt,
+        twoFactorEnabled = user.TwoFactorEnabled,
     };
 
     // Required on the wire: a body missing one of these was bound as null into a non-nullable string

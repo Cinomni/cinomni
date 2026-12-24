@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json;
+using Cinomni.Identity.Persistence;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Cinomni.Host.Tests;
@@ -228,11 +230,61 @@ public sealed class HouseholdRecoveryHttpTests
             Assert.True(body.RootElement.GetProperty("mustChangePassword").GetBoolean());
         }
 
+        // Nothing piped in: the account must be left as it is, not given a password nobody is shown.
+        var emptyInput = IdentityCommandLine.TryParse(["identity", "reset-password", "ana", "--password-stdin"]);
+        Assert.Equal(2, await emptyInput!.RunAsync(house.Host.Services, new StringReader(string.Empty)));
+        using (var untouched = await house.Host.SendAsync(HttpMethod.Get, "/api/identity/me", house.Ana.Token))
+        {
+            Assert.Equal(HttpStatusCode.OK, untouched.StatusCode);
+        }
+
         var unknown = IdentityCommandLine.TryParse(["identity", "reset-password", "nobody-here", "--password-stdin"]);
         Assert.Equal(1, await unknown!.RunAsync(house.Host.Services, new StringReader(NewPassword)));
         var usage = IdentityCommandLine.TryParse(["identity", "reset-password"]);
         Assert.Equal(2, await usage!.RunAsync(house.Host.Services, new StringReader(string.Empty)));
         var notEnrolled = IdentityCommandLine.TryParse(["identity", "reset-two-factor", "ana"]);
         Assert.Equal(1, await notEnrolled!.RunAsync(house.Host.Services, new StringReader(string.Empty)));
+    }
+
+    [Fact]
+    public async Task A_second_recovery_before_the_first_is_answered_is_told_together_and_each_one_is_logged()
+    {
+        await using var house = await Household.StartAsync($"{Database}_both");
+
+        using (var scope = house.Host.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
+            var ana = await db.Users.SingleAsync(u => u.Id == house.Ana.Id);
+            ana.TotpSecretCipher = [1, 2, 3];
+            ana.TotpSecretNonce = [4, 5, 6];
+            ana.TotpSecretKeyId = "test";
+            ana.TotpConfirmedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+        }
+
+        using var reset = await house.SendAsync(house.Admin, HttpMethod.Post, $"/api/identity/users/{house.Ana.Id}/password-reset", new { });
+        string temporary;
+        using (var body = await Household.JsonAsync(reset))
+        {
+            temporary = body.RootElement.GetProperty("temporaryPassword").GetString()!;
+        }
+
+        using (var cleared = await house.SendAsync(house.Admin, HttpMethod.Post, $"/api/identity/users/{house.Ana.Id}/two-factor/reset"))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, cleared.StatusCode);
+        }
+
+        var token = await house.TokenAsync("ana", temporary);
+        using (var me = await house.Host.SendAsync(HttpMethod.Get, "/api/identity/me", token))
+        using (var body = await Household.JsonAsync(me))
+        {
+            Assert.Equal("BothReset", body.RootElement.GetProperty("recoveryNotice").GetProperty("kind").GetString());
+        }
+
+        // The entries are written with the change itself, so a recovery is never without its record.
+        using var audit = await house.SendAsync(house.Admin, HttpMethod.Get, "/api/operations/audit?limit=50");
+        var text = await audit.Content.ReadAsStringAsync();
+        Assert.Contains("account.password_reset", text, StringComparison.Ordinal);
+        Assert.Contains("account.two_factor_reset", text, StringComparison.Ordinal);
     }
 }
