@@ -237,8 +237,9 @@ export async function adoptOwnMovie(api: Api, folder: string, fixture: string, t
 
 /**
  * Removes every work of this name, files included, so a journey starts from a title nobody has touched. The
- * answer comes before its transfers are let go, which happens in the background: a journey that left in the
- * meantime changed what the next one was looking at.
+ * answer comes before its transfers and its files are let go, which happens in the background: a journey that left
+ * in the meantime changed what the next one was looking at, and a scan in the meantime took a new file for a copy of
+ * the one on its way out.
  */
 export async function removeTitle(api: Api, title: string, deleteFiles = true): Promise<void> {
   const works = (await api.get<Work[]>('/api/catalog/works')).filter((w) => w.title === title)
@@ -247,6 +248,12 @@ export async function removeTitle(api: Api, title: string, deleteFiles = true): 
     await expect
       .poll(() => scalar(`select count(*) from downloads.download_tasks where work_id = '${work.id}' and state <> 'Removed'`), {
         message: `the transfers of ${title} to be let go`,
+        timeout: 30_000,
+      })
+      .toBe('0')
+    await expect
+      .poll(() => scalar(`select count(*) from import.library_files where work_id = '${work.id}'`), {
+        message: `the files of ${title} to be let go`,
         timeout: 30_000,
       })
       .toBe('0')
