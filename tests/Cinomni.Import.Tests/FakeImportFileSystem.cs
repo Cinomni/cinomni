@@ -178,8 +178,16 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
         return Task.FromResult(FallsBackToCopy ? FileOperationType.Copy : FileOperationType.Hardlink);
     }
 
+    /// <summary>Paths that cannot be deleted, the way a file on a read-only disk cannot.</summary>
+    public HashSet<string> Undeletable { get; } = [];
+
     public Task DeleteAsync(string path, CancellationToken cancellationToken = default)
     {
+        if (Undeletable.Contains(path))
+        {
+            throw new IOException("The disk is read-only.");
+        }
+
         Deleted.Add(path);
         _files.TryRemove(path, out _);
         return Task.CompletedTask;

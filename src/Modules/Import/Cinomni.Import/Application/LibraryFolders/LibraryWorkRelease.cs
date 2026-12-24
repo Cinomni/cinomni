@@ -27,12 +27,12 @@ public sealed class LibraryWorkRelease(ImportDbContext dbContext, IUnitOfWork un
                         var files = await dbContext.LibraryFiles.Where(file => file.WorkId == workId).ToListAsync(token);
                         foreach (var file in files)
                         {
-                            if (file.State == LibraryFileState.Missing || (filesDeleted && file.Origin == LibraryFileOrigin.Imported))
+                            if (file.State == LibraryFileState.Missing)
                             {
                                 // Neither the title nor the file is there any more.
                                 dbContext.LibraryFiles.Remove(file);
                             }
-                            else if (file.State is LibraryFileState.Registered or LibraryFileState.Adopting or LibraryFileState.Duplicate)
+                            else if (IsLetGo(file, filesDeleted))
                             {
                                 file.LoseWork("Its title was removed from the library.");
                             }
@@ -55,4 +55,13 @@ public sealed class LibraryWorkRelease(ImportDbContext dbContext, IUnitOfWork un
             }
         }
     }
+
+    /// <summary>
+    /// What played for the title, or was about to. So is a file that is being deleted with it, whatever was
+    /// thought of it: deleting may have to wait for a disk, and a scan that ran meanwhile and found a file
+    /// without a word about it would bring the title back. Its row goes when the file does.
+    /// </summary>
+    private static bool IsLetGo(LibraryFile file, bool filesDeleted) =>
+        file.State is LibraryFileState.Registered or LibraryFileState.Adopting or LibraryFileState.Duplicate
+        || (filesDeleted && file.Origin == LibraryFileOrigin.Imported);
 }
