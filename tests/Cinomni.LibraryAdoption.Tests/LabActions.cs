@@ -240,6 +240,24 @@ internal static class LabActions
         tree.Video(relativePath, seconds: 5400, height: 2160, content: "the household's own copy");
     }
 
+    /// <summary>
+    /// Lets a better version arrive under another name with the file it replaces left where it was, as
+    /// versions of Cinomni did that did not move it to the recycle folder and wrote nothing about it.
+    /// </summary>
+    public static async Task ImportLeavingTheOldFileAsync(this LibraryLab lab, string old, Func<Task> import)
+    {
+        await import();
+        var path = lab.Managed.PathOf(old);
+        var moves = await lab.WithAsync<ImportDbContext, List<FileOperation>>(database => database.Operations.AsNoTracking()
+            .Where(operation => operation.Type == FileOperationType.Recycle && operation.FromPath == path).ToListAsync());
+        foreach (var move in moves)
+        {
+            File.Move(move.ToPath, path);
+            await lab.WithAsync<ImportDbContext>(database => database.Operations
+                .Where(operation => operation.ImportJobId == move.ImportJobId && operation.Seq == move.Seq).ExecuteDeleteAsync());
+        }
+    }
+
     /// <summary>The administrator asks Cinomni to look after a title from now on.</summary>
     public static async Task MonitorAsync(this LibraryLab lab, Guid workId)
     {

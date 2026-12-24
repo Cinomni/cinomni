@@ -21,6 +21,9 @@ internal sealed class LabProbe : IMediaProbe
     /// <summary>Set to make the analyser itself fail, as when ffprobe is not installed.</summary>
     public MediaProbeOutcome? Fails { get; set; }
 
+    /// <summary>Part of a path: with it, <see cref="Fails"/> holds only for the files it is in.</summary>
+    public string FailsOn { get; set; } = string.Empty;
+
     /// <summary>Called with the path before each answer; a test interrupts a scan from here.</summary>
     public Action<string>? OnProbe { get; set; }
 
@@ -42,7 +45,7 @@ internal sealed class LabProbe : IMediaProbe
         {
             OnProbe?.Invoke(filePath);
             cancellationToken.ThrowIfCancellationRequested();
-            if (Fails is { } outcome)
+            if (Fails is { } outcome && filePath.Contains(FailsOn, StringComparison.Ordinal))
             {
                 return new MediaProbeResult(outcome, MediaInfo.Empty);
             }

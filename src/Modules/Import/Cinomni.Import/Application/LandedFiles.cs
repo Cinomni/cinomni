@@ -9,7 +9,12 @@ namespace Cinomni.Import.Application;
 /// <param name="AssetId">What it was registered as.</param>
 /// <param name="Fingerprint">What was in it.</param>
 /// <param name="WorkId">The title it was imported for.</param>
-public sealed record LandedFile(string Path, Guid AssetId, string Fingerprint, Guid WorkId);
+/// <param name="At">When it landed, or about when for one that an earlier version wrote down.</param>
+public sealed record LandedFile(string Path, Guid AssetId, string Fingerprint, Guid WorkId, DateTimeOffset At);
+
+/// <param name="Path">Where the file was.</param>
+/// <param name="At">When the import landed that replaced it, which is before it was set aside.</param>
+public sealed record SetAsideFile(string Path, DateTimeOffset At);
 
 /// <summary>
 /// What imports have put in the library, by their own account of each landing. It is what tells a file that
@@ -24,22 +29,36 @@ public sealed class LandedFiles(ImportDbContext dbContext, IImportFileSystem fil
         ImportJobState.Pending, ImportJobState.Matching, ImportJobState.Deciding, ImportJobState.Operating, ImportJobState.Probing,
     ];
 
-    /// <summary>Every file that landed at one of <paramref name="paths"/> or became one of <paramref name="assetIds"/>.</summary>
+    /// <summary>The files on record as landed, whatever became of them since.</summary>
+    private IQueryable<ImportFileMatch> Landed => dbContext.Matches.AsNoTracking()
+        .Where(match => match.State == ImportFileMatchState.Operated
+            || match.State == ImportFileMatchState.Probed
+            || match.State == ImportFileMatchState.Registered);
+
+    /// <summary>
+    /// Every file that landed at one of <paramref name="paths"/>, or where one of <paramref name="assetIds"/>
+    /// landed: only the last one that did can be there still.
+    /// </summary>
     public async Task<LandedRecord> ReadAsync(
-        IReadOnlyCollection<string> paths, IReadOnlyCollection<Guid> assetIds, CancellationToken cancellationToken = default) =>
-        new(await dbContext.Matches
-            .AsNoTracking()
-            .Where(match => match.Hash != null && match.TargetPath != null
-                && (match.State == ImportFileMatchState.Operated
-                    || match.State == ImportFileMatchState.Probed
-                    || match.State == ImportFileMatchState.Registered)
-                && (paths.Contains(match.TargetPath) || assetIds.Contains(match.AssetId)))
+        IReadOnlyCollection<string> paths, IReadOnlyCollection<Guid> assetIds, CancellationToken cancellationToken = default)
+    {
+        var elsewhere = assetIds.Count == 0
+            ? []
+            : await Landed
+                .Where(match => match.TargetPath != null && assetIds.Contains(match.AssetId))
+                .Select(match => match.TargetPath!)
+                .ToListAsync(cancellationToken);
+        List<string> places = [.. paths.Union(elsewhere)];
+        var landings = await Landed
+            .Where(match => match.Hash != null && match.TargetPath != null && places.Contains(match.TargetPath))
             .Join(
                 dbContext.Jobs,
                 match => match.ImportJobId,
                 job => job.Id,
-                (match, job) => new LandedFile(match.TargetPath!, match.AssetId, match.Hash!, job.WorkId))
-            .ToListAsync(cancellationToken));
+                (match, job) => new LandedFile(match.TargetPath!, match.AssetId, match.Hash!, job.WorkId, match.LandedAt ?? job.CreatedAt))
+            .ToListAsync(cancellationToken);
+        return new LandedRecord(landings, await ReadSetAsideAsync(places, cancellationToken));
+    }
 
     /// <summary>
     /// Whether an import for <paramref name="workId"/> landed what is at <paramref name="path"/> now, the
@@ -51,8 +70,15 @@ public sealed class LandedFiles(ImportDbContext dbContext, IImportFileSystem fil
     {
         var record = await ReadAsync([path], assetIds, cancellationToken);
         var isLanded = record.Holds(path, assetIds, fingerprint);
-        return isLanded == true || await IsFromUnfinishedImportAsync(path, workId, fingerprint, cancellationToken) ? true : isLanded;
+        return isLanded == true || await IsFromImportUnderWayAsync(path, workId, fingerprint, cancellationToken) ? true : isLanded;
     }
+
+    /// <summary>The contents that imports for a title have landed, wherever those files are now.</summary>
+    public async Task<IReadOnlySet<string>> FindContentsAsync(Guid workId, CancellationToken cancellationToken = default) =>
+        (await Landed
+            .Where(match => match.Hash != null && dbContext.Jobs.Any(job => job.Id == match.ImportJobId && job.WorkId == workId))
+            .Select(match => match.Hash!)
+            .ToListAsync(cancellationToken)).ToHashSet(StringComparer.Ordinal);
 
     /// <summary>
     /// Those of <paramref name="workIds"/> with an import that has not ended. It writes down what it landed
@@ -70,10 +96,38 @@ public sealed class LandedFiles(ImportDbContext dbContext, IImportFileSystem fil
                 .ToListAsync(cancellationToken)).ToHashSet();
 
     /// <summary>
-    /// Whether the file at <paramref name="path"/> is one of a download that an import for the title did not
-    /// finish with: cut short between putting a file in its place and saying so, it left no other trace.
+    /// The files moved to the recycle folder from one of <paramref name="paths"/> because a better one had
+    /// landed under another name. One set aside to make room for a landing on its own path is not among them:
+    /// there the landing itself says that whatever was there before is gone.
     /// </summary>
-    private async Task<bool> IsFromUnfinishedImportAsync(
+    private async Task<List<SetAsideFile>> ReadSetAsideAsync(List<string> paths, CancellationToken cancellationToken)
+    {
+        var moves = await dbContext.Operations.AsNoTracking()
+            .Where(operation => operation.Type == FileOperationType.Recycle && operation.Verified && paths.Contains(operation.FromPath))
+            .Select(operation => new { operation.FromPath, operation.ImportJobId })
+            .ToListAsync(cancellationToken);
+        if (moves.Count == 0)
+        {
+            return [];
+        }
+
+        var jobs = moves.Select(move => move.ImportJobId).Distinct().ToList();
+        var landedAt = (await Landed
+                .Where(match => jobs.Contains(match.ImportJobId))
+                .Join(dbContext.Jobs, match => match.ImportJobId, job => job.Id, (match, job) => new { job.Id, At = match.LandedAt ?? job.CreatedAt })
+                .ToListAsync(cancellationToken))
+            .ToLookup(landing => landing.Id, landing => landing.At);
+        return [.. moves.Where(move => landedAt.Contains(move.ImportJobId))
+            .Select(move => new SetAsideFile(move.FromPath, landedAt[move.ImportJobId].Max()))];
+    }
+
+    /// <summary>
+    /// Whether the file at <paramref name="path"/> is one of a download that an import for the title is not
+    /// finished with: cut short between putting a file in its place and saying so, it left no other trace. An
+    /// import that ended or was given up has said all it will ever say, and so has one about a file it has
+    /// written down as landed.
+    /// </summary>
+    private async Task<bool> IsFromImportUnderWayAsync(
         string path, Guid workId, string fingerprint, CancellationToken cancellationToken)
     {
         if (workId == Guid.Empty)
@@ -81,15 +135,14 @@ public sealed class LandedFiles(ImportDbContext dbContext, IImportFileSystem fil
             return false;
         }
 
-        var downloads = await dbContext.Jobs
+        var jobs = await dbContext.Jobs
             .AsNoTracking()
-            .Where(job => job.WorkId == workId && job.State != ImportJobState.Registered)
-            .Select(job => job.SourcePath)
-            .Distinct()
+            .Include(job => job.Matches)
+            .Where(job => job.WorkId == workId && UnderWay.Contains(job.State))
             .ToListAsync(cancellationToken);
-        foreach (var download in downloads)
+        foreach (var job in jobs)
         {
-            if (await ContainsAsync(download, path, fingerprint, cancellationToken))
+            if (await HasYetToWriteDownAsync(job, path, fingerprint, cancellationToken))
             {
                 return true;
             }
@@ -98,14 +151,17 @@ public sealed class LandedFiles(ImportDbContext dbContext, IImportFileSystem fil
         return false;
     }
 
-    private async Task<bool> ContainsAsync(string download, string path, string fingerprint, CancellationToken cancellationToken)
+    private async Task<bool> HasYetToWriteDownAsync(ImportJob job, string path, string fingerprint, CancellationToken cancellationToken)
     {
+        var known = job.Matches.ToDictionary(match => match.SourcePath, StringComparer.Ordinal);
         try
         {
             var size = fileSystem.GetSize(path);
-            foreach (var file in fileSystem.EnumerateFiles(download).Where(file => file.Size == size))
+            foreach (var file in fileSystem.EnumerateFiles(job.SourcePath).Where(file => file.Size == size))
             {
-                if (await fileSystem.ComputeFingerprintAsync(file.Path, cancellationToken) == fingerprint)
+                var isOnRecord = known.TryGetValue(file.Path, out var match)
+                    && (match.IsSettled || (match.Hash is not null && match.Hash != fingerprint));
+                if (!isOnRecord && await fileSystem.ComputeFingerprintAsync(file.Path, cancellationToken) == fingerprint)
                 {
                     return true;
                 }
@@ -121,21 +177,27 @@ public sealed class LandedFiles(ImportDbContext dbContext, IImportFileSystem fil
 }
 
 /// <summary>The landings <see cref="LandedFiles"/> found, and what they say about one file.</summary>
-public sealed class LandedRecord(IReadOnlyList<LandedFile> landings)
+public sealed class LandedRecord(IReadOnlyList<LandedFile> landings, IReadOnlyList<SetAsideFile> setAside)
 {
     public IReadOnlyList<LandedFile> Landings => landings;
 
     /// <summary>
-    /// Whether <paramref name="fingerprint"/> is the content an import put at <paramref name="path"/>, or in
-    /// the file of one of <paramref name="assetIds"/> wherever that is now. Null when no landing is on record
-    /// for either, which says nothing.
+    /// Whether <paramref name="fingerprint"/> is the content the last import put at <paramref name="path"/>, or
+    /// where one of <paramref name="assetIds"/> landed, wherever that file is now. An earlier one was replaced
+    /// there, and one that was set aside is not there either: whoever has such a file in the library put it
+    /// back, and it is theirs. Null when no landing is on record for either, which says nothing.
     /// </summary>
     public bool? Holds(string path, IReadOnlyCollection<Guid> assetIds, string fingerprint)
     {
-        var known = landings
-            .Where(landing => landing.Path == path || assetIds.Contains(landing.AssetId))
-            .Select(landing => landing.Fingerprint)
-            .ToList();
-        return known.Count == 0 ? null : known.Contains(fingerprint);
+        var known = landings.Where(landing => landing.Path == path || assetIds.Contains(landing.AssetId)).ToList();
+        return known.Count == 0
+            ? null
+            : known.Any(landing => landing.Fingerprint == fingerprint && IsTheLastThere(landing) && !WasSetAside(landing, path));
     }
+
+    private bool IsTheLastThere(LandedFile landing) =>
+        !landings.Any(other => other.Path == landing.Path && other.At > landing.At);
+
+    private bool WasSetAside(LandedFile landing, string path) =>
+        setAside.Any(file => (file.Path == landing.Path || file.Path == path) && file.At >= landing.At);
 }

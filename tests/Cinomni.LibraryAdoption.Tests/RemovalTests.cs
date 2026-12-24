@@ -194,6 +194,65 @@ public sealed class RemovalTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_file_that_was_renamed_by_hand_goes_with_its_title_once_a_scan_has_met_it()
+    {
+        const string Renamed = "Copper Sky (2011)/Copper Sky (2011).mkv";
+        await _lab.ScanAsync(_managed);
+        _lab.Managed.Move(Copper, Renamed);
+        _lab.Clock.Advance(TimeSpan.FromMinutes(10));
+        await _lab.ScanAsync(_managed);
+        Assert.Equal(Renamed, await _lab.PlayedForAsync(_copper));
+
+        await _lab.RemoveWorkAsync(_copper, deleteFiles: true);
+
+        Assert.False(IsThere(Renamed));
+        Assert.Equal(CommandState.Completed, (await DeletionAsync()).State);
+    }
+
+    [Fact]
+    public async Task A_file_that_could_not_be_set_aside_yet_goes_with_its_title()
+    {
+        // Something else has the name of the recycle folder, so the move is tried again and again.
+        _lab.Managed.Write(".recycle", "in the way");
+        await _lab.FinishDownloadAsync(_copper, $"{Better}.mkv", height: 2160);
+        Assert.True(IsThere(Copper));
+
+        await _lab.RemoveWorkAsync(_copper, deleteFiles: true);
+        _lab.Managed.Delete(".recycle");
+        for (var hour = 0; hour < 6; hour++)
+        {
+            _lab.Clock.Advance(NextAttempt);
+            await _lab.SettleAsync();
+        }
+
+        await _lab.ScanAsync(_managed);
+        Assert.False(IsThere(Copper));
+        Assert.Empty(await _lab.FilesAsync(_managed));
+        await AssertTheTitleStaysAwayAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_import_goes_with_its_title_although_another_copy_was_chosen_over_it(bool scannedAfter)
+    {
+        const string Own = "Copper Sky (2011)/Copper Sky (2011) 2160p.mkv";
+        await _lab.ScanAsync(_managed);
+        _lab.Managed.Video(Own, height: 2160);
+        _lab.Clock.Advance(TimeSpan.FromMinutes(10));
+        await _lab.ScanAsync(_managed);
+        await _lab.ActAsync((actions, ids) => actions.UseCopyAsync(ids.Single()), Own);
+        Assert.Equal(Own, await _lab.PlayedForAsync(_copper));
+        await ScanIfAsync(scannedAfter);
+
+        await _lab.RemoveWorkAsync(_copper, deleteFiles: true);
+
+        Assert.False(IsThere(Copper));
+        Assert.True(IsThere(Own));
+        Assert.Equal(CommandState.Completed, (await DeletionAsync()).State);
+    }
+
+    [Fact]
     public async Task The_copy_in_the_recycle_folder_is_the_households_to_empty()
     {
         await _lab.FinishDownloadAsync(_copper, $"again/{Release}.mkv", height: 2160);
@@ -348,13 +407,9 @@ public sealed class RemovalTests : IAsyncLifetime
     /// </summary>
     private async Task UpgradeLeavingTheOldFileAsync()
     {
-        await _lab.FinishDownloadAsync(_copper, $"{Better}.mkv", height: 2160);
+        await _lab.ImportLeavingTheOldFileAsync(Copper, () => _lab.FinishDownloadAsync(_copper, $"{Better}.mkv", height: 2160));
         _lab.Clock.Advance(TimeSpan.FromMinutes(10));
-        if (!IsThere(Copper))
-        {
-            Directory.CreateDirectory(_lab.Managed.PathOf(Release));
-            File.Copy(Path.Combine(_lab.PathOf("staging"), $"{Release}.mkv"), _lab.Managed.PathOf(Copper));
-        }
+        Assert.True(IsThere(Copper));
     }
 
     private async Task AskForRemovalAsync() => await _lab.WithAsync<ICatalogCommands>(async catalog =>

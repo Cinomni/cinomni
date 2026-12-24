@@ -12,7 +12,8 @@ namespace Cinomni.Import.Application.LibraryFolders;
 /// wrong row somewhere else, or one no scan has corrected yet, must not be enough to lose somebody's film.
 /// </summary>
 public sealed class AdoptedFiles(
-    ImportDbContext dbContext, ILibraryQuery library, IImportFileSystem fileSystem, LandedFiles landed) : IAdoptedFiles
+    ImportDbContext dbContext, ILibraryQuery library, IImportFileSystem fileSystem, ILibraryFileReader reader, LandedFiles landed)
+    : IAdoptedFiles
 {
     public async Task<bool> IsProtectedAsync(string fullPath, CancellationToken cancellationToken = default)
     {
@@ -28,31 +29,56 @@ public sealed class AdoptedFiles(
         return false;
     }
 
-    /// <summary>A file of the managed library that no import put there.</summary>
+    /// <summary>
+    /// A file of the managed library that no import put there, by its row or by what every import wrote down.
+    /// The row of one that is gone protects nothing: somebody took it away, and its place is free again. Nor
+    /// does it speak for what an import has landed there since and no scan has met yet.
+    /// </summary>
     private async Task<bool> IsHandPlacedAsync(LibraryRoot root, string fullPath, CancellationToken cancellationToken)
     {
         var key = LibraryFile.KeyOf(root.RelativePathOf(fullPath));
         var file = await dbContext.LibraryFiles.AsNoTracking()
             .FirstOrDefaultAsync(file => file.RootId == root.Id && file.PathKey == key, cancellationToken);
-        return file?.Origin == LibraryFileOrigin.Adopted || await TookAnImportsPlaceAsync(file, fullPath, cancellationToken);
-    }
-
-    /// <summary>
-    /// Whether an import's file was here and another one is now, which the next scan is going to find. A place
-    /// no landing is on record for is not this one's to judge, and neither is a file that cannot be read.
-    /// </summary>
-    private async Task<bool> TookAnImportsPlaceAsync(LibraryFile? file, string fullPath, CancellationToken cancellationToken)
-    {
-        if (await ReadContentAsync(fullPath, cancellationToken) is not { } fingerprint || file?.Fingerprint == fingerprint)
+        var isOnRecordAsTheirs = file?.Origin == LibraryFileOrigin.Adopted;
+        if (isOnRecordAsTheirs && IsGone(root, fullPath))
         {
             return false;
         }
 
-        var held = (await library.FindFilesAsync([fullPath], cancellationToken)).FirstOrDefault();
-        Guid[] assets = held is null ? [] : [held.AssetId];
-        return await landed.IsLandedAsync(fullPath, assets, held?.WorkId ?? file?.WorkId ?? Guid.Empty, fingerprint, cancellationToken) == false;
+        if (await ReadContentAsync(fullPath, cancellationToken) is not { } fingerprint
+            || (isOnRecordAsTheirs && file!.Fingerprint == fingerprint))
+        {
+            return isOnRecordAsTheirs;
+        }
+
+        var isLanded = await IsLandedAsync(file, fullPath, fingerprint, cancellationToken);
+        return isOnRecordAsTheirs ? isLanded != true : isLanded == false;
     }
 
+    /// <summary>
+    /// Whether nothing is there, as opposed to a disk that is not: an empty library is how one looks while it
+    /// is not mounted.
+    /// </summary>
+    private bool IsGone(LibraryRoot root, string fullPath) =>
+        reader.LookAtFile(fullPath).Status == LibraryFileStatus.Gone
+        && fileSystem.RootAccessible(root.Path)
+        && !fileSystem.RootIsEmpty(root.Path);
+
+    /// <summary>
+    /// Whether an import landed what is there now, whatever the file's row says: the next scan has yet to find
+    /// a file that somebody put in its place, or put back after it was set aside. Null where no landing is on
+    /// record, which is not this one's to judge.
+    /// </summary>
+    private async Task<bool?> IsLandedAsync(
+        LibraryFile? file, string fullPath, string fingerprint, CancellationToken cancellationToken)
+    {
+        var held = (await library.FindFilesAsync([fullPath], cancellationToken)).FirstOrDefault();
+        Guid[] assets = [.. new[] { held?.AssetId, file?.AssetId }.OfType<Guid>().Distinct()];
+        return await landed.IsLandedAsync(
+            fullPath, assets, held?.WorkId ?? file?.WorkId ?? Guid.Empty, fingerprint, cancellationToken);
+    }
+
+    /// <summary>The fingerprint of what is there; null when nothing is, or it cannot be read.</summary>
     private async Task<string?> ReadContentAsync(string fullPath, CancellationToken cancellationToken)
     {
         try
