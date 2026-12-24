@@ -114,6 +114,20 @@ public sealed class ProtectionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_download_does_not_set_aside_a_file_put_in_the_library_by_hand_that_no_scan_has_seen()
+    {
+        const string Release = "Copper.Sky.2011.1080p.BluRay.x264-GRP";
+        var film = await _lab.FileAsync(Copper);
+        _lab.Managed.Video($"{Release}/{Release}.mkv", seconds: 5400);
+        var managedBefore = _lab.Managed.Inventory();
+
+        await _lab.FinishDownloadAsync(film.WorkId!.Value, $"{Release}.mkv");
+
+        Assert.Equal(managedBefore, _lab.Managed.Inventory());
+        Assert.Equal(_before, _lab.Media.Inventory());
+    }
+
+    [Fact]
     public async Task Repairing_the_names_of_the_library_does_not_touch_somebody_elses_names()
     {
         // One in the folder that was adopted, and one dropped by hand into the library itself.

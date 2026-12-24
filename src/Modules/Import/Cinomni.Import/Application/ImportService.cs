@@ -454,6 +454,16 @@ public sealed class ImportService(
         return await library.FindActiveByPathAsync(path, cancellationToken) is { } occupant && occupant.WorkId != owner;
     }
 
+    /// <summary>Whether an import or the library has a record of putting a file at <paramref name="path"/>.</summary>
+    private async Task<bool> IsRecordedAsync(string path, CancellationToken cancellationToken) =>
+        await dbContext.Matches.AsNoTracking().AnyAsync(
+            m => m.TargetPath == path
+                && (m.State == ImportFileMatchState.Operated
+                    || m.State == ImportFileMatchState.Probed
+                    || m.State == ImportFileMatchState.Registered),
+            cancellationToken)
+        || await library.FindActiveByPathAsync(path, cancellationToken) is not null;
+
     /// <summary>
     /// The recycle path for a superseded file, never one that is already taken: the bin keeps every copy
     /// it is given. Stamped from the job, not the clock, so a re-drive composes the same candidates in
@@ -523,6 +533,15 @@ public sealed class ImportService(
             {
                 logger.LogWarning(
                     "Import job {JobId} refused to replace a file that belongs to another title.", job.Id);
+                return false;
+            }
+
+            // A file nothing on record put there, and that no scan has noticed yet, is still somebody's: it is
+            // not set aside to make room.
+            if (!await IsRecordedAsync(landing.TargetPath, cancellationToken))
+            {
+                logger.LogWarning(
+                    "Import job {JobId} refused to replace a file that Cinomni has no record of putting in the library.", job.Id);
                 return false;
             }
 
