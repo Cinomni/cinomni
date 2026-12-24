@@ -1,3 +1,4 @@
+using Cinomni.Import.Contracts;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Library.Contracts;
 using Cinomni.Operations.Messaging;
@@ -33,7 +34,8 @@ public sealed class SubtitleSearchService(
     SubtitleOptions options,
     ILogger<SubtitleSearchService> logger,
     ILiveOptions<SubtitlePreference>? preference = null,
-    SubtitleSyncOptions? syncOptions = null) : ISubtitleSearch
+    SubtitleSyncOptions? syncOptions = null,
+    IAdoptedFiles? adopted = null) : ISubtitleSearch
 {
     /// <summary>
     /// How many candidates one search may download before giving up until its next attempt. Each one
@@ -52,7 +54,7 @@ public sealed class SubtitleSearchService(
         }
 
         var version = asset.Versions.FirstOrDefault(v => v.Id == asset.Asset.PrimaryVersionId) ?? asset.Versions[0];
-        if (version.Origin == MediaFileOrigin.Adopted)
+        if (await adopted.IsAdoptedAsync(version, cancellationToken))
         {
             // Checked here as well as by those who ask: a search queued before the file was swapped for
             // one somebody already had would otherwise still write into their folder.

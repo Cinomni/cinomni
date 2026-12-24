@@ -1,6 +1,8 @@
+using Cinomni.Import.Contracts;
 using Cinomni.Kernel.Results;
 using Cinomni.Library.Contracts;
 using Cinomni.Operations.Transactions;
+using Cinomni.Subtitles.Application;
 using Cinomni.Subtitles.Contracts;
 using Cinomni.Subtitles.Files;
 using Cinomni.Subtitles.Persistence;
@@ -20,7 +22,8 @@ public sealed class SubtitleSyncCommands(
     ISubtitleFileStore fileStore,
     ILibraryQuery library,
     ILogger<SubtitleSyncCommands> logger,
-    SubtitleSyncOptions? options = null)
+    SubtitleSyncOptions? options = null,
+    IAdoptedFiles? adopted = null)
 {
     public static readonly Error NotFound = new("subtitles.subtitle_not_found", "No such subtitle.");
 
@@ -110,7 +113,8 @@ public sealed class SubtitleSyncCommands(
             .Select(subtitle => (Guid?)subtitle.AssetId)
             .FirstOrDefaultAsync(cancellationToken);
         var asset = assetId is { } known ? await library.GetAsync(new MediaAssetId(known), cancellationToken) : null;
-        return asset?.Versions.Any(v => v.Id == asset.Asset.PrimaryVersionId && v.Origin == MediaFileOrigin.Adopted) == true;
+        var played = asset?.Versions.FirstOrDefault(version => version.Id == asset.Asset.PrimaryVersionId);
+        return played is not null && await adopted.IsAdoptedAsync(played, cancellationToken);
     }
 
     /// <summary>Plays the downloaded file again and records that an administrator chose it.</summary>

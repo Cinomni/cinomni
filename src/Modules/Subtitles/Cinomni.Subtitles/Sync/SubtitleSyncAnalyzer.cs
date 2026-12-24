@@ -1,5 +1,7 @@
 using System.Text;
+using Cinomni.Import.Contracts;
 using Cinomni.Library.Contracts;
+using Cinomni.Subtitles.Application;
 using Cinomni.Subtitles.Contracts;
 using Cinomni.Subtitles.Files;
 
@@ -34,7 +36,8 @@ public sealed class SubtitleSyncAnalyzer(
     ILibraryQuery library,
     ISubtitleFileStore fileStore,
     ISpeechActivitySource speech,
-    SubtitleSyncOptions options)
+    SubtitleSyncOptions options,
+    IAdoptedFiles? adopted = null)
 {
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
@@ -60,7 +63,7 @@ public sealed class SubtitleSyncAnalyzer(
             return Keep(SubtitleSyncOutcome.Unsupported, "Not synchronized: the video is no longer in the library.");
         }
 
-        if (version.Origin == MediaFileOrigin.Adopted)
+        if (await adopted.IsAdoptedAsync(version, cancellationToken))
         {
             return Keep(SubtitleSyncOutcome.Unsupported, "Not synchronized: the copy would be written into a folder Cinomni only reads.");
         }

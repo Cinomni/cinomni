@@ -25,6 +25,7 @@ public sealed class AdoptedFileSubtitleTests : IAsyncLifetime
 
     private readonly FakeSubtitleProvider _provider = new();
     private readonly FakeSubtitleFileStore _fileStore = new();
+    private readonly AdoptedFolders _adopted = new();
     private ServiceProvider _host = null!;
 
     public async Task InitializeAsync() =>
@@ -36,6 +37,7 @@ public sealed class AdoptedFileSubtitleTests : IAsyncLifetime
             {
                 services.AddSingleton(new SubtitleSyncOptions());
                 services.AddSingleton<ISpeechActivitySource>(new FakeSpeechActivitySource());
+                services.AddSingleton<IAdoptedFiles>(_adopted);
                 services.AddIntegrationEvent<MediaFileRelocated>(ImportEventNames.MediaFileRelocated);
             });
 
@@ -104,6 +106,42 @@ public sealed class AdoptedFileSubtitleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Nothing_is_written_beside_a_file_cinomni_imported_once_its_folder_is_adopted()
+    {
+        // Arrange — the library moved, and the folder it left behind was adopted with what was in it.
+        _adopted.Folder = Path.GetDirectoryName(FilmPath)!;
+
+        // Act
+        await RegisterAsync(MediaFileOrigin.Imported);
+        await DrainAsync();
+
+        // Assert
+        Assert.Empty(_provider.Searches);
+        Assert.Empty(_fileStore.Written);
+    }
+
+    [Fact]
+    public async Task A_subtitle_downloaded_before_its_folder_was_adopted_is_not_synchronized_there()
+    {
+        // Arrange
+        var assetId = await RegisterAsync(MediaFileOrigin.Imported);
+        await DrainAsync();
+        var subtitle = Assert.Single(await ObtainedAsync(assetId));
+        _adopted.Folder = Path.GetDirectoryName(FilmPath)!;
+
+        // Act
+        await using var scope = _host.CreateAsyncScope();
+        var resync = await scope.ServiceProvider.GetRequiredService<SubtitleSyncCommands>().ResyncAsync(subtitle.Id);
+        var pass = await scope.ServiceProvider.GetRequiredService<SubtitleSyncAnalyzer>().AnalyzeAsync(
+            new SyncSubject(assetId, "en", Forced: false, SubtitleFormat.Srt, subtitle.Path));
+
+        // Assert
+        Assert.Equal("subtitles.adopted_file", resync.Error.Code);
+        Assert.Equal(SubtitleSyncOutcome.Unsupported, pass.Verdict.Outcome);
+        Assert.Contains("only reads", pass.Verdict.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task They_follow_the_video_every_time_its_owner_moves_it()
     {
         // Arrange
@@ -157,7 +195,9 @@ public sealed class AdoptedFileSubtitleTests : IAsyncLifetime
         return path;
     }
 
-    private async Task<Guid> AdoptAsync()
+    private Task<Guid> AdoptAsync() => RegisterAsync(MediaFileOrigin.Adopted);
+
+    private async Task<Guid> RegisterAsync(MediaFileOrigin origin)
     {
         var assetId = Uuid7.New();
         await using var scope = _host.CreateAsyncScope();
@@ -173,7 +213,7 @@ public sealed class AdoptedFileSubtitleTests : IAsyncLifetime
                 new MediaStreamInput(1, MediaStreamType.Audio, "aac", "eng", 6, null, null, null, null, true, false),
             ],
             Revision: 1,
-            MediaFileOrigin.Adopted));
+            origin));
         return assetId;
     }
 
@@ -211,5 +251,14 @@ public sealed class AdoptedFileSubtitleTests : IAsyncLifetime
                 + await scope.ServiceProvider.GetRequiredService<OutboxRelay>().ProcessBatchAsync();
         }
         while (handled > 0);
+    }
+
+    /// <summary>The library folders, as Import knows them: one that a test adopts when it wants to.</summary>
+    private sealed class AdoptedFolders : IAdoptedFiles
+    {
+        public string? Folder { get; set; }
+
+        public Task<bool> IsProtectedAsync(string fullPath, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Folder is not null && Path.GetDirectoryName(fullPath) == Folder);
     }
 }
