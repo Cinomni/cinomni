@@ -10,6 +10,31 @@ under the rules in *Versioning* below.
 
 ## Unreleased
 
+**Household accounts and access:**
+
+- A title hidden from an account now reads as missing everywhere: playback progress, sessions, watch
+  states and the rest answer exactly as they do for an id that does not exist. A test fails the build
+  when a route that takes a work does not go through the access service.
+- Administrators can set a temporary password or clear the second factor of another account (including
+  another administrator, never their own). Both end every session, force a password change and tell the
+  member at next sign-in. `identity reset-password` and `identity reset-two-factor` do the same from the
+  command line when the only administrator is locked out; DEPLOYMENT.md replaces the hand-written SQL.
+- Disabling an account ends its sessions and playback at once; enabling it does not revive them.
+- Members can list their own sessions (browser and system family only, no address), sign one out, or
+  sign out all others. Administrators can sign an account out everywhere.
+- Requests: the open-request limit holds under concurrent submissions, approve and reject have one winner,
+  asking twice for the same title is harmless, and a duplicate never says who asked. Members are told in
+  their own inbox how their request came out.
+
+**Upgrade notes (household accounts):**
+
+- New migrations in Identity (recovery and session label columns), Notifications (recipient column) and
+  Requests (version token; no schema change). They run on first start and change no existing row.
+- `relativePath` of a media version is now `null` for members; administrators still receive it.
+- `GET /api/metadata/search` now requires the right to request.
+- Signed-in sessions are not affected, but accounts reset by an administrator must change their password
+  before using anything else.
+
 **Upgrade notes:**
 
 - **The image moved to Ubuntu 26.04 and FFmpeg 8.0.1.** Every encoder, decoder and filter comes from the

@@ -59,3 +59,12 @@ Every other session of the account is signed out; this one stays.
 ## Signing out
 
 **Sign out** at the bottom of the side bar ends the session on this browser.
+
+## Your sessions
+
+**Your account → Sessions** lists where you are signed in, as a browser and system name (for example
+"Firefox on Linux"), when it was started and when it was last active, with this one marked. You can
+sign one out, or **sign out all others**. No address is stored.
+
+If an administrator reset your password or two-factor sign-in, you are told when you next sign in, and
+you must choose a new password before using anything else.

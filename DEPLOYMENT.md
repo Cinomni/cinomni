@@ -796,28 +796,24 @@ answer: ten are minted when the factor is confirmed, shown once, and each works 
 work when `CINOMNI_SECRET_KEY` is gone or has changed**: the TOTP secret is encrypted with that key
 and becomes unverifiable, while a recovery code is only hashed.
 
-When the authenticator and all ten codes are gone, the way back is the database. It needs a shell on
-the machine and the database credentials, which is already total control, so it grants nothing that
-access did not already have:
+When the authenticator and all ten codes are gone, or the password is, another administrator can
+reset the account from the Console. If the locked-out account is the only administrator, use the
+command on the machine, with the same access as the server itself:
 
 ```bash
-docker compose exec -T postgres psql -U cinomni -d cinomni <<'SQL'
--- Usernames are stored lower-case.
-UPDATE identity.users
-   SET totp_secret_cipher = NULL,
-       totp_secret_nonce  = NULL,
-       totp_secret_key_id = NULL,
-       totp_confirmed_at  = NULL
- WHERE username = 'admin';
+# Sets a temporary password and prints it (or reads one from stdin).
+docker compose exec cinomni dotnet Cinomni.Host.dll identity reset-password admin
+printf '%s' 'a long temporary passphrase' | \
+  docker compose exec -T cinomni dotnet Cinomni.Host.dll identity reset-password admin --password-stdin
 
-DELETE FROM identity.recovery_codes
- WHERE user_id = (SELECT id FROM identity.users WHERE username = 'admin');
-SQL
+# Clears the second factor and its recovery codes.
+docker compose exec cinomni dotnet Cinomni.Host.dll identity reset-two-factor admin
 ```
 
-That account then signs in with its password alone and can enroll again. Nothing else about it
-changes, and no other account is touched. Take a backup first (section 6): this is a hand-written
-`UPDATE` against a live installation, and the `WHERE` clause is the only thing keeping it to one row.
+Either command ends every session of that account and its pending sign-ins, forces a password change at
+the next sign-in (only the account endpoints work until it is done), tells the member what happened,
+and writes an audit entry with no actor and the detail "command line". Exit code 0 is success, 1 a
+refusal (unknown account, nothing enrolled), 2 a usage mistake. No other account is touched.
 
 ### Which build am I running?
 
