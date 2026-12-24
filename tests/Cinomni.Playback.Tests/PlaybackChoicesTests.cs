@@ -124,7 +124,53 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
         Assert.Equal(600, _keyframes.Asked);
         Assert.Equal(TenMinutes, ticket.ResumePositionTicks);
         Assert.Equal(TimeSpan.FromSeconds(592.5).Ticks, ticket.Media?.StreamOffsetTicks);
-        Assert.Equal(592.5, Assert.Single(_encoder.Requests).StartSeconds);
+        var request = Assert.Single(_encoder.Requests);
+        Assert.Equal(592.5, request.StartSeconds);
+        Assert.Null(request.ReadFromSeconds); // the file's index takes FFmpeg there
+    }
+
+    /// <summary>
+    /// A transport stream has no index of its keyframes: FFmpeg is told to begin reading before the one that is
+    /// needed, and what the stream's zero is in the file is where that keyframe is stored.
+    /// </summary>
+    [Fact]
+    public async Task A_repackage_of_a_file_with_no_index_is_read_from_before_the_keyframe()
+    {
+        var assetId = await RegisterAsync();
+        _keyframes.Keyframe = 592.5;
+        _keyframes.StoredAt = 592.4;
+
+        var ticket = await RequestAsync(
+            Uuid7.New(), assetId, new PlaybackPreferences(AudioStreamIndex: SpanishAudio, StartPositionTicks: TenMinutes));
+
+        var request = Assert.Single(_encoder.Requests);
+        Assert.Equal(592.39, request.StartSeconds, precision: 3);
+        Assert.Equal(591.4, request.ReadFromSeconds!.Value, precision: 3);
+        Assert.Equal(TimeSpan.FromSeconds(request.StartSeconds).Ticks, ticket.Media?.StreamOffsetTicks);
+        Assert.Equal(TenMinutes, ticket.ResumePositionTicks);
+    }
+
+    [Theory]
+    [InlineData(".ts", 592.4, 591.4)]
+    [InlineData(".mpg", 592.4, 591.4)]
+    [InlineData(".ts", null, 585.0)] // no keyframe found: past the longest distance there is between them
+    [InlineData(".mkv", 592.4, null)] // the file's index is enough, and nobody is made to wait for the question
+    public async Task A_conversion_of_a_file_with_no_index_is_read_from_before_the_keyframe(
+        string extension, double? storedAt, double? readFrom)
+    {
+        var assetId = await RegisterAsync(extension: extension);
+        _keyframes.Keyframe = storedAt is null ? null : 592.5;
+        _keyframes.StoredAt = storedAt;
+
+        var ticket = await RequestAsync(
+            Uuid7.New(), assetId, new PlaybackPreferences(Quality: "480p", StartPositionTicks: TenMinutes));
+
+        Assert.Equal(PlaybackMethod.Transcode, ticket.Method);
+        Assert.Equal(TenMinutes, ticket.Media?.StreamOffsetTicks); // still exactly where the viewer was
+        var request = Assert.Single(_encoder.Requests);
+        Assert.Equal(600, request.StartSeconds);
+        Assert.Equal(readFrom, request.ReadFromSeconds is { } from ? Math.Round(from, 3) : null);
+        Assert.Equal(extension == ".mkv" ? null : 600, _keyframes.Asked);
     }
 
     [Theory]
@@ -526,7 +572,7 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
         new(["matroska"], videoCodecs.Length == 0 ? ["h264"] : videoCodecs, ["aac", "ac3"], MaxHeight: null);
 
     private async Task<Guid> RegisterAsync(
-        VideoRangeType? range = null, bool picturesAreDefault = false, string videoCodec = "h264")
+        VideoRangeType? range = null, bool picturesAreDefault = false, string videoCodec = "h264", string extension = ".mkv")
     {
         Guid workId;
         await using (var scope = _provider.CreateAsyncScope())
@@ -539,7 +585,7 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
             assetId,
             workId,
             TargetIds: [Uuid7.New()],
-            FullPath: VideoPath(),
+            FullPath: Path.ChangeExtension(VideoPath(), extension),
             Size: 18_000_000_000,
             Container: "matroska",
             Streams:
@@ -615,12 +661,15 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
     {
         public double? Keyframe { get; set; }
 
+        /// <summary>When the keyframe is read, as the locator says for a file with no index.</summary>
+        public double? StoredAt { get; set; }
+
         public double? Asked { get; private set; }
 
-        public Task<double?> BeforeAsync(string path, double seconds, CancellationToken cancellationToken = default)
+        public Task<Keyframe?> BeforeAsync(string path, double seconds, CancellationToken cancellationToken = default)
         {
             Asked = seconds;
-            return Task.FromResult(Keyframe);
+            return Task.FromResult(Keyframe is { } shown ? new Keyframe(shown, StoredAt) : null);
         }
     }
 

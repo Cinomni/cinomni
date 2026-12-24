@@ -72,6 +72,7 @@ public static class PlaybackModule
 
         services.AddLiveOptions(PreparedCopySettingDefinitions.Bind);
         services.AddSingleton<PlaybackSourceReader>();
+        services.AddSingleton<StreamStarts>();
         services.AddSingleton<PreparedCopyStore>();
         // Joining a copy needs FFmpeg, which the adapters bring; without it a copy fails at its last step.
         services.TryAddSingleton<IPreparedCopyAssembler, UnavailablePreparedCopyAssembler>();

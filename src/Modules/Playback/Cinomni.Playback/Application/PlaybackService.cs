@@ -45,7 +45,7 @@ public sealed partial class PlaybackService(
     SessionCloser closer,
     PlaybackOptions options,
     PlaybackSourceReader sources,
-    IKeyframeLocator keyframes,
+    StreamStarts starts,
     IMediaFiles files,
     PreparedCopies copies,
     HardwareCapabilitiesCache hardware,
@@ -152,8 +152,7 @@ public sealed partial class PlaybackService(
             resumePosition = Math.Min(resumePosition, runtime - Math.Min(TimeSpan.TicksPerSecond, runtime / 100));
         }
 
-
-        var streamOffset = await StreamOffsetAsync(
+        var streamStart = await starts.FindAsync(
             plan.Method, version.FullPath, NoLaterThanTheLastPart(resumePosition, durationTicks), cancellationToken);
 
         var session = PlaybackSession.Create(
@@ -178,7 +177,7 @@ public sealed partial class PlaybackService(
             PlaybackTracks.Subtitles(version, canBurnIn),
             QualityLadder.OfferedFor(video?.Width, video?.Height),
             quality?.Id ?? QualityLadder.Original,
-            streamOffset,
+            streamStart.Ticks,
             durationTicks,
             plan.BurnInSubtitleIndex,
             crop.Area,
@@ -225,7 +224,7 @@ public sealed partial class PlaybackService(
         try
         {
             var failure = await StartTranscodeAsync(
-                session, plan, source, audioIndex, subtitleIndex, streamOffset, events, now, cancellationToken);
+                session, plan, source, audioIndex, subtitleIndex, streamStart, events, now, cancellationToken);
             if (failure is not null)
             {
                 // The slot and any partial output go now; the failed session row is history worth keeping.
@@ -399,7 +398,7 @@ public sealed partial class PlaybackService(
         PlaybackSource source,
         int? audioIndex,
         int? subtitleIndex,
-        long streamOffsetTicks,
+        StreamStart start,
         List<IDomainEvent> events,
         DateTimeOffset now,
         CancellationToken cancellationToken)
@@ -428,8 +427,9 @@ public sealed partial class PlaybackService(
                 new TranscodeRequest(
                     session.FullPath, outputDirectory, videoCodec, audioCodec, plan.Backend, plan.DecodeAccelerated,
                     audioIndex, subtitleIndex, plan.TargetMaxWidth, plan.TargetMaxHeight, plan.TargetBitrateKbps,
-                    TimeSpan.FromTicks(streamOffsetTicks).TotalSeconds)
+                    start.Seconds)
                 {
+                    ReadFromSeconds = start.ReadFromSeconds,
                     ToneMap = plan.ToneMapped,
                     DolbyVisionDevice = plan.DolbyVisionDevice,
                     BurnInSubtitleIndex = plan.BurnInSubtitleIndex,
@@ -567,26 +567,6 @@ public sealed partial class PlaybackService(
         }
 
         return progress is { DurationTicks: > 0 } ? progress.DurationTicks : null;
-    }
-
-    /// <summary>
-    /// How far into the file the stream begins. A conversion starts exactly at the viewer's place. A
-    /// repackage starts at the keyframe before it, because it copies the picture; without that, the player
-    /// waits for everything before the place to be copied first. A file played as it is, or whose
-    /// keyframe cannot be told, starts at its beginning and the player seeks.
-    /// </summary>
-    private async Task<long> StreamOffsetAsync(PlaybackMethod method, string path, long resumePosition, CancellationToken cancellationToken)
-    {
-        if (resumePosition <= 0 || method == PlaybackMethod.DirectPlay)
-        {
-            return 0;
-        }
-
-        return method == PlaybackMethod.Transcode
-            ? resumePosition
-            : await keyframes.BeforeAsync(path, TimeSpan.FromTicks(resumePosition).TotalSeconds, cancellationToken) is { } keyframe
-                ? (long)(keyframe * TimeSpan.TicksPerSecond)
-                : 0;
     }
 
     /// <summary>

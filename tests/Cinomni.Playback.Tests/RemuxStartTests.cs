@@ -35,7 +35,9 @@ public sealed class RemuxStartTests : IDisposable
         var keyframe = await new FfprobeKeyframeLocator(new FfmpegEncoderOptions(), NullLogger<FfprobeKeyframeLocator>.Instance)
             .BeforeAsync(source, 27.3);
 
-        var at = Assert.NotNull(keyframe);
+        Assert.NotNull(keyframe);
+        Assert.Null(keyframe.StoredAtSeconds); // FFmpeg finds it by itself
+        var at = keyframe.Seconds;
         Assert.InRange(at, 23.5, 24.6);
         var output = Path.Combine(_root, "out");
         Directory.CreateDirectory(output);
@@ -105,8 +107,10 @@ public sealed class RemuxStartTests : IDisposable
             "-f", "lavfi", "-i", "color=c=black:size=320x180:rate=24,drawbox=c=white:t=fill:enable='lt(mod(t,10),0.5)'",
             "-f", "lavfi", "-i", "aevalsrc='if(lt(mod(t,10),0.5),0.8*sin(2*PI*1000*t),0)':s=48000",
             "-t", "60", "-c:v", encoder, "-g", "96", "-pix_fmt", "yuv420p", "-c:a", "flac", source);
-        var at = Assert.NotNull(await new FfprobeKeyframeLocator(new FfmpegEncoderOptions(), NullLogger<FfprobeKeyframeLocator>.Instance)
-            .BeforeAsync(source, 27));
+        var keyframe = await new FfprobeKeyframeLocator(new FfmpegEncoderOptions(), NullLogger<FfprobeKeyframeLocator>.Instance)
+            .BeforeAsync(source, 27);
+        Assert.NotNull(keyframe);
+        var at = keyframe.Seconds;
         var output = Path.Combine(_root, "marks");
         Directory.CreateDirectory(output);
         var request = new TranscodeRequest(source, output, "copy", "aac", EncoderBackend.Software, false, 1, null, StartSeconds: at)
@@ -141,17 +145,59 @@ public sealed class RemuxStartTests : IDisposable
         }
     }
 
-    [FfmpegFact]
-    public async Task A_recording_whose_clock_does_not_start_at_zero_is_not_answered_for()
+    /// <summary>
+    /// A recording has no index of its keyframes and its clock starts anywhere. The answer is still counted from
+    /// the start of the file, and says when the keyframe is read as well as when it is shown.
+    /// </summary>
+    [FfmpegTheory]
+    [InlineData(3.5, 0)]
+    [InlineData(12, 10)]
+    [InlineData(39.9, 30)]
+    public async Task A_recording_whose_clock_does_not_start_at_zero_is_answered_from_the_frames_before_the_place(double place, double expected)
     {
         var source = Path.Combine(_root, "recording.ts");
         await RunAsync("ffmpeg", "-v", "error", "-nostdin", "-y",
-            "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-t", "20", "-c:v", "libx264", "-preset", "ultrafast",
+            "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-t", "45", "-c:v", "libx264", "-preset", "veryfast",
+            "-g", "250", "-keyint_min", "250", "-sc_threshold", "0", "-bf", "3", "-pix_fmt", "yuv420p",
             "-output_ts_offset", "3600", source);
 
-        Assert.Null(await new FfprobeKeyframeLocator(new FfmpegEncoderOptions(), NullLogger<FfprobeKeyframeLocator>.Instance)
-            .BeforeAsync(source, 12));
+        var keyframe = await new FfprobeKeyframeLocator(new FfmpegEncoderOptions(), NullLogger<FfprobeKeyframeLocator>.Instance)
+            .BeforeAsync(source, place);
+
+        Assert.NotNull(keyframe);
+        Assert.Equal(expected, keyframe.Seconds, tolerance: 0.001);
+        Assert.InRange(keyframe.Seconds - Assert.NotNull(keyframe.StoredAtSeconds), 0, 0.2);
     }
+
+    [Fact]
+    public void The_keyframe_of_a_stretch_is_the_last_one_shown_by_the_place()
+    {
+        const string frames = """
+            {"packets":[
+              {"pts_time":"3608.1","dts_time":"3608.0","flags":"K__"},
+              {"pts_time":"3610.1","dts_time":"3610.0","flags":"K__"},
+              {"pts_time":"3610.3","dts_time":"3610.04","flags":"___"},
+              {"dts_time":"3610.08","flags":"K__"},
+              {"pts_time":"3612.1","dts_time":"3612.0","flags":"K__"}]}
+            """;
+
+        var keyframe = FfprobeKeyframeLocator.LastKeyframe(frames, start: 3600, seconds: 11.5);
+
+        Assert.NotNull(keyframe);
+        Assert.Equal(10.1, keyframe.Seconds, precision: 3);
+        Assert.Equal(10, keyframe.StoredAtSeconds!.Value, precision: 3);
+        Assert.Null(FfprobeKeyframeLocator.LastKeyframe(frames, start: 3600, seconds: 8));
+        Assert.Null(FfprobeKeyframeLocator.LastKeyframe("{}", start: 3600, seconds: 8));
+    }
+
+    [Theory]
+    [InlineData("""{"packets":[],"format":{"format_name":"mpegts","start_time":"3601.4"}}""", 3601.4)]
+    [InlineData("""{"packets":[],"format":{"format_name":"mpeg","start_time":"0.5"}}""", 0.5)]
+    [InlineData("""{"packets":[],"format":{"format_name":"matroska,webm","start_time":"3601.4"}}""", null)]
+    [InlineData("""{"packets":[],"format":{"format_name":"mpegts"}}""", null)]
+    [InlineData("""{"packets":[]}""", null)]
+    public void Only_a_file_with_no_index_is_read_back_from_the_place(string json, double? start) =>
+        Assert.Equal(start, FfprobeKeyframeLocator.StartWithoutIndex(json));
 
     [Theory]
     [InlineData("""{"packets":[{"pts_time":"24.024","flags":"K__"}],"format":{"start_time":"0.000000"}}""", 24.024)]
@@ -166,7 +212,7 @@ public sealed class RemuxStartTests : IDisposable
     {
         var keyframe = FfprobeKeyframeLocator.Parse(json, 27.3);
 
-        Assert.Equal(expected, keyframe is { } value ? Math.Round(value, 3) : null);
+        Assert.Equal(expected, keyframe is null ? null : Math.Round(keyframe.Seconds, 3));
     }
 
     private static async Task<string> FirstFrameAsync(params string[] input)

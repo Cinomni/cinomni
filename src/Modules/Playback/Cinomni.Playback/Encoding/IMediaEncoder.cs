@@ -37,6 +37,13 @@ public sealed record TranscodeRequest(
     int? MaxBitrateKbps = null,
     double StartSeconds = 0)
 {
+    /// <summary>
+    /// Where in the file reading begins, earlier than <see cref="StartSeconds"/>, for a file with no index of its
+    /// keyframes; what lies between the two is read and thrown away. Null leaves it to FFmpeg, which finds the
+    /// keyframe it needs in the file's index.
+    /// </summary>
+    public double? ReadFromSeconds { get; init; }
+
     public bool ToneMap { get; init; }
 
     /// <summary>

@@ -197,24 +197,20 @@ public static class FfmpegCommand
 
         args.Add("-nostdin");
 
-        // A pass that carries a copy on must not lose a frame at the seam, so it seeks early and decodes up
-        // to its start (see CarryOnMarginSeconds). A viewer's seek goes straight there: speed matters more.
         var carriesOn = request.VideoOnly && request.StartSeconds > 0;
-        var margin = carriesOn ? Math.Min(CarryOnMarginSeconds, request.StartSeconds) : 0;
-        if (request.StartSeconds > 0)
+        var (seek, discard) = Seek(request, copy, carriesOn);
+        if (seek > 0)
         {
             // An input option: FFmpeg seeks the file before decoding, and the output starts at zero.
-            args.Add("-ss");
-            args.Add((request.StartSeconds - margin + (copy ? PastKeyframeSeconds : 0)).ToString("0.###", CultureInfo.InvariantCulture));
+            args.AddRange(["-ss", seek.ToString("0.###", CultureInfo.InvariantCulture)]);
         }
 
         args.Add("-i");
         args.Add(request.InputPath);
-        if (margin > 0)
+        if (discard > 0)
         {
-            // An output option here: what is decoded before the start is thrown away, frame by frame.
-            args.Add("-ss");
-            args.Add(margin.ToString("0.###", CultureInfo.InvariantCulture));
+            // An output option here: what is read before the start is thrown away, frame by frame.
+            args.AddRange(["-ss", discard.ToString("0.###", CultureInfo.InvariantCulture)]);
         }
 
         AddVideo(args, request, backend, copy, device, segmentSeconds);
@@ -239,8 +235,38 @@ public static class FfmpegCommand
             // from the file's start, once no output uses the stream that starts the file.
             args.AddRange(["-map", "0:a:0?", "-c:a", "copy", "-f", "null", "-"]);
         }
+        else if (request.ReadFromSeconds is not null)
+        {
+            // For the same reason. Any of the file's streams can be the one that starts it: a sound the viewer
+            // did not choose, often.
+            args.AddRange(["-map", "0:v?", "-map", "0:a?", "-c", "copy", "-f", "null", "-"]);
+        }
 
         return args;
+    }
+
+    /// <summary>
+    /// How far into the file FFmpeg seeks, and how much of what it then reads is thrown away. A viewer's jump goes
+    /// straight to its place, and FFmpeg decodes from the keyframe the file's index gives it. Without an index the
+    /// request says where to read from. A pass that carries a copy on must not lose a frame at the seam, so it
+    /// seeks early and decodes up to its start (see <see cref="CarryOnMarginSeconds"/>).
+    /// </summary>
+    private static (double Seek, double Discard) Seek(TranscodeRequest request, bool copy, bool carriesOn)
+    {
+        if (request.StartSeconds <= 0)
+        {
+            return (0, 0);
+        }
+
+        if (carriesOn)
+        {
+            var margin = Math.Min(CarryOnMarginSeconds, request.StartSeconds);
+            return (request.StartSeconds - margin, margin);
+        }
+
+        return request.ReadFromSeconds is { } from
+            ? (from, request.StartSeconds - from)
+            : (request.StartSeconds + (copy ? PastKeyframeSeconds : 0), 0);
     }
 
     /// <summary>
