@@ -1,4 +1,4 @@
-import { readdir } from 'node:fs/promises'
+import { readdir, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { scalar } from '../support/env'
 import { expect, expectNoHorizontalOverflow, openSignedIn, test } from '../support/fixtures'
@@ -78,6 +78,38 @@ test('T03 a tree of own files is adopted, a rescan changes no identity, and noth
     'Lantern Bay S01E02.mkv',
   ])
   await expectNoHorizontalOverflow(page)
+
+  // The film's file goes away, as when a disk is not mounted: every place says the same about it, and nothing looks for another.
+  const goals = scalar('select count(*) from acquisition.acquisition_intents')
+  const film = (await admin.get<Work[]>('/api/catalog/works')).find((w) => w.title === 'Obsidian Tide')!
+  const file = join(folder, 'Obsidian Tide (2022) {tmdb-90003}', 'Obsidian Tide (2022).mkv')
+  await rename(file, `${file}.away`)
+  await scanAndWait(admin, root.id)
+  const missingFiles = async () => (await admin.get<Work & { missingFileCount: number }>(`/api/catalog/works/${film.id}`)).missingFileCount
+  await expect.poll(missingFiles, { timeout: 60_000 }).toBe(1)
+  for (const path of ['/', '/movies']) {
+    await page.goto(path)
+    const poster = page.getByRole('main').getByRole('link', { name: /Obsidian Tide/ }).last()
+    await expect(poster).toContainText('File missing')
+  }
+  await page.keyboard.press('Control+k')
+  await page.getByRole('combobox', { name: 'Search titles and pages' }).fill('obsidian')
+  await expect(page.getByRole('option', { name: /Obsidian Tide/ }).first()).toContainText('File missing')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(new RegExp(`/works/${film.id}`))
+  await expect(page.getByRole('main').getByText('File missing').first()).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Play', exact: true })).toHaveCount(0)
+  expect(scalar('select count(*) from acquisition.acquisition_intents')).toBe(goals)
+  expect(scalar('select count(*) from downloads.download_tasks')).toBe(downloads)
+
+  // It comes back, and so does the film: the same file, ready to play.
+  await rename(`${file}.away`, file)
+  await scanAndWait(admin, root.id)
+  await expect.poll(missingFiles, { timeout: 60_000 }).toBe(0)
+  await page.goto(`/works/${film.id}`)
+  await expect(page.getByRole('link', { name: 'Play', exact: true }).first()).toBeVisible()
+  await expect(page.getByRole('main').getByText('File missing')).toHaveCount(0)
+  expect(await identities()).toEqual(first)
 
   // Leave the titles as they were found, files included, for the journeys that start from them.
   await removeTitle(admin, 'Obsidian Tide', false)

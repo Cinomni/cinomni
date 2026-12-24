@@ -54,6 +54,12 @@ test('T17 each viewer sees their own library, what is hidden answers like what i
     const start = (assetId: string) =>
       api.request('POST', '/api/playback/sessions', { assetId, capability: { videoCodecs: ['h264'], audioCodecs: ['aac'], containers: ['mp4'] } })
     expect((await start(hidden.asset.id)).status).toBe((await start(ABSENT)).status)
+    // Asked for by id, among the newest, or by its name: left out, like the one that never existed.
+    expect(await api.get<unknown[]>(`/api/catalog/works/by-ids?ids=${hidden.work.id}&ids=${ABSENT}`)).toEqual([])
+    const recent = await api.get<{ featured: { id: string } | null; items: { id: string }[] }>('/api/catalog/works/recent?limit=50')
+    expect([recent.featured?.id, ...recent.items.map((w) => w.id)]).not.toContain(hidden.work.id)
+    const found = await api.get<{ total: number }>(`/api/catalog/works/page?sort=Relevance&q=${encodeURIComponent(hidden.work.title)}`)
+    expect(found.total).toBe(0)
   }
 
   // A plays what they may see, pauses, and leaves a position behind.
@@ -71,11 +77,23 @@ test('T17 each viewer sees their own library, what is hidden answers like what i
 
   // The same browser then becomes B: nothing of A's library or progress is left on the screen.
   await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Continue watching' })).toBeVisible()
   await page.getByTitle('Sign out').click()
   await page.getByLabel('Username').fill(b.username)
   await page.getByLabel('Password').fill(b.password)
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page.getByLabel('Password')).toBeHidden()
+  // Home and the search field, before anything is loaded again.
+  await expect(page.getByRole('heading', { name: 'Recently added' })).toBeVisible()
+  await expect(page.getByRole('main')).toContainText('Glass Meridian')
+  await expect(page.getByRole('main')).not.toContainText('Cobalt Fields')
+  await expect(page.getByRole('heading', { name: 'Continue watching' })).toHaveCount(0)
+  await page.keyboard.press('Control+k')
+  await page.getByRole('combobox', { name: 'Search titles and pages' }).fill('cobalt')
+  await expect(page.getByRole('option', { name: /movie called/ })).toBeVisible()
+  await expect(page.getByText('Searching your library')).toHaveCount(0)
+  await expect(page.getByRole('option', { name: /^Cobalt Fields/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
   await page.goto('/movies')
   await expect(page.getByRole('link', { name: /Glass Meridian/ }).first()).toBeVisible()
   await expect(page.getByRole('link', { name: /Cobalt Fields/ })).toHaveCount(0)
