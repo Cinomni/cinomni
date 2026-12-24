@@ -62,6 +62,15 @@ var stateFile = Environment.GetEnvironmentVariable("CINOMNI_E2E_STATE")
 
 var provider = new ProviderSwitch();
 var indexer = new IndexerSwitch();
+
+// A fresh installation holds no torrents: what an earlier run left in the engine's state file is forgotten
+// before the engine reads it, or it would answer "already have it" for a download that has no file here.
+var resetting = Environment.GetEnvironmentVariable("CINOMNI_E2E_RESET") != "0";
+if (resetting && File.Exists(stateFile))
+{
+    File.Delete(stateFile);
+}
+
 var engine = new FixtureTorrentEngine(fixtures, stateFile);
 
 builder.Services.RemoveAll<IMetadataSource>();
@@ -77,14 +86,10 @@ builder.Services.AddSingleton<ITorrentEngine>(engine);
 
 var app = builder.Build();
 
-if (Environment.GetEnvironmentVariable("CINOMNI_E2E_RESET") != "0")
+if (resetting)
 {
     await using var scope = app.Services.CreateAsyncScope();
     await scope.ServiceProvider.GetRequiredService<OperationsDbContext>().Database.EnsureDeletedAsync();
-    if (File.Exists(stateFile))
-    {
-        File.Delete(stateFile);
-    }
 }
 
 HostStartup.VerifySettingsContracts(app.Services);
