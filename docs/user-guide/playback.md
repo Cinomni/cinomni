@@ -102,7 +102,7 @@ see **why**.
 | Method | What happens | Cost to the server |
 |---|---|---|
 | **DirectPlay** | The file is sent as it is. | Almost nothing. |
-| **Remux** | The video and audio are kept as they are but repackaged into a format the browser accepts. | Low. |
+| **Remux** | The picture is kept as it is and repackaged into a format the browser accepts. The sound is too, or is converted to AAC when your browser cannot play it (Dolby, DTS, FLAC and others). | Low. |
 | **Transcode** | The video (and possibly the audio) is converted on the fly. | High: CPU or GPU for as long as you watch. |
 
 Common reasons for a transcode: a video codec your browser does not play (HEVC in some browsers, for

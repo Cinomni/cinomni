@@ -51,6 +51,55 @@ public sealed class RemuxStartTests : IDisposable
             await FirstFrameAsync("-i", manifest));
     }
 
+    /// <summary>
+    /// The picture is copied from a keyframe and the sound decoded from a point of its own, so each could
+    /// begin somewhere else. Every ten seconds the source turns white and beeps at once; the stream must too.
+    /// </summary>
+    [FfmpegTheory]
+    [InlineData("libx264", false)]
+    [InlineData("libsvtav1", true)]
+    public async Task Converted_sound_stays_with_the_copied_picture(string encoder, bool fragmented)
+    {
+        var source = Path.Combine(_root, "marks.mkv");
+        await RunAsync("ffmpeg", "-v", "error", "-nostdin", "-y",
+            "-f", "lavfi", "-i", "color=c=black:size=320x180:rate=24,drawbox=c=white:t=fill:enable='lt(mod(t,10),0.5)'",
+            "-f", "lavfi", "-i", "aevalsrc='if(lt(mod(t,10),0.5),0.8*sin(2*PI*1000*t),0)':s=48000",
+            "-t", "60", "-c:v", encoder, "-g", "96", "-pix_fmt", "yuv420p", "-c:a", "flac", source);
+        var at = Assert.NotNull(await new FfprobeKeyframeLocator(new FfmpegEncoderOptions(), NullLogger<FfprobeKeyframeLocator>.Instance)
+            .BeforeAsync(source, 27));
+        var output = Path.Combine(_root, "marks");
+        Directory.CreateDirectory(output);
+        var request = new TranscodeRequest(source, output, "copy", "aac", EncoderBackend.Software, false, 1, null, StartSeconds: at)
+        {
+            Fmp4Segments = fragmented,
+        };
+        await RunAsync("ffmpeg", [.. FfmpegCommand.Transcode(request, EncoderBackend.Software, 6, "/dev/null")]);
+
+        var seen = await DetectAsync(Path.Combine(output, FfmpegCommand.ManifestName));
+
+        // The mark at 30 seconds of the file, in the stream's own time.
+        Assert.InRange(seen.Picture, 30 - at - 0.25, 30 - at + 0.25);
+        Assert.InRange(seen.Sound - seen.Picture, -0.12, 0.12);
+    }
+
+    /// <summary>When the first white picture and the first beep of a stream come, from its first timestamp.</summary>
+    private static async Task<(double Picture, double Sound)> DetectAsync(string manifest)
+    {
+        var start = double.Parse(
+            (await RunAsync("ffprobe", "-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0", manifest)).Trim(),
+            CultureInfo.InvariantCulture);
+        var log = await LogAsync("ffmpeg", "-hide_banner", "-nostdin", "-copyts", "-i", manifest,
+            "-vf", "blackdetect=d=1:pix_th=0.2", "-af", "silencedetect=n=-30dB:d=1", "-f", "null", "-");
+        return (After("black_end:") - start, After("silence_end: ") - start);
+
+        double After(string mark)
+        {
+            var from = log.IndexOf(mark, StringComparison.Ordinal) + mark.Length;
+            Assert.True(from > mark.Length, $"No '{mark}' in the log.");
+            return double.Parse(log[from..].Split(' ', '\n')[0], CultureInfo.InvariantCulture);
+        }
+    }
+
     [FfmpegFact]
     public async Task A_recording_whose_clock_does_not_start_at_zero_is_not_answered_for()
     {
@@ -84,7 +133,13 @@ public sealed class RemuxStartTests : IDisposable
         return output.Split('\n').Last(line => line.Length > 0 && line[0] != '#').Split(',')[^1].Trim();
     }
 
-    private static async Task<string> RunAsync(string binary, params string[] arguments)
+    private static async Task<string> RunAsync(string binary, params string[] arguments) =>
+        (await ExecuteAsync(binary, arguments)).Output;
+
+    private static async Task<string> LogAsync(string binary, params string[] arguments) =>
+        (await ExecuteAsync(binary, arguments)).Log;
+
+    private static async Task<(string Output, string Log)> ExecuteAsync(string binary, string[] arguments)
     {
         var startInfo = new ProcessStartInfo(binary)
         {
@@ -102,7 +157,7 @@ public sealed class RemuxStartTests : IDisposable
         var stderr = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
         Assert.True(process.ExitCode == 0, await stderr);
-        return await stdout;
+        return (await stdout, await stderr);
     }
 }
 

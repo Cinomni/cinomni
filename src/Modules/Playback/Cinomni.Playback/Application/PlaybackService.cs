@@ -383,7 +383,7 @@ public sealed partial class PlaybackService(
         var copy = plan.Method == PlaybackMethod.Remux;
         var hevcOut = !copy && plan.OutputCodec == VideoOutputCodec.Hevc;
         var videoCodec = copy ? "copy" : hevcOut ? "libx265" : "libx264";
-        var audioCodec = copy ? "copy" : "aac";
+        var audioCodec = copy && !plan.AudioConverted ? "copy" : "aac";
         var job = TranscodeJob.Prepare(session.Id, videoCodec, audioCodec, hls: true, now);
         session.AddTranscodeJob(job);
         events.Add(new TranscodeStarted(job.Id, session.Id, plan.TranscodeReasons));
@@ -411,7 +411,9 @@ public sealed partial class PlaybackService(
                     BurnInSubtitleIndex = plan.BurnInSubtitleIndex,
                     AudioChannels = plan.AudioChannels,
                     // A browser plays HEVC only from fragmented MP4 — a conversion to it, or a copy of it.
-                    Fmp4Segments = hevcOut || (copy && string.Equals(source.VideoCodec, "hevc", StringComparison.OrdinalIgnoreCase)),
+                    // So it does a copy of AV1 or VP9.
+                    Fmp4Segments = hevcOut || (copy && StreamFormat.NeedsFragmentedMp4(source.VideoCodec)),
+                    CopiesHevc = copy && string.Equals(source.VideoCodec, "hevc", StringComparison.OrdinalIgnoreCase),
                     Tuning = EncodeTuning.From(transcoding.Current),
                     // Never on a copy: there is no frame to crop when the video is not decoded.
                     Crop = copy ? null : plan.StreamCrop,

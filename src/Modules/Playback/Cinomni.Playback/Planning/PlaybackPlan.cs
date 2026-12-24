@@ -24,6 +24,9 @@ namespace Cinomni.Playback.Planning;
 /// <see cref="PreparedCopy"/> marks a Direct Play of a prepared copy instead of the library file: the
 /// decisions say which copy and why it was made.
 /// </para>
+/// <para>
+/// <see cref="AudioConverted"/> marks a Remux that copies the picture and converts only the sound.
+/// </para>
 /// </summary>
 public sealed record PlaybackPlan(
     PlaybackMethod Method,
@@ -41,7 +44,8 @@ public sealed record PlaybackPlan(
     int? AudioChannels = null,
     int? DolbyVisionDevice = null,
     FrameCrop? StreamCrop = null,
-    bool PreparedCopy = false)
+    bool PreparedCopy = false,
+    bool AudioConverted = false)
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

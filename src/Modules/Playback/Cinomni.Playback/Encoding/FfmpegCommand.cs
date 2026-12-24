@@ -265,7 +265,7 @@ public static class FfmpegCommand
         if (copy)
         {
             args.AddRange(["-map", "0:v:0", "-c:v", "copy"]);
-            if (request.Fmp4Segments)
+            if (request.CopiesHevc)
             {
                 args.AddRange(["-tag:v", "hvc1"]);
             }

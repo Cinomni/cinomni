@@ -281,6 +281,14 @@ under the rules in *Versioning* below.
   first played the opening of the film, until everything before the place had been copied; leaving in the
   meantime saved the opening as your place. The stream now says where it starts, begins next to the place
   you left off, and nothing is played or recorded before it is reached. Seeking a long way works the same.
+- **AV1, VP9, FLAC, Opus and Vorbis in an MKV play with their picture and their sound.** Cinomni asked the
+  browser which codecs it plays and repackaged the file into a stream that could not carry them: AV1 and
+  VP9 had no picture or did not start, and H.264 with FLAC, Opus or Vorbis was silent. The stream is now
+  one that carries the picture, and sound it cannot carry is converted.
+- **Sound the browser cannot play no longer costs a conversion of the picture.** H.264 with Dolby or DTS
+  sound, the most common film file there is, was converted whole on the server's processor, with the
+  picture losing quality and a 4K one held to 1080 lines. Only the sound is converted now; the player
+  says **Remux** and why.
 - **Correcting a file that is already in the library no longer takes it out of it.** The file was taken for
   a copy of itself while the library let go of its old record.
 - **Seeding survives an upgrade.** Recreating the sidecar, which every upgrade does, cleared the

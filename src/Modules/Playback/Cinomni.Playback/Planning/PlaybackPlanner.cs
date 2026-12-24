@@ -7,8 +7,9 @@ namespace Cinomni.Playback.Planning;
 
 /// <summary>
 /// The default plan decision: Direct Play when the client supports the container and every codec;
-/// Remux when only the container is unsupported (repackage, no re-encode); Transcode when a codec or
-/// the resolution is beyond the client. Every check is recorded as a decision line so the plan is
+/// Remux when the picture can be copied (repackage, no re-encode) and at most the sound has to be
+/// converted; Transcode when the video codec or the resolution is beyond the client, or the stream a
+/// repackage is sent in cannot carry that codec (<see cref="StreamFormat"/>). Every check is recorded as a decision line so the plan is
 /// fully explainable. A Transcode plan also picks an encoder backend from the
 /// host's detected hardware, unless an operator turned hardware transcoding off
 /// (<see cref="HardwareTranscodingOptions"/>); Direct Play and Remux never re-encode video, so they
@@ -90,25 +91,82 @@ public sealed class PlaybackPlanner(
             "audioTrack", "file default", source.SelectedAudioIsDefault ? "file default" : "viewer's choice",
             Verdict(source.SelectedAudioIsDefault)));
 
-        var mustReencode = !videoCodecOk || !resolutionOk || !audioOk || !qualityOk || !serverOk || burnIn is not null;
-        var method = mustReencode
-            ? PlaybackMethod.Transcode
-            : containerOk && source.SelectedAudioIsDefault ? PlaybackMethod.DirectPlay : PlaybackMethod.Remux;
-
-        if (method == PlaybackMethod.Remux)
+        // The sound alone never costs the picture: what the client cannot play of it is converted on its own.
+        var mustReencode = !videoCodecOk || !resolutionOk || !qualityOk || !serverOk || burnIn is not null;
+        if (!mustReencode && containerOk && audioOk && source.SelectedAudioIsDefault)
         {
-            // Not a re-encode reason, but the reason a repackage is needed — recorded for the explanation.
-            reasons.Add(containerOk
-                ? "the chosen audio track is not the file's default (remux)"
-                : $"container '{source.Container}' not supported (remux)");
+            return new PlaybackPlan(PlaybackMethod.DirectPlay, decisions, reasons, EncoderBackend.Software, [], DecodeAccelerated: false);
         }
 
-        if (method != PlaybackMethod.Transcode)
+        if (!mustReencode && StreamFormat.CanCopyVideo(source.VideoCodec))
         {
-            return new PlaybackPlan(method, decisions, reasons, EncoderBackend.Software, [], DecodeAccelerated: false);
+            return PlanRemux(source, options, containerOk, audioOk, decisions, reasons);
+        }
+
+        if (!mustReencode)
+        {
+            decisions.Add(new PlaybackDecision("streamVideo", StreamFormat.VideoCodecs, source.VideoCodec ?? "none", Fail));
+            reasons.Add($"video codec '{source.VideoCodec}' cannot be repackaged into a stream");
         }
 
         return PlanTranscode(source, capability, quality, options, capabilities, decisions, reasons, burnIn, resolutionOk);
+    }
+
+    /// <summary>
+    /// The picture is copied. The sound is too, unless the client does not play it or the stream cannot
+    /// carry it: a browser that plays FLAC or Opus from a file does not play it from a transport stream,
+    /// and nothing would say so but the silence.
+    /// </summary>
+    private static PlaybackPlan PlanRemux(
+        PlaybackSource source,
+        TranscodingOptions options,
+        bool containerOk,
+        bool audioOk,
+        List<PlaybackDecision> decisions,
+        List<string> reasons)
+    {
+        // Not re-encode reasons, but why a repackage is needed — recorded for the explanation.
+        if (!containerOk)
+        {
+            reasons.Add($"container '{source.Container}' not supported (remux)");
+        }
+        else if (!source.SelectedAudioIsDefault)
+        {
+            reasons.Add("the chosen audio track is not the file's default (remux)");
+        }
+
+        var uncarried = source.AudioCodecs.Where(codec => !StreamFormat.CanCopyAudio(codec, source.VideoCodec)).ToList();
+        if (audioOk)
+        {
+            foreach (var codec in uncarried)
+            {
+                decisions.Add(new PlaybackDecision("streamAudio", "aac", codec, Fail));
+                reasons.Add($"audio codec '{codec}' cannot be repackaged into a stream");
+            }
+        }
+
+        var convertAudio = !audioOk || uncarried.Count > 0;
+        if (convertAudio)
+        {
+            reasons.Add("only the sound is converted, to AAC; the picture is copied as it is");
+        }
+
+        return new PlaybackPlan(
+            PlaybackMethod.Remux, decisions, reasons, EncoderBackend.Software, [], DecodeAccelerated: false,
+            AudioChannels: convertAudio ? FoldedChannels(source, options, reasons) : null,
+            AudioConverted: convertAudio);
+    }
+
+    /// <summary>The channel count converted sound is folded to, or null to keep the source's.</summary>
+    private static int? FoldedChannels(PlaybackSource source, TranscodingOptions options, List<string> reasons)
+    {
+        if (options.MaxAudioChannels is not { } channels || source.AudioChannels is not { } sourceChannels || sourceChannels <= channels)
+        {
+            return null;
+        }
+
+        reasons.Add($"audio is folded from {sourceChannels} to {channels} channels (server setting)");
+        return channels;
     }
 
     private PlaybackPlan PlanTranscode(
@@ -129,14 +187,7 @@ public sealed class PlaybackPlanner(
         var streamCrop = StreamCrop(source, selection, colour.ToneMapped, burnIn, decisions, reasons);
         var softwareCap = SoftwareCap(source, selection.Backend, options, decisions, reasons);
 
-        var audioChannels = options.MaxAudioChannels is { } channels && source.AudioChannels is { } sourceChannels && sourceChannels > channels
-            ? channels
-            : (int?)null;
-        if (audioChannels is not null)
-        {
-            reasons.Add($"audio is folded from {source.AudioChannels} to {audioChannels} channels (server setting)");
-        }
-
+        var audioChannels = FoldedChannels(source, options, reasons);
         return new PlaybackPlan(
             PlaybackMethod.Transcode,
             decisions,

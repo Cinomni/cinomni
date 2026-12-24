@@ -150,13 +150,68 @@ public sealed class PlaybackPlannerTests
         Assert.Contains(plan.Decisions, d => d.Property == "videoHeight" && d.Verdict == "fail");
     }
 
-    [Fact]
-    public void Transcode_when_an_audio_codec_is_unsupported()
+    [Theory]
+    [InlineData("matroska")]
+    [InlineData("mp4")]
+    public void Sound_the_client_does_not_play_is_converted_without_touching_the_picture(string container)
     {
-        var plan = _planner.Plan(Mkv(audioCodec: "dts"), Client(audio: ["aac"]));
+        _hardwareCapabilities.Publish(new HardwareCapabilities([EncoderBackend.Vaapi]));
 
-        Assert.Equal(PlaybackMethod.Transcode, plan.Method);
+        var plan = _planner.Plan(new PlaybackSource(container, "h264", 1080, ["dts"]), Client(containers: ["mp4"], audio: ["aac"]));
+
+        Assert.Equal(PlaybackMethod.Remux, plan.Method);
+        Assert.True(plan.AudioConverted);
+        Assert.Equal(EncoderBackend.Software, plan.Backend);
         Assert.Contains(plan.TranscodeReasons, r => r.Contains("dts"));
+        Assert.Contains(plan.TranscodeReasons, r => r.Contains("only the sound is converted", StringComparison.Ordinal));
+    }
+
+    // The client plays every one of these from a file. What the stream can carry is another matter, and
+    // the ones it cannot played without a picture or without sound, with nothing to say so.
+    [Theory]
+    [InlineData("h264", "aac", PlaybackMethod.Remux, false)]
+    [InlineData("h264", "mp3", PlaybackMethod.Remux, false)]
+    [InlineData("h264", "eac3", PlaybackMethod.Remux, false)]
+    [InlineData("h264", "flac", PlaybackMethod.Remux, true)]
+    [InlineData("h264", "opus", PlaybackMethod.Remux, true)]
+    [InlineData("h264", "vorbis", PlaybackMethod.Remux, true)]
+    [InlineData("hevc", "aac", PlaybackMethod.Remux, false)]
+    [InlineData("av1", "aac", PlaybackMethod.Remux, false)]
+    [InlineData("av1", "opus", PlaybackMethod.Remux, true)]
+    [InlineData("vp9", "mp3", PlaybackMethod.Remux, true)]
+    [InlineData("vp8", "vorbis", PlaybackMethod.Transcode, false)]
+    public void A_repackage_only_copies_what_its_stream_can_carry(string video, string audio, PlaybackMethod method, bool audioConverted)
+    {
+        var client = Client(
+            containers: ["mp4", "webm"], video: ["h264", "hevc", "vp8", "vp9", "av1"],
+            audio: ["aac", "mp3", "opus", "vorbis", "flac", "ac3", "eac3"]);
+
+        var plan = _planner.Plan(Mkv(video, audioCodec: audio), client);
+
+        Assert.Equal((method, audioConverted), (plan.Method, plan.AudioConverted));
+        Assert.Equal(
+            audioConverted, plan.Decisions.Any(d => d is { Property: "streamAudio", Verdict: "fail" } && d.Actual == audio));
+    }
+
+    [Theory]
+    [InlineData("vp8", "vorbis")]
+    [InlineData("vp9", "opus")]
+    public void The_same_codecs_are_still_played_directly_from_a_file_the_client_opens(string video, string audio)
+    {
+        var plan = _planner.Plan(
+            new PlaybackSource("webm", video, 1080, [audio]), Client(containers: ["mp4", "webm"], video: [video], audio: [audio]));
+
+        Assert.Equal(PlaybackMethod.DirectPlay, plan.Method);
+    }
+
+    [Fact]
+    public void Converted_sound_is_folded_to_the_servers_channels_and_copied_sound_is_not()
+    {
+        _transcoding.Current = TranscodingOptions.Default with { MaxAudioChannels = 2 };
+        var surround = new PlaybackSource("matroska", "h264", 1080, ["dts"], AudioChannels: 6);
+
+        Assert.Equal(2, _planner.Plan(surround, Client(containers: ["mp4"])).AudioChannels);
+        Assert.Null(_planner.Plan(surround with { AudioCodecs = ["aac"] }, Client(containers: ["mp4"])).AudioChannels);
     }
 
     [Fact]
