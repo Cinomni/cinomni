@@ -192,7 +192,7 @@ public sealed class LibraryScanner(
             {
                 return await FailTooManyAsync(
                     scan.Id,
-                    $"The folder has more than {options.MaxFiles} media files. Adopt its subfolders one by one, or raise Import:LibraryFolders:MaxFiles.",
+                    $"The folder has more than {options.MaxFiles} media files. Add its subfolders one by one, or raise the limit of files per folder in the server's configuration.",
                     cancellationToken);
             }
 

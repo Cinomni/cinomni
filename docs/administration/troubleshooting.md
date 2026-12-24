@@ -42,7 +42,8 @@ disk).
 | Log warns that a hardlink *is not possible* (`EXDEV` or `EPERM`) | Every import will copy. `EXDEV`: library and downloads are on different filesystems. `EPERM`: the two containers run as different users. See [Import and storage](import-and-storage.md). |
 | Adding a title says a provider *did not answer* | The provider (TMDB, TheTVDB) is down or slow. Nothing was changed; search again in a few minutes. It is not the same as *No results*, which means the providers answered and found nothing. |
 | Adding a movie finds nothing / says no metadata provider | Set a TMDB key (and TheTVDB for series) in `.env` or **Console → Settings → Metadata**. |
-| Saving an indexer credential or metadata key fails, naming `CINOMNI_SECRET_KEY` | Set `CINOMNI_SECRET_KEY` in `.env` and restart. Cinomni refuses to store credentials unencrypted. |
+| Saving an indexer credential or metadata key fails because the server has no **master key** | The master key is `CINOMNI_SECRET_KEY`. Set it in `.env` and restart. Cinomni refuses to store credentials unencrypted. |
+| A subtitle cannot be synchronized because that is **turned off on this server** | `Subtitles__Sync__Enabled=false` is set for the application container. Remove it and recreate the container. |
 | Stored credentials show as *not configured* after a change | `CINOMNI_SECRET_KEY` changed or was lost. Put the old key back, or enter the credentials again. |
 | Searches return nothing | See [Indexers](indexers.md#when-searches-find-nothing). |
 | Downloads are paused with *Network held* | The VPN tunnel is not verified. **Console → System → Torrent egress** shows the reason; downloads resume on their own when it is back. See [Downloads](downloads.md#through-a-vpn). |

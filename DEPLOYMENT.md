@@ -1511,7 +1511,7 @@ A transcode moves each frame one of two ways, and the choice decides what it cos
   the playlist it writes: one that stays below 0.9× real time for a whole minute, after a 30-second
   warm-up, is ended, its transcode job records the speed, and the player tells the viewer the video
   could not be converted fast enough. A conversion the system kills (exit code 137, almost always the
-  memory limit) is reported the same way, naming `CINOMNI_MEMORY`.
+  memory limit) is reported the same way, as too little memory; `CINOMNI_MEMORY` raises it.
 - **Then a copy is prepared, and the file plays at the default limits.** A stream that is ended for
   falling behind asks for a *prepared copy* of its file and audio track: the same picture converted
   again in the background, without a viewer waiting on it, into something every browser plays as it

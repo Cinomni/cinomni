@@ -33,7 +33,7 @@ internal static class PlaybackFailureExplainer
         PlaybackEndReason.ResourceKilled => new PlaybackFailureView(
             ResourceKilledCode,
             "The server stopped converting this video because it ran out of memory. An administrator can give "
-            + "Cinomni more memory (CINOMNI_MEMORY) or lower Maximum resolution in Console → Settings → Playback."),
+            + "Cinomni more memory, or lower Maximum resolution in Console → Settings → Playback."),
         PlaybackEndReason.ServerRestarted => new PlaybackFailureView(
             ServerRestartedCode,
             "The server restarted while this video was being converted. Play it again to continue where you were."),
@@ -75,10 +75,10 @@ internal static class PlaybackFailureExplainer
 
         var change = decodeBound
             ? "Reading a source this large takes more than the CPU it has. An administrator can set up a hardware "
-                + "encoder that decodes it, or give Cinomni more CPU (CINOMNI_CPUS)."
+                + "encoder that decodes it, or give Cinomni more CPU."
             : onCpu
                 ? "An administrator can lower Software encoder maximum resolution or Maximum resolution in Console → "
-                    + "Settings → Playback, set up a hardware encoder, or give Cinomni more CPU (CINOMNI_CPUS)."
+                    + "Settings → Playback, set up a hardware encoder, or give Cinomni more CPU."
                 : "An administrator can lower Maximum resolution in Console → Settings → Playback, or choose a faster "
                     + "Encoder speed.";
 

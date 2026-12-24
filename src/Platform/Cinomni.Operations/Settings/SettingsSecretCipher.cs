@@ -50,7 +50,8 @@ public sealed class SettingsSecretCipher
         {
             return Result<EncryptedSecret>.Failure(new Error(
                 SecretsUnavailableErrorCode,
-                $"Secret settings cannot be written: {SecretMasterKey.EnvironmentVariableName} is not set."));
+                "This server has no master key, so passwords and API keys cannot be stored. Add one to the server's "
+                + "environment file, as the installation guide describes, and restart."));
         }
 
         var nonce = RandomNumberGenerator.GetBytes(NonceLength);

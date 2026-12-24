@@ -31,7 +31,7 @@ public sealed class MonitoringSweepOptions
             yield return new SettingError(
                 [SearchDelayKey],
                 "settings.invalid_value",
-                $"{nameof(SearchDelay)} must be between zero and {MaxSearchDelay} (configured: {candidate.SearchDelay}).");
+                $"The search delay must be between zero and {MaxSearchDelay} (configured: {candidate.SearchDelay}).");
         }
     }
 }

@@ -37,7 +37,7 @@ internal static class AuditEndpoints
                         action = line.Action,
                         subjectType = line.SubjectType,
                         subjectId = line.SubjectId,
-                        subjectLabel = line.SubjectLabel,
+                        subjectLabel = line.Source == "setting" ? SettingNames.Of(line.SubjectId!) : line.SubjectLabel,
                         outcome = line.Outcome,
                         detail = line.Detail,
                     }),

@@ -34,7 +34,7 @@ public sealed class SubtitleSyncCommands(
         "subtitles.not_synced", "This subtitle already plays the downloaded file; there is nothing to revert.");
 
     public static readonly Error Disabled = new(
-        "subtitles.sync_disabled", "Subtitle synchronization is turned off (Subtitles:Sync:Enabled).");
+        "subtitles.sync_disabled", "Subtitle synchronization is turned off on this server. Whoever runs it can turn it on in its configuration.");
 
     public static readonly Error NotDownloaded = new(
         "subtitles.not_downloaded", "This subtitle did not finish landing, so it cannot be synchronized yet.");

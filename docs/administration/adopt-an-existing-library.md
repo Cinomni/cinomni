@@ -174,6 +174,7 @@ retired and the file is left alone, and the next scan does not bring the title b
 ## Limits
 
 - Cinomni reads up to 200,000 files per folder, 32 levels deep. A larger folder fails the scan with a
-  message. `Import__LibraryFolders__MaxFiles` and `Import__LibraryFolders__MaxDepth` raise the limits.
+  message. `Import__LibraryFolders__MaxFiles` and `Import__LibraryFolders__MaxDepth`, set for the application
+  container, raise the limits.
 - Subtitle files beside a video are read once, when it is added. Files added later are not noticed.
 - Adopted folders are read-only in this release. There is no option to allow writes.

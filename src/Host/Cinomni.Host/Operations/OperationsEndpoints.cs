@@ -6,6 +6,7 @@ using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Settings;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 
 namespace Cinomni.Host.Operations;
@@ -59,6 +60,7 @@ public static class OperationsEndpoints
             ClaimsPrincipal principal,
             ISettingsAdministration administration,
             SettingsQuery query,
+            [FromServices] IEnumerable<SettingDefinition> definitions,
             CancellationToken cancellationToken) =>
         {
             // RequireAuthorization(Administrator) above already refuses an unauthenticated or
@@ -76,7 +78,7 @@ public static class OperationsEndpoints
             var result = await administration.ApplyAsync([change], viewer.Value.UserId, cancellationToken);
             if (result.IsFailure)
             {
-                return SettingsFailureResult(result.Errors);
+                return SettingsFailureResult(result.Errors, definitions);
             }
 
             var summary = await query.GetAsync(key, cancellationToken);
@@ -151,9 +153,9 @@ public static class OperationsEndpoints
     /// Maps a rejected <see cref="ISettingsAdministration.ApplyAsync"/> batch to the standard
     /// <c>{ error, message }</c> envelope, extended additively with <c>keys</c> — useful because a
     /// cross-key invariant such as <see cref="Cinomni.Operations.Retention.RetentionOptions.Check"/>'s
-    /// names more than one key at once.
+    /// names more than one key at once. The message is for a person and calls each setting by its name.
     /// </summary>
-    private static IResult SettingsFailureResult(IReadOnlyList<SettingError> errors)
+    private static IResult SettingsFailureResult(IReadOnlyList<SettingError> errors, IEnumerable<SettingDefinition> definitions)
     {
         var first = errors[0];
         var status = first.Code switch
@@ -169,7 +171,8 @@ public static class OperationsEndpoints
             : string.Join(" ", errors.Select(error => error.Message));
         var keys = errors.SelectMany(error => error.Keys).Distinct(StringComparer.Ordinal).ToArray();
 
-        return Results.Json(new { error = first.Code, message, keys }, statusCode: status);
+        return Results.Json(
+            new { error = first.Code, message = SettingNames.InWords(message, definitions), keys }, statusCode: status);
     }
 }
 
