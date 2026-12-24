@@ -256,3 +256,23 @@ and they have their own tests because a failure here would show up as an unexpla
 | A tampered or unreadable checkpoint cannot re-point a task at other content | `Cinomni.Recovery.Tests/RestartDuringDownloadScenarioTests.cs` |
 | A job that can never land is parked instead of re-driven for ever | `Cinomni.Recovery.Tests/RestartDuringImportScenarioTests.cs` |
 | A source path outside the staging root is refused rather than scanned | `Cinomni.Recovery.Tests/RestartDuringImportScenarioTests.cs` |
+
+---
+
+## Adopting a library somebody already has
+
+Not one of the fifteen either: it came after the MVP. The whole of it is in
+`Cinomni.LibraryAdoption.Tests`, which composes the real modules over a real database and a real folder,
+drives the workers by hand, and compares the folder byte for byte before and after.
+
+| Case | Verified by |
+| --- | --- |
+| A thousand files of known identity end up as what they are, through an interrupted scan and an interrupted adoption | `LibraryCorpusTests.cs` |
+| A second scan of an unchanged folder opens nothing and writes nothing | `RescanTests.cs` |
+| Files that change, move, go missing and return keep their identity and progress | `RescanTests.cs` |
+| An unmounted folder, or many files gone at once, marks nothing | `RescanTests.cs` |
+| A scan can be cancelled, survives a restart and never runs twice for one folder | `ScanLifecycleTests.cs` |
+| What an administrator decided survives every later scan | `IdentificationTests.cs` |
+| A provider that does not answer makes a file wait, not wrong | `IdentificationTests.cs` |
+| Deleting, upgrading, repairing paths and syncing subtitles leave adopted files alone, and nothing is acquired | `ProtectionTests.cs` |
+| Hostile names and files never stop a scan | `HostileFilesTests.cs` |

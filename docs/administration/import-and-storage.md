@@ -56,6 +56,17 @@ refuses to import through a link that leads elsewhere, because a torrent can con
 the library on another disk, point the **root** (`CINOMNI_DATA_DIR`) at that disk rather than linking
 a subfolder to it.
 
+## Files that go missing
+
+Once a day Cinomni compares the library with the disk (**Console → Settings → Import → Library folder
+scan**). A file that is gone is marked as missing: its title is no longer offered as playable, and it is
+**not** downloaded again by itself. Put the file back and the next scan offers it again, with everybody's
+progress. A video that was placed in the library folder by hand is listed for review and is never
+renamed or deleted by Cinomni.
+
+When the folder cannot be read, or many files are gone at once, nothing is marked: the scan says so and
+waits for an administrator to confirm. A disk that was not mounted does not empty the library.
+
 ## Library path repair
 
 Earlier builds could write some file names without cleaning them. **Console → Imports → Library path

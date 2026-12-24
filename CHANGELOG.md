@@ -159,6 +159,33 @@ under the rules in *Versioning* below.
   `POST /api/imports/recycle/purge` removes it. Only files inside the folder are touched, links are skipped,
   and the purge is in the activity log. `storage.recycleRetentionDays` (default 0, keep everything) opts in to
   a daily clean-up.
+- **The library is compared with the disk once a day.** The first comparison starts within minutes of the
+  upgrade. A file that was deleted by hand is then shown as missing instead of failing when somebody plays
+  it, and a video that was put there by hand is listed for review. Nothing on the disk is moved, renamed or
+  deleted by it. *Library folder scan* (Console → Settings → Import, `Import:LibraryFolders:ScanInterval`)
+  changes how often it runs, and zero turns it off.
+- Import adds three tables (`import.library_roots`, `import.library_scans`, `import.library_files`) and
+  Library adds columns to its assets and versions. The migrations run on the first start; every file
+  already in the library is recorded as imported by Cinomni, which is what it was.
+
+### Added
+
+- **A library you already have can be adopted where it is.** An administrator names a folder of films and
+  series; Cinomni reads it, says what it believes each file is, and adds to the library what is accepted.
+  The folder is only ever read: nothing in it is moved, renamed, changed or deleted, not when a title is
+  removed with its files, not by an upgrade and not by a path repair, so it can be mounted read-only.
+  Adopting something never starts a search or a download.
+  - A file is accepted without a question only for a provider id in its name or `.nfo`, or for its exact
+    title and year. Everything else waits for a person, with the reason and what it might be. What a person
+    decides is kept by every later scan. Films can be adopted by their file name when no metadata provider
+    is configured; series need one (TVmaze needs no key).
+  - A second copy or another edition is listed beside the one that plays, and can take its place. Links are
+    not counted as copies.
+  - A later scan only opens what is new or changed, follows files that were renamed or moved, and carries on
+    where it was if it is interrupted.
+- **A file that disappears is shown as missing, and comes back by itself with everybody's progress.** It is
+  not downloaded again. When a folder cannot be read, or many files are gone at once, nothing is marked
+  until an administrator says it is true: an unmounted disk does not empty the library.
 
 - **The VPN drop drill can be run without a VPN subscription, and it has passed.**
   `scripts/vpn-drill/` builds, next to the stack from your checkout, a WireGuard peer hosted on the same

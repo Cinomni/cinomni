@@ -32,6 +32,7 @@ parts, for example `Playback__Transcoding__MaxResolution=1080`.
 | Setting | Meaning |
 |---|---|
 | Movie file names | `ReleaseName` keeps the downloaded name; `TitleYear` names folder and file from the catalog. New imports only. |
+| Library folder scan | How often the library and every enabled library folder are compared with the disk, one day by default. Zero turns the periodic scan off; a folder can still be scanned by hand. A change is noticed within five minutes. |
 
 ## Metadata
 
