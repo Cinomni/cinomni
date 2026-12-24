@@ -380,23 +380,39 @@ public sealed class AbandonedStreamTests : IAsyncLifetime, IDisposable
         Assert.Equal(300, (await ProgressAsync(member, living))?.PositionTicks);
     }
 
-    [Fact]
-    public async Task The_player_it_was_taken_from_does_not_take_it_back_by_itself_but_its_viewer_can()
+    /// <summary>At 950 of 1,000 the film counts as watched and its session is over, while the credits still hold the slot.</summary>
+    [Theory]
+    [InlineData(300)]
+    [InlineData(950)]
+    public async Task The_player_it_was_taken_from_does_not_take_it_back_by_itself_but_its_viewer_can(long position)
     {
         var member = Guid.NewGuid();
         var asset = await RegisterAsync();
         var ended = (await RequestAsync(member, asset)).Value;
-        await ReportAsync(member, ended, position: 300);
+        await ReportAsync(member, ended, position);
         await EndAsync(member, ended);
 
-        Assert.False(await ReportAsync(member, ended, position: 310));
+        Assert.False(await ReportAsync(member, ended, position + 10));
         var automatic = await RequestAsync(member, asset, new PlaybackContinuation(ended.SessionId, IsAutomatic: true));
 
         Assert.Equal(PlaybackErrors.StreamEnded, automatic.Error.Code);
         Assert.Equal(0, Transcodes.Count);
         var chosen = await RequestAsync(member, asset, new PlaybackContinuation(ended.SessionId));
         Assert.True(chosen.IsSuccess);
-        Assert.Equal(310, chosen.Value.ResumePositionTicks);
+        Assert.Equal(position < 900 ? position + 10 : 0, chosen.Value.ResumePositionTicks);
+    }
+
+    [Fact]
+    public async Task A_film_that_was_watched_and_is_over_keeps_that_as_its_ending()
+    {
+        var member = Guid.NewGuid();
+        var watched = (await RequestAsync(member, await RegisterAsync())).Value;
+        await ReportAsync(member, watched, position: 950);
+        await StopAsync(member, watched);
+
+        await EndAsync(member, watched);
+
+        Assert.Equal(PlaybackEndReason.Watched, (await SessionAsync(watched)).EndReason);
     }
 
     [Fact]

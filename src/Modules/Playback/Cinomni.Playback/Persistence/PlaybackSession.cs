@@ -225,6 +225,19 @@ public sealed class PlaybackSession
         return true;
     }
 
+    /// <summary>
+    /// The viewer ended from elsewhere what was left of a stream whose film already counted as watched: its credits.
+    /// The session was over, and how its stream ended is what tells its player not to open another by itself.
+    /// </summary>
+    public void EndCreditsElsewhere(DateTimeOffset now)
+    {
+        if (EndReason == PlaybackEndReason.Watched)
+        {
+            EndReason = PlaybackEndReason.EndedElsewhere;
+            Touch(now);
+        }
+    }
+
     /// <summary>Fails the session (a fatal transcode error). A session that already ended keeps its reason.</summary>
     public void Fail(DateTimeOffset now, PlaybackEndReason reason = PlaybackEndReason.TranscodeFailed)
     {
