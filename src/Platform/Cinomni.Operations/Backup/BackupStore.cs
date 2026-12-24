@@ -177,6 +177,23 @@ public sealed partial class BackupStore(BackupOptions options, ILogger<BackupSto
     }
 
     /// <summary>
+    /// <see cref="List"/> for a reader that only reports: <c>null</c> when the folder cannot be read, which is
+    /// not the same as a folder without backups.
+    /// </summary>
+    public IReadOnlyList<BackupSet>? TryList()
+    {
+        try
+        {
+            return List();
+        }
+        catch (Exception exception) when (IsFilesystemFailure(exception))
+        {
+            logger.LogWarning(exception, "The backup root {BackupRoot} could not be read.", options.Root);
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Keeps the newest <paramref name="keepCount"/> complete sets and removes the rest, then sweeps
     /// incomplete artefacts older than the grace period. Returns how many files were removed.
     /// <para>

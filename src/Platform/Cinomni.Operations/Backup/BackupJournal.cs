@@ -195,58 +195,40 @@ public sealed class BackupJournal(OperationsDbContext dbContext, ILogger<BackupJ
         }
     }
 
-    /// <summary>The newest runs, newest first.</summary>
-    public async Task<IReadOnlyList<BackupRun>> ReadRecentRunsAsync(int count, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// The newest runs, how the last ones ended and what the last check of each set found, or <c>null</c> when
+    /// the journal cannot be read. Never an empty history in that case: "nothing is recorded" and "the record
+    /// cannot be read" lead to different things being said about a backup.
+    /// </summary>
+    public async Task<BackupHistory?> ReadHistoryAsync(int recentRuns, CancellationToken cancellationToken = default)
     {
         try
         {
-            return await dbContext.BackupRuns
-                .AsNoTracking()
-                .OrderByDescending(run => run.StartedAt)
-                .Take(count)
-                .ToListAsync(cancellationToken);
+            return new BackupHistory(
+                await dbContext.BackupRuns
+                    .AsNoTracking()
+                    .OrderByDescending(run => run.StartedAt)
+                    .Take(recentRuns)
+                    .ToListAsync(cancellationToken),
+                await LastRunAsync([BackupRunOutcome.Succeeded], cancellationToken),
+                await LastRunAsync([BackupRunOutcome.Failed, BackupRunOutcome.Interrupted], cancellationToken),
+                await dbContext.BackupVerifications
+                    .AsNoTracking()
+                    .ToDictionaryAsync(row => row.Stamp, StringComparer.Ordinal, cancellationToken));
         }
         catch (Exception exception) when (IsUnavailable(exception))
         {
-            Report(exception, "read the recent backup runs");
-            return [];
-        }
-    }
-
-    /// <summary>The newest run that ended with this outcome, or <c>null</c>.</summary>
-    public async Task<BackupRun?> ReadLastRunAsync(string[] outcomes, CancellationToken cancellationToken = default)
-    {
-        try
-        {
-            return await dbContext.BackupRuns
-                .AsNoTracking()
-                .Where(run => outcomes.Contains(run.Outcome))
-                .OrderByDescending(run => run.StartedAt)
-                .FirstOrDefaultAsync(cancellationToken);
-        }
-        catch (Exception exception) when (IsUnavailable(exception))
-        {
-            Report(exception, "read the last backup run");
+            Report(exception, "read the record of backups and checks");
             return null;
         }
     }
 
-    /// <summary>What the last check of each set found, by the set's name.</summary>
-    public async Task<IReadOnlyDictionary<string, BackupVerification>> ReadVerificationsAsync(
-        CancellationToken cancellationToken = default)
-    {
-        try
-        {
-            return await dbContext.BackupVerifications
-                .AsNoTracking()
-                .ToDictionaryAsync(row => row.Stamp, StringComparer.Ordinal, cancellationToken);
-        }
-        catch (Exception exception) when (IsUnavailable(exception))
-        {
-            Report(exception, "read the backup verifications");
-            return new Dictionary<string, BackupVerification>();
-        }
-    }
+    private Task<BackupRun?> LastRunAsync(string[] outcomes, CancellationToken cancellationToken) =>
+        dbContext.BackupRuns
+            .AsNoTracking()
+            .Where(run => outcomes.Contains(run.Outcome))
+            .OrderByDescending(run => run.StartedAt)
+            .FirstOrDefaultAsync(cancellationToken);
 
     /// <summary>
     /// Keeps the result of the latest check of a set, replacing the one before it. Returns whether it was

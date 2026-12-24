@@ -33,7 +33,7 @@ describe('SetupChecklistCard', () => {
   it('SetupChecklistCard_lists_each_step_with_its_state_and_the_reason_it_is_not_done', async () => {
     renderWithProviders(<SetupChecklistCard />)
 
-    expect(await screen.findByText('Backups run and have a good copy')).toBeInTheDocument()
+    expect(await screen.findByText('Backups are being taken')).toBeInTheDocument()
     expect(screen.getByText('No backup has been taken yet. Use Back up now.')).toBeInTheDocument()
     expect(screen.getByText('2 steps left')).toBeInTheDocument()
   })

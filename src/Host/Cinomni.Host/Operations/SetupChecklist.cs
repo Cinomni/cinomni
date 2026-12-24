@@ -204,14 +204,7 @@ internal sealed class SetupChecklist(
                     : (Outcome.Todo, KeylessProviderConfigured() ? "metadata.series_only" : "metadata.no_provider");
 
             case "backups":
-                if (!backup.Enabled)
-                {
-                    return (Outcome.Todo, "backup.disabled");
-                }
-
-                return backup.LastSuccess is not null
-                    ? (Outcome.Done, null)
-                    : (Outcome.Todo, backup.LastFailure is { RecoveredSince: false } failure ? failure.ReasonCode : "backup.none_yet");
+                return Backups(backup);
 
             case "second_factor":
                 return counts.AdministratorsWithSecondFactor > 0
@@ -238,6 +231,27 @@ internal sealed class SetupChecklist(
             default:
                 return (Outcome.Unknown, "setup.unknown_step");
         }
+    }
+
+    /// <summary>
+    /// Whether backups are being taken. A set nobody has checked yet still means they are; one that failed its
+    /// check or whose files are gone does not. That a backup is good, or was ever restored, is not this step's claim.
+    /// </summary>
+    private static (Outcome, string?) Backups(BackupStatusView backup)
+    {
+        if (!backup.Enabled)
+        {
+            return (Outcome.Todo, "backup.disabled");
+        }
+
+        return backup.Newest.State switch
+        {
+            BackupStates.Unchecked or BackupStates.Verified => (Outcome.Done, null),
+            BackupStates.Unknown => (Outcome.Unknown, backup.Newest.ReasonCode),
+            BackupStates.CheckFailed => (Outcome.Todo, BackupAdvice.CheckFailedCode),
+            BackupStates.Missing => (Outcome.Todo, BackupAdvice.SetMissingCode),
+            _ => (Outcome.Todo, backup.LastFailure is { RecoveredSince: false } failure ? failure.ReasonCode : "backup.none_yet"),
+        };
     }
 
     /// <summary>TVmaze needs no key and knows only series, so without another provider films stay unidentified.</summary>

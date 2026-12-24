@@ -12,7 +12,8 @@ it:
 
 - the version, uptime and the result of each readiness check;
 - free and used bytes of each storage place, by name;
-- backup status: counts, ages, the last failure's code;
+- backup status: counts, ages, whether the newest backup was only taken, was checked, failed its check or is
+  missing, and the last failure's code. Something that could not be read is reported as unknown, not as zero;
 - queue depth, failed commands grouped by type with their error codes, and when each scheduled job last
   ran;
 - which settings exist, where each comes from (default, database or environment) and whether it is set,

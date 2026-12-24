@@ -32,16 +32,35 @@ credentials). The newest seven are kept.
 
 **Console → System → Backups** shows, without a terminal:
 
-- the age of the last good backup, when the next one is due, how many are kept and how often one is taken
-  (the last two are settings);
+- the newest backup and what is known about it (see below), which set was last checked and found good, when
+  the next one is due, how many are kept and how often one is taken (the last two are settings);
 - the last failure with the reason and what to do about it, until a later attempt works. The reasons are
   codes the application keeps stable, such as *the backup volume is too full* or *the backup folder cannot be
   written*; none of them carries a path or a connection detail;
 - **Back up now**, which runs on its own and never blocks the application. A second press while one is
   running is answered "a backup is already running";
 - every set with its size and whether it has been **checked**. **Check this set** re-reads it against its
-  manifest and records the result and who ran it. A backup that was never checked is a hope, not a backup;
-- a list of recent attempts, and what is not covered.
+  manifest and records the result and who ran it;
+- a list of recent attempts, with those whose files are no longer in the folder marked, and what is not covered.
+
+Taking a backup, checking it and restoring it are three different things, and the console keeps them apart:
+
+| What it says about the newest backup | What it means | What to do |
+|---|---|---|
+| **No backup yet** | None has been taken. | **Back up now**. |
+| **Taken, not checked** | The dump was written. Nothing has read it back. | **Check this set**. |
+| **Newest one checked** | Its last check read the whole set and it matches its manifest. | Copy it off the machine. |
+| **Newest one failed its check** | Its last check failed, even if an earlier one was good. | Do not restore it. Take another; the card says which older set was last found good. |
+| **Newest one is missing** | It was recorded and its files are not in the backup folder: a drive that is not mounted, or files that were moved away. | Look at the folder, then **Back up now**. |
+| **Cannot tell** | The folder or the record of backups could not be read. | Follow the line under it. |
+
+Checking an older set says nothing about the newest one. A check proves that a set is complete and unchanged
+since it was taken; only restoring it proves that it restores. Cinomni never says when a backup was last
+restored: that happens with the application stopped and replaces the database that could have remembered it, so
+the card says *Not known*.
+
+A newest backup that failed its check, or whose files are missing, is also listed under **Needs attention** and
+puts the backup step back on the setup checklist. The diagnostic report carries the same state.
 
 Backups also pause themselves when the backup volume is below its free-space floor
 ([Storage and cleanup](storage-and-cleanup.md)) and say so as a reason instead of failing half-way.
@@ -78,7 +97,11 @@ docker compose exec postgres psql -U cinomni -d cinomni -c \
   "SELECT started_at, outcome, stamp, reason FROM operations.backup_run ORDER BY started_at DESC LIMIT 10;"
 ```
 
-A failed run is retried within about fifteen minutes.
+A failed run is retried within about fifteen minutes. This says that backups are taken; whether one is good is
+what **Check this set** or `backup verify` answers.
+
+A dump may take two hours before it is stopped. An installation that needs more sets `Backup__Timeout` (for
+example `04:00:00`) in the environment of the `cinomni` service.
 
 ## Restoring
 
@@ -98,8 +121,9 @@ Follow the exact commands in
 Afterwards, sign everyone out if the backup is old, and re-import anything acquired after it was
 taken; the files are still on disk.
 
-Every backup, check and restore-related action taken from the console is recorded in the
-[activity log](diagnostics.md#the-activity-log).
+Every backup and check asked for from the console is recorded in the
+[activity log](diagnostics.md#the-activity-log). A restore is not: it runs with the application stopped, so note
+it down yourself.
 
 Practise once in a while by restoring into a scratch database; the drill is described in
 [DEPLOYMENT.md, "The drill"](../../DEPLOYMENT.md#the-drill).

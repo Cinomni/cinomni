@@ -60,6 +60,9 @@ public sealed class BackupService(
     /// <summary>Reported when the dump, its hash or its manifest could not be written to the backup root.</summary>
     public const string WriteFailedCode = "backup.write_failed";
 
+    /// <summary>Reported when a set could not be checked because its files could not be read.</summary>
+    public const string SetUnreadableCode = "backup.set_unreadable";
+
     /// <summary>
     /// Takes one backup and records what became of it in <c>operations.backup_run</c>. Returns the
     /// manifest that was written.
@@ -139,7 +142,8 @@ public sealed class BackupService(
 
     /// <summary>
     /// Re-reads a backup's manifest and re-hashes its dump. This is the cheap check an operator runs
-    /// before a restore, and the one that catches a truncated copy off the machine.
+    /// before a restore, and the one that catches a truncated copy off the machine. A set whose files
+    /// cannot be read has not been proven good, so that is a failed check and not an exception.
     /// </summary>
     public async Task<Result<BackupManifest>> VerifyAsync(
         BackupSet set,
@@ -147,6 +151,21 @@ public sealed class BackupService(
     {
         ArgumentNullException.ThrowIfNull(set);
 
+        try
+        {
+            return await CheckAsync(set, cancellationToken);
+        }
+        catch (Exception exception) when (BackupStore.IsFilesystemFailure(exception))
+        {
+            logger.LogWarning(exception, "The files of backup {Backup} could not be read to check it.", set.Stamp);
+
+            return Result<BackupManifest>.Failure(new Error(
+                SetUnreadableCode, $"The files of backup '{set.Stamp}' could not be read: {exception.Message}"));
+        }
+    }
+
+    private static async Task<Result<BackupManifest>> CheckAsync(BackupSet set, CancellationToken cancellationToken)
+    {
         var manifest = await ReadManifestAsync(set.ManifestPath, cancellationToken);
         if (manifest is null)
         {
@@ -208,8 +227,8 @@ public sealed class BackupService(
             return Result<BackupManifest>.Failure(new Error(
                 StorageLowCode,
                 "The backup volume is below its free-space floor, so no backup was started. Free some "
-                + "space or lower the floor in the settings (storage.minFreeBytes); the next attempt "
-                + "follows automatically."));
+                + "space or lower the free-space floor in the settings; the next attempt follows "
+                + "automatically."));
         }
 
         try

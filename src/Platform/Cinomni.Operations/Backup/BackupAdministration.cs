@@ -6,7 +6,7 @@ using Cinomni.Operations.Settings;
 
 namespace Cinomni.Operations.Backup;
 
-/// <summary>The newest backup that succeeded.</summary>
+/// <summary>The newest run that wrote a set. It says the set was taken, not that it is good: see <see cref="BackupNewestView"/>.</summary>
 public sealed record BackupSuccessView(string? Stamp, DateTimeOffset At, long? SizeBytes, double AgeSeconds);
 
 /// <summary>
@@ -19,6 +19,10 @@ public sealed record BackupSuccessView(string? Stamp, DateTimeOffset At, long? S
 public sealed record BackupFailureView(DateTimeOffset At, string ReasonCode, string NextAction, bool RecoveredSince);
 
 /// <summary>One attempt, as the recent-runs list shows it.</summary>
+/// <param name="SetPresent">
+/// Whether the set it made is still in the folder: retention removes old ones. <c>null</c> when it made none, or
+/// when the folder cannot be read.
+/// </param>
 public sealed record BackupRunView(
     DateTimeOffset StartedAt,
     DateTimeOffset? CompletedAt,
@@ -26,26 +30,40 @@ public sealed record BackupRunView(
     string Outcome,
     string? Stamp,
     long? SizeBytes,
-    string? ReasonCode);
+    string? ReasonCode,
+    bool? SetPresent);
 
 /// <summary>What the last check of a set found.</summary>
-/// <param name="State"><c>never</c>, <c>verified</c> or <c>failed</c>.</param>
+/// <param name="State"><c>never</c>, <c>verified</c>, <c>failed</c>, or <c>unknown</c> when the record of checks cannot be read.</param>
 public sealed record BackupVerificationView(string State, DateTimeOffset? At, Guid? By, string? ReasonCode);
 
-/// <summary>One backup set: its name, size and whether it has been proven good.</summary>
+/// <summary>One backup set: its name, size and what its last check found.</summary>
 public sealed record BackupSetView(string Name, DateTimeOffset CreatedAt, long SizeBytes, BackupVerificationView Verification);
 
 /// <summary>Everything the backup card shows.</summary>
+/// <param name="Newest">The newest backup and what is known about it: the one answer every screen and report gives.</param>
+/// <param name="LastVerified">The newest set still there whose last check was good, which need not be the newest set.</param>
+/// <param name="Restoration">
+/// Always <c>unknown</c>: a restore is done with the application stopped and replaces the database that could
+/// have remembered it, so this installation cannot know whether one was ever done.
+/// </param>
+/// <param name="SetsAvailable">Whether the backup folder could be read. When not, <paramref name="Sets"/> is empty and means nothing.</param>
+/// <param name="HistoryAvailable">Whether the record of runs and checks could be read. When not, what depends on it is empty.</param>
 public sealed record BackupStatusView(
     bool Enabled,
     bool Running,
     double IntervalSeconds,
     int KeepCount,
     DateTimeOffset? NextDueAt,
+    BackupNewestView Newest,
+    BackupVerifiedView? LastVerified,
+    string Restoration,
     BackupSuccessView? LastSuccess,
     BackupFailureView? LastFailure,
     IReadOnlyList<BackupRunView> RecentRuns,
-    IReadOnlyList<BackupSetView> Sets);
+    IReadOnlyList<BackupSetView> Sets,
+    bool SetsAvailable,
+    bool HistoryAvailable);
 
 /// <summary>The result of checking one set.</summary>
 public sealed record BackupVerifyView(string Name, string State, DateTimeOffset At, string? ReasonCode, string? NextAction);
@@ -55,6 +73,15 @@ public static partial class BackupAdvice
 {
     public const string InterruptedCode = "backup.interrupted";
     public const string UnknownCode = "backup.failed";
+
+    /// <summary>The newest recorded set is not in the backup folder.</summary>
+    public const string SetMissingCode = "backup.set_missing";
+
+    /// <summary>The newest set failed its last check; the check's own code says how.</summary>
+    public const string CheckFailedCode = "backup.check_failed";
+
+    public const string FolderUnreadableCode = "backup.folder_unreadable";
+    public const string HistoryUnavailableCode = "backup.history_unavailable";
 
     public static string NextAction(string code) => code switch
     {
@@ -69,7 +96,8 @@ public static partial class BackupAdvice
         "backup.tool_failed" or "backup.dump_failed" =>
             "Read the application log for the database tool's error, fix what it names, then press Back up now.",
         "backup.timed_out" =>
-            "The dump took longer than its limit. Raise Backup:Timeout or take the backup at a quieter hour.",
+            "The dump took longer than its limit. Take the backup at a quieter hour, or give backups more time in the "
+            + "installation's configuration (see the backup and restore guide).",
         BackupService.InProgressCode =>
             "Nothing to do: another backup was already running and it produces the set.",
         InterruptedCode =>
@@ -78,6 +106,14 @@ public static partial class BackupAdvice
             "This set does not match its manifest. Do not restore it; take a new backup and keep a copy off this machine.",
         "backup.manifest_unreadable" =>
             "The set's manifest is missing or damaged. Do not restore it; take a new backup.",
+        BackupService.SetUnreadableCode =>
+            "Its files could not be read. Look at the owner of the files and at the drive of the backup folder, then check the set again.",
+        SetMissingCode =>
+            "Its files are not in the backup folder. Check that the drive is mounted. If the files are gone, press Back up now.",
+        FolderUnreadableCode =>
+            "Make the backup folder readable by the account the application runs as.",
+        HistoryUnavailableCode =>
+            "The record of backups and checks could not be read just now. If this stays, read the application log.",
         _ => "Read the application log around the time of the attempt, then press Back up now.",
     };
 
@@ -115,10 +151,9 @@ public sealed class BackupAdministration(
         var now = clock.GetUtcNow();
         var current = options.Current;
 
-        var runs = await journal.ReadRecentRunsAsync(RecentRuns, cancellationToken);
-        var lastSuccess = await journal.ReadLastRunAsync([BackupRunOutcome.Succeeded], cancellationToken);
-        var lastFailure = await journal.ReadLastRunAsync([BackupRunOutcome.Failed, BackupRunOutcome.Interrupted], cancellationToken);
-        var verifications = await journal.ReadVerificationsAsync(cancellationToken);
+        var history = await journal.ReadHistoryAsync(RecentRuns, cancellationToken);
+        var sets = store.TryList();
+        var runs = history?.RecentRuns ?? [];
         var lastRun = runs.Count > 0 ? new BackupRunSummary(runs[0].StartedAt, runs[0].Outcome) : null;
 
         return new BackupStatusView(
@@ -127,29 +162,19 @@ public sealed class BackupAdministration(
             current.Interval.TotalSeconds,
             current.KeepCount,
             current.Enabled ? BackupSchedule.NextDueAt(lastRun, current.Interval, now) : null,
-            lastSuccess is null
-                ? null
-                : new BackupSuccessView(
-                    lastSuccess.Stamp,
-                    lastSuccess.CompletedAt ?? lastSuccess.StartedAt,
-                    lastSuccess.DumpSizeBytes,
-                    Math.Max(0, (now - (lastSuccess.CompletedAt ?? lastSuccess.StartedAt)).TotalSeconds)),
-            lastFailure is null ? null : ToFailure(lastFailure, lastSuccess),
-            [.. runs.Select(run => new BackupRunView(
-                run.StartedAt,
-                run.CompletedAt,
-                run.TriggeredBy,
-                run.Outcome,
-                run.Stamp,
-                run.DumpSizeBytes,
-                run.Outcome is BackupRunOutcome.Failed or BackupRunOutcome.Interrupted or BackupRunOutcome.Skipped
-                    ? BackupAdvice.CodeOf(run.Outcome, run.Reason)
-                    : null))],
-            [.. store.List().Select(set => new BackupSetView(
+            BackupStanding.Newest(sets, history, now),
+            BackupStanding.LastVerified(sets, history),
+            BackupStates.Unknown,
+            history?.LastSuccess is { } success ? ToSuccess(success, now) : null,
+            history?.LastFailure is { } failure ? ToFailure(failure, history.LastSuccess) : null,
+            [.. runs.Select(run => ToRun(run, sets))],
+            [.. (sets ?? []).Select(set => new BackupSetView(
                 set.Stamp,
                 set.CreatedAt,
                 set.DumpSizeBytes,
-                ToVerification(verifications.GetValueOrDefault(set.Stamp))))]);
+                ToVerification(set, history)))],
+            sets is not null,
+            history is not null);
     }
 
     /// <summary>
@@ -221,6 +246,24 @@ public sealed class BackupAdministration(
             cancellationToken);
     }
 
+    private static BackupSuccessView ToSuccess(BackupRun run, DateTimeOffset now)
+    {
+        var at = run.CompletedAt ?? run.StartedAt;
+        return new BackupSuccessView(run.Stamp, at, run.DumpSizeBytes, Math.Max(0, (now - at).TotalSeconds));
+    }
+
+    private static BackupRunView ToRun(BackupRun run, IReadOnlyList<BackupSet>? sets) => new(
+        run.StartedAt,
+        run.CompletedAt,
+        run.TriggeredBy,
+        run.Outcome,
+        run.Stamp,
+        run.DumpSizeBytes,
+        run.Outcome is BackupRunOutcome.Failed or BackupRunOutcome.Interrupted or BackupRunOutcome.Skipped
+            ? BackupAdvice.CodeOf(run.Outcome, run.Reason)
+            : null,
+        BackupStanding.IsPresent(run, sets));
+
     private static BackupFailureView ToFailure(BackupRun failure, BackupRun? lastSuccess)
     {
         var code = BackupAdvice.CodeOf(failure.Outcome, failure.Reason);
@@ -231,11 +274,19 @@ public sealed class BackupAdministration(
             lastSuccess is not null && lastSuccess.StartedAt > failure.StartedAt);
     }
 
-    private static BackupVerificationView ToVerification(BackupVerification? row) => row is null
-        ? new BackupVerificationView("never", null, null, null)
-        : new BackupVerificationView(
-            row.Outcome == BackupVerificationOutcome.Verified ? "verified" : "failed",
-            row.VerifiedAt,
-            row.VerifiedBy,
-            row.Reason);
+    private static BackupVerificationView ToVerification(BackupSet set, BackupHistory? history)
+    {
+        if (history is null)
+        {
+            return new BackupVerificationView(BackupStates.Unknown, null, null, null);
+        }
+
+        return history.Verifications.GetValueOrDefault(set.Stamp) is not { } row
+            ? new BackupVerificationView("never", null, null, null)
+            : new BackupVerificationView(
+                row.Outcome == BackupVerificationOutcome.Verified ? "verified" : "failed",
+                row.VerifiedAt,
+                row.VerifiedBy,
+                row.Reason);
+    }
 }

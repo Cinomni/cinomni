@@ -93,8 +93,16 @@ internal static partial class DiagnosticsEndpoints
                     enabled = backup.Enabled,
                     running = backup.Running,
                     keepCount = backup.KeepCount,
-                    sets = backup.Sets.Count,
-                    verifiedSets = backup.Sets.Count(s => s.Verification.State == "verified"),
+                    // A number only when it was counted: an unreadable folder or journal is not "none".
+                    sets = backup.SetsAvailable ? backup.Sets.Count : (int?)null,
+                    verifiedSets = backup.SetsAvailable && backup.HistoryAvailable
+                        ? backup.Sets.Count(s => s.Verification.State == "verified")
+                        : (int?)null,
+                    newestState = backup.Newest.State,
+                    newestReasonCode = backup.Newest.ReasonCode is { } reason ? Code(reason) : null,
+                    newestAgeSeconds = backup.Newest.AgeSeconds,
+                    lastVerifiedAt = backup.LastVerified?.CheckedAt,
+                    restoration = backup.Restoration,
                     lastSuccessAgeSeconds = backup.LastSuccess?.AgeSeconds,
                     lastSuccessSizeBytes = backup.LastSuccess?.SizeBytes,
                     lastFailureCode = backup.LastFailure is { } failure ? Code(failure.ReasonCode) : null,

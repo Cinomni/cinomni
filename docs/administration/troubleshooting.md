@@ -65,6 +65,8 @@ disk).
 | Everyone is locked out after too many sign-in attempts behind a proxy | The proxy is not declared, so everyone shares one address. See [Networking](networking.md#tell-cinomni-about-the-proxy). |
 | An administrator lost the two-factor device and the recovery codes | See [DEPLOYMENT.md, "If you are locked out of an account"](../../DEPLOYMENT.md#if-you-are-locked-out-of-an-account). |
 | Backups fail, naming `pg_dump` | The image was modified; backups are not running. Every attempt is in `operations.backup_run`. |
+| **System → Backups** says *Newest one is missing* | The files of the newest recorded backup are not in the backup folder. Check that `CINOMNI_BACKUP_DIR`, or its drive, is mounted. If you moved the files away on purpose, take another with **Back up now**. |
+| **System → Backups** says *Newest one failed its check* | That set does not match its manifest or could not be read. Do not restore it. Take another, check it, and look at the drive the folder is on. |
 | **System → Backups** says the backup volume is too full | Free space on that volume or lower the floor in Settings → Storage. The next attempt follows by itself once there is room. |
 | A storage area is *Low on space* | Downloads, imports and backups to it wait until free space is back above the floor plus a margin, then go on by themselves. Free space, or lower **Free space floor** in Settings → Storage. See [Storage and cleanup](storage-and-cleanup.md). |
 | I only play media and Readiness complains about the torrent sidecar | Start with the [playback-only overlay](../getting-started/installation.md#playback-only), or set `Downloads__Engine=None`. |

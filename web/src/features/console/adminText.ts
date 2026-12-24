@@ -20,7 +20,7 @@ export const SETUP_STEP_TEXT: Record<string, { title: string; hint: string }> = 
     hint: 'Titles, posters and episode lists come from a metadata provider with a key.',
   },
   backups: {
-    title: 'Backups run and have a good copy',
+    title: 'Backups are being taken',
     hint: 'Take a backup and check it, then copy the folder off this machine.',
   },
   second_factor: {
@@ -62,6 +62,10 @@ export const SETUP_REASON_TEXT: Record<string, string> = {
   'metadata.series_only': 'Series are identified without a key. Films need a TMDB or TheTVDB key: add one in Settings.',
   'backup.disabled': 'Backups are switched off. Turn them on in Settings.',
   'backup.none_yet': 'No backup has been taken yet. Use Back up now.',
+  'backup.check_failed': 'The newest backup failed its check. See the backup card for what to do.',
+  'backup.set_missing': 'The files of the newest backup are not in the backup folder. See the backup card for what to do.',
+  'backup.folder_unreadable': 'The backup folder could not be read.',
+  'backup.history_unavailable': 'The record of backups could not be read.',
   'account.no_second_factor': 'No administrator has two-step sign-in. Turn it on in your account.',
   'library.empty': 'The library has no files yet.',
   'library.scanning': 'A folder is being scanned. Its files show up as they are recognised.',
@@ -93,6 +97,10 @@ export const BACKUP_REASON_TEXT: Record<string, string> = {
   'backup.interrupted': 'The application stopped during the backup.',
   'backup.corrupt': 'The set does not match its manifest.',
   'backup.manifest_unreadable': 'The set has no readable manifest.',
+  'backup.set_unreadable': 'The files of the set could not be read.',
+  'backup.set_missing': 'The files of the newest backup are not in the backup folder.',
+  'backup.folder_unreadable': 'The backup folder could not be read.',
+  'backup.history_unavailable': 'The record of backups and checks could not be read.',
   'backup.failed': 'The backup failed.',
 }
 

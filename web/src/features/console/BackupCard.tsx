@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { administrationApi } from '@/api/endpoints'
-import type { BackupSet, BackupStatus } from '@/api/types'
+import type { BackupRun, BackupSet, BackupState, BackupStatus } from '@/api/types'
 import { ApiError, errorMessage } from '@/lib/api'
 import { formatBytes, formatDateTime, formatRelative } from '@/lib/format'
 import { Alert } from '@/ui/Alert'
@@ -16,11 +16,33 @@ import { setupQueryKey } from './SetupChecklistCard'
 
 export const backupQueryKey = ['operations', 'backup'] as const
 
+const STATE_TONE: Record<BackupState, Tone> = {
+  none: 'warning',
+  unchecked: 'info',
+  verified: 'success',
+  check_failed: 'danger',
+  missing: 'danger',
+  unknown: 'neutral',
+}
+const STATE_LABEL: Record<BackupState, string> = {
+  none: 'No backup yet',
+  unchecked: 'Taken, not checked',
+  verified: 'Newest one checked',
+  check_failed: 'Newest one failed its check',
+  missing: 'Newest one is missing',
+  unknown: 'Cannot tell',
+}
+
+const RESTORATION_TEXT: Record<BackupStatus['restoration'], string> = {
+  unknown: 'Not known: a restore runs with the application stopped and leaves no record here',
+}
+
 const VERIFICATION_TONE: Record<string, Tone> = { verified: 'success', failed: 'danger', never: 'neutral' }
 const VERIFICATION_LABEL: Record<string, string> = {
   verified: 'Checked and good',
   failed: 'Check failed',
   never: 'Not checked',
+  unknown: 'Cannot tell',
 }
 
 function interval(seconds: number): string {
@@ -64,6 +86,28 @@ function SetRow({
   )
 }
 
+function newestText({ newest }: BackupStatus): string {
+  if (!newest.createdAt) return newest.state === 'unknown' ? 'Could not be read' : 'None'
+  return [
+    `taken ${formatRelative(newest.createdAt)}`,
+    newest.sizeBytes ? formatBytes(newest.sizeBytes) : null,
+    newest.checkedAt ? `last checked ${formatRelative(newest.checkedAt)}` : null,
+  ]
+    .filter(Boolean)
+    .join(', ')
+}
+
+function lastVerifiedText(status: BackupStatus): string {
+  if (status.lastVerified) return `${status.lastVerified.name}, checked ${formatRelative(status.lastVerified.checkedAt)}`
+  if (!status.setsAvailable || !status.historyAvailable) return 'Could not be read'
+  return 'No set here has been checked and found good'
+}
+
+function runText(run: BackupRun): string {
+  if (run.outcome !== 'Succeeded') return run.reasonCode ? backupReasonText(run.reasonCode) : run.outcome
+  return run.setPresent === false ? 'Taken; its files are no longer in the folder' : 'Taken'
+}
+
 function Body({ status }: { status: BackupStatus }) {
   const queryClient = useQueryClient()
 
@@ -98,6 +142,11 @@ function Body({ status }: { status: BackupStatus }) {
           {failure.nextAction} <span className="text-faint">(last attempt {formatRelative(failure.at)})</span>
         </Alert>
       )}
+      {status.newest.nextAction && (
+        <Alert tone={status.newest.state === 'unknown' ? 'warning' : 'danger'} title={backupReasonText(status.newest.reasonCode)}>
+          {status.newest.nextAction}
+        </Alert>
+      )}
       {failure?.recoveredSince && (
         <p className="text-meta text-faint">
           An earlier attempt failed ({backupReasonText(failure.reasonCode).toLowerCase()}) {formatRelative(failure.at)} and a
@@ -113,12 +162,16 @@ function Body({ status }: { status: BackupStatus }) {
 
       <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
         <div>
-          <dt className="text-faint">Last good backup</dt>
-          <dd className="text-fg">
-            {status.lastSuccess
-              ? `${formatRelative(status.lastSuccess.at)}${status.lastSuccess.sizeBytes ? `, ${formatBytes(status.lastSuccess.sizeBytes)}` : ''}`
-              : 'None yet'}
-          </dd>
+          <dt className="text-faint">Newest backup</dt>
+          <dd className="text-fg">{newestText(status)}</dd>
+        </div>
+        <div>
+          <dt className="text-faint">Last one checked and good</dt>
+          <dd className="break-words text-fg">{lastVerifiedText(status)}</dd>
+        </div>
+        <div>
+          <dt className="text-faint">Last restore</dt>
+          <dd className="text-fg">{RESTORATION_TEXT[status.restoration]}</dd>
         </div>
         <div>
           <dt className="text-faint">Next one</dt>
@@ -155,9 +208,12 @@ function Body({ status }: { status: BackupStatus }) {
 
       <div>
         <h3 className="text-sm font-medium text-fg">Backup sets</h3>
-        {status.sets.length === 0 ? (
+        {!status.setsAvailable ? (
+          <p className="py-2 text-meta text-muted">The backup folder could not be read, so its sets cannot be listed.</p>
+        ) : status.sets.length === 0 ? (
           <p className="py-2 text-meta text-muted">
-            There is no set yet. Use Back up now, then check it so you know it can be restored.
+            There is no set yet. Use Back up now, then check it: a check reads the whole set again and compares it with
+            its manifest.
           </p>
         ) : (
           <ul className="divide-y divide-line">
@@ -186,9 +242,7 @@ function Body({ status }: { status: BackupStatus }) {
                 <span className="text-fg">
                   {formatDateTime(run.startedAt)} <span className="text-faint">· {run.trigger}</span>
                 </span>
-                <span className={run.outcome === 'Succeeded' ? 'text-success' : 'text-muted'}>
-                  {run.outcome === 'Succeeded' ? 'Succeeded' : run.reasonCode ? backupReasonText(run.reasonCode) : run.outcome}
-                </span>
+                <span className={run.outcome === 'Succeeded' ? 'text-fg' : 'text-muted'}>{runText(run)}</span>
               </li>
             ))}
           </ul>
@@ -207,6 +261,10 @@ function Body({ status }: { status: BackupStatus }) {
             machine with the tools you already use; a backup on the disk that fails is not one.
           </p>
           <p>
+            A check proves that a set is complete and unchanged since it was taken. Only restoring it proves that it can
+            be restored: the guide below describes a practice run into a scratch database.
+          </p>
+          <p>
             Restoring replaces the whole database and is done from the command line with the application stopped. The
             steps are in <span className="font-mono">docs/administration/backup-and-restore.md</span> and in
             DEPLOYMENT.md, under Restoring.
@@ -218,9 +276,10 @@ function Body({ status }: { status: BackupStatus }) {
 }
 
 /**
- * Backups: how old the last good one is, what went wrong with the last attempt and what to do about it,
- * a manual backup and the check of a set. The server decides everything — whether a run may start, why
- * it failed, whether a set is good — and this card shows it. It never offers a download or a path.
+ * Backups: what is known about the newest one, which one was last checked and found good, what went wrong
+ * and what to do about it, a manual backup and the check of a set. The server decides everything — whether a
+ * run may start, why it failed, whether a set is good, what the newest one's state is — and this card shows
+ * it. It never offers a download or a path.
  */
 export function BackupCard() {
   const backup = useQuery({
@@ -236,9 +295,7 @@ export function BackupCard() {
           Backups
         </h2>
         {backup.data && (
-          <Badge tone={backup.data.lastSuccess ? (backup.data.lastFailure && !backup.data.lastFailure.recoveredSince ? 'warning' : 'success') : 'warning'}>
-            {backup.data.lastSuccess ? (backup.data.lastFailure && !backup.data.lastFailure.recoveredSince ? 'Last attempt failed' : 'Backed up') : 'No backup yet'}
-          </Badge>
+          <Badge tone={STATE_TONE[backup.data.newest.state]}>{STATE_LABEL[backup.data.newest.state]}</Badge>
         )}
       </div>
 

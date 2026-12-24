@@ -267,6 +267,43 @@ internal sealed class AttentionReader(
                 status.NextDueAt,
                 new AttentionAction("link", "See backups", "/console")));
         }
+
+        if (NewestBackupItem(status) is { } item)
+        {
+            items.Add(item);
+        }
+    }
+
+    /// <summary>
+    /// The newest backup, when it cannot be counted on. One that nobody checked is not listed: the backup card
+    /// says so, and every scheduled run would raise it again. Files that are gone are only news on an installation
+    /// that keeps backups; an administrator who switched them off may have cleared the folder.
+    /// </summary>
+    internal static AttentionItem? NewestBackupItem(BackupStatusView status)
+    {
+        var newest = status.Newest;
+        var (severity, title) = newest.State switch
+        {
+            BackupStates.CheckFailed => ("Error", "The newest backup failed its check"),
+            BackupStates.Missing when status.Enabled => ("Warning", "The newest backup is not in its folder"),
+            _ => (null, null),
+        };
+        if (severity is null || title is null)
+        {
+            return null;
+        }
+
+        return new AttentionItem(
+            $"backup-{newest.State}:{newest.Name}:{Ticks(newest.CheckedAt)}",
+            AttentionKinds.BackupFailing,
+            severity,
+            title,
+            newest.NextAction ?? string.Empty,
+            newest.ReasonCode,
+            newest.CheckedAt ?? newest.CreatedAt,
+            status.NextDueAt is { } due ? $"Another is taken at {Stamp(due)}." : "No other is scheduled.",
+            status.NextDueAt,
+            new AttentionAction("link", "See backups", "/console"));
     }
 
     private async Task AddCommandsAsync(List<AttentionItem> items, CancellationToken cancellationToken)

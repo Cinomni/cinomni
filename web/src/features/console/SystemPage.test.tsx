@@ -66,10 +66,24 @@ beforeEach(() => {
     intervalSeconds: 86400,
     keepCount: 7,
     nextDueAt: null,
+    newest: {
+      state: 'none',
+      name: null,
+      createdAt: null,
+      sizeBytes: null,
+      ageSeconds: null,
+      checkedAt: null,
+      reasonCode: null,
+      nextAction: null,
+    },
+    lastVerified: null,
+    restoration: 'unknown',
     lastSuccess: null,
     lastFailure: null,
     recentRuns: [],
     sets: [],
+    setsAvailable: true,
+    historyAvailable: true,
   })
 })
 

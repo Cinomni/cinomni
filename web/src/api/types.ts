@@ -1914,7 +1914,19 @@ export interface RecyclePurgeResult {
   failed: number
 }
 
-export type BackupVerificationState = 'never' | 'verified' | 'failed'
+export type BackupVerificationState = 'never' | 'verified' | 'failed' | 'unknown'
+/** What the server knows about the newest backup. Taking one, checking it and restoring it are different facts. */
+export type BackupState = 'none' | 'unchecked' | 'verified' | 'check_failed' | 'missing' | 'unknown'
+export interface BackupNewest {
+  state: BackupState
+  name: string | null
+  createdAt: string | null
+  sizeBytes: number | null
+  ageSeconds: number | null
+  checkedAt: string | null
+  reasonCode: string | null
+  nextAction: string | null
+}
 export interface BackupSet {
   name: string
   createdAt: string
@@ -1929,6 +1941,8 @@ export interface BackupRun {
   stamp: string | null
   sizeBytes: number | null
   reasonCode: string | null
+  /** Whether the set it made is still in the folder; null when it made none or the folder cannot be read. */
+  setPresent: boolean | null
 }
 export interface BackupStatus {
   enabled: boolean
@@ -1936,10 +1950,20 @@ export interface BackupStatus {
   intervalSeconds: number
   keepCount: number
   nextDueAt: string | null
+  newest: BackupNewest
+  /** The newest set still there whose last check was good. It need not be the newest set. */
+  lastVerified: { name: string; createdAt: string; checkedAt: string } | null
+  /** Always unknown: a restore runs with the application stopped, so no installation can say one was done. */
+  restoration: 'unknown'
+  /** The newest run that wrote a set, which says nothing about whether the set is good. */
   lastSuccess: { stamp: string | null; at: string; sizeBytes: number | null; ageSeconds: number } | null
   lastFailure: { at: string; reasonCode: string; nextAction: string; recoveredSince: boolean } | null
   recentRuns: BackupRun[]
   sets: BackupSet[]
+  /** False when the backup folder could not be read: `sets` is then empty and means nothing. */
+  setsAvailable: boolean
+  /** False when the record of runs and checks could not be read. */
+  historyAvailable: boolean
 }
 export interface BackupVerifyResult {
   name: string

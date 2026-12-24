@@ -62,7 +62,7 @@ what a failed attempt put out of reach, each with *Let it back in*.
 reads `GET /api/operations/attention`, which lists everything that needs a person, most urgent first, with the cause, since when,
 what happens next by itself and what to do: titles that gave up, imports waiting for a decision, downloads that do not
 move, indexers that are down, a disk that takes no writes, a configured library that overlaps an adopted folder, a
-failing backup and failed background tasks. A failed
+failing backup, a newest backup that failed its check or whose files are gone, and failed background tasks. A failed
 background task is given a fresh set of attempts with its **Retry** button there or in **Operations → Failed commands**
 (`POST /api/operations/commands/{id}/retry`); it is in the activity log. Each row has a link to the page that deals
 with it. An empty panel says nothing needs you.
