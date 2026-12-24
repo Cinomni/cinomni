@@ -102,7 +102,7 @@ under the rules in *Versioning* below.
   never done because of a stored flag.
 - **Playback-only installations.** With `Downloads:Engine=None` no download engine or sidecar is configured,
   readiness is healthy, nothing polls an engine, and anything that would find or download media answers
-  `downloads.not_configured` (`GET /api/system/info` says so too). Without the key nothing changes.
+  `downloads.not_configured` (`GET /api/system/acquisition` says so too). Without the key nothing changes.
 - **The recycle folder can be seen and emptied.** `GET /api/imports/recycle` shows what is set aside, with
   names relative to the folder, and what a purge older than N days would remove;
   `POST /api/imports/recycle/purge` removes it. Only files inside the folder are touched, links are skipped,

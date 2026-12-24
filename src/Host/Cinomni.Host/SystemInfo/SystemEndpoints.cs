@@ -23,13 +23,18 @@ public static class SystemEndpoints
     {
         var group = endpoints.MapGroup("/api/system").RequireAuthorization();
 
-        group.MapGet("/info", ([FromServices] IAcquisitionAvailability acquisition) =>
-            Results.Ok(ToDto(BuildInfo.Current, acquisition)));
+        group.MapGet("/info", () => Results.Ok(ToDto(BuildInfo.Current)));
+
+        // Whether this installation can find and download media, and the code that says why not. A
+        // playback-only installation answers false so the interface can say so once, in one place. It is
+        // its own route because /info is a pinned four-field contract the client binds to.
+        group.MapGet("/acquisition", ([FromServices] IAcquisitionAvailability acquisition) =>
+            Results.Ok(new { available = acquisition.IsAvailable, reason = acquisition.Reason }));
 
         return endpoints;
     }
 
-    internal static object ToDto(BuildInfo build, IAcquisitionAvailability? acquisition = null) => new
+    internal static object ToDto(BuildInfo build) => new
     {
         version = build.Version,
         informationalVersion = build.InformationalVersion,
@@ -37,12 +42,5 @@ public static class SystemEndpoints
         // and not an unknown: a client is expected to leave the row out rather than render a blank.
         commit = build.Commit,
         buildDate = build.BuildDate,
-        // Whether this installation can find and download media, and the code that says why not. A
-        // playback-only installation answers false here so the interface can say so once, in one place.
-        acquisition = new
-        {
-            available = acquisition?.IsAvailable ?? true,
-            reason = acquisition?.Reason,
-        },
     };
 }

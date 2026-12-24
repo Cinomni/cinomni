@@ -70,14 +70,14 @@ public sealed class PlaybackOnlyHttpTests : IAsyncLifetime
     [Fact]
     public async Task The_interface_is_told_acquisition_is_off_and_why()
     {
-        using var response = await _none.SendAsync(HttpMethod.Get, "/api/system/info", _noneMember);
-        var acquisition = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("acquisition");
+        using var response = await _none.SendAsync(HttpMethod.Get, "/api/system/acquisition", _noneMember);
+        var acquisition = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
 
         Assert.False(acquisition.GetProperty("available").GetBoolean());
         Assert.Equal("downloads.not_configured", acquisition.GetProperty("reason").GetString());
 
-        using var normal = await _default.SendAsync(HttpMethod.Get, "/api/system/info", _defaultAdmin);
-        var usual = JsonDocument.Parse(await normal.Content.ReadAsStringAsync()).RootElement.GetProperty("acquisition");
+        using var normal = await _default.SendAsync(HttpMethod.Get, "/api/system/acquisition", _defaultAdmin);
+        var usual = JsonDocument.Parse(await normal.Content.ReadAsStringAsync()).RootElement;
         Assert.True(usual.GetProperty("available").GetBoolean());
         Assert.Equal(JsonValueKind.Null, usual.GetProperty("reason").ValueKind);
     }

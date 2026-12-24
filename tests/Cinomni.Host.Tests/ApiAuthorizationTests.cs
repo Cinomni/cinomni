@@ -36,6 +36,7 @@ public sealed class ApiAuthorizationTests
         // administrator can read does not do that job. It carries a version, a commit and a build
         // date, and nothing an operator surface would call infrastructure.
         "GET /api/system/info",
+        "GET /api/system/acquisition",
 
         // Identity: your own session.
         "GET /api/identity/setup-required",
