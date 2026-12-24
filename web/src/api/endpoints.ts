@@ -18,6 +18,13 @@ import type {
   AddChannelRequest,
   FailedCommand,
   ImportJobDetail,
+  LibraryActionResult,
+  LibraryAssignRequest,
+  LibraryFileQuery,
+  LibraryFilesPage,
+  LibraryFolderSuggestions,
+  LibraryRoot,
+  LibraryScan,
   ImportJobSummary,
   PathRepairReport,
   PathRepairRunAccepted,
@@ -476,6 +483,41 @@ export const importsApi = {
   pathRepairPreview: () => api.get<PathRepairReport>('/api/imports/path-repair'),
   /** Queues the pass as a recoverable command and answers 202 with a receipt, not a result. */
   runPathRepair: () => api.post<PathRepairRunAccepted>('/api/imports/path-repair'),
+}
+
+// --- Library folders ----------------------------------------------------------------------------
+const LIBRARY_FOLDERS = '/api/imports/library'
+export const libraryFoldersApi = {
+  roots: () => api.get<LibraryRoot[]>(`${LIBRARY_FOLDERS}/roots`),
+  suggestions: () => api.get<LibraryFolderSuggestions>(`${LIBRARY_FOLDERS}/suggestions`),
+  addRoot: (body: { name: string | null; path: string; autoAdopt: boolean }) =>
+    api.post<LibraryRoot>(`${LIBRARY_FOLDERS}/roots`, body),
+  updateRoot: (id: string, body: { name?: string; enabled?: boolean; autoAdopt?: boolean }) =>
+    api.patch<LibraryRoot>(`${LIBRARY_FOLDERS}/roots/${id}`, body),
+  /** Answers 202: the folder's files leave the library in the background. Nothing is deleted from the disk. */
+  removeRoot: (id: string) => api.del<void>(`${LIBRARY_FOLDERS}/roots/${id}`),
+  scans: (rootId: string) => api.get<LibraryScan[]>(`${LIBRARY_FOLDERS}/roots/${rootId}/scans`),
+  startScan: (rootId: string) => api.post<LibraryScan>(`${LIBRARY_FOLDERS}/roots/${rootId}/scans`),
+  cancelScan: (scanId: string) => api.post<void>(`${LIBRARY_FOLDERS}/scans/${scanId}/cancel`),
+  /** Starts a new scan that looks again and then marks what it still does not find. */
+  confirmMissing: (scanId: string) => api.post<LibraryScan>(`${LIBRARY_FOLDERS}/scans/${scanId}/confirm-missing`),
+  files: (query: LibraryFileQuery, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ rootId: query.rootId })
+    for (const state of query.states ?? []) params.append('state', state)
+    if (query.text?.trim()) params.set('q', query.text.trim())
+    params.set('offset', String(query.offset ?? 0))
+    params.set('limit', String(query.limit ?? 50))
+    return api.get<LibraryFilesPage>(`${LIBRARY_FOLDERS}/files?${params.toString()}`, signal)
+  },
+  /** Without `fileIds`, adds everything the scans of `rootId` matched with confidence. */
+  adopt: (body: { fileIds?: string[]; rootId?: string }) =>
+    api.post<LibraryActionResult>(`${LIBRARY_FOLDERS}/files/adopt`, body),
+  assign: (body: LibraryAssignRequest) => api.post<LibraryActionResult>(`${LIBRARY_FOLDERS}/files/assign`, body),
+  ignore: (fileIds: string[]) => api.post<LibraryActionResult>(`${LIBRARY_FOLDERS}/files/ignore`, { fileIds }),
+  restore: (fileIds: string[]) => api.post<LibraryActionResult>(`${LIBRARY_FOLDERS}/files/restore`, { fileIds }),
+  matchAgain: (fileIds: string[]) =>
+    api.post<LibraryActionResult>(`${LIBRARY_FOLDERS}/files/match-again`, { fileIds }),
+  useCopy: (fileId: string) => api.post<LibraryActionResult>(`${LIBRARY_FOLDERS}/files/${fileId}/use-copy`),
 }
 
 // --- Operations ---------------------------------------------------------------------------------

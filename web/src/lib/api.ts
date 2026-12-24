@@ -163,6 +163,7 @@ export const api = {
     request<T>('GET', path, undefined, signal, tolerated),
   post: <T>(path: string, body?: unknown, signal?: AbortSignal) => request<T>('POST', path, body, signal),
   put: <T>(path: string, body?: unknown, signal?: AbortSignal) => request<T>('PUT', path, body, signal),
+  patch: <T>(path: string, body?: unknown, signal?: AbortSignal) => request<T>('PATCH', path, body, signal),
   del: <T>(path: string, signal?: AbortSignal) => request<T>('DELETE', path, undefined, signal),
   /** A GET whose answer is text rather than JSON — a subtitle track. Authenticated by header, like the rest. */
   text: (path: string, signal?: AbortSignal) => requestText(path, signal),

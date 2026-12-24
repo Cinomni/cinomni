@@ -25,6 +25,7 @@ export const CONSOLE_SECTIONS: readonly { to: string; label: string; group: Cons
   { to: '/console/activity', label: 'Activity', group: 'System' },
   { to: '/console/collections', label: 'Collections', group: 'Library' },
   { to: '/console/wanted', label: 'Wanted', group: 'Library' },
+  { to: '/console/library', label: 'Library folders', group: 'Library' },
   { to: '/console/imports', label: 'Imports', group: 'Library' },
   { to: '/console/import-list', label: 'Trending', group: 'Library' },
   { to: '/console/indexers', label: 'Indexers', group: 'Acquisition' },

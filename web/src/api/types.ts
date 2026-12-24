@@ -387,6 +387,8 @@ export interface MetadataCandidate {
   tvdbId: string | null
   imdbId: string | null
   tmdbId: string | null
+  /** A poster the provider offers for this result, or null when it has none. */
+  posterUrl: string | null
 }
 export interface MetadataArtwork {
   id: string
@@ -1809,4 +1811,165 @@ export interface DiagnosticsReport {
   version: string
   uptimeSeconds: number
   [section: string]: unknown
+}
+
+// --- Library folders ----------------------------------------------------------------------------
+export type LibraryRootKind = 'Managed' | 'Adopted'
+export type LibraryScanState = 'Queued' | 'Running' | 'Completed' | 'Cancelled' | 'Failed'
+export type LibraryScanPhase = 'Waiting' | 'Reading' | 'Reconciling' | 'Done'
+export type LibraryScanTrigger = 'Manual' | 'Scheduled'
+export type LibraryFileState =
+  | 'Matched'
+  | 'NeedsReview'
+  | 'Adopting'
+  | 'Registered'
+  | 'Duplicate'
+  | 'Ignored'
+  | 'Missing'
+  | 'Failed'
+export type LibraryFileKind = 'Movie' | 'Series'
+export type LibraryMatchConfidence = 'None' | 'Low' | 'High'
+export type LibraryDuplicateKind = 'SameContent' | 'OtherQuality' | 'OtherEdition' | 'OtherEpisodes'
+
+/** One pass over a folder. Counters are cumulative while it runs; `expected` is null on a first scan. */
+export interface LibraryScan {
+  id: string
+  rootId: string
+  trigger: LibraryScanTrigger
+  state: LibraryScanState
+  phase: LibraryScanPhase
+  cancelRequested: boolean
+  expected: number | null
+  seen: number
+  added: number
+  changed: number
+  moved: number
+  unchanged: number
+  matched: number
+  needsReview: number
+  duplicates: number
+  skipped: number
+  links: number
+  missing: number
+  failed: number
+  adopted: number
+  /** Files the scan did not find but did not mark either, because too many were gone at once. */
+  missingUnconfirmed: number
+  reason: string | null
+  detail: string | null
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
+}
+
+/** File counts by state, keyed by the state's name with a lower-case first letter. */
+export type LibraryStateCounts = Record<
+  'matched' | 'needsReview' | 'adopting' | 'registered' | 'duplicate' | 'ignored' | 'missing' | 'failed',
+  number
+>
+
+export interface LibraryRoot {
+  id: string
+  name: string
+  path: string
+  kind: LibraryRootKind
+  enabled: boolean
+  autoAdopt: boolean
+  readOnly: boolean
+  removing: boolean
+  createdAt: string
+  lastScan: LibraryScan | null
+  counts: LibraryStateCounts
+}
+
+export interface LibraryFolderSuggestion {
+  name: string
+  path: string
+  added: boolean
+  problem: { error: string; message: string } | null
+}
+export interface LibraryFolderSuggestions {
+  adoptionBase: string
+  folders: LibraryFolderSuggestion[]
+}
+
+export interface LibraryFileMatch {
+  title: string
+  year: number | null
+  provider: string | null
+  externalId: string | null
+  workId: string | null
+  source: string
+  confidence: LibraryMatchConfidence
+  locked: boolean
+}
+export interface LibraryFileCandidate {
+  kind: LibraryFileKind
+  title: string
+  year: number | null
+  provider: string | null
+  externalId: string | null
+  workId: string | null
+  overview: string | null
+  posterUrl: string | null
+}
+export interface LibraryFile {
+  id: string
+  rootId: string
+  /** Relative to its folder. */
+  path: string
+  size: number
+  modifiedAt: string
+  state: LibraryFileState
+  reason: string | null
+  detail: string | null
+  origin: 'Imported' | 'Adopted'
+  kind: LibraryFileKind
+  parsedTitle: string | null
+  parsedYear: number | null
+  season: number | null
+  episodes: number[]
+  absoluteNumbers: number[]
+  airDate: string | null
+  edition: string | null
+  match: LibraryFileMatch | null
+  candidates: LibraryFileCandidate[]
+  duplicate: { kind: LibraryDuplicateKind; ofFileId: string | null; ofPath: string | null } | null
+  video: { width: number | null; height: number | null; codec: string | null } | null
+  durationSeconds: number | null
+  assetId: string | null
+  firstSeenAt: string
+  missingSince: string | null
+}
+export interface LibraryFilesPage {
+  items: LibraryFile[]
+  total: number
+  offset: number
+  limit: number
+}
+export interface LibraryFileQuery {
+  rootId: string
+  states?: LibraryFileState[]
+  text?: string
+  offset?: number
+  limit?: number
+}
+
+/** What a bulk action did: how many files it applied to, and the ones it left alone with the reason. */
+export interface LibraryActionResult {
+  accepted: number
+  skipped: { fileId: string; error: string; message: string }[]
+}
+export interface LibraryAssignRequest {
+  fileIds: string[]
+  kind: LibraryFileKind
+  workId?: string | null
+  provider?: string | null
+  externalId?: string | null
+  title?: string | null
+  year?: number | null
+  season?: number | null
+  episodes?: number[] | null
+  /** Register the file now instead of only proposing the identity. */
+  adopt?: boolean
 }

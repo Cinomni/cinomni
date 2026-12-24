@@ -40,6 +40,7 @@ function aCandidate(overrides: Partial<MetadataCandidate> = {}): MetadataCandida
     tvdbId: null,
     imdbId: null,
     tmdbId: null,
+    posterUrl: null,
     ...overrides,
   }
 }

@@ -26,6 +26,7 @@ import { AuditLogPage } from './features/console/AuditLogPage'
 import { SettingsPage } from './features/console/SettingsPage'
 import { ImportListPage } from './features/console/ImportListPage'
 import { ImportsPage } from './features/console/ImportsPage'
+import { LibraryFoldersPage } from './features/console/LibraryFoldersPage'
 import { WantedPage } from './features/console/WantedPage'
 import { IndexersPage } from './features/console/IndexersPage'
 import { ProfilesPage } from './features/console/ProfilesPage'
@@ -123,6 +124,7 @@ export function App() {
               <Route path="operations" element={<OperationsPage />} />
               <Route path="settings" element={<SettingsPage />} />
               <Route path="activity" element={<AuditLogPage />} />
+              <Route path="library" element={<LibraryFoldersPage />} />
               <Route path="imports" element={<ImportsPage />} />
               <Route path="import-list" element={<ImportListPage />} />
               <Route path="wanted" element={<WantedPage />} />
