@@ -56,6 +56,11 @@ public sealed class ApiAuthorizationTests
         "POST /api/identity/password",
         "GET /api/identity/me",
         "POST /api/identity/logout",
+        // Your own sign-ins: where, since when, and a way to end the ones you do not recognise. An id of
+        // somebody else's session answers like one that is gone.
+        "GET /api/identity/sessions",
+        "DELETE /api/identity/sessions/{id}",
+        "POST /api/identity/sessions/revoke-others",
 
         // Catalog: the library is for everyone; adding to it is not. Which works you actually get back is
         // decided by the collections you may browse — a filter this test cannot see, which is why the
