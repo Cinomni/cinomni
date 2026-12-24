@@ -67,6 +67,8 @@ public static class OperationsEndpoints
             return summary is null ? Results.NotFound() : Results.Ok(ToDto(summary));
         });
 
+        group.MapStorageReport();
+
         return endpoints;
     }
 

@@ -202,7 +202,13 @@ public static class Hardlinks
     /// The filesystem's own identity for a file: the volume it lives on and its number within that
     /// volume. Two paths that share both are one file; anything else is two files.
     /// </summary>
-    private readonly record struct FileIdentity(ulong Volume, ulong Number);
+    public readonly record struct FileIdentity(ulong Volume, ulong Number);
+
+    /// <summary>
+    /// The identity of a file, or <c>null</c> when this platform or filesystem cannot give one. Public so a
+    /// disk-usage report can count a file that is hard-linked into two folders once.
+    /// </summary>
+    public static FileIdentity? Identify(string path) => TryIdentify(path);
 
     private static FileIdentity? TryIdentify(string path)
     {

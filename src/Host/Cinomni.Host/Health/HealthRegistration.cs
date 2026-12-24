@@ -61,6 +61,14 @@ internal static class HealthRegistration
         // for compositions that have nothing to watch.
         services.AddSingleton<StorageSimulation>();
         services.AddSingleton<StorageGuard>();
+
+        // What Cinomni itself holds in each area, walked off the request path on a slow cadence.
+        services.AddSingleton(sp => new StorageUsageService(
+            sp.GetRequiredService<StorageSpaceSampler>(),
+            sp.GetService<RecycleFolder>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<ILogger<StorageUsageService>>()));
+        services.AddHostedService<StorageUsageHostedService>();
         services.Replace(ServiceDescriptor.Singleton<IStorageGuard>(sp => sp.GetRequiredService<StorageGuard>()));
 
         // The probes are anonymous, so the dependency work behind them is bounded rather than repeated

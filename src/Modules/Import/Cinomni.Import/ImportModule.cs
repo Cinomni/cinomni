@@ -105,6 +105,13 @@ public static class ImportModule
         services.AddSingleton(ffprobeOptions);
 
         services.AddSingleton<IImportFileSystem, LocalImportFileSystem>();
+
+        // The recycle folder is read and emptied by an administrator and, when they opted in, by a daily
+        // job. It needs the library root, so it comes with the adapters that carry the options.
+        services.AddSingleton(sp => new RecycleFolder(
+            importOptions,
+            sp.GetService<TimeProvider>() ?? TimeProvider.System,
+            sp.GetRequiredService<ILogger<RecycleFolder>>()));
         services.AddSingleton<IMediaProbe, FfprobeMediaProbe>();
         return services;
     }
