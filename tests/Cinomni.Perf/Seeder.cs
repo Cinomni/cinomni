@@ -152,9 +152,9 @@ internal sealed class Seeder(Options options)
     private async Task<Collections> SeedCollectionsAsync(CatalogDbContext catalog, Users users)
     {
         var now = _anchor.AddDays(-400);
-        var family = Collection.Create("Family", CollectionKind.Mixed, CollectionAccessMode.Open, 10, now);
-        var adult = Collection.Create("Late night", CollectionKind.Mixed, CollectionAccessMode.Restricted, 20, now);
-        var docs = Collection.Create("Documentaries", CollectionKind.Movies, CollectionAccessMode.Open, 30, now);
+        var family = Fixed(Collection.Create("Family", CollectionKind.Mixed, CollectionAccessMode.Open, 10, now), 1);
+        var adult = Fixed(Collection.Create("Late night", CollectionKind.Mixed, CollectionAccessMode.Restricted, 20, now), 2);
+        var docs = Fixed(Collection.Create("Documentaries", CollectionKind.Movies, CollectionAccessMode.Open, 30, now), 3);
         if (!await catalog.Collections.AnyAsync(c => c.IsDefault))
         {
             catalog.Collections.Add(DefaultCollection.Create(now));
@@ -168,6 +168,18 @@ internal sealed class Seeder(Options options)
         await catalog.SaveChangesAsync();
         return new Collections(family.Id, adult.Id, docs.Id);
     }
+
+    /// <summary>The product's factory gives a collection a random id; the seed gives it a fixed one so that two seeds are the same catalogue.</summary>
+    private static Collection Fixed(Collection made, int number) => new()
+    {
+        Id = Det.Id("collection", number, made.CreatedAt),
+        Name = made.Name,
+        Kind = made.Kind,
+        AccessMode = made.AccessMode,
+        IsDefault = made.IsDefault,
+        RulePriority = made.RulePriority,
+        CreatedAt = made.CreatedAt,
+    };
 
     private async Task<Catalogue> SeedCatalogueAsync(
         CatalogDbContext catalog,
