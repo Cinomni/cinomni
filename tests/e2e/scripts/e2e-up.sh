@@ -111,6 +111,9 @@ export Playback__TranscodeRoot="$base/transcodes"
 export Playback__PreparedRoot="$base/prepared"
 export Backup__Root="$base/backups"
 export Backup__Enabled=false
+# Every journey signs in through the real login route from one address; the default of ten a minute is
+# the product's guard against guessing and is covered by its own tests, so the suite raises it to the ceiling.
+export Security__AnonymousRateLimit__Permits=1000
 export CINOMNI_SECRET_KEY
 CINOMNI_SECRET_KEY="$(cat "$key_file")"
 export CINOMNI_E2E_WEB_ROOT="$web_root"

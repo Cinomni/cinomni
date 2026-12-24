@@ -33,6 +33,13 @@ under the rules in *Versioning* below.
   administrator ended is told so on the sign-in screen, and Reset two-step sign-in is only offered for
   accounts that use it. A password and a two-step reset made before the member signs in are told together.
 
+**Fixes found by the browser journeys:**
+
+- Stopping the server while a browser is open no longer waits out the full shutdown timeout and then gets
+  killed: the live-update stream of each open page now ends when the application is stopping.
+- The title actions menu no longer runs past the right edge of a phone-sized screen.
+- After a member changes their own password, Your account stops listing the sessions that ended with it.
+
 **Upgrade notes (household accounts):**
 
 - New migrations in Identity (recovery and session label columns), Notifications (recipient column) and
