@@ -11,28 +11,19 @@ import { Badge, type Tone } from '@/ui/Badge'
 import { Card } from '@/ui/Card'
 import { ErrorState } from '@/ui/ErrorState'
 import { LoadingBlock } from '@/ui/LoadingBlock'
+import { Disclosure } from '@/ui/Disclosure'
+import { CHECK_ADVICE, checkLabel } from './adminText'
+import { BackupCard } from './BackupCard'
+import { DiagnosticsCard } from './DiagnosticsCard'
+import { PendingWorkCard } from './PendingWorkCard'
+import { SetupChecklistCard } from './SetupChecklistCard'
+import { StorageCard } from './StorageCard'
 
 /** Readiness reports Degraded as a 200 on purpose, so the tone carries the distinction the status code does not. */
 const HEALTH_TONE: Record<HealthStatus, Tone> = {
   Healthy: 'success',
   Degraded: 'warning',
   Unhealthy: 'danger',
-}
-
-/**
- * The check names are fixed words chosen by the Host, never values from configuration, so they can be
- * given readable labels here. An unknown name is shown as-is: it is a word from our own source, not
- * an operator's storage root.
- */
-const CHECK_LABELS: Record<string, string> = {
-  postgres: 'Database',
-  sidecar: 'Torrent sidecar',
-  'library-storage': 'Library storage',
-  'transcode-storage': 'Transcode storage',
-}
-
-function checkLabel(name: string): string {
-  return CHECK_LABELS[name] ?? name
 }
 
 function TunnelPanel({ status }: { status: TunnelEgressStatus }) {
@@ -154,6 +145,26 @@ function BuildPanel() {
             )}
           </dl>
 
+          <Disclosure title="Upgrading by hand" hint="Back up first, then pull the new version">
+            <ol className="list-decimal space-y-1.5 pl-5 text-sm text-muted">
+              <li>Read the release notes for every version between this one and the new one.</li>
+              <li>Take a backup with Back up now, check it, and copy the backup folder off this machine.</li>
+              <li>
+                Set <span className="font-mono">CINOMNI_IMAGE_TAG</span> in <span className="font-mono">.env</span> to the
+                new version, or replace the compose file with the one attached to the release.
+              </li>
+              <li>
+                Run <span className="font-mono">docker compose pull</span> then{' '}
+                <span className="font-mono">docker compose up -d</span> with the same overlays you use now.
+              </li>
+              <li>Reload this page: the version above should be the new one and Readiness should be Healthy.</li>
+            </ol>
+            <p className="mt-2 text-xs text-faint">
+              There is no way back to an older version once the database has been upgraded; the way back is the
+              backup. Cinomni does not update itself.
+            </p>
+          </Disclosure>
+
           {build.data.commit === null && (
             <p className="text-xs text-faint">
               This build carries no commit or build date. Nothing stamped them, which is what every
@@ -191,6 +202,8 @@ export function SystemPage() {
 
   return (
     <div className="space-y-4">
+      <SetupChecklistCard />
+
       <Card as="section" className="space-y-3">
         <div className="flex items-center justify-between gap-3">
           <h2 className="font-medium text-fg">Readiness</h2>
@@ -208,12 +221,22 @@ export function SystemPage() {
         ) : (
           <>
             <ul className="divide-y divide-line">
-              {health.data.checks.map((check) => (
-                <li key={check.name} className="flex items-center justify-between gap-3 py-2 text-sm">
-                  <span className="text-fg">{checkLabel(check.name)}</span>
-                  <Badge tone={HEALTH_TONE[check.status]}>{check.status}</Badge>
-                </li>
-              ))}
+              {health.data.checks.map((check) => {
+                const advice = CHECK_ADVICE[check.name]
+                return (
+                  <li key={check.name} className="py-2 text-sm">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-fg">{checkLabel(check.name)}</span>
+                      <Badge tone={HEALTH_TONE[check.status]}>{check.status}</Badge>
+                    </div>
+                    {check.status !== 'Healthy' && (
+                      <p className="mt-1 text-meta text-muted">
+                        {advice ? `${advice.cause} ${advice.next}` : 'This check is not healthy. Read the application log around now.'}
+                      </p>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
             <p className="text-xs text-faint">
               A degraded dependency still serves the household: browsing, playback and this interface keep
@@ -223,6 +246,12 @@ export function SystemPage() {
           </>
         )}
       </Card>
+
+      <StorageCard />
+
+      <BackupCard />
+
+      <PendingWorkCard />
 
       <BuildPanel />
 
@@ -237,6 +266,8 @@ export function SystemPage() {
       ) : (
         <TunnelPanel status={tunnel.data} />
       )}
+
+      <DiagnosticsCard />
     </div>
   )
 }

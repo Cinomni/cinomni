@@ -163,6 +163,24 @@ describe('HomePage', () => {
     expect(screen.getByRole('link', { name: 'Request a movie' })).toHaveAttribute('href', '/add')
   })
 
+  it('HomePage_links_an_administrator_with_an_empty_library_to_the_setup_checklist', async () => {
+    vi.mocked(useAuth).mockReturnValue(anAuthContext(aCurrentUser({ isAdministrator: true, role: 'Administrator' })))
+    vi.mocked(catalogApi.list).mockResolvedValue([])
+
+    renderWithProviders(<HomePage />)
+
+    expect(await screen.findByRole('link', { name: 'Open the setup checklist' })).toHaveAttribute('href', '/console')
+  })
+
+  it('HomePage_tells_a_member_the_library_is_not_ready_yet_and_offers_no_checklist', async () => {
+    vi.mocked(catalogApi.list).mockResolvedValue([])
+
+    renderWithProviders(<HomePage />)
+
+    expect(await screen.findByText(/the administrator is still setting up the library/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Open the setup checklist' })).not.toBeInTheDocument()
+  })
+
   it('HomePage_never_asks_a_member_for_the_administrator_only_import_list', async () => {
     vi.mocked(catalogApi.list).mockResolvedValue([aWork({ id: 'w1', title: 'Arrival' })])
 

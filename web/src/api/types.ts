@@ -1640,3 +1640,143 @@ export interface SystemInfo {
   commit: string | null
   buildDate: string | null
 }
+
+// --- Administration surface: setup, storage, backups, activity, diagnostics -----------------------
+export type SetupStepState = 'done' | 'todo' | 'skipped' | 'unavailable'
+export interface SetupStep {
+  id: string
+  state: SetupStepState
+  /** A code that says why the step is not done; null when it is. */
+  reason: string | null
+  /** The console route where the step is dealt with. */
+  link: string
+  group: 'core' | 'acquisition'
+  skippable: boolean
+}
+export interface SetupChecklist {
+  playbackOnly: boolean
+  complete: boolean
+  steps: SetupStep[]
+}
+
+export type StorageAreaState = 'Ample' | 'Low' | 'Missing' | 'Unreadable' | (string & {})
+export interface StorageUsage {
+  logicalBytes: number
+  physicalBytes: number
+  files: number
+}
+export interface StorageArea {
+  area: string
+  label: string
+  state: StorageAreaState
+  freeBytes: number | null
+  totalBytes: number | null
+  floorBytes: number
+  sampledAt: string
+  writesPaused: boolean
+  pausedSince: string | null
+  recoveredAt: string | null
+  simulated: boolean
+  usage: StorageUsage | null
+}
+export interface StorageReport {
+  generatedAt: string
+  floorBytes: number
+  simulationActive: boolean
+  scan: {
+    running: boolean
+    runningSince: string | null
+    lastCompletedAt: string | null
+    complete: boolean | null
+    hardlinksDetected: boolean | null
+  }
+  areas: StorageArea[]
+  recycle: { present: boolean; files: number; logicalBytes: number; physicalBytes: number; oldestAt: string | null }
+  preparedCopies: { copies: number; bytes: number }
+  totals: { logicalBytes: number; physicalBytes: number } | null
+}
+
+export interface RecycleSummary {
+  present: boolean
+  files: number
+  bytes: number
+  oldestAt: string | null
+  retentionDays: number
+  preview: {
+    olderThanDays: number
+    files: number
+    bytes: number
+    oldestAt: string | null
+    truncated: boolean
+    names: { name: string; bytes: number; recycledAt: string }[]
+  }
+}
+export interface RecyclePurgeResult {
+  removed: number
+  removedBytes: number
+  failed: number
+}
+
+export type BackupVerificationState = 'never' | 'verified' | 'failed'
+export interface BackupSet {
+  name: string
+  createdAt: string
+  sizeBytes: number
+  verification: { state: BackupVerificationState; at: string | null; by: string | null; reasonCode: string | null }
+}
+export interface BackupRun {
+  startedAt: string
+  completedAt: string | null
+  trigger: string
+  outcome: string
+  stamp: string | null
+  sizeBytes: number | null
+  reasonCode: string | null
+}
+export interface BackupStatus {
+  enabled: boolean
+  running: boolean
+  intervalSeconds: number
+  keepCount: number
+  nextDueAt: string | null
+  lastSuccess: { stamp: string | null; at: string; sizeBytes: number | null; ageSeconds: number } | null
+  lastFailure: { at: string; reasonCode: string; nextAction: string; recoveredSince: boolean } | null
+  recentRuns: BackupRun[]
+  sets: BackupSet[]
+}
+export interface BackupVerifyResult {
+  name: string
+  state: string
+  at: string
+  reasonCode: string | null
+  nextAction: string | null
+}
+
+export interface AuditLine {
+  id: string
+  at: string
+  actorId: string | null
+  /** Where the line came from: an administrative action or a setting change. */
+  source: string
+  action: string
+  subjectType: string
+  subjectId: string | null
+  subjectLabel: string | null
+  outcome: string
+  detail: string | null
+}
+export interface AuditPage {
+  items: AuditLine[]
+  nextCursor: string | null
+}
+
+/**
+ * The diagnostic report. Typed only where the console reads it; the export shows and saves the whole
+ * document exactly as the server built it.
+ */
+export interface DiagnosticsReport {
+  generatedAt: string
+  version: string
+  uptimeSeconds: number
+  [section: string]: unknown
+}

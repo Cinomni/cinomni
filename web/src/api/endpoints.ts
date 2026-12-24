@@ -4,6 +4,14 @@ import type {
   HistoryPage,
   PlaybackSettings,
   WorkWatchState,
+  AuditPage,
+  BackupStatus,
+  BackupVerifyResult,
+  DiagnosticsReport,
+  RecyclePurgeResult,
+  RecycleSummary,
+  SetupChecklist,
+  StorageReport,
   AcquisitionIntentDetail,
   AcquisitionIntentSummary,
   AcquisitionProfile,
@@ -470,6 +478,34 @@ export const operationsApi = {
   /** `value: null` clears the override; a string sets it. Answers the freshly recomputed setting. */
   updateSetting: (key: string, body: UpdateSettingRequest) =>
     api.put<OperationsSetting>(`/api/operations/settings/${encodeURIComponent(key)}`, body),
+}
+
+// --- Administration: setup, storage, backups, activity, diagnostics -----------------------------
+export const administrationApi = {
+  setup: () => api.get<SetupChecklist>('/api/operations/setup'),
+  /** `skipped: false` takes a step up again. `playback_only` skips every acquisition step at once. */
+  decideSetup: (step: string, skipped: boolean) =>
+    api.put<SetupChecklist>(`/api/operations/setup/${encodeURIComponent(step)}`, { skipped }),
+  storage: () => api.get<StorageReport>('/api/operations/storage'),
+  /** Answers 202: the sizes are re-added up off the request path. */
+  refreshStorage: () => api.post<{ running: boolean }>('/api/operations/storage/refresh'),
+  recycle: (olderThanDays?: number) =>
+    api.get<RecycleSummary>(
+      olderThanDays === undefined ? '/api/imports/recycle' : `/api/imports/recycle?olderThanDays=${olderThanDays}`,
+    ),
+  purgeRecycle: (olderThanDays: number) =>
+    api.post<RecyclePurgeResult>('/api/imports/recycle/purge', { olderThanDays }),
+  backup: () => api.get<BackupStatus>('/api/operations/backup'),
+  /** Answers 202 and runs on its own; 409 while one is already running. */
+  startBackup: () => api.post<{ started: boolean }>('/api/operations/backup'),
+  verifyBackup: (name: string) =>
+    api.post<BackupVerifyResult>(`/api/operations/backup/${encodeURIComponent(name)}/verify`),
+  audit: (cursor?: string | null, limit = 50) => {
+    const query = new URLSearchParams({ limit: String(limit) })
+    if (cursor) query.set('cursor', cursor)
+    return api.get<AuditPage>(`/api/operations/audit?${query.toString()}`)
+  },
+  diagnostics: () => api.get<DiagnosticsReport>('/api/operations/diagnostics'),
 }
 
 // --- Decision -----------------------------------------------------------------------------------

@@ -20,6 +20,7 @@ import { RequestsPage } from './features/requests/RequestsPage'
 import { ConsoleLayout } from './features/console/ConsoleLayout'
 import { SystemPage } from './features/console/SystemPage'
 import { OperationsPage } from './features/console/OperationsPage'
+import { AuditLogPage } from './features/console/AuditLogPage'
 import { SettingsPage } from './features/console/SettingsPage'
 import { ImportListPage } from './features/console/ImportListPage'
 import { ImportsPage } from './features/console/ImportsPage'
@@ -102,6 +103,7 @@ export function App() {
               <Route index element={<SystemPage />} />
               <Route path="operations" element={<OperationsPage />} />
               <Route path="settings" element={<SettingsPage />} />
+              <Route path="activity" element={<AuditLogPage />} />
               <Route path="imports" element={<ImportsPage />} />
               <Route path="import-list" element={<ImportListPage />} />
               <Route path="wanted" element={<WantedPage />} />

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen } from '@testing-library/react'
-import { downloadsApi, healthApi, systemApi } from '@/api/endpoints'
+import { administrationApi, downloadsApi, healthApi, operationsApi, systemApi } from '@/api/endpoints'
 import type { SystemInfo, TunnelEgressStatus } from '@/api/types'
 import { ApiError } from '@/lib/api'
 import { renderWithProviders } from '@/test/render'
@@ -10,6 +10,13 @@ vi.mock('@/api/endpoints', () => ({
   healthApi: { ready: vi.fn() },
   downloadsApi: { tunnel: vi.fn() },
   systemApi: { info: vi.fn() },
+  operationsApi: { queue: vi.fn() },
+  administrationApi: {
+    setup: vi.fn(),
+    storage: vi.fn(),
+    backup: vi.fn(),
+    refreshStorage: vi.fn(),
+  },
 }))
 
 function aBuild(overrides: Partial<SystemInfo> = {}): SystemInfo {
@@ -40,6 +47,29 @@ beforeEach(() => {
   vi.mocked(healthApi.ready).mockResolvedValue({ status: 'Healthy', checks: [] })
   vi.mocked(downloadsApi.tunnel).mockResolvedValue(aTunnel())
   vi.mocked(systemApi.info).mockResolvedValue(aBuild())
+  vi.mocked(operationsApi.queue).mockResolvedValue({ outboxPending: 0, oldestOutboxAgeSeconds: 0, commandsByState: {} })
+  vi.mocked(administrationApi.setup).mockResolvedValue({ playbackOnly: false, complete: true, steps: [] })
+  vi.mocked(administrationApi.storage).mockResolvedValue({
+    generatedAt: '2026-07-30T10:00:00Z',
+    floorBytes: 1,
+    simulationActive: false,
+    scan: { running: false, runningSince: null, lastCompletedAt: null, complete: null, hardlinksDetected: null },
+    areas: [],
+    recycle: { present: false, files: 0, logicalBytes: 0, physicalBytes: 0, oldestAt: null },
+    preparedCopies: { copies: 0, bytes: 0 },
+    totals: null,
+  })
+  vi.mocked(administrationApi.backup).mockResolvedValue({
+    enabled: true,
+    running: false,
+    intervalSeconds: 86400,
+    keepCount: 7,
+    nextDueAt: null,
+    lastSuccess: null,
+    lastFailure: null,
+    recentRuns: [],
+    sets: [],
+  })
 })
 
 describe('SystemPage build panel', () => {
@@ -148,5 +178,25 @@ describe('SystemPage', () => {
     expect(screen.getByText(/sidecar cannot be reached/i)).toBeInTheDocument()
     expect(screen.queryByText('sidecar-unreachable')).not.toBeInTheDocument()
     expect(screen.getByRole('alert')).toBeInTheDocument()
+  })
+})
+
+describe('SystemPage readiness', () => {
+  it('SystemPage_says_what_a_degraded_check_means_and_what_to_do_next', async () => {
+    // Arrange
+    vi.mocked(healthApi.ready).mockResolvedValue({
+      status: 'Degraded',
+      checks: [
+        { name: 'postgres', status: 'Healthy' },
+        { name: 'library-storage', status: 'Degraded' },
+      ],
+    })
+
+    // Act
+    renderWithProviders(<SystemPage />)
+
+    // Assert — one line of cause and next action for the degraded check only.
+    expect(await screen.findByText(/The library folder is missing, unreadable or low on space/)).toBeInTheDocument()
+    expect(screen.queryByText(/The database does not answer/)).not.toBeInTheDocument()
   })
 })

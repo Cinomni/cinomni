@@ -154,14 +154,21 @@ function WelcomeState({ isAdmin, canRequest }: { isAdmin: boolean; canRequest: b
       <h1 className="mt-6 max-w-xl text-title text-fg sm:text-display">Your library is empty</h1>
       <p className="mt-4 max-w-lg text-body text-muted">
         {isAdmin
-          ? 'Add a movie or a series and Cinomni will find it, download it, import it and have it ready to play — with subtitles.'
+          ? 'Nothing is in the library yet. The setup checklist shows what is left to do, starting with getting your own media in. You can also add a movie or a series and Cinomni will find it, download it and import it.'
           : canRequest
-            ? 'Request a movie or a series. Once an administrator approves it, it appears here, ready to play.'
-            : 'Nothing has been added yet. Titles appear here as soon as an administrator adds them.'}
+            ? 'There is nothing to watch yet: the administrator is still setting up the library. You can already request a movie or a series; once it is approved it appears here, ready to play.'
+            : 'There is nothing to watch yet: the administrator is still setting up the library. Titles appear here as soon as they are added, so come back later.'}
       </p>
+      {isAdmin && (
+        <div className="mt-8">
+          <ButtonLink to="/console" size="lg">
+            Open the setup checklist
+          </ButtonLink>
+        </div>
+      )}
       {(isAdmin || canRequest) && (
-        <div className="mt-8 flex flex-wrap gap-2">
-          <ButtonLink to="/add" size="lg" icon={<FilmIcon className="size-5" />}>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <ButtonLink to="/add" size="lg" variant={isAdmin ? 'subtle' : 'primary'} icon={<FilmIcon className="size-5" />}>
             {verb} a movie
           </ButtonLink>
           <ButtonLink to="/add/series" size="lg" variant="subtle" icon={<TvIcon className="size-5" />}>
