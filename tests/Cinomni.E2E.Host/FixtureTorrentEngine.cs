@@ -1,0 +1,264 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+using Cinomni.Downloads.Contracts;
+using Cinomni.Downloads.Engine;
+
+namespace Cinomni.E2E.Host;
+
+/// <summary>
+/// The transfer engine of the test host. It "downloads" a scripted release by copying the media file the
+/// fixtures step generated into the task's own folder, as a real engine writes <c>save path/name/file</c>,
+/// and then reports progress and completion like one. Import, ffprobe and playback therefore work on a
+/// real file; only the swarm is missing.
+/// <para>
+/// What it holds is kept in a file next to the storage roots, because the engine this stands for is a
+/// separate process that survives a restart of the backend. A journey that restarts the host mid-transfer
+/// must find the torrent still there, not an engine that forgot it.
+/// </para>
+/// <para>
+/// Progress is time-driven by default (a transfer takes about <see cref="AutoDuration"/>). With the hold on,
+/// nothing moves until the control surface advances it, which is how a journey stops at "half done".
+/// </para>
+/// </summary>
+internal sealed class FixtureTorrentEngine : ITorrentEngine
+{
+    private static readonly byte[] CheckpointMarker = [0x0C, 0x1A, 0x0E, 0x05];
+
+    private readonly string _fixtures;
+    private readonly string _stateFile;
+    private readonly ConcurrentDictionary<string, Torrent> _torrents = new(StringComparer.Ordinal);
+    private readonly object _gate = new();
+
+    public FixtureTorrentEngine(string fixturesDirectory, string stateFile)
+    {
+        _fixtures = fixturesDirectory;
+        _stateFile = stateFile;
+        Load();
+    }
+
+    /// <summary>How long an unheld transfer takes from add to finished.</summary>
+    public TimeSpan AutoDuration { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>While true, a transfer only moves when <see cref="Advance"/> moves it.</summary>
+    public bool Hold { get; set; }
+
+    public int HeldCount => _torrents.Count;
+
+    public int AddCount { get; private set; }
+
+    public void Advance(double fraction)
+    {
+        lock (_gate)
+        {
+            foreach (var torrent in _torrents.Values.Where(t => !t.Paused))
+            {
+                torrent.Progress = Math.Min(1.0, torrent.Progress + fraction);
+            }
+
+            Save();
+        }
+    }
+
+    public async Task<TorrentAdded> AddAsync(TorrentAddRequest request, CancellationToken cancellationToken = default)
+    {
+        AddCount++;
+        var resumed = request.ResumeData is { Length: > 0 };
+        var infoHash = resumed ? IdentityIn(request.ResumeData!) : InfoHashOf(request.DownloadUrl);
+        if (infoHash.Length == 0)
+        {
+            return new TorrentAdded(string.Empty, string.Empty, false);
+        }
+
+        if (_torrents.TryGetValue(infoHash, out var known))
+        {
+            return new TorrentAdded(infoHash, known.Name, resumed);
+        }
+
+        var key = KeyOf(request.DownloadUrl);
+        var offer = World.Offers.FirstOrDefault(o => o.Candidate.Guid == key)
+            ?? throw new InvalidOperationException($"The test world has no release for '{request.DownloadUrl}'.");
+        var name = offer.Candidate.Title;
+        var source = Path.Combine(_fixtures, offer.Fixture + offer.Extension);
+        if (!File.Exists(source))
+        {
+            throw new FileNotFoundException("The fixture for this release was not generated.", source);
+        }
+
+        // Written before the torrent is registered, so a status that says "finished" never precedes the file.
+        var folder = Path.Combine(request.SavePath, name);
+        Directory.CreateDirectory(folder);
+        var target = Path.Combine(folder, name + offer.Extension);
+        await Task.Run(() => File.Copy(source, target, overwrite: true), cancellationToken);
+
+        lock (_gate)
+        {
+            _torrents[infoHash] = new Torrent
+            {
+                InfoHash = infoHash,
+                Name = name,
+                SavePath = request.SavePath,
+                Relative = $"{name}/{name}{offer.Extension}",
+                Size = new FileInfo(target).Length,
+                StartedAt = DateTimeOffset.UtcNow,
+            };
+            Save();
+        }
+
+        return new TorrentAdded(infoHash, name, resumed);
+    }
+
+    public async IAsyncEnumerable<TorrentSnapshot> StreamStatusAsync(
+        string infoHash,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            if (!_torrents.TryGetValue(infoHash, out var torrent))
+            {
+                yield break;
+            }
+
+            var snapshot = Snapshot(torrent);
+            yield return snapshot;
+            if (snapshot.IsFinished)
+            {
+                yield break;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken);
+        }
+    }
+
+    public Task<TorrentSnapshot?> GetStatusAsync(string infoHash, CancellationToken cancellationToken = default) =>
+        Task.FromResult(_torrents.TryGetValue(infoHash, out var torrent) ? Snapshot(torrent) : null);
+
+    public Task PauseAsync(string infoHash, CancellationToken cancellationToken = default)
+    {
+        Freeze(infoHash, paused: true);
+        return Task.CompletedTask;
+    }
+
+    public Task ResumeAsync(string infoHash, CancellationToken cancellationToken = default)
+    {
+        Freeze(infoHash, paused: false);
+        return Task.CompletedTask;
+    }
+
+    public Task SetFilePrioritiesAsync(
+        string infoHash,
+        IReadOnlyDictionary<int, FilePriorityLevel> priorities,
+        CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+    public Task<IReadOnlyList<TorrentFileInfo>> ListFilesAsync(string infoHash, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<TorrentFileInfo>>(
+            _torrents.TryGetValue(infoHash, out var torrent)
+                ? [new TorrentFileInfo(0, torrent.Relative, torrent.Size, FilePriorityLevel.Normal)]
+                : []);
+
+    public Task<byte[]?> SaveResumeDataAsync(string infoHash, CancellationToken cancellationToken = default) =>
+        Task.FromResult<byte[]?>(
+            _torrents.ContainsKey(infoHash) ? [.. CheckpointMarker, .. Encoding.UTF8.GetBytes(infoHash)] : null);
+
+    public Task RemoveAsync(string infoHash, bool deleteFiles, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            if (_torrents.TryRemove(infoHash, out var torrent) && deleteFiles)
+            {
+                var folder = Path.Combine(torrent.SavePath, torrent.Name);
+                if (Directory.Exists(folder))
+                {
+                    Directory.Delete(folder, recursive: true);
+                }
+            }
+
+            Save();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The test host configures no tunnel; "verified" keeps an unrelated journey from failing on it.</summary>
+    public Task<TunnelObservation> ObserveTunnelAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(new TunnelObservation(
+            TunnelDevice: string.Empty, TunnelUp: true, DefaultRouteViaTunnel: true, EgressIdentityMatches: true,
+            TunnelObservation.VerifiedReason, Policy: string.Empty, SessionHeld: false, DateTimeOffset.UtcNow));
+
+    private TorrentSnapshot Snapshot(Torrent torrent)
+    {
+        var progress = torrent.Progress;
+        if (!Hold && !torrent.Paused)
+        {
+            var elapsed = DateTimeOffset.UtcNow - torrent.StartedAt;
+            progress = Math.Max(progress, Math.Min(1.0, elapsed / AutoDuration));
+        }
+
+        var finished = progress >= 1.0;
+        return new TorrentSnapshot(
+            torrent.InfoHash, torrent.Name, finished ? "seeding" : "downloading", progress,
+            TotalDone: (long)(torrent.Size * progress), TotalWanted: torrent.Size,
+            DownloadRate: finished || torrent.Paused ? 0 : 1_000_000, UploadRate: 0, NumPeers: 1, NumSeeds: 1,
+            finished, Error: null, AllTimeUpload: 0, AllTimeDownload: (long)(torrent.Size * progress),
+            SeedingSeconds: 0, torrent.Paused);
+    }
+
+    private void Freeze(string infoHash, bool paused)
+    {
+        lock (_gate)
+        {
+            if (_torrents.TryGetValue(infoHash, out var torrent))
+            {
+                // What the torrent had reached is kept, so a resume continues rather than restarts.
+                torrent.Progress = Snapshot(torrent).Progress;
+                torrent.Paused = paused;
+                torrent.StartedAt = DateTimeOffset.UtcNow - AutoDuration * torrent.Progress;
+                Save();
+            }
+        }
+    }
+
+    private static string KeyOf(string downloadUrl) => downloadUrl[(downloadUrl.LastIndexOf(':') + 1)..];
+
+    private static string InfoHashOf(string downloadUrl) => $"e2e-{KeyOf(downloadUrl)}";
+
+    private static string IdentityIn(byte[] resumeData) =>
+        resumeData.Length > CheckpointMarker.Length && resumeData.Take(CheckpointMarker.Length).SequenceEqual(CheckpointMarker)
+            ? Encoding.UTF8.GetString(resumeData, CheckpointMarker.Length, resumeData.Length - CheckpointMarker.Length)
+            : string.Empty;
+
+    private void Load()
+    {
+        if (!File.Exists(_stateFile))
+        {
+            return;
+        }
+
+        foreach (var torrent in JsonSerializer.Deserialize<List<Torrent>>(File.ReadAllText(_stateFile)) ?? [])
+        {
+            _torrents[torrent.InfoHash] = torrent;
+        }
+    }
+
+    private void Save() => File.WriteAllText(_stateFile, JsonSerializer.Serialize(_torrents.Values.ToList()));
+
+    private sealed class Torrent
+    {
+        public string InfoHash { get; set; } = string.Empty;
+
+        public string Name { get; set; } = string.Empty;
+
+        public string SavePath { get; set; } = string.Empty;
+
+        public string Relative { get; set; } = string.Empty;
+
+        public long Size { get; set; }
+
+        public double Progress { get; set; }
+
+        public bool Paused { get; set; }
+
+        public DateTimeOffset StartedAt { get; set; }
+    }
+}
