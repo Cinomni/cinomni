@@ -297,3 +297,38 @@ export async function scanAndWait(api: Api, rootId: string): Promise<void> {
     })
     .toMatch(/Completed|Failed|Cancelled/)
 }
+
+/**
+ * Makes sure the first season of a series is in the library with a file per episode, by taking the
+ * season pack the indexer fake offers. A season that is already complete is left alone.
+ */
+export async function ensureSeasonOne(api: Api, title: string, year: number, externalId: string, packGuid: string): Promise<{ work: Work; assets: Asset[]; episodes: string[] }> {
+  await setIndexer(api, false)
+  const work = await addTitle(api, 'Series', title, year, externalId)
+  // The provider's description arrives after the title is added; the episodes are known once it has.
+  let episodes: string[] = []
+  await expect
+    .poll(() => (episodes = sql(`select id from catalog.episodes where work_id = '${work.id}' and season_number = 1 order by number`).map((r) => r[0]!)).length, {
+      message: 'the episodes of season 1',
+      timeout: 30_000,
+    })
+    .toBeGreaterThan(0)
+  const active = async () => (await assetsOf(api, work.id)).filter((a) => a.state === 'Active')
+  if ((await active()).length >= episodes.length && episodes.length > 0) return { work, assets: await active(), episodes }
+  await targetOf(api, work.id)
+  await api.put(`/api/monitoring/works/${work.id}/policy`, { mode: 'FirstSeason' })
+  let season: string | undefined
+  await expect
+    .poll(() => (season = sql(`select id from monitoring.monitored_targets where work_id = '${work.id}' and kind = 'Season' and season_number = 1`)[0]?.[0]), {
+      message: 'the target of season 1',
+      timeout: 30_000,
+    })
+    .toBeDefined()
+  await setIndexer(api, true)
+  const pack = (await searchTarget(api, season!)).find((c) => c.releaseGuid === packGuid)
+  if (!pack) throw new Error(`The indexer fake did not offer '${packGuid}'.`)
+  await api.post(`/api/decision/evaluations/${pack.evaluationId}/grab`)
+  await setIndexer(api, false)
+  await expect.poll(async () => (await active()).length, { message: 'a file for every episode of season 1', timeout: 120_000, intervals: [1000, 2000] }).toBe(episodes.length)
+  return { work, assets: await active(), episodes }
+}
