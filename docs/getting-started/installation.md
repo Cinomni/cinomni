@@ -21,11 +21,44 @@ A clone also gives you the optional overlays (`docker-compose.vpn.yml`, `docker-
 
 ## 2. Create `.env`
 
+The quickest way is the script that ships with the repository. It generates the database password, the
+sidecar token and the secret key from the system's random source, records the account the containers run
+as, creates the data folders and never overwrites a `.env` you already have:
+
+```bash
+scripts/init-env.sh --playback-only                      # you only want to play media you already have
+scripts/init-env.sh --acquisition --egress direct        # you also want Cinomni to find and download titles
+```
+
+Run it without options from a terminal and it asks. `--acquisition` always needs `--egress direct` or
+`--egress vpn` (read the box below first): it is a decision, so there is no default. The file is readable by
+its owner only. **Keep a copy away from this machine**: it holds the key stored credentials are encrypted
+with. The script prints the next steps; steps 3 and 4 below are then already done and you can go to
+[First run](first-run.md). Without the script, copy the example and fill it in by hand:
+
 ```bash
 cp .env.example .env
 ```
 
-Three values have no default, and `docker compose up` refuses to start until each one is set:
+### Playback only
+
+If you do not want Cinomni to download anything, `--playback-only` selects `docker-compose.playback-only.yml`
+(through `COMPOSE_FILE` in `.env`, so a plain `docker compose up -d` is enough). Only PostgreSQL and the
+application start: no torrent sidecar, no indexer egress guard and no FlareSolverr. Cinomni reports itself
+healthy without them and anything that would need a download engine says it is not set up instead of
+failing. By hand:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.playback-only.yml up -d
+```
+
+Compose still insists on a value for `CINOMNI_TORRENT_EGRESS` and `CINOMNI_SIDECAR_CONTROL_TOKEN`, because
+it reads every file before it merges them. Neither names anything that runs in this mode, so put
+`CINOMNI_TORRENT_EGRESS=none` and any text for the token in `.env`; the script does this for you. To
+download later, take the overlay out, set a real egress decision and generate a token. Nothing in the
+database changes between the two.
+
+Three values have no default, and `docker compose up` refuses to start until each one is set (the script sets all three):
 
 | Variable | What to put there |
 |---|---|

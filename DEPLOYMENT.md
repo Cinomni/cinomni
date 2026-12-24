@@ -78,6 +78,33 @@ cp .env.example .env
 # Nothing starts until both are set — see the box in section 1 for what the second one means.
 ```
 
+Or let `scripts/init-env.sh` write it: it generates `POSTGRES_PASSWORD`, `CINOMNI_SIDECAR_CONTROL_TOKEN` and
+`CINOMNI_SECRET_KEY`, records `CINOMNI_UID`/`CINOMNI_GID`, creates the data folders, makes the file readable
+by its owner only and never overwrites an existing `.env`.
+
+```bash
+scripts/init-env.sh --playback-only                  # no downloads: see "Playback only" below
+scripts/init-env.sh --acquisition --egress direct    # or vpn; there is no default for this one
+```
+
+### Playback only
+
+An installation that only plays media it already has can leave out the torrent sidecar, the indexer
+egress guard and FlareSolverr:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.playback-only.yml up -d
+```
+
+The overlay sets `Downloads__Engine=None`, so the application is healthy without a sidecar, never polls one
+and answers anything that would need one with `downloads.not_configured`. Compose substitutes every file
+before it merges them, so the two variables the base file requires (`CINOMNI_TORRENT_EGRESS` and
+`CINOMNI_SIDECAR_CONTROL_TOKEN`) still need some text even though what they name does not start: put
+`CINOMNI_TORRENT_EGRESS=none` and any text for the token in `.env` (the script does, and also sets
+`COMPOSE_FILE` so a plain `docker compose up -d` uses the overlay). Without the overlay the stack is exactly
+what it was. The checklist on Console → System has **I only want to play my own media**, which leaves the
+acquisition steps out of it.
+
 Then create the media directory and give it to the account the containers run as:
 
 ```bash
@@ -416,7 +443,10 @@ anything, and only then recovers interrupted work. The container's health probe 
 this; if your hardware needs more, raise `--start-period` in the `HEALTHCHECK` line of the Dockerfile.
 
 Then open `http://127.0.0.1:8080/`. The first screen is the administrator setup: the first account
-you create is the operator.
+you create is the operator. After that, **Console → System** opens with a setup checklist computed from the
+installation itself (storage, secret key, metadata provider, a good backup, two-step sign-in, your media,
+and the acquisition steps unless you chose playback only), the health of each dependency with what to do
+about it, storage and backups, and a diagnostic export for requests for help.
 
 After that you add your indexers and your first title. Cinomni ships no indexer and no list of sites.
 You either add an indexer by hand (a Torznab/Newznab endpoint, or a definition you upload), or
@@ -544,6 +574,15 @@ docker compose exec cinomni dotnet Cinomni.Host.dll backup check  <timestamp>   
 > There is deliberately **no way to reach a backup over the network**: no API route, no page, no
 > download link. One authorization mistake would hand over the whole installation. You reach a dump
 > through the filesystem of the machine you already have shell access to.
+
+### From the console
+
+**Console → System → Backups** shows the age of the last good backup, the last failure with its reason and
+what to do about it, and each set with its size and whether it has been checked. **Back up now** takes one
+without blocking the application (a second press while one runs is refused with a message), and **Check this
+set** re-reads it against its manifest and records the result and who asked. There is no download and no path
+in any of it, for the reason above. A backup is refused with a reason when the backup volume is below its
+free-space floor. The CLI verbs remain.
 
 ### Getting a backup off this machine
 
@@ -734,6 +773,20 @@ the notes say so (*Versioning* in CHANGELOG.md). Migrations run automatically, b
 image after an upgrade is not supported**: the database has already moved forward and the previous
 build does not know its shape. Take a backup before every upgrade (`backup create`, section 6) and
 restore that if you need to go back.
+
+Console → System → Build repeats these steps, short. Cinomni does not check for or install updates by
+itself. Check the backup you just took (System → Backups → Check this set) before pulling.
+
+### Storage, free space and cleanup
+
+Console → System → Storage reports free space, the floor and what Cinomni itself holds in each of the
+library, downloads, transcodes, prepared copies and backups, per volume (a hard link between a download and
+its library copy is counted once). A volume below `storage.minFreeBytes` (Settings → Storage; the readiness
+floor) is reported low and backups to it are refused (other writers do not check it yet); it counts as recovered only after a margin above the floor. The recycle folder can be
+emptied there, or aged out with `storage.recycleRetentionDays` (default 0, keep for ever). To rehearse a full
+disk without filling one, set `Storage__AllowSimulation=true` and `Storage__SimulatedFreeBytes`; it is a
+drill switch, refused otherwise, and the console says while it is on. See
+[docs/administration/storage-and-cleanup.md](./docs/administration/storage-and-cleanup.md).
 
 ### If you are locked out of an account
 

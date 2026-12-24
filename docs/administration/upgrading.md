@@ -6,11 +6,15 @@ version once the database has been upgraded. Take the steps below every time.
 1. **Read the release notes** for every version between yours and the new one, in
    [CHANGELOG.md](../../CHANGELOG.md) or on the
    [releases page](https://github.com/Cinomni/cinomni/releases). Follow any *Upgrade notes*.
-2. **Take a backup:**
+2. **Take a backup**, and check it. In the console, **System → Backups → Back up now**, then **Check this
+   set**; or from the command line:
 
    ```bash
    docker compose exec cinomni dotnet Cinomni.Host.dll backup create
    ```
+
+   Copy the backup folder off this machine too. The same steps, short, are on **System → Build → Upgrading
+   by hand**.
 
 3. **Point to the new version.** Either set `CINOMNI_IMAGE_TAG` in `.env` to the new version, or
    replace `docker-compose.yml` with the one attached to the new release (it already names its
@@ -29,6 +33,8 @@ after a large upgrade; the health check allows for it.
 ## Checking the version
 
 **Console → System → Build**, and the footer of every page, show the version, commit and build date.
+
+Cinomni does not update itself and does not check for new releases: you decide when.
 
 ## Going back
 

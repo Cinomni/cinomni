@@ -120,7 +120,7 @@ const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
   'storage.minFreeBytes': {
     section: 'Storage',
     label: 'Free space floor (bytes)',
-    hint: 'Below this much free space a volume is reported low and writes to it pause: downloads, imports, conversions and backups. They resume by themselves once it has room again. The default is 5 GiB (5368709120).',
+    hint: 'Below this much free space a volume is reported low and backups to it are refused; they resume by themselves once it has room again. The default is 5 GiB (5368709120).',
   },
   'storage.recycleRetentionDays': {
     section: 'Storage',

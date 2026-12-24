@@ -39,9 +39,15 @@ Open the job under **Console → Imports** to see every file it matched.
 
 ## The recycle folder
 
-When an upgrade replaces a file, the old one is moved to `library/.recycle`, never deleted. **Nothing
-empties that folder**: deleting the only copy of something is left to you. Review it from time to
-time, and include it in your backups.
+When an upgrade replaces a file, the old one is moved to `library/.recycle`, never deleted. **By
+default nothing empties that folder**: deleting the only copy of something is left to you. Review it from
+time to time, and include it in your backups.
+
+**Console → System → Storage** shows how much is in it and lets you empty it: **Empty the recycle folder**
+asks for a number of days, shows how many files and bytes that would remove and which, and removes them only
+when you confirm. It deletes inside `.recycle` and nowhere else, never follows a link out of it, and is
+recorded in the activity log. To have it done for you, set **Recycle folder retention (days)** under Settings →
+Storage; `0`, the default, keeps everything for ever. See [Storage and cleanup](storage-and-cleanup.md).
 
 ## Symbolic links
 

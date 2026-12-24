@@ -34,9 +34,9 @@ under the rules in *Versioning* below.
   and a column recording who started a backup. The migration runs on the first start and changes no existing
   row. The activity log keeps 365 days by default (`retention.operations.auditRetention`); the setting history
   that was kept for ever now ages out on the same window.
-- Free space is now measured on the volume each folder is really on, and downloads, imports, conversions
-  and backups pause below the floor in **Free space floor** (default 5 GiB, the same figure readiness used).
-  A backup refuses to start below it, with the reason `backup.storage_low`.
+- Free space is now measured on the volume each folder is really on, and reported low below **Free space
+  floor** (default 5 GiB, the same figure readiness used). A backup refuses to start below it, with the
+  reason `backup.storage_low`; downloads, imports and conversions do not check it yet.
 
 ### Added
 
@@ -72,14 +72,29 @@ under the rules in *Versioning* below.
   picked in the player is remembered on that device, per account.
 - **The library keeps its view in the address.** Search, kind, availability, genre, collection and sort
   are in the URL; Back and reload bring them back with the pages loaded and the scroll position.
+- **The System page is the operator's summary.** It opens with the first-run checklist while something is left
+  (with **I only want to play my own media**, which leaves the acquisition steps out), then readiness with a
+  line of cause and next action for anything not healthy, storage with free space and what Cinomni holds (and a
+  previewed, confirmed way to empty the recycle folder), backups (age, last failure and what to do, **Back up now**,
+  **Check this set**, what is not covered), pending work, the version with the steps to upgrade by hand, and a
+  diagnostic export that shows the whole file before it is saved. A new **Activity** page lists the activity log.
+  An administrator who opens Home with an empty library is pointed to the checklist.
+- **Playback-only stack.** `docker-compose.playback-only.yml` starts only PostgreSQL and the application, with no
+  sidecar, indexer egress guard or FlareSolverr; `docker-compose.yml` is unchanged. Compose still needs some text
+  for `CINOMNI_TORRENT_EGRESS` and `CINOMNI_SIDECAR_CONTROL_TOKEN` (it reads every file before merging them), so
+  the overlay is documented with `none` and any text for them.
+- **`scripts/init-env.sh` writes the first `.env`.** It generates the database password, the sidecar token and the
+  secret key, records the account the containers run as, creates the data folders, asks (or takes a flag) for
+  playback only or acquisition and for the egress decision, never overwrites an existing file and writes it
+  readable by its owner only. Tested in CI by `tests/scripts/init-env-tests.sh`.
 - **A storage report, with the numbers that matter before a disk fills.** `GET /api/operations/storage`
   shows, per area (library, downloads, conversions, prepared copies, backups), free space, the floor, and
   what Cinomni itself holds there, counted once when a download and its library copy are hard links. The
   recycle folder and prepared copies are listed on their own. It carries labels, never paths. The sizes come
   from a walk that runs in the background, so asking is cheap; `POST /api/operations/storage/refresh` asks for
   a new one.
-- **Writes pause on a full volume and resume by themselves.** A volume below the floor reports low and
-  pauses what writes to it; it resumes only once it has a margin above the floor, so a disk hovering at the
+- **A full volume is reported, and backups to it wait.** A volume below the floor reports low and
+  backups to it are refused (other writers do not check it yet); it resumes only once it has a margin above the floor, so a disk hovering at the
   limit does not flap. A volume that cannot be read is reported as unreadable rather than as full.
   `Storage:SimulatedFreeBytes` lets an operator rehearse this without filling a disk; it is refused unless
   `Storage:AllowSimulation=true`, and the host says so at start while it is on.

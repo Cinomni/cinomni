@@ -34,6 +34,8 @@ For the person who runs the installation.
 
 | Guide | Covers |
 |---|---|
+| [Storage and cleanup](administration/storage-and-cleanup.md) | Free space, the floor, what Cinomni holds, the recycle folder |
+| [Diagnostics and the activity log](administration/diagnostics.md) | The report for a request for help, and who changed what |
 | [The console](administration/console.md) | A map of **Administration** and what each page is for |
 | [Indexers](administration/indexers.md) | Where releases are searched for |
 | [Profiles and decisions](administration/profiles-and-decisions.md) | Quality, cutoff, upgrades, interactive search |

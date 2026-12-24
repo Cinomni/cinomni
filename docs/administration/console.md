@@ -8,8 +8,9 @@ account whatever the interface shows.
 
 | Page | What it is for |
 |---|---|
-| **System** | *Readiness* of the database, the torrent engine and the storage folders; *Torrent egress* (direct, or through a verified VPN tunnel); the *Build* you are running. Start here when something looks wrong. |
+| **System** | Where you land. The *setup checklist* while something is left; *Readiness* with a line of cause and next action for anything not healthy; *Storage*; *Backups*; *Pending work*; the *Build* with the steps to upgrade by hand; *Torrent egress*; and *Diagnostics*. Start here when something looks wrong. |
 | **Operations** | The machinery behind automation: the *Backlog* of queued work, *Failed commands* (with **Retry**), *Scheduled jobs* and when they last ran, and the *Retention* policy that purges old records. |
+| **Activity** | The activity log: who changed accounts, settings, indexers, channels, access, backups and cleanups, newest first. See [Diagnostics](diagnostics.md#the-activity-log). |
 | **Settings** | Every setting that can be changed while Cinomni runs. See the [settings reference](settings.md). |
 
 ## Library

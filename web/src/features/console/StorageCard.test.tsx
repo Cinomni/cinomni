@@ -49,7 +49,7 @@ describe('StorageCard', () => {
     renderWithProviders(<StorageCard />)
 
     expect(await screen.findByText('Low on space')).toBeInTheDocument()
-    expect(screen.getByText(/New writes here are paused/)).toBeInTheDocument()
+    expect(screen.getByText(/Backups to this volume are refused/)).toBeInTheDocument()
     expect(screen.getByText(/Cinomni holds 4\.0 KB \(2\.0 KB on disk\) in 3 files/)).toBeInTheDocument()
   })
 

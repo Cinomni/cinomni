@@ -28,6 +28,25 @@ credentials). The newest seven are kept.
 > (often with an API key in them), password hashes and session data. Store and copy it as carefully as
 > `.env`. There is deliberately no way to download a backup from the web interface.
 
+## From the console
+
+**Console → System → Backups** shows, without a terminal:
+
+- the age of the last good backup, when the next one is due, how many are kept and how often one is taken
+  (the last two are settings);
+- the last failure with the reason and what to do about it, until a later attempt works. The reasons are
+  codes the application keeps stable, such as *the backup volume is too full* or *the backup folder cannot be
+  written*; none of them carries a path or a connection detail;
+- **Back up now**, which runs on its own and never blocks the application. A second press while one is
+  running is answered "a backup is already running";
+- every set with its size and whether it has been **checked**. **Check this set** re-reads it against its
+  manifest and records the result and who ran it. A backup that was never checked is a hope, not a backup;
+- a list of recent attempts, and what is not covered.
+
+Backups also pause themselves when the backup volume is below its free-space floor
+([Storage and cleanup](storage-and-cleanup.md)) and say so as a reason instead of failing half-way.
+There is still no download: copy the folder off the machine yourself.
+
 ## By hand
 
 Before every upgrade:
@@ -77,6 +96,9 @@ Follow the exact commands in
 
 Afterwards, sign everyone out if the backup is old, and re-import anything acquired after it was
 taken; the files are still on disk.
+
+Every backup, check and restore-related action taken from the console is recorded in the
+[activity log](diagnostics.md#the-activity-log).
 
 Practise once in a while by restoring into a scratch database; the drill is described in
 [DEPLOYMENT.md, "The drill"](../../DEPLOYMENT.md#the-drill).

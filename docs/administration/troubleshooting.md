@@ -31,6 +31,7 @@ disk).
 | Problem | What to do |
 |---|---|
 | `docker compose up` refuses to start and names a variable | Set that variable in `.env`: `POSTGRES_PASSWORD`, `CINOMNI_TORRENT_EGRESS` and `CINOMNI_SIDECAR_CONTROL_TOKEN` are required; `VPN_SERVICE_PROVIDER` too with the VPN overlay. |
+| `permission denied` on the data folder, in the log or in a failed backup or import | The containers run as `CINOMNI_UID`:`CINOMNI_GID`, and the folder belongs to someone else. Find the account with `docker compose exec cinomni id`, then give it the folder: `sudo chown -R 1654:1654 data` (or your own ids, if `.env` says so). The sidecar must run as the same account or hard links fail. The same applies to `CINOMNI_BACKUP_DIR`. `scripts/init-env.sh` creates the folders for the account it writes to `.env`. After changing the account, remove the transcode volume (see below). |
 | The `cinomni` container exits saying a storage root *is not writable* | The data folder does not belong to `CINOMNI_UID` (1654 by default), or its disk is read-only or full. `sudo chown -R 1654:1654 data`, or set `CINOMNI_UID`/`CINOMNI_GID` to the owner. |
 | The sidecar exits saying `/data/downloads` is not writable | Same cause, on the downloads folder. |
 | `cinomni` never becomes *healthy* | Look for a migration error in `docker compose logs cinomni`. The application does not serve until its database is up to date. |
@@ -48,6 +49,10 @@ disk).
 | Everyone is locked out after too many sign-in attempts behind a proxy | The proxy is not declared, so everyone shares one address. See [Networking](networking.md#tell-cinomni-about-the-proxy). |
 | An administrator lost the two-factor device and the recovery codes | See [DEPLOYMENT.md, "If you are locked out of an account"](../../DEPLOYMENT.md#if-you-are-locked-out-of-an-account). |
 | Backups fail, naming `pg_dump` | The image was modified; backups are not running. Every attempt is in `operations.backup_run`. |
+| **System → Backups** says the backup volume is too full | Free space on that volume or lower the floor in Settings → Storage. The next attempt follows by itself once there is room. |
+| A storage area is *Low on space* | Backups to it are refused until free space is back above the floor plus a margin, then resume by themselves. Free space, or lower **Free space floor** in Settings → Storage. See [Storage and cleanup](storage-and-cleanup.md). |
+| I only play media and Readiness complains about the torrent sidecar | Start with the [playback-only overlay](../getting-started/installation.md#playback-only), or set `Downloads__Engine=None`. |
+| The setup checklist is still on **System** | Each step says why. Skip what you do not want with **Later**, or **I only want to play my own media**. |
 | Log says *Using an ephemeral key repository* | Harmless and expected. |
 
 The complete list of log messages, and every reason the VPN check can report, is in
@@ -55,4 +60,4 @@ The complete list of log messages, and every reason the VPN check can report, is
 
 ## Asking for help
 
-See [Getting help](../getting-help.md) for what to include in a report.
+Attach a [diagnostic export](diagnostics.md) from **Console → System → Diagnostics**: it holds no secret, path, name or title, and you read all of it before saving. See also [Getting help](../getting-help.md) for what else to include in a report.

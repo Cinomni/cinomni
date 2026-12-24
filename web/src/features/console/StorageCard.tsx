@@ -37,7 +37,7 @@ function areaAdvice(area: StorageArea): string | null {
   switch (area.state) {
     case 'Low':
       return area.writesPaused
-        ? 'New writes here are paused until free space is back above the floor plus a margin. Free some space, or lower the floor in Settings.'
+        ? 'Backups to this volume are refused until free space is back above the floor plus a margin. Free some space, or lower the floor in Settings.'
         : 'Free some space, or lower the floor in Settings.'
     case 'Missing':
       return 'The folder does not exist. Create it or fix the mount, then refresh.'
