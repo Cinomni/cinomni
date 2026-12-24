@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+#
+# Generates the media the journeys play, at run time, into the given directory. Nothing is committed:
+# the files are a few seconds of synthetic picture and tone, produced by FFmpeg from its own sources.
+#
+#   movie-1080.mkv        1280x720 H.264 + AAC stereo + a soft subtitle track; plays directly
+#   movie-2160-hdr.mkv    3840x2160 HEVC main10, BT.2020 / PQ (HDR10); beyond what a default limit allows
+#   episode-1..3.mkv      small H.264 + AAC episodes with distinct pictures
+#
+# Idempotent: a file that is already there is kept, so a second run costs nothing.
+#
+# Usage: bash tests/e2e/scripts/make-fixtures.sh <directory>
+set -euo pipefail
+
+out="${1:-}"
+if [ -z "$out" ]; then
+  printf 'Usage: %s <directory>\n' "$0" >&2
+  exit 2
+fi
+mkdir -p "$out"
+
+for tool in ffmpeg ffprobe; do
+  command -v "$tool" >/dev/null || { printf '%s is required to generate the fixtures.\n' "$tool" >&2; exit 1; }
+done
+# Captured first: `grep -q` closing the pipe early would fail the pipeline under pipefail.
+encoders="$(ffmpeg -hide_banner -encoders 2>/dev/null)"
+if ! grep -q libx265 <<<"$encoders"; then
+  printf 'This FFmpeg has no libx265 encoder, so the 4K HDR fixture cannot be generated.\n' >&2
+  exit 1
+fi
+
+# A subtitle the player can offer, so the track menu has something real in it.
+srt="$out/captions.srt"
+cat >"$srt" <<'SRT'
+1
+00:00:00,500 --> 00:00:03,000
+A synthetic caption.
+
+2
+00:00:03,500 --> 00:00:05,500
+Another one.
+SRT
+
+make() {
+  local name="$1"
+  shift
+  [ -s "$out/$name" ] && return 0
+  ffmpeg -hide_banner -loglevel error -y "$@" "$out/$name.tmp.mkv"
+  mv "$out/$name.tmp.mkv" "$out/$name"
+}
+
+# Long enough for the progress journeys (a report every 10 s needs a file well over that), small on disk.
+duration=40
+
+make movie-1080.mkv \
+  -f lavfi -i "testsrc2=size=1280x720:rate=24:duration=$duration" \
+  -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=$duration" -i "$srt" \
+  -c:v libx264 -preset ultrafast -crf 32 -pix_fmt yuv420p -g 24 \
+  -c:a aac -b:a 64k -ac 2 -c:s srt -metadata:s:s:0 language=eng -t "$duration"
+
+make movie-2160-hdr.mkv \
+  -f lavfi -i "color=c=0x303030:size=3840x2160:rate=12:duration=4" \
+  -f lavfi -i "sine=frequency=330:sample_rate=48000:duration=4" \
+  -c:v libx265 -preset ultrafast -crf 36 -pix_fmt yuv420p10le \
+  -x265-params "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:log-level=error" \
+  -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc \
+  -c:a aac -b:a 64k -ac 2 -shortest
+
+i=1
+for source in "smptebars=size=854x480:rate=24" "testsrc=size=854x480:rate=24" "rgbtestsrc=size=854x480:rate=24"; do
+  make "episode-$i.mkv" \
+    -f lavfi -i "$source" -f lavfi -i "sine=frequency=$((300 + i * 100)):sample_rate=48000" \
+    -t 12 -c:v libx264 -preset ultrafast -crf 34 -pix_fmt yuv420p -c:a aac -b:a 48k -ac 2 -shortest
+  i=$((i + 1))
+done
+
+rm -f "$srt"
+printf 'Fixtures are in %s\n' "$out"

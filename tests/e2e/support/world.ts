@@ -1,0 +1,181 @@
+import { expect } from '@playwright/test'
+import { copyFile, mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { Api } from './api'
+import { e2eDir } from './env'
+
+/** The name the indexer fake of the test host answers to (see World.cs). */
+const INDEXER_NAME = 'E2E Indexer'
+
+export interface Work {
+  id: string
+  kind: 'Movie' | 'Series'
+  title: string
+}
+
+export interface Asset {
+  id: string
+  workId: string
+  state: string
+  unitIds: string[]
+}
+
+export interface Target {
+  id: string
+  workId: string
+  monitored: boolean
+  mode: string
+  seasonNumber: number | null
+  episodeNumber: number | null
+  isMissing: boolean
+  airDate: string | null
+}
+
+export interface Candidate {
+  evaluationId: string
+  releaseGuid: string
+  releaseTitle: string
+  verdict: string
+  isRecommended: boolean
+  reasons: { rule: string; outcome: string; rejection: string | null }[]
+}
+
+/**
+ * The indexer exists and is enabled or not, as the journey needs. Disabled means nothing searches on
+ * its own, which is what lets a journey look at a title before anything is downloaded for it.
+ */
+export async function setIndexer(api: Api, enabled: boolean): Promise<void> {
+  const indexers = await api.get<{ id: string; name: string }[]>('/api/discovery/indexers')
+  let id = indexers.find((i) => i.name === INDEXER_NAME)?.id
+  if (!id) {
+    // The address is never contacted: the test host answers searches itself. It only has to pass the
+    // product's own rule that an indexer address is a public one.
+    const created = await api.post<{ indexerId: string }>('/api/discovery/indexers', {
+      name: INDEXER_NAME,
+      protocol: 'Torznab',
+      baseUrl: 'https://indexer.e2e.example/',
+      priority: 25,
+    })
+    id = created.indexerId
+  }
+  await api.put(`/api/discovery/indexers/${id}/enabled`, { enabled })
+}
+
+/** Adds a title the way the Add page does and returns it; adding one that exists returns the existing work. */
+export async function addTitle(api: Api, kind: 'Movie' | 'Series', title: string, year: number, externalId: string): Promise<Work> {
+  const body = {
+    title,
+    year,
+    externalIds: [{ provider: kind === 'Movie' ? 'Tmdb' : 'Tvdb', value: externalId }],
+  }
+  const created = await api.post<{ workId: string }>(kind === 'Movie' ? '/api/catalog/works' : '/api/catalog/series', body)
+  return { id: created.workId, kind, title }
+}
+
+export async function targetOf(api: Api, workId: string): Promise<Target> {
+  return api.get<Target>(`/api/monitoring/works/${workId}/target`)
+}
+
+export async function assetsOf(api: Api, workId: string): Promise<Asset[]> {
+  return api.get<Asset[]>(`/api/library/assets/?workId=${workId}`)
+}
+
+/** Asks every enabled indexer about a target, as the interactive search dialog does. */
+export async function searchTarget(api: Api, targetId: string): Promise<Candidate[]> {
+  const result = await api.post<{ candidates: Candidate[] }>(`/api/decision/targets/${targetId}/search`)
+  return result.candidates
+}
+
+/**
+ * Makes sure the title has a file in the library by taking the named release, and waits for the real
+ * pipeline (grab, transfer, import, probe) to finish. A title that already has one is left alone, so
+ * every journey that needs a file can ask for it without caring who got there first.
+ */
+export async function ensureAsset(api: Api, work: Work, releaseGuid: string, targetId?: string): Promise<Asset> {
+  const existing = (await assetsOf(api, work.id)).filter((a) => a.state === 'Active')
+  if (existing.length > 0 && targetId === undefined) return existing[0]!
+
+  await setIndexer(api, true)
+  const target = targetId ?? (await targetOf(api, work.id)).id
+  const candidates = await searchTarget(api, target)
+  const wanted = candidates.find((c) => c.releaseGuid === releaseGuid)
+  if (!wanted) throw new Error(`The indexer fake did not offer '${releaseGuid}' for ${work.title}.`)
+  await api.post(`/api/decision/evaluations/${wanted.evaluationId}/grab`)
+
+  return waitForAsset(api, work.id, targetId)
+}
+
+/** Waits until the work (or, for an episode, its unit) has an active file. */
+export async function waitForAsset(api: Api, workId: string, unitId?: string): Promise<Asset> {
+  let found: Asset | undefined
+  await expect
+    .poll(
+      async () => {
+        found = (await assetsOf(api, workId)).find(
+          (a) => a.state === 'Active' && (unitId === undefined || a.unitIds.includes(unitId)),
+        )
+        return found !== undefined
+      },
+      { message: `an active file for ${workId}`, timeout: 90_000, intervals: [500, 1000, 1000, 2000] },
+    )
+    .toBe(true)
+  return found!
+}
+
+interface LibraryRootView {
+  id: string
+  path: string
+}
+
+interface LibraryFileView {
+  id: string
+  state: string
+  path: string
+}
+
+/**
+ * Puts one of the generated media files where somebody keeps their own films (outside every folder
+ * Cinomni manages), adds that folder, scans it and adds what the scan was sure about: the path the
+ * "I only want to play my own media" installation takes. The folder name carries a provider id, which
+ * is one of the ways a file is "sure".
+ */
+export async function adoptOwnMovie(api: Api, folder: string, fixture: string, title: string): Promise<Asset> {
+  const directory = join(e2eDir, 'media', folder)
+  await mkdir(directory, { recursive: true })
+  await copyFile(join(e2eDir, 'fixtures', fixture), join(directory, `${title}.mkv`))
+
+  const root = await api.post<LibraryRootView>('/api/imports/library/roots', {
+    name: 'Own media',
+    path: join(e2eDir, 'media'),
+    autoAdopt: false,
+  })
+  await api.post(`/api/imports/library/roots/${root.id}/scans`)
+
+  let file: LibraryFileView | undefined
+  await expect
+    .poll(
+      async () => {
+        const page = await api.get<{ items: LibraryFileView[] }>(
+          `/api/imports/library/files?rootId=${root.id}&limit=50`,
+        )
+        file = page.items.find((f) => f.path.includes(folder))
+        return file?.state
+      },
+      { message: 'the scan to propose the file', timeout: 60_000 },
+    )
+    .toBe('Matched')
+
+  await api.post('/api/imports/library/files/adopt', { fileIds: [file!.id] })
+
+  let work: Work | undefined
+  await expect
+    .poll(
+      async () => {
+        work = (await api.get<Work[]>('/api/catalog/works')).find((w) => w.title === title)
+        return work !== undefined
+      },
+      { message: 'the adopted title to exist', timeout: 60_000 },
+    )
+    .toBe(true)
+  return waitForAsset(api, work!.id)
+}

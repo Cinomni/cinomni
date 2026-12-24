@@ -1,0 +1,101 @@
+import { test as base, expect, type Browser, type BrowserContext, type Page } from '@playwright/test'
+import { Api } from './api'
+import { baseURL } from './env'
+
+const TOKEN_KEY = 'cinomni.session.token'
+
+/**
+ * Whether a console message is one the product is expected to produce. A browser logs every failed
+ * request as an error; two kinds are part of normal use and say nothing about a defect:
+ *  - the Add page asks "is this title already in the library?" and a 404 is the answer "no";
+ *  - a wrong password is a 401 by design (a journey that tries one says so with allowConsole).
+ */
+const EXPECTED = [/by-external\/.*404|404.*by-external/]
+
+/** Collects what a page logs as an error, so a journey fails on a console error as a user would see it. */
+function watch(page: Page, sink: string[]): void {
+  page.on('console', (message) => {
+    if (message.type() !== 'error') return
+    const where = message.location().url
+    sink.push(`${message.text()} ${where}`.trim())
+  })
+  page.on('pageerror', (error) => sink.push(`uncaught: ${error.message}`))
+}
+
+export interface Client {
+  context: BrowserContext
+  page: Page
+}
+
+interface Fixtures {
+  /** Signed in as this run's administrator, created through the setup route if the installation has none. */
+  admin: Api
+  /** Lets a journey say that a console message is the expected one (a deliberate wrong password, say). */
+  allowConsole: (pattern: RegExp) => void
+  /** A separate browser context with its own storage: a second device. Watched like the main page. */
+  newClient: (options?: Parameters<Browser['newContext']>[0]) => Promise<Client>
+}
+
+export const test = base.extend<Fixtures & { consoleWatch: void }>({
+  admin: async ({}, use) => {
+    await use(await Api.admin())
+  },
+
+  allowConsole: async ({}, use, testInfo) => {
+    const allowed = allowedBy(testInfo)
+    await use((pattern) => void allowed.push(pattern))
+  },
+
+  newClient: async ({ browser, allowConsole: _ }, use, testInfo) => {
+    const opened: BrowserContext[] = []
+    await use(async (options) => {
+      const context = await browser.newContext({ baseURL, ...options })
+      opened.push(context)
+      const page = await context.newPage()
+      watch(page, errorsOf(testInfo))
+      return { context, page }
+    })
+    for (const context of opened) await context.close()
+  },
+
+  // Every journey asserts at its end that no page it opened logged a console error.
+  consoleWatch: [
+    async ({ page, allowConsole: _ }, use, testInfo) => {
+      watch(page, errorsOf(testInfo))
+      await use()
+      const allowed = allowedBy(testInfo)
+      const unexpected = errorsOf(testInfo).filter((entry) => !allowed.some((pattern) => pattern.test(entry)))
+      expect(unexpected, 'console errors during the journey').toEqual([])
+    },
+    { auto: true },
+  ],
+})
+
+const allowances = new WeakMap<object, RegExp[]>()
+function allowedBy(testInfo: object): RegExp[] {
+  let list = allowances.get(testInfo)
+  if (!list) allowances.set(testInfo, (list = [...EXPECTED]))
+  return list
+}
+
+const sinks = new WeakMap<object, string[]>()
+function errorsOf(testInfo: object): string[] {
+  let sink = sinks.get(testInfo)
+  if (!sink) sinks.set(testInfo, (sink = []))
+  return sink
+}
+
+/** Signs a page in by handing it a session the API issued, then opens the path. The sign-in screen is T01's and T16's business. */
+export async function openSignedIn(page: Page, token: string, path = '/'): Promise<void> {
+  await page.goto('/')
+  await page.evaluate(([key, value]) => localStorage.setItem(key!, value!), [TOKEN_KEY, token])
+  await page.goto(path)
+}
+
+export { expect }
+
+/** No horizontal page scroll: the promise the product makes at 390 px and at every other width. */
+export async function expectNoHorizontalOverflow(page: Page): Promise<void> {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+  expect(overflow, 'horizontal overflow in pixels').toBeLessThanOrEqual(0)
+}

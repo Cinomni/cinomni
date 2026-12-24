@@ -1,0 +1,17 @@
+{
+  "name": "cinomni-e2e",
+  "private": true,
+  "description": "Browser journeys for Cinomni, driven against the test-only host in tests/Cinomni.E2E.Host.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "playwright test",
+    "test:desktop": "playwright test --project=desktop",
+    "test:mobile": "playwright test --project=mobile"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "26.6.11",
+    "typescript": "6.0.3"
+  }
+}
