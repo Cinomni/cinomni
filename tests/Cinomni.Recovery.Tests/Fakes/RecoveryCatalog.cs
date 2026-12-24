@@ -147,6 +147,14 @@ internal sealed class RecoveryMediaProbe : IMediaProbe
     /// <summary>Every path analysed, across the whole run including restarts.</summary>
     public List<string> Probed { get; } = [];
 
+    /// <summary>Whether the analyser can be run at all; the binary missing says nothing about a file.</summary>
+    public bool IsInstalled { get; set; } = true;
+
+    public async Task<MediaProbeResult> InspectAsync(string filePath, CancellationToken cancellationToken = default) =>
+        IsInstalled
+            ? new MediaProbeResult(MediaProbeOutcome.Read, await ProbeAsync(filePath, cancellationToken))
+            : new MediaProbeResult(MediaProbeOutcome.Unavailable, MediaInfo.Empty);
+
     public Task<MediaInfo> ProbeAsync(string filePath, CancellationToken cancellationToken = default)
     {
         Probed.Add(filePath);

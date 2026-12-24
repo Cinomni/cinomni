@@ -927,7 +927,14 @@ public sealed class DownloadService(
         var recovered = false;
         foreach (var id in ids)
         {
-            recovered |= await RecoverOneAsync(id, cancellationToken);
+            if (await RecoverOneAsync(id, cancellationToken))
+            {
+                recovered = true;
+            }
+            else
+            {
+                await GiveUpWhenLostForTooLongAsync(id, cancellationToken);
+            }
         }
 
         if (recovered)
@@ -936,6 +943,49 @@ public sealed class DownloadService(
         }
 
         return recovered;
+    }
+
+    /// <summary>
+    /// Ends a transfer the engine answers it does not have and has not taken back for as long as one may
+    /// stand still. No snapshot will ever arrive to judge it by, so without this its row says Downloading
+    /// for good and its goal waits for it. The release is not to blame: handed over again from the start,
+    /// it either works or fails with a reason of its own.
+    /// </summary>
+    private async Task GiveUpWhenLostForTooLongAsync(Guid id, CancellationToken cancellationToken)
+    {
+        // Read afresh: the attempt to give it back may have left the row half-changed in this context.
+        dbContext.ChangeTracker.Clear();
+        var task = await dbContext.Tasks
+            .Include(t => t.History)
+            .Include(t => t.Claims)
+            .FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        var now = clock.GetUtcNow();
+        var patience = limits.Current.StallTimeout;
+        if (task is null || !RecoverableStates.Contains(task.State) || task.State is DownloadState.Paused || task.IsHeld
+            || now - (task.LastProgressAt ?? task.CreatedAt) < patience)
+        {
+            return;
+        }
+
+        var historyBefore = task.History.Count;
+        var events = new List<IDomainEvent>();
+        FailTask(
+            task,
+            new Failure(
+                $"The download engine lost this transfer and could not take it back in {FormatTimeout(patience)}.",
+                FailureClass.Environment,
+                DownloadFailureCodes.Lost),
+            now,
+            events);
+        await unitOfWork.ExecuteAsync(async token =>
+        {
+            dbContext.History.AddRange(task.History.Skip(historyBefore));
+            await dbContext.SaveChangesAsync(token);
+            foreach (var domainEvent in events)
+            {
+                await eventBus.PublishAsync(domainEvent, token);
+            }
+        }, cancellationToken);
     }
 
     /// <summary>

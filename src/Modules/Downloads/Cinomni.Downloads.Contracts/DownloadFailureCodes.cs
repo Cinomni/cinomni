@@ -21,6 +21,9 @@ public static class DownloadFailureCodes
     /// <summary>The engine could not write or read the files.</summary>
     public const string StorageError = "downloads.storage_error";
 
+    /// <summary>The engine no longer had the transfer and could not take it back.</summary>
+    public const string Lost = "downloads.lost";
+
     /// <summary>An administrator removed the download before it finished.</summary>
     public const string Removed = "downloads.removed";
 

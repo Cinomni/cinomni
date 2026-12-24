@@ -21,6 +21,8 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
     private readonly ConcurrentDictionary<string, List<ImportFileEntry>> _contents = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, bool> _failingTargets = new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly ConcurrentDictionary<string, bool> _unmounted = new(StringComparer.Ordinal);
+
     private int _links;
     private int _crashOnLink;
 
@@ -43,8 +45,36 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
     /// </summary>
     public void ThrowOnLinkNumber(int ordinal) => _crashOnLink = ordinal;
 
+    /// <summary>
+    /// Makes the next hardlink land and then die: the file is in the library, and the process that put it
+    /// there is gone before it could write that down. It happens once.
+    /// </summary>
+    public bool DieAfterNextLink { get; set; }
+
     /// <summary>Stops crashing, modelling whatever caused it having been fixed.</summary>
     public void StopCrashing() => _crashOnLink = 0;
+
+    /// <summary>
+    /// Takes a disk away: its folder cannot be reached and nothing on it can be seen, but it all comes
+    /// back with <see cref="Mount"/>.
+    /// </summary>
+    public void Unmount(string root) => _unmounted[root] = true;
+
+    public void Mount(string root) => _unmounted.TryRemove(root, out _);
+
+    private bool IsAway(string path) =>
+        _unmounted.Keys.Any(root => path == root || path.StartsWith(root + "/", StringComparison.Ordinal));
+
+    /// <summary>Deletes what a download wrote, behind everybody's back.</summary>
+    public void LoseContent(string contentPath)
+    {
+        foreach (var entry in ContentOf(contentPath) ?? [])
+        {
+            _files.TryRemove(entry.Path, out _);
+        }
+
+        _contents.TryRemove(contentPath, out _);
+    }
 
     /// <summary>Makes the hardlink of one destination file name land nothing, so verify fails.</summary>
     public void FailVerifyFor(string targetFileName) => _failingTargets[targetFileName] = true;
@@ -78,17 +108,17 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
         return [.. _files.Keys.Where(path => path.StartsWith(canonical, comparison)).Order()];
     }
 
-    public bool DirectoryExists(string path) => ContentOf(path) is not null;
+    public bool DirectoryExists(string path) => !IsAway(path) && ContentOf(path) is not null;
 
-    public bool FileExists(string path) => _files.ContainsKey(path);
+    public bool FileExists(string path) => !IsAway(path) && _files.ContainsKey(path);
 
     /// <summary>Two files are the same content here when both exist with the same size.</summary>
     public Task<bool> HasSameContentAsync(string first, string second, CancellationToken cancellationToken = default) =>
         Task.FromResult(_files.TryGetValue(first, out var a) && _files.TryGetValue(second, out var b) && a == b);
 
-    public bool RootAccessible(string root) => RootIsAccessible;
+    public bool RootAccessible(string root) => RootIsAccessible && !IsAway(root);
 
-    public long GetSize(string path) => _files.TryGetValue(path, out var size) ? size : 0;
+    public long GetSize(string path) => !IsAway(path) && _files.TryGetValue(path, out var size) ? size : 0;
 
     /// <summary>The folders the engine fake was told to save into; content only ever lands in one of them.</summary>
     public Func<IEnumerable<string>>? SaveFolders { get; set; }
@@ -142,6 +172,11 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
 
     public IReadOnlyList<ImportFileEntry> EnumerateFiles(string contentPath)
     {
+        if (IsAway(contentPath))
+        {
+            return [];
+        }
+
         if (ContentOf(contentPath) is { } entries)
         {
             return entries;
@@ -181,6 +216,12 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
         if (!_failingTargets.ContainsKey(Path.GetFileName(toPath)))
         {
             _files[toPath] = _files.TryGetValue(fromPath, out var size) ? size : 0;
+        }
+
+        if (DieAfterNextLink)
+        {
+            DieAfterNextLink = false;
+            throw new InvalidOperationException($"The process died right after hardlink {ordinal}.");
         }
 
         // The recovery scenarios run on a working storage contract; the interrupted-drive cases above
