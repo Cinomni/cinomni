@@ -18,8 +18,8 @@ namespace Cinomni.Monitoring.Application;
 /// <list type="number">
 /// <item>
 /// <b>It never deletes and never duplicates.</b> Targets are upserted by their catalog unit id
-/// (<c>ux_monitored_targets_work_ref</c>); a concurrent run loses the race on that constraint and
-/// converges on the winner's rows.
+/// (<c>ux_monitored_targets_work_ref</c>). Two runs of the same series follow one another, because each
+/// holds its root until it commits; the constraint is what is left should a row arrive some other way.
 /// </item>
 /// <item>
 /// <b>A structure-driven run cascades onto new rows only.</b> Series structure arrives asynchronously and
@@ -46,21 +46,28 @@ public sealed class SeriesTargetMaterializer(
     {
         try
         {
-            await MaterializeOnceAsync(workId, reapplyCascade, cancellationToken);
+            await unitOfWork.ExecuteAsync(token => MaterializeOnceAsync(workId, reapplyCascade, token), cancellationToken);
         }
         catch (DbUpdateException ex) when (TargetEvents.IsDuplicateTarget(ex))
         {
-            // A concurrent sync of the same work won the race on ux_monitored_targets_work_ref. Drop our
-            // pending inserts and run again: the second pass finds the winner's rows and updates them.
+            // Somebody else wrote one of the rows. Drop our pending inserts and run again: the second pass
+            // finds it and updates it.
             logger.LogInformation(
                 "Concurrent series-target sync for work {WorkId}; converging on the existing rows.", workId);
-            dbContext.ChangeTracker.Clear();
-            await MaterializeOnceAsync(workId, reapplyCascade, cancellationToken);
+            await unitOfWork.ExecuteAsync(token => MaterializeOnceAsync(workId, reapplyCascade, token), cancellationToken);
         }
     }
 
     private async Task MaterializeOnceAsync(Guid workId, bool reapplyCascade, CancellationToken cancellationToken)
     {
+        // The seasons arriving and somebody choosing what to watch come here at the same moment, and insert
+        // the same rows in different orders: without the lock each could end up waiting for the other. What
+        // was read before it was granted is forgotten, the choice made in the meantime included.
+        await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM monitoring.monitored_targets WHERE work_id = {workId} AND kind = 'Series' FOR UPDATE",
+            cancellationToken);
+        dbContext.ChangeTracker.Clear();
+
         var targets = await dbContext.MonitoredTargets
             .Where(t => t.WorkId == workId)
             .ToListAsync(cancellationToken);
@@ -102,7 +109,7 @@ public sealed class SeriesTargetMaterializer(
         }
 
         TargetRollup.Recompute(targets);
-        await CommitAsync(enabled, cancellationToken);
+        await SaveAsync(enabled, cancellationToken);
     }
 
     /// <summary>Finds or creates the target watching one season, and refreshes its descriptive fields.</summary>
@@ -229,16 +236,15 @@ public sealed class SeriesTargetMaterializer(
         return target;
     }
 
-    /// <summary>The upsert and every enable announcement it produced commit together.</summary>
-    private Task CommitAsync(List<MonitoredTarget> enabled, CancellationToken cancellationToken) =>
-        unitOfWork.ExecuteAsync(async token =>
+    /// <summary>The upsert and every enable announcement it produced are in the same unit of work.</summary>
+    private async Task SaveAsync(List<MonitoredTarget> enabled, CancellationToken cancellationToken)
+    {
+        await dbContext.SaveChangesAsync(cancellationToken);
+        foreach (var target in enabled)
         {
-            await dbContext.SaveChangesAsync(token);
-            foreach (var target in enabled)
-            {
-                await eventBus.PublishAsync(TargetEvents.Enabled(target), token);
-            }
-        }, cancellationToken);
+            await eventBus.PublishAsync(TargetEvents.Enabled(target), cancellationToken);
+        }
+    }
 
     private static Dictionary<Guid, MonitoredTarget> IndexByUnit(List<MonitoredTarget> targets)
     {

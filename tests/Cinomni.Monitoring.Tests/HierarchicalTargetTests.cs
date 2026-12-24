@@ -1,5 +1,6 @@
 using Cinomni.Catalog.Contracts;
 using Cinomni.Kernel.Identifiers;
+using Cinomni.Monitoring.Application;
 using Cinomni.Monitoring.Contracts;
 using Cinomni.Monitoring.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -126,6 +127,78 @@ public sealed class HierarchicalTargetTests : IAsyncLifetime
         Assert.Single(results.Select(r => r.Value).Distinct());
         Assert.Single(await _driver.TargetsAsync(workId));
     }
+
+    [Fact]
+    public async Task A_choice_and_the_arriving_seasons_can_write_the_same_rows_at_the_same_moment()
+    {
+        var workId = await SeriesWithRootAsync("Halt and Catch Fire");
+        await _driver.ApplyPolicyAsync(workId, MonitoringMode.FirstSeason);
+        await _driver.SyncStructureAsync(workId, Guid.NewGuid(), [new(1), new(2)], [.. Episodes(1, 40), .. Episodes(2, 40)]);
+
+        // All are held where they are about to write and let go together: each inserts the same rows in an
+        // order of its own, which is how two of them came to wait for each other.
+        await using var gate = _host.CreateAsyncScope();
+        var database = gate.ServiceProvider.GetRequiredService<MonitoringDbContext>().Database;
+        await using var held = await database.BeginTransactionAsync();
+        await database.ExecuteSqlRawAsync("LOCK TABLE monitoring.monitored_targets IN SHARE ROW EXCLUSIVE MODE");
+        var writers = new[] { true, false, true, false }.Select(MaterializeAsync).ToArray();
+        await WaitUntilWaitingAsync(writers.Length);
+        await held.CommitAsync();
+        await Task.WhenAll(writers);
+
+        var targets = await _driver.TargetsAsync(workId);
+        Assert.Equal(1 + 2 + 80, targets.Count);
+        Assert.All(targets.Where(t => t.Kind == TargetKind.Episode), e => Assert.Equal(e.SeasonNumber == 1, e.Monitored));
+
+        async Task MaterializeAsync(bool reapplyCascade)
+        {
+            await using var scope = _host.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<SeriesTargetMaterializer>().MaterializeAsync(workId.Value, reapplyCascade);
+        }
+    }
+
+    /// <summary>Asked from a connection of its own: inside a transaction PostgreSQL keeps giving the first answer.</summary>
+    private async Task WaitUntilWaitingAsync(int connections)
+    {
+        await using var scope = _host.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<MonitoringDbContext>().Database;
+        using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (await database.SqlQuery<int>(
+                   $"""SELECT count(*)::int AS "Value" FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'""")
+               .SingleAsync(patience.Token) < connections)
+        {
+            await Task.Delay(20, patience.Token);
+        }
+    }
+
+    [Fact]
+    public async Task Seasons_that_arrive_after_the_choice_follow_it_even_where_the_older_one_was_read_before()
+    {
+        var workId = await SeriesWithRootAsync("Carnivale");
+
+        // The scope the seasons are written in had read the root while it still said "everything".
+        await using var scope = _host.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<MonitoringDbContext>()
+            .MonitoredTargets.SingleAsync(t => t.WorkId == workId.Value);
+        await _driver.ApplyPolicyAsync(workId, MonitoringMode.FirstSeason);
+        await _driver.SyncStructureAsync(workId, Guid.NewGuid(), [new(1), new(2)], [.. Episodes(1, 1), .. Episodes(2, 1)]);
+        await scope.ServiceProvider.GetRequiredService<SeriesTargetMaterializer>()
+            .MaterializeAsync(workId.Value, reapplyCascade: false);
+
+        var episodes = (await _driver.TargetsAsync(workId)).Where(t => t.Kind == TargetKind.Episode).ToList();
+        Assert.Equal(2, episodes.Count);
+        Assert.All(episodes, e => Assert.Equal(e.SeasonNumber == 1, e.Monitored));
+    }
+
+    private async Task<WorkId> SeriesWithRootAsync(string title)
+    {
+        var workId = await _driver.AddSeriesAsync(title);
+        await _driver.DrainAsync();
+        return workId;
+    }
+
+    private static IEnumerable<EpisodeStructureInput> Episodes(int season, int count) =>
+        Enumerable.Range(1, count).Select(number => new EpisodeStructureInput(season, number));
 
     [Fact]
     public async Task Get_by_work_returns_the_root_not_an_arbitrary_child()
