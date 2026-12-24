@@ -141,6 +141,11 @@ public sealed class PreparedCopyFfmpegTests : IDisposable
         // The picture keeps its place against the sound: it starts as long after it as in the source.
         var copyStart = await StartGapAsync(copy);
         Assert.InRange(copyStart - await StartGapAsync(source), -0.05, 0.05);
+        // Every frame of the test picture differs from the one before it. A seam that lost frames is filled by
+        // repeating one, which keeps the count right and freezes the picture instead.
+        var frozen = await RunAsync("ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-i", copy, "-map", "0:v:0",
+            "-vf", "freezedetect=noise=0.0001:duration=0.2", "-f", "null", "-");
+        Assert.DoesNotContain("freeze_start", frozen, StringComparison.Ordinal);
         // Decoding the whole copy says nothing about timestamps going backwards at the seam.
         var decode = await RunAsync("ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-i", copy, "-f", "null", "-");
         Assert.DoesNotContain("monoton", decode, StringComparison.OrdinalIgnoreCase);

@@ -129,6 +129,14 @@ public static class FfmpegCommand
         return (scaledWidth, scaledHeight);
     }
 
+    /// <summary>
+    /// How far before its start a pass that carries a copy on begins to decode. A transport stream has no
+    /// index of its keyframes, so FFmpeg can land just after the one it needed and wait for the next: the
+    /// gap, as long as the distance between keyframes, is then filled by repeating one frame. Ten seconds
+    /// is the longest distance the common encoders use by default.
+    /// </summary>
+    internal const double CarryOnMarginSeconds = 15;
+
     private static int RoundUpToEven(int value) => value + (value & 1);
 
     private static int RoundDownToEven(int value) => value - (value & 1);
@@ -153,15 +161,26 @@ public static class FfmpegCommand
         }
 
         args.Add("-nostdin");
+
+        // A pass that carries a copy on must not lose a frame at the seam, so it seeks early and decodes up
+        // to its start (see CarryOnMarginSeconds). A viewer's seek goes straight there: speed matters more.
+        var carriesOn = request.VideoOnly && request.StartSeconds > 0;
+        var margin = carriesOn ? Math.Min(CarryOnMarginSeconds, request.StartSeconds) : 0;
         if (request.StartSeconds > 0)
         {
             // An input option: FFmpeg seeks the file before decoding, and the output starts at zero.
             args.Add("-ss");
-            args.Add(request.StartSeconds.ToString("0.###", CultureInfo.InvariantCulture));
+            args.Add((request.StartSeconds - margin).ToString("0.###", CultureInfo.InvariantCulture));
         }
 
         args.Add("-i");
         args.Add(request.InputPath);
+        if (margin > 0)
+        {
+            // An output option here: what is decoded before the start is thrown away, frame by frame.
+            args.Add("-ss");
+            args.Add(margin.ToString("0.###", CultureInfo.InvariantCulture));
+        }
 
         AddVideo(args, request, backend, copy, device, segmentSeconds);
         if (request.VideoOnly)
@@ -179,6 +198,13 @@ public static class FfmpegCommand
         }
 
         AddHls(args, request, segmentSeconds);
+        if (carriesOn)
+        {
+            // The sound is read and dropped. FFmpeg 6 counts a seek in a transport stream from zero, not
+            // from the file's start, once no output uses the stream that starts the file.
+            args.AddRange(["-map", "0:a:0?", "-c:a", "copy", "-f", "null", "-"]);
+        }
+
         return args;
     }
 

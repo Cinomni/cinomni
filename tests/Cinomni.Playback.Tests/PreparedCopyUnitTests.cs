@@ -200,14 +200,33 @@ public sealed class PreparedCopyUnitTests
 
         var args = FfmpegCommand.Transcode(request, EncoderBackend.Software, 6, "/dev/dri/renderD128");
 
-        Assert.Equal("30.03", After(args, "-ss"));
+        // Seeks 15 seconds early and throws those away once decoded, so no frame is lost at the seam.
+        Assert.Equal(["15.03", "15"], Values(args, "-ss"));
+        Assert.True(args.ToList().IndexOf("-ss") < args.ToList().IndexOf("-i"));
+        Assert.True(args.ToList().LastIndexOf("-ss") > args.ToList().IndexOf("-i"));
         Assert.Contains("-an", args);
-        Assert.DoesNotContain("-c:a", args);
         Assert.Equal("40.03", After(args, "-output_ts_offset"));
         Assert.Equal("5", After(args, "-start_number"));
-        Assert.Equal("/data/prepared/id/run/manifest.m3u8".Replace('/', Path.DirectorySeparatorChar), args[^1].Replace('/', Path.DirectorySeparatorChar));
+        // The pieces go to the pass's folder; the sound is only read, into nothing.
+        var manifest = args.ToList().FindIndex(arg => arg.EndsWith("manifest.m3u8", StringComparison.Ordinal));
+        Assert.Equal("/data/prepared/id/run/manifest.m3u8", args[manifest].Replace('\\', '/'));
+        Assert.Equal(["-map", "0:a:0?", "-c:a", "copy", "-f", "null", "-"], args.Skip(manifest + 1));
         // The offset is an output option: it comes after the input, never before it.
         Assert.True(args.ToList().IndexOf("-output_ts_offset") > args.ToList().IndexOf("-i"));
+    }
+
+    [Fact]
+    public void A_first_pass_starts_at_the_beginning_and_a_viewers_seek_goes_straight_to_its_place()
+    {
+        var pass = new TranscodeRequest(
+            "/in.mkv", "/out", "libx264", "aac", EncoderBackend.Software, false, null, null) { VideoOnly = true };
+        var seek = new TranscodeRequest(
+            "/in.mkv", "/out", "libx264", "aac", EncoderBackend.Software, false, 1, null, StartSeconds: 90);
+
+        var first = FfmpegCommand.Transcode(pass, EncoderBackend.Software, 6, "/dev/dri/renderD128");
+        Assert.DoesNotContain("-ss", first);
+        Assert.EndsWith("manifest.m3u8", first[^1], StringComparison.Ordinal);
+        Assert.Equal(["90"], Values(FfmpegCommand.Transcode(seek, EncoderBackend.Software, 6, "/dev/dri/renderD128"), "-ss"));
     }
 
     [Fact]
