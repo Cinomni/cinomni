@@ -122,6 +122,26 @@ internal static class LabActions
         await lab.SettleAsync();
     }
 
+    /// <summary>A film of the metadata provider that somebody adds to the catalogue without a file.</summary>
+    public static async Task<Guid> AddFilmAsync(this LibraryLab lab, string tmdbId, string title, int year)
+    {
+        var added = await lab.WithAsync<ICatalogCommands, Result<WorkId>>(catalog =>
+            catalog.AddMovieAsync(title, year, [new ExternalId(MetadataProvider.Tmdb, tmdbId)], monitored: false));
+        Assert.True(added.IsSuccess);
+        await lab.SettleAsync();
+        return added.Value.Value;
+    }
+
+    /// <summary>
+    /// Puts another video in the place of one, the way a person does: the old file goes and a new one comes.
+    /// Written over it, it would change the download it shares its bytes with too.
+    /// </summary>
+    public static void ReplaceByHand(this MediaTree tree, string relativePath)
+    {
+        tree.Delete(relativePath);
+        tree.Video(relativePath, seconds: 5400, height: 2160, content: "the household's own copy");
+    }
+
     /// <summary>The administrator asks Cinomni to look after a title from now on.</summary>
     public static async Task MonitorAsync(this LibraryLab lab, Guid workId)
     {
@@ -171,10 +191,14 @@ internal static class LabActions
     }
 
     /// <summary>No command and no event ended in an error, which a passing state could otherwise hide.</summary>
-    public static async Task AssertNothingBrokeAsync(this LibraryLab lab)
+    /// <param name="lab">The installation.</param>
+    /// <param name="hasImported">
+    /// A download was imported. Subtitles are searched for what Cinomni imports, and there is nobody here to ask.
+    /// </param>
+    public static async Task AssertNothingBrokeAsync(this LibraryLab lab, bool hasImported = false)
     {
         Assert.Empty(await lab.WithAsync<OperationsDbContext, List<string>>(database => database.Commands.AsNoTracking()
-            .Where(command => command.Error != null).Select(command => command.CommandType + ": " + command.Error).ToListAsync()));
+            .Where(command => command.Error != null && !(hasImported && command.CommandType == "subtitles.search")).Select(command => command.CommandType + ": " + command.Error).ToListAsync()));
         Assert.Empty(await lab.WithAsync<OperationsDbContext, List<string>>(database => database.Outbox.AsNoTracking()
             .Where(message => message.LastError != null).Select(message => message.EventType + ": " + message.LastError).ToListAsync()));
     }

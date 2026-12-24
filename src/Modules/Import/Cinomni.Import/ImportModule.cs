@@ -108,6 +108,7 @@ public static class ImportModule
         services.AddScoped<LibraryOrganizer>();
         services.AddScoped<LibraryPathSanitizer>();
         services.AddScoped<LibraryPathRepair>();
+        services.AddScoped<LandedFiles>();
         services.AddScoped<WorkFileRemoval>();
         services.AddScoped<ReleaseQualityReader>();
         services.AddScoped<IImportProcessor, ImportService>();
@@ -181,6 +182,7 @@ public static class ImportModule
 
         services.AddScoped<LibraryScanner>();
         services.AddScoped<LibraryScanBatch>();
+        services.AddScoped<LibraryFileOrigins>();
         services.AddScoped<LibraryMissingFiles>();
         services.AddScoped<LibraryRematch>();
         services.AddScoped<LibraryAdopter>();

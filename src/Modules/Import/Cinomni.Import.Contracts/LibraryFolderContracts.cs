@@ -193,7 +193,7 @@ public interface IAdoptedFiles
 {
     /// <summary>
     /// True when <paramref name="fullPath"/> lies in an adopted folder, or is a file somebody put into
-    /// the managed library by hand.
+    /// the managed library by hand, in the place of an imported one included.
     /// </summary>
     Task<bool> IsProtectedAsync(string fullPath, CancellationToken cancellationToken = default);
 }

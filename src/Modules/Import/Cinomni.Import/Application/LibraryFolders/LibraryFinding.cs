@@ -1,3 +1,4 @@
+using Cinomni.Catalog.Contracts;
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Files;
 using Cinomni.Import.Persistence;
@@ -35,6 +36,27 @@ public enum FindingKind
 
     /// <summary>It is there and cannot be opened.</summary>
     Unreadable = 10,
+
+    /// <summary>An import put it there, and it is not what the library plays any more.</summary>
+    LetGo = 11,
+}
+
+/// <summary>What the library makes of the asset a registered file is behind.</summary>
+public enum AssetStanding
+{
+    InUse = 1,
+
+    /// <summary>Another file serves its units now, an import's as a rule.</summary>
+    Replaced = 2,
+
+    /// <summary>The title was removed from the library.</summary>
+    Removed = 3,
+
+    /// <summary>The library believes this file is gone, and here it is.</summary>
+    BelievedMissing = 4,
+
+    /// <summary>The library looks for this file where its folder was before.</summary>
+    LeftBehind = 5,
 }
 
 /// <summary>
@@ -57,6 +79,9 @@ public sealed class LibraryFinding(LibraryEntry entry, string fullPath, FindingK
     /// <summary>What the library holds at this path.</summary>
     public TrackedMediaFile? Held { get; set; }
 
+    /// <summary>The title <see cref="Held"/> is of, for a file that is let go of; null when it was removed.</summary>
+    public WorkSummary? HeldWork { get; set; }
+
     /// <summary>What the library holds for the row's own asset.</summary>
     public TrackedMediaFile? Asset { get; init; }
 
@@ -66,9 +91,24 @@ public sealed class LibraryFinding(LibraryEntry entry, string fullPath, FindingK
     /// </summary>
     public string? LeftBehindAt { get; set; }
 
+    public AssetStanding Standing => Asset switch
+    {
+        // Not registered there yet, or something said about it is still on its way: not a disagreement.
+        null => AssetStanding.InUse,
+        { } asset when asset.FileRevision < Row!.AssetRevision => AssetStanding.InUse,
+        { State: MediaAssetState.Upgraded } => AssetStanding.Replaced,
+        { State: MediaAssetState.Removed } => AssetStanding.Removed,
+        { State: MediaAssetState.Missing } => AssetStanding.BelievedMissing,
+        _ when LeftBehindAt is not null => AssetStanding.LeftBehind,
+        _ => AssetStanding.InUse,
+    };
+
     public LibraryPathReading? Name { get; set; }
 
     public LibraryFileInspection? Inspection { get; set; }
+
+    /// <summary>Whose the file turned out to be; null when that was not in question.</summary>
+    public LibraryFileOrigin? Origin { get; set; }
 
     /// <summary>A new identification; null when the one on record stands.</summary>
     public LibraryMatch? Match { get; set; }

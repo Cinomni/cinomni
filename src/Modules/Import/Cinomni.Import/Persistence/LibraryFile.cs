@@ -350,6 +350,16 @@ public sealed class LibraryFile
         UnitIds = [];
     }
 
+    /// <summary>
+    /// Says whose file it is: Cinomni's, because an import put it there, or somebody else's. It changes when
+    /// another file takes the place of the one on record.
+    /// </summary>
+    public void RecordOrigin(LibraryFileOrigin origin)
+    {
+        Origin = origin;
+        Version++;
+    }
+
     // -- state ------------------------------------------------------------------------------------
 
     public void MarkMatched() => Enter(LibraryFileState.Matched);
@@ -374,8 +384,7 @@ public sealed class LibraryFile
         // another title, and so does the progress on it.
         if (State == LibraryFileState.Registered)
         {
-            AssetId = Uuid7.New();
-            AssetRevision = 0;
+            StartNewAsset();
         }
 
         Enter(LibraryFileState.Adopting);
@@ -443,6 +452,14 @@ public sealed class LibraryFile
         other.Version++;
     }
 
+    /// <summary>Leaves the asset it had to the title that had it, and the progress on it with it.</summary>
+    public void StartNewAsset()
+    {
+        AssetId = Uuid7.New();
+        AssetRevision = 0;
+        Version++;
+    }
+
     /// <summary>Continues an asset the library still holds and no row is behind.</summary>
     public void ContinueAsset(Guid assetId, int assetRevision)
     {
@@ -473,8 +490,7 @@ public sealed class LibraryFile
     public void LoseWork(string detail)
     {
         Enter(LibraryFileState.Ignored, LibraryReasons.WorkRemoved, detail);
-        AssetId = Uuid7.New();
-        AssetRevision = 0;
+        StartNewAsset();
         UnlinkWork();
     }
 

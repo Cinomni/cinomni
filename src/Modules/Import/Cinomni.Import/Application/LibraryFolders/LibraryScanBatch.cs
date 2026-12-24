@@ -16,6 +16,7 @@ public sealed class LibraryScanBatch(
     IUnitOfWork unitOfWork,
     ILibraryFileReader reader,
     LibraryFileInspector inspector,
+    LibraryFileOrigins origins,
     LibraryIdentification identification,
     LibraryFileEvents events,
     LibraryRivals rivals,
@@ -52,6 +53,7 @@ public sealed class LibraryScanBatch(
                 return false;
             }
 
+            await origins.DecideAsync(root, findings, cancellationToken);
             await identification.IdentifyAsync(root, session, findings, cancellationToken);
             try
             {
@@ -199,8 +201,8 @@ public sealed class LibraryScanBatch(
             return FindingKind.Recognised;
         }
 
-        if (root.Kind == LibraryRootKind.Managed && held is null && row is null
-            && (isLanding || now - Latest(entry) < options.SettleTime))
+        if (root.Kind == LibraryRootKind.Managed && row is null
+            && ((isLanding && held is null) || now - Latest(entry) < options.SettleTime))
         {
             return FindingKind.Settling;
         }
@@ -467,6 +469,11 @@ public sealed class LibraryScanBatch(
             tally.Moved++;
         }
 
+        if (finding.Origin is { } origin && origin != file.Origin)
+        {
+            file.RecordOrigin(origin);
+        }
+
         switch (finding.Kind)
         {
             case FindingKind.Unreadable:
@@ -474,11 +481,12 @@ public sealed class LibraryScanBatch(
                 break;
             case FindingKind.Recognised:
                 await RecogniseAsync(session, file, finding, now, cancellationToken);
-                if (finding.LeftBehindAt is { } before)
-                {
-                    await events.RelocatedAsync(root, file, before, cancellationToken);
-                }
-
+                await ReportRecognisedAsync(root, file, finding, cancellationToken);
+                break;
+            case FindingKind.LetGo:
+                Observe(file, finding, now);
+                identification.Describe(file, finding);
+                LibraryFileOrigins.LetGo(file, finding.Held!, finding.HeldWork);
                 break;
             case FindingKind.New:
                 Observe(file, finding, now);
@@ -577,7 +585,7 @@ public sealed class LibraryScanBatch(
         {
             FindingKind.Unchanged => file.Identity == finding.Entry.Identity
                 && !DependsOnAnotherFile(file)
-                && (file.State != LibraryFileState.Registered || StandingOf(finding) == AssetStanding.InUse),
+                && (file.State != LibraryFileState.Registered || finding.Standing == AssetStanding.InUse),
             FindingKind.Unreadable => file.State == LibraryFileState.Ignored || file.Reason == finding.Inspection!.Problem,
             _ => false,
         };
@@ -591,35 +599,6 @@ public sealed class LibraryScanBatch(
         file.State == LibraryFileState.Duplicate
         || file is { State: LibraryFileState.NeedsReview, Reason: LibraryReasons.EpisodesOverlap };
 
-    private enum AssetStanding
-    {
-        InUse,
-
-        /// <summary>Another file serves its units now, an import's as a rule.</summary>
-        Replaced,
-
-        /// <summary>The title was removed from the library.</summary>
-        Removed,
-
-        /// <summary>The library believes this file is gone, and here it is.</summary>
-        BelievedMissing,
-
-        /// <summary>The library looks for this file where its folder was before.</summary>
-        LeftBehind,
-    }
-
-    private static AssetStanding StandingOf(LibraryFinding finding) => finding.Asset switch
-    {
-        // Not registered there yet, or something said about it is still on its way: not a disagreement.
-        null => AssetStanding.InUse,
-        { } asset when asset.FileRevision < finding.Row!.AssetRevision => AssetStanding.InUse,
-        { State: MediaAssetState.Upgraded } => AssetStanding.Replaced,
-        { State: MediaAssetState.Removed } => AssetStanding.Removed,
-        { State: MediaAssetState.Missing } => AssetStanding.BelievedMissing,
-        _ when finding.LeftBehindAt is not null => AssetStanding.LeftBehind,
-        _ => AssetStanding.InUse,
-    };
-
     private async Task ApplyUnchangedAsync(
         LibraryRoot root, LibraryMatchSession session, LibraryFile file, LibraryFinding finding, DateTimeOffset now, CancellationToken cancellationToken)
     {
@@ -630,16 +609,11 @@ public sealed class LibraryScanBatch(
 
         switch (file.State)
         {
+            case LibraryFileState.Registered when LibraryFileOrigins.LetGo(file, finding.Standing):
+                break;
             case LibraryFileState.Registered:
-                switch (StandingOf(finding))
+                switch (finding.Standing)
                 {
-                    case AssetStanding.Replaced:
-                        file.MarkDuplicate(
-                            LibraryDuplicateKind.OtherQuality, null, LibraryReasons.Replaced, "The library plays another file since. This one was left where it is.");
-                        break;
-                    case AssetStanding.Removed:
-                        file.LoseWork("The title was removed from the library.");
-                        break;
                     case AssetStanding.BelievedMissing:
                         await events.ReplacedAsync(root, file, cancellationToken);
                         break;
@@ -677,6 +651,8 @@ public sealed class LibraryScanBatch(
 
         switch (file.State)
         {
+            case LibraryFileState.Registered when LibraryFileOrigins.LetGo(file, finding.Standing):
+                break;
             case LibraryFileState.Registered when !inspection.IsSameContent:
                 file.Register(file.WorkId!.Value, file.UnitIds);
                 await events.ReplacedAsync(root, file, cancellationToken);
@@ -755,8 +731,26 @@ public sealed class LibraryScanBatch(
             held.FileRevision,
             held.WorkId,
             held.UnitIds,
-            held.Origin == MediaFileOrigin.Adopted ? LibraryFileOrigin.Adopted : LibraryFileOrigin.Imported,
+            finding.Origin ?? (held.Origin == MediaFileOrigin.Adopted ? LibraryFileOrigin.Adopted : LibraryFileOrigin.Imported),
             target);
+    }
+
+    /// <summary>Tells the library what it has wrong about a file it plays: where it is, or that it is another one.</summary>
+    private async Task ReportRecognisedAsync(
+        LibraryRoot root, LibraryFile file, LibraryFinding finding, CancellationToken cancellationToken)
+    {
+        if (finding.LeftBehindAt is { } before)
+        {
+            await events.RelocatedAsync(root, file, before, cancellationToken);
+        }
+        else if (finding.Origin == LibraryFileOrigin.Adopted && finding.Inspection!.Problem is not null)
+        {
+            SetUnreadable(file, finding);
+        }
+        else if (finding.Origin == LibraryFileOrigin.Adopted)
+        {
+            await events.ReplacedAsync(root, file, cancellationToken);
+        }
     }
 
     private static void SetUnreadable(LibraryFile file, LibraryFinding finding)

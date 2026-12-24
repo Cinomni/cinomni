@@ -86,4 +86,8 @@ public sealed class LibraryRoot
 
     /// <summary>The absolute path of one of this folder's files.</summary>
     public string FullPathOf(string relativePath) => System.IO.Path.Combine(Path, relativePath);
+
+    /// <summary>How this folder's records name a file inside it.</summary>
+    public string RelativePathOf(string fullPath) =>
+        System.IO.Path.GetRelativePath(Path, fullPath).Replace(System.IO.Path.DirectorySeparatorChar, '/');
 }
