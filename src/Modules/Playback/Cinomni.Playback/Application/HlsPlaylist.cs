@@ -79,6 +79,26 @@ internal static class HlsPlaylist
         return total;
     }
 
+    /// <summary>
+    /// Whether a player that starts at <paramref name="seconds"/> with this playlist has something to play until it
+    /// reads it again, which it does no sooner than the longest segment lasts. With less, the picture stops at the
+    /// end of what was listed, although more of the stream has been written since.
+    /// </summary>
+    public static bool ReachesPast(string playlist, double seconds)
+    {
+        const string LongestTag = "#EXT-X-TARGETDURATION:";
+        if (playlist.Contains("#EXT-X-ENDLIST", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var longest = playlist.Split('\n')
+            .Where(line => line.StartsWith(LongestTag, StringComparison.Ordinal))
+            .Select(line => double.TryParse(line.AsSpan(LongestTag.Length), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : 0)
+            .FirstOrDefault();
+        return longest > 0 && EncodedSeconds(playlist) >= seconds + longest;
+    }
+
     private const string InitMap = "#EXT-X-MAP:URI=\"init.mp4\"";
 
     private static bool IsSegmentName(string line) =>

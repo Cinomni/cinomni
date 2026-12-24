@@ -127,6 +127,7 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
         var request = Assert.Single(_encoder.Requests);
         Assert.Equal(592.5, request.StartSeconds);
         Assert.Null(request.ReadFromSeconds); // the file's index takes FFmpeg there
+        Assert.Equal(7.5, request.ViewerAtSeconds); // and the viewer is this far past the keyframe
     }
 
     /// <summary>
@@ -169,6 +170,7 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
         Assert.Equal(TenMinutes, ticket.Media?.StreamOffsetTicks); // still exactly where the viewer was
         var request = Assert.Single(_encoder.Requests);
         Assert.Equal(600, request.StartSeconds);
+        Assert.Equal(0, request.ViewerAtSeconds);
         Assert.Equal(readFrom, request.ReadFromSeconds is { } from ? Math.Round(from, 3) : null);
         Assert.Equal(extension == ".mkv" ? null : 600, _keyframes.Asked);
     }

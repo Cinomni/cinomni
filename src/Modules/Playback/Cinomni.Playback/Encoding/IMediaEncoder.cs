@@ -44,6 +44,13 @@ public sealed record TranscodeRequest(
     /// </summary>
     public double? ReadFromSeconds { get; init; }
 
+    /// <summary>
+    /// How far into the stream the viewer's place is, in seconds: zero for a conversion, which starts there, and
+    /// up to the distance between two keyframes for a copied picture. The stream is handed over once it reaches
+    /// past it, so what follows the place is there when the player gets to it.
+    /// </summary>
+    public double ViewerAtSeconds { get; init; }
+
     public bool ToneMap { get; init; }
 
     /// <summary>

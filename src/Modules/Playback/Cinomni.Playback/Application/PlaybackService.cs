@@ -430,6 +430,7 @@ public sealed partial class PlaybackService(
                     start.Seconds)
                 {
                     ReadFromSeconds = start.ReadFromSeconds,
+                    ViewerAtSeconds = Math.Max(0, TimeSpan.FromTicks(session.PositionTicks).TotalSeconds - start.Seconds),
                     ToneMap = plan.ToneMapped,
                     DolbyVisionDevice = plan.DolbyVisionDevice,
                     BurnInSubtitleIndex = plan.BurnInSubtitleIndex,

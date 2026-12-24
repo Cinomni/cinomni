@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Cinomni.Playback.Application;
 using Cinomni.Playback.Contracts;
 using Microsoft.Extensions.Logging;
 
@@ -130,6 +131,10 @@ public sealed class FfmpegMediaEncoder(
         try
         {
             appeared = await WaitForManifestAsync(process, manifestPath, cancellationToken);
+            if (appeared && request is { CopiedVideo: not null, Background: false })
+            {
+                await WaitForHeadStartAsync(process, manifestPath, request.ViewerAtSeconds, cancellationToken);
+            }
         }
         catch
         {
@@ -183,6 +188,46 @@ public sealed class FfmpegMediaEncoder(
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// How much longer a copied stream may take to get past the viewer's place. It is written many times faster
+    /// than it plays, so this is a fraction of a second unless the disk is very slow, and then the viewer gets
+    /// what there is. A conversion is not waited for: its next segment can take as long as this one did.
+    /// </summary>
+    private static readonly TimeSpan HeadStartWait = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Waits for the stream to reach past the viewer's place. A copied picture starts at the keyframe before it,
+    /// and handed over with that first segment alone the film played to the segment's end and stood still, for
+    /// as long as ten seconds, until the player looked at the playlist again.
+    /// </summary>
+    private static async Task WaitForHeadStartAsync(
+        FfmpegProcess process, string manifestPath, double viewerAt, CancellationToken cancellationToken)
+    {
+        var polls = (int)(HeadStartWait / ManifestPoll);
+        for (var i = 0; i < polls && !process.HasExited; i++)
+        {
+            if (await ReadManifestAsync(manifestPath, cancellationToken) is { } playlist && HlsPlaylist.ReachesPast(playlist, viewerAt))
+            {
+                return;
+            }
+
+            await Task.Delay(ManifestPoll, cancellationToken);
+        }
+    }
+
+    /// <summary>The playlist as it is now, or null at the moment FFmpeg is replacing it.</summary>
+    private static async Task<string?> ReadManifestAsync(string manifestPath, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await File.ReadAllTextAsync(manifestPath, cancellationToken);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
     }
 
     private static string Whitelisted(string codec, IReadOnlySet<string> allowed, string kind)
