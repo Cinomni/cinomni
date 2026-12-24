@@ -101,11 +101,12 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
         }
     }
 
-    public void Advance(double fraction)
+    /// <summary>Moves the transfers that are not paused, or only the one of the named release.</summary>
+    public void Advance(double fraction, string? release = null)
     {
         lock (_gate)
         {
-            foreach (var torrent in _torrents.Values.Where(t => !t.Paused))
+            foreach (var torrent in _torrents.Values.Where(t => !t.Paused && (release is null || t.InfoHash == InfoHashOf($"magnet:?xt=urn:btih:{release}"))))
             {
                 torrent.Progress = Math.Min(1.0, torrent.Progress + fraction);
             }

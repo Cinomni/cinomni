@@ -31,7 +31,7 @@ internal static class ControlEndpoints
 
         control.MapPost("/engine/advance", (AdvanceBody body) =>
         {
-            engine.Advance(Math.Clamp(body.Fraction, 0.0, 1.0));
+            engine.Advance(Math.Clamp(body.Fraction, 0.0, 1.0), body.Release);
             return Results.Ok(new { held = engine.HeldCount });
         });
 
@@ -139,7 +139,7 @@ internal static class ControlEndpoints
 
     private sealed record StallBody(bool Stall);
 
-    private sealed record AdvanceBody(double Fraction);
+    private sealed record AdvanceBody(double Fraction, string? Release = null);
 
     private sealed record ClockBody(double Minutes);
 

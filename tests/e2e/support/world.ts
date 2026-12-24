@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test'
 import { copyFile, mkdir, readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { join } from 'node:path'
+import { extname, join } from 'node:path'
 import { Api } from './api'
 import { e2eDir, newSecret, scalar, sql } from './env'
 
@@ -194,7 +194,7 @@ interface LibraryFileView {
 export async function adoptOwnMovie(api: Api, folder: string, fixture: string, title: string): Promise<Asset> {
   const directory = join(e2eDir, 'media', folder)
   await mkdir(directory, { recursive: true })
-  await copyFile(join(e2eDir, 'fixtures', fixture), join(directory, `${title}.mkv`))
+  await copyFile(join(e2eDir, 'fixtures', fixture), join(directory, `${title}${extname(fixture)}`))
 
   const root = await api.post<LibraryRootView>('/api/imports/library/roots', {
     name: 'Own media',
