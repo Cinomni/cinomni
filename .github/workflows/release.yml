@@ -219,7 +219,7 @@ jobs:
 
           ---
 
-          ## Install or upgrade
+          ## Install
 
           Download \`docker-compose.yml\`, \`init-env.sh\`, \`env.example\` and the overlays you use
           (\`docker-compose.playback-only.yml\`, \`docker-compose.media.yml\`, \`docker-compose.vpn.yml\`) from this
@@ -232,7 +232,21 @@ jobs:
           docker compose up -d
           \`\`\`
 
-          Take a backup before upgrading an existing installation (DEPLOYMENT.md, *Backup and restore*).
+          ## Upgrade
+
+          Stay in the folder you already use and keep its \`.env\`. Do not run \`init-env.sh\` again: it makes new
+          secrets, and the database keeps the ones it was created with.
+
+          1. Take a backup, check it and copy it off the machine. Copy \`.env\` and your compose files somewhere safe
+             too: going back needs them.
+          2. Set \`CINOMNI_IMAGE_TAG=$VERSION\` in \`.env\`, and replace the compose files you use, every overlay
+             included, with the ones attached here.
+          3. Run \`docker compose pull\` and \`docker compose up -d\`.
+
+          An older version cannot run on the upgraded database. [Upgrading]($REPO/blob/$VERSION/docs/administration/upgrading.md)
+          has the details and the way back.
+
+          ## Images
 
           | Image | Tag |
           |---|---|

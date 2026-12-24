@@ -164,7 +164,10 @@ function BuildPanel() {
           <Fold title="Upgrading by hand" hint="Back up first, then pull the new version">
             <ol className="list-decimal space-y-1.5 pl-5 text-sm text-muted">
               <li>Read the release notes for every version between this one and the new one.</li>
-              <li>Take a backup with Back up now, check it, and copy the backup folder off this machine.</li>
+              <li>
+                Take a backup with Back up now, check it, and copy the backup folder off this machine. Copy{' '}
+                <span className="font-mono">.env</span> and your compose files too: going back needs them.
+              </li>
               <li>
                 Set <span className="font-mono">CINOMNI_IMAGE_TAG</span> in <span className="font-mono">.env</span> to the
                 new version, or replace the compose file with the one attached to the release.

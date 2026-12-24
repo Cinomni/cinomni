@@ -20,7 +20,9 @@ version once the database has been upgraded. Take the steps below every time.
    only the newest `CINOMNI_BACKUP_KEEP` (7), and this is the one you need if you go back. The same steps,
    short, are on **System → Build → Upgrading by hand**.
 
-3. **Point to the new version.** Set `CINOMNI_IMAGE_TAG` in `.env` to the new version. It governs every
+3. **Point to the new version.** First copy `.env` and every compose file you use to a safe place: going back
+   needs them. Stay in the folder you already use, and do not run `init-env.sh` again: it makes new secrets, for
+   a new installation. Set `CINOMNI_IMAGE_TAG` in `.env` to the new version. It governs every
    image, the `-hwaccel` one included. If you replace compose files instead (a download from the release,
    or `git pull` in a clone), replace every overlay you use as well, not only `docker-compose.yml`.
 4. **Pull and restart.** The overlays you use are listed in `COMPOSE_FILE` in `.env`, so no `-f` is needed.
