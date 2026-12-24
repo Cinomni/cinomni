@@ -131,8 +131,17 @@ test('T23 the indexer stops answering: it is named, left alone while it backs of
   for (let round = 0; round < 2; round++) {
     const calls = (await hostState()).indexerCalls
     await advanceClock(round === 0 ? 6 : 11)
-    await runSweep()
-    await expect.poll(async () => (await hostState()).indexerCalls, { message: 'the sweep to ask the indexer', timeout: 60_000 }).toBeGreaterThan(calls)
+    // The target is searched again once the failed search has given its cooldown back, which is a queued step of
+    // its own: the sweep is asked for until it finds the target due.
+    await expect
+      .poll(
+        async () => {
+          await runSweep()
+          return (await hostState()).indexerCalls
+        },
+        { message: 'the sweep to ask the indexer', timeout: 90_000, intervals: [4000] },
+      )
+      .toBeGreaterThan(calls)
     await expect.poll(async () => (await healthOf(admin)).consecutiveFailures, { timeout: 30_000 }).toBe(round + 2)
   }
   expect((await healthOf(admin)).degraded).toBe(true)
@@ -152,7 +161,15 @@ test('T23 the indexer stops answering: it is named, left alone while it backs of
   // while the page stays open and nobody presses anything.
   await control('POST', '/indexer/unstall')
   await advanceClock(40)
-  await runSweep()
+  await expect
+    .poll(
+      async () => {
+        await runSweep()
+        return (await intentOf(admin, work.id))?.state
+      },
+      { message: 'the goal to take its release', timeout: 90_000, intervals: [4000] },
+    )
+    .not.toBe('Searching')
   await waitForAsset(admin, work.id)
   await expect.poll(async () => (await intentOf(admin, work.id))?.state, { timeout: 60_000 }).toBe('Available')
   expect((await healthOf(admin)).consecutiveFailures).toBe(0)
