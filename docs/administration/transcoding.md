@@ -63,22 +63,22 @@ prepared) begins as near the place asked for as the file allows:
   reads the stretch before the place to find one: 3 seconds, then 12, then 40, and no longer than 5 seconds of
   work in all.
 
+A stream is given to the player once it reaches far enough past the viewer's place to be played until the player
+asks for more, or two seconds after its first segment, whichever comes first. On a server that converts slower
+than about three times real time those two seconds pass without gaining anything, and a slow answer in the first
+seconds of a stream can still stop the picture for as long as it takes.
+
 Measured in Chromium with a 150-second transport stream of 1280×720 H.264, a keyframe every 10 seconds,
-converted on the processor of a server that was busy with other work. The lowest and highest of several runs;
-the resumes include opening the page:
+converted on the processor of a server that had two to five times as much work queued as it had processors. The
+lowest and highest of five runs; the resumes include opening the page:
 
 | | Picture moving after | Longest still picture |
 |---|---|---|
-| A jump inside what is prepared | 0.1 to 0.7 s | 0.3 s |
-| A resume or a jump outside it, remux | 1.4 to 2.9 s | 0.2 s |
-| A resume or a jump outside it, transcode | 1.0 to 3.3 s | 0.3 s |
+| A jump inside what is prepared | 0.1 to 0.4 s | 0.2 s |
+| A resume or a jump outside it, remux | 1.3 to 3.7 s | 0.2 s |
+| A resume or a jump outside it, transcode | 1.4 to 5.4 s | 0.2 s |
 
-In all of them the picture was within 0.1 s of the place it was asked for, and the sound within 0.2 s.
-
-A stream that has just started has only a few seconds prepared, so a server with no processor to spare can
-still make it wait. In one more run, with about four times as much work queued as the server had processors, one
-answer took 3.6 seconds and a converted film stood still for 3.7 seconds, six seconds after it started. Lower
-`CINOMNI_MAX_TRANSCODES` if that is what your viewers see.
+In all of them the picture was within 0.1 s of the place it was asked for, and so was the sound.
 
 Where no keyframe is found in those 40 seconds, a remux begins at the start of the film and the player waits
 until it reaches the place, and a transcode may show a still picture until the next keyframe.
