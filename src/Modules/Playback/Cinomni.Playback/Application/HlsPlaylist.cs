@@ -81,8 +81,9 @@ internal static class HlsPlaylist
 
     /// <summary>
     /// Whether a player that starts at <paramref name="seconds"/> with this playlist has something to play until it
-    /// reads it again, which it does no sooner than the longest segment lasts. With less, the picture stops at the
-    /// end of what was listed, although more of the stream has been written since.
+    /// has read it again. It asks no sooner than the longest segment lasts, and a busy server takes a while to
+    /// answer. With less, the picture stops at the end of what was listed, although more of the stream has been
+    /// written since.
     /// </summary>
     public static bool ReachesPast(string playlist, double seconds)
     {
@@ -96,8 +97,14 @@ internal static class HlsPlaylist
             .Where(line => line.StartsWith(LongestTag, StringComparison.Ordinal))
             .Select(line => double.TryParse(line.AsSpan(LongestTag.Length), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : 0)
             .FirstOrDefault();
-        return longest > 0 && EncodedSeconds(playlist) >= seconds + longest;
+        return longest > 0 && EncodedSeconds(playlist) >= seconds + longest + SlowAnswerSeconds;
     }
+
+    /// <summary>
+    /// How long the playlist may take to be answered without the picture stopping. Of some sixty answers from a
+    /// server with several times more work than processors, all but one came within this.
+    /// </summary>
+    private const double SlowAnswerSeconds = 4;
 
     private const string InitMap = "#EXT-X-MAP:URI=\"init.mp4\"";
 

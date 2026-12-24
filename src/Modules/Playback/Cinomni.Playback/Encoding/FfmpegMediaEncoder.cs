@@ -131,7 +131,7 @@ public sealed class FfmpegMediaEncoder(
         try
         {
             appeared = await WaitForManifestAsync(process, manifestPath, cancellationToken);
-            if (appeared && request is { CopiedVideo: not null, Background: false })
+            if (appeared && !request.Background)
             {
                 await WaitForHeadStartAsync(process, manifestPath, request.ViewerAtSeconds, cancellationToken);
             }
@@ -191,16 +191,18 @@ public sealed class FfmpegMediaEncoder(
     }
 
     /// <summary>
-    /// How much longer a copied stream may take to get past the viewer's place. It is written many times faster
-    /// than it plays, so this is a fraction of a second unless the disk is very slow, and then the viewer gets
-    /// what there is. A conversion is not waited for: its next segment can take as long as this one did.
+    /// How much longer a stream may take to get past the viewer's place. A copied one is written many times faster
+    /// than it plays, so this is a fraction of a second unless the disk is very slow. The next segment of a
+    /// conversion takes a second or two where there is a processor or a graphics chip to spare; where there is
+    /// not, the viewer gets what there is once this has passed.
     /// </summary>
     private static readonly TimeSpan HeadStartWait = TimeSpan.FromSeconds(2);
 
     /// <summary>
-    /// Waits for the stream to reach past the viewer's place. A copied picture starts at the keyframe before it,
-    /// and handed over with that first segment alone the film played to the segment's end and stood still, for
-    /// as long as ten seconds, until the player looked at the playlist again.
+    /// Waits for the stream to reach past the viewer's place. Handed over with its first segment alone, the film
+    /// played to the segment's end and stood still until the player had read the playlist again: up to ten
+    /// seconds in a copied picture, which starts at the keyframe before the place, and otherwise for as long as
+    /// that one answer took.
     /// </summary>
     private static async Task WaitForHeadStartAsync(
         FfmpegProcess process, string manifestPath, double viewerAt, CancellationToken cancellationToken)
