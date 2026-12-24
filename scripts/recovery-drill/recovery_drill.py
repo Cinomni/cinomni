@@ -5,8 +5,10 @@
                                          application and restarts the database, with a transfer in flight
     recovery_drill.py finish             lets the last transfer complete, kills the application as it does, and
                                          checks that every film was imported once
-    recovery_drill.py snapshot FILE      what an upgrade or a restore must preserve, as JSON
-    recovery_drill.py compare A B        fails when two snapshots differ
+    recovery_drill.py seed               leaves progress on a film and changes a setting, once, before the baseline
+    recovery_drill.py sign-in            a new session for the account that exists, when the stored one has expired
+    recovery_drill.py snapshot FILE      reads what an upgrade or a restore must preserve; changes nothing
+    recovery_drill.py compare A B        fails when two snapshots differ; reads the two files and nothing else
     recovery_drill.py backup             takes and verifies a backup; prints its timestamp
     recovery_drill.py restore STAMP      the documented restore, into the recreated database
 
@@ -15,6 +17,7 @@ It talks to the stack through its own API and through Compose. Environment:
     DRILL_COMPOSE         the Compose command that reaches the stack, overlay included
     CINOMNI_URL           where the application answers
     DRILL_ADMIN_USER, DRILL_ADMIN_PASSWORD
+    DRILL_TOKEN_FILE      keeps the drill's session between commands; put it outside the evidence directory
     DRILL_EVIDENCE        a directory for the results (default: ./evidence)
     PGPASSWORD            the database password, for `restore` only
 
@@ -32,10 +35,13 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "vpn-drill"))
 os.environ.setdefault("DRILL_FILMS", "Drill Film Alpha;Drill Film Bravo;Drill Film Charlie")
 import drill_api as api  # noqa: E402  (the path and the film list have to be set first)
+import observation  # noqa: E402
 
 COMPOSE = shlex.split(os.environ.get("DRILL_COMPOSE", ""))
 EVIDENCE = os.environ.get("DRILL_EVIDENCE", "evidence")
 SLOW, KEPT, DELETED = "Drill.Film.Alpha", "Drill.Film.Bravo", "Drill.Film.Charlie"
+SEEDED_SETTING, SEEDED_VALUE = "requests.defaultOpenRequestLimit", "5"
+SEEDED_POSITION, SEEDED_DURATION = 300_000_000, 900_000_000
 RESULTS = []
 
 
@@ -141,8 +147,9 @@ def arrange():
     auth = api.token()
     users = api.call("GET", "/api/identity/users", token=auth)[1]
     if not any(u["username"] == "drill-member" for u in users):
-        api.call("POST", "/api/identity/users",
-                 {"username": "drill-member", "password": os.environ["DRILL_ADMIN_PASSWORD"], "role": "Member"}, token=auth)
+        accepted(api.call("POST", "/api/identity/users",
+                          {"username": "drill-member", "password": os.environ["DRILL_ADMIN_PASSWORD"], "role": "Member"},
+                          token=auth), "the member was not created")
     check("three downloads exist, one per film", until(lambda: len(api.downloads(auth)) == 3, 120))
     check("the slow film is transferring", until(lambda: (task(SLOW) or {}).get("downloadRate", 0) > 0, 900))
     check("the two fast films were imported", until(lambda: len(assets()) == 2, 900), f"{len(assets())} assets")
@@ -229,64 +236,69 @@ def finish():
     finish_run("finish")
 
 
+def accepted(answer, refusal):
+    """The body of an answer that says yes. A step of the preparation that failed must not pass unnoticed."""
+    status, body = answer
+    if status not in (200, 201, 204):
+        api.refused(refusal, status, body)
+    return body
+
+
 def watch(auth, asset):
     """Leaves half a minute of progress on a film, the way the player reports it."""
     capability = {"containers": ["mkv", "matroska", "mp4"], "videoCodecs": ["h264"], "audioCodecs": ["aac"],
                   "subtitleFormats": ["vtt"], "supportsHls": True}
-    status, ticket = api.call("POST", "/api/playback/sessions", {"assetId": asset, "capability": capability}, token=auth)
-    if status not in (200, 201):
-        sys.exit(f"playback refused: {status} {ticket}")
-    api.call("POST", f"/api/playback/sessions/{ticket['sessionId']}/progress",
-             {"positionTicks": 300_000_000, "durationTicks": 900_000_000, "isPaused": True}, token=auth)
-    api.call("POST", f"/api/playback/sessions/{ticket['sessionId']}/stop", token=auth)
+    ticket = accepted(api.call("POST", "/api/playback/sessions", {"assetId": asset, "capability": capability}, token=auth),
+                      "playback refused")
+    session = f"/api/playback/sessions/{ticket['sessionId']}"
+    accepted(api.call("POST", f"{session}/progress",
+                      {"positionTicks": SEEDED_POSITION, "durationTicks": SEEDED_DURATION, "isPaused": True}, token=auth),
+             "the progress was not accepted")
+    accepted(api.call("POST", f"{session}/stop", token=auth), "the session was not closed")
     return ticket["method"]
 
 
-def read_snapshot():
+def reading(session):
+    """One reading of the installation, or the end of the run when any part of it cannot be read."""
+    try:
+        return observation.read(observation.Observer(api.call, session, api.PASSWORD))
+    except observation.Unreadable as error:
+        sys.exit(f"the installation could not be read: {error}")
+
+
+def seed():
+    """The state the comparison needs and `arrange` does not leave: progress on a film and a changed setting. It
+    runs once, before the baseline and the backup, and refuses an installation that already has either: seeding
+    again later would put back exactly what an upgrade had lost."""
     auth = api.token()
+    before = reading(auth)
+    if before["progress"] or any(s["key"] == SEEDED_SETTING for s in before["settings"]):
+        sys.exit("already seeded: seed once, before the baseline")
+    if not before["assets"]:
+        sys.exit("no film in the library yet; run `arrange` first")
+    film = before["assets"][0]["id"]
+    print("watched", watch(auth, film))
+    accepted(api.call("PUT", f"/api/operations/settings/{SEEDED_SETTING}", {"value": SEEDED_VALUE, "expectedVersion": 0}, token=auth),
+             "the setting was not changed")
 
-    def get(path):
-        status, body = api.call("GET", path, token=auth)
-        if status not in (200, 204):
-            sys.exit(f"{path}: {status} {body}")
-        return body if not isinstance(body, dict) or "items" not in body else body["items"]
-
-    def pick(rows, *keys):
-        return sorted(({k: r.get(k) for k in keys} for r in rows or []), key=lambda r: json.dumps(r, sort_keys=True))
-
-    listed = get("/api/downloads/")
-    # Two questions, because the older version of an upgrade may answer them differently: 0.1.0-alpha.5
-    # and earlier stop seeding when the sidecar is recreated.
-    seeding = [d for d in listed if d["state"] in ("Completed", "Seeding")]
-    return {
-        "users": pick(get("/api/identity/users"), "id", "username", "role", "isDisabled"),
-        "works": pick(get("/api/catalog/works"), "id", "title", "year", "kind"),
-        "assets": pick(get("/api/library/assets/"), "id", "workId", "state", "unitIds"),
-        "progress": pick(get("/api/playback/in-progress?limit=50"), "assetId", "positionTicks", "played"),
-        "downloads in flight": pick([d for d in listed if d not in seeding], "id", "infoHash", "name"),
-        "finished downloads": pick(seeding, "id", "infoHash", "name"),
-        "indexers": pick(get("/api/discovery/indexers"), "id", "name", "baseUrl", "priority"),
-        "settings": pick([s for s in get("/api/operations/settings") if s["source"] == "database"], "key", "value"),
-    }
+    after = reading(auth)
+    kept = [(p["assetId"], p["positionTicks"]) for p in after["progress"]]
+    check("the film keeps the progress left on it", kept == [(film, SEEDED_POSITION)], f"{len(kept)} rows")
+    expected = {"key": SEEDED_SETTING, "value": observation.fingerprint(api.PASSWORD, SEEDED_VALUE)}
+    check("the setting keeps its new value", expected in after["settings"], SEEDED_SETTING)
+    finish_run("seed")
 
 
 def snapshot(path):
-    auth = api.token()
-    if not api.call("GET", "/api/playback/in-progress?limit=50", token=auth)[1]:
-        print("watched", watch(auth, sorted(a["id"] for a in assets())[0]))
-        api.call("PUT", "/api/operations/settings/requests.defaultOpenRequestLimit", {"value": "5", "expectedVersion": 0}, token=auth)
-    with open(path, "w", encoding="utf-8") as stream:
-        json.dump(read_snapshot(), stream, indent=2)
-    print({k: len(v) for k, v in read_snapshot().items()})
+    """Reads the installation once and saves that reading. Nothing here writes to it, the first time included."""
+    categories = reading(api.stored_session())
+    observation.save(path, categories, now())
+    print({category: len(rows) for category, rows in categories.items()})
 
 
 def compare(first, second):
-    with open(first, encoding="utf-8") as a, open(second, encoding="utf-8") as b:
-        before, after = json.load(a), json.load(b)
-    for key in before:
-        check(f"{key} are the same", before[key] == after[key],
-              f"{len(before[key])} kept" if before[key] == after[key] else f"before {before[key]} after {after[key]}")
-        check(f"{key} were there to compare", len(before[key]) > 0)
+    for result in observation.differences(observation.load(first), observation.load(second)):
+        check(*result)
     finish_run("compare-" + os.path.basename(second).removesuffix(".json"))
 
 
@@ -318,8 +330,8 @@ def restore(stamp):
     finish_run("restore")
 
 
-COMMANDS = {"arrange": arrange, "interruptions": interruptions, "finish": finish, "snapshot": snapshot,
-            "compare": compare, "backup": backup, "restore": restore}
+COMMANDS = {"arrange": arrange, "interruptions": interruptions, "finish": finish, "seed": seed, "sign-in": api.sign_in,
+            "snapshot": snapshot, "compare": compare, "backup": backup, "restore": restore}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:

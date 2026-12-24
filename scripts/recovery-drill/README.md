@@ -20,6 +20,7 @@ export DRILL_COMPOSE="docker compose -p cinomni-recovery --env-file /path/to/dri
   -f docker-compose.yml -f docker-compose.build.yml -f scripts/recovery-drill/docker-compose.recovery.yml"
 export CINOMNI_URL=http://127.0.0.1:18981
 export DRILL_ADMIN_USER=drill-admin DRILL_ADMIN_PASSWORD="$(openssl rand -hex 16)"
+export DRILL_TOKEN_FILE=/path/to/drill.session   # the drill's session; keep it out of the evidence
 export DRILL_EVIDENCE=./evidence
 
 $DRILL_COMPOSE build cinomni torrent-sidecar drill-services
@@ -45,27 +46,56 @@ takes about twenty minutes at its default rate, which is the time `interruptions
 
 ## Upgrade and restore
 
-Start from the older version: check out its tag, copy this directory and `../vpn-drill` into it, build
-and run `arrange` there. Then:
+Three things are kept apart, because a drill that mixes them can report a loss as "the same":
+
+- **Preparing** (`arrange`, `seed`) writes, once, before the baseline. Every answer is checked, and `seed` refuses to
+  run a second time: it would put back what an upgrade had lost.
+- **Observing** (`snapshot`) only reads. It uses the session `arrange` left in `DRILL_TOKEN_FILE`, never signs in or
+  creates an account, and ends without a file when an answer is not the documented one.
+- **Comparing** (`compare`) reads two files and contacts nothing.
+
+`python3 tests/scripts/recovery_drill_tests.py` proves the three against a pretend installation, without Docker. CI runs it.
+
+Start from the older version, with its published images: take `docker-compose.yml` from its release, keep this
+directory and `../vpn-drill` from the checkout, and leave `docker-compose.build.yml` out of `DRILL_COMPOSE`. The film
+in flight has to stay in flight for as long as the whole drill takes: `export DRILL_UPLOAD_KIBPS="12;20000;20000"`
+gives about two hours. Then `up -d` as above and:
 
 ```bash
-python3 $drill snapshot before.json    # also leaves progress on a film and changes a setting
-python3 $drill backup                  # prints the timestamp
+python3 $drill arrange
+python3 $drill seed                    # progress on a film and a changed setting
+python3 $drill snapshot before.json
+python3 $drill backup                  # creates, verifies and checks a set; prints its timestamp
 ```
 
-Switch to the new version (same project, `.env` and volumes), build, `up -d` again, and:
+Copy the set out of its volume, `$DRILL_COMPOSE cp cinomni:/data/backups/. ./sets/`, and keep a copy of the data
+directory for the way back. Switch to the new version (same project, environment file and volumes), application
+and sidecar together, and:
 
 ```bash
 python3 $drill snapshot after.json  && python3 $drill compare before.json after.json
-$DRILL_COMPOSE restart cinomni      # a second start must change nothing
+$DRILL_COMPOSE restart cinomni        # a second start must change nothing
 python3 $drill snapshot second.json && python3 $drill compare before.json second.json
 ```
 
-To prove the way back, give the older version a clean database, never the upgraded one: `down`, remove
-the project's `cinomni-pgdata` volume, switch back to the older tag and its images, start only
-`postgres`, and `PGPASSWORD=… python3 $drill restore <timestamp>`. Then take a snapshot and compare it
-with `before.json`.
+The way back is a **separate, empty** installation of the older version, never the older image on the upgraded
+database: another project name, the copy of the data directory, the same `CINOMNI_SECRET_KEY`, and the copied set in
+its backup volume. Start only `postgres` and the sidecar, then:
 
-Each command writes its results to `$DRILL_EVIDENCE/<command>.json` and exits 1 when a check fails.
+```bash
+PGPASSWORD=… python3 $drill restore <timestamp>
+python3 $drill snapshot restored.json && python3 $drill compare before.json restored.json
+```
+
+`0.1.0-alpha.5` and earlier close a finished download whenever their sidecar is recreated, so `finished downloads`
+fails here when that is the older version. It is a failure of the comparison and stays one. To tell it from a loss in
+the restore, run the control: on an installation of the older version that was never upgraded, recreate only the
+sidecar and compare.
+
+Do the same once more with a backup the new version took of itself, restored with the new version.
+
+Each command writes its results to `$DRILL_EVIDENCE/<command>.json` and exits 1 when a check fails. Neither those files
+nor the snapshots hold a password, a session, an address or the value of a setting: addresses and values are kept
+as keyed fingerprints, so they can be compared and not read, and a difference is reported by category and field.
 `$DRILL_COMPOSE down -v` removes the containers, networks and volumes; the data directory is yours to
 delete.

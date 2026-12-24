@@ -50,6 +50,7 @@ media/
 generated/
 scratch/
 tmp/
+evidence/
 *.log
 *.fastresume
 

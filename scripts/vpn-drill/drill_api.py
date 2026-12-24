@@ -48,51 +48,102 @@ def call(method, path, body=None, token=None):
             return error.code, raw.decode(errors="replace")
 
 
-def token():
-    if TOKEN_FILE and os.path.exists(TOKEN_FILE):
-        with open(TOKEN_FILE, encoding="utf-8") as stream:
-            cached = stream.read().strip()
-        if cached and call("GET", "/api/identity/me", token=cached)[0] == 200:
-            return cached
+def refused(what, status, body):
+    """Ends the run naming the status and the error code. Never the body: it can hold a token or an address."""
+    code = body.get("error") if isinstance(body, dict) else None
+    sys.exit(f"{what}: {status}" + (f" {code}" if isinstance(code, str) else ""))
+
+
+def setup_required():
     status, body = call("GET", "/api/identity/setup-required")
-    if status == 200 and body.get("setupRequired"):
+    if status != 200 or not isinstance(body, dict) or not isinstance(body.get("setupRequired"), bool):
+        refused("could not tell whether the installation has an administrator", status, body)
+    return body["setupRequired"]
+
+
+def first_run():
+    """Creates the first administrator of a new installation. Only preparing a drill calls it: anything that looks
+    at an installation afterwards must fail on one that has lost its accounts, not give it new ones."""
+    if setup_required():
         status, body = call("POST", "/api/identity/setup", {"username": USER, "password": PASSWORD})
         if status != 200:
-            sys.exit(f"setup failed: {status} {body}")
+            refused("setup failed", status, body)
+
+
+def stored_session():
+    """The session a preparation step left in DRILL_TOKEN_FILE, checked with a read. It is a row of the database
+    like any other, so it is still good after an upgrade or a restore. Never signs in."""
+    if not TOKEN_FILE:
+        sys.exit("set DRILL_TOKEN_FILE, the file that keeps the drill's session")
+    session = _read_session()
+    if not session:
+        sys.exit("there is no stored session; run `sign-in` first")
+    status, body = call("GET", "/api/identity/me", token=session)
+    if status != 200:
+        refused("the stored session is not accepted", status, body)
+    return session
+
+
+def sign_in():
+    """A new session for the account that exists. Never creates one."""
+    if setup_required():
+        sys.exit("the installation has no administrator, so there is no account to sign in to")
     status, body = call("POST", "/api/identity/login", {"username": USER, "password": PASSWORD})
-    if status != 200 or not body.get("token"):
-        sys.exit(f"login failed: {status} {body}")
+    if status != 200 or not isinstance(body, dict) or not body.get("token"):
+        refused("sign-in failed", status, body)
     if TOKEN_FILE:
-        with open(TOKEN_FILE, "w", encoding="utf-8") as stream:
+        with open(os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as stream:
             stream.write(body["token"])
     return body["token"]
 
 
-def downloads(auth):
-    status, body = call("GET", "/api/downloads/", token=auth)
-    if status != 200:
-        sys.exit(f"downloads failed: {status} {body}")
+def token():
+    """The stored session while it works, or a new one for the same account."""
+    session = _read_session()
+    if session and call("GET", "/api/identity/me", token=session)[0] == 200:
+        return session
+    return sign_in()
+
+
+def _read_session():
+    if not TOKEN_FILE or not os.path.exists(TOKEN_FILE):
+        return ""
+    with open(TOKEN_FILE, encoding="utf-8") as stream:
+        return stream.read().strip()
+
+
+def read(path, auth):
+    """What `path` answers. A read that fails ends the run: an empty answer in its place would look like a finding."""
+    status, body = call("GET", path, token=auth)
+    if status != 200 or body is None:
+        refused(f"{path} failed", status, body)
     return body
 
 
+def downloads(auth):
+    return read("/api/downloads/", auth)
+
+
 def find_work(auth, title):
-    _, page = call("GET", "/api/catalog/works", token=auth)
-    works = page if isinstance(page, list) else (page or {}).get("items", [])
+    works = read("/api/catalog/works", auth)
     return next((w for w in works if w.get("title") == title), None)
 
 
 def grab_films():
     """Adds the swarm's feed as an indexer and one film per release, then searches for and grabs each."""
+    first_run()
     auth = token()
-    status, indexers = call("GET", "/api/discovery/indexers", token=auth)
-    if not any(i.get("baseUrl") == FEED for i in (indexers or [])):
+    indexers = read("/api/discovery/indexers", auth)
+    if not any(i.get("baseUrl") == FEED for i in indexers):
         status, body = call(
             "POST",
             "/api/discovery/indexers",
             {"name": "vpn-drill swarm", "protocol": "Torznab", "baseUrl": FEED, "priority": 25},
             token=auth,
         )
-        print(f"indexer: {status} {body}")
+        if status not in (200, 201):
+            refused("the indexer was not added", status, body)
+        print(f"indexer: {status}")
 
     existing = {d["name"] for d in downloads(auth)}
     for film in FILMS:
@@ -126,6 +177,8 @@ def grab_films():
             print(f"{film}: already downloading")
             continue
         status, body = call("POST", f"/api/decision/evaluations/{candidate['evaluationId']}/grab", token=auth)
+        if status not in (200, 201, 202, 204):
+            refused(f"{film}: not grabbed", status, body)
         print(f"{film}: grab {status}")
 
 
@@ -135,14 +188,10 @@ def arrange():
 
 
 def snapshot():
-    auth = token()
-    _, tunnel = call("GET", "/api/downloads/tunnel", token=auth)
-    tasks = []
-    for task in downloads(auth):
-        _, detail = call("GET", f"/api/downloads/{task['id']}", token=auth)
-        history = (detail or {}).get("history", [])
-        tasks.append({**task, "history": history[-6:]})
-    _, notes = call("GET", "/api/notifications/?limit=8", token=auth)
+    auth = stored_session()
+    tunnel = read("/api/downloads/tunnel", auth)
+    tasks = [{**task, "history": read(f"/api/downloads/{task['id']}", auth)["history"][-6:]} for task in downloads(auth)]
+    notes = read("/api/notifications/?limit=8", auth)
     print(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "tunnel": tunnel,
                       "downloads": tasks, "notifications": notes}, indent=2, default=str))
 

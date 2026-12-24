@@ -60,6 +60,8 @@ cinomni-*.manifest.json
 # ---- Scratch ----
 scratch/
 tmp/
+# What a drill run records.
+/evidence/
 
 # ---- Claude Code ----
 # Agent configuration and instruction files stay local to each checkout. Matches at any depth, so

@@ -116,6 +116,11 @@ jobs:
       - name: Check the environment script
         run: bash tests/scripts/init-env-tests.sh
 
+      # What the upgrade and restore drill concludes rests on its snapshots only reading: one that writes
+      # puts back what the upgrade lost and reports it as kept. Checked against a pretend installation.
+      - name: Check the recovery drill
+        run: python3 tests/scripts/recovery_drill_tests.py
+
       - name: Set up .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
