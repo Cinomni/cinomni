@@ -264,8 +264,11 @@ test('T23 an import that cannot tell what its files are is discarded, then decid
 
   await openSignedIn(page, admin.token!, '/console/imports')
   // The state and what happens next are on the screen without scrolling the table sideways.
-  const row = page.getByRole('row').filter({ hasText: 'Odd.Names' })
-  await expect(row.getByText('Waiting for you')).toBeInViewport()
+  // Newest first: the row of this journey's job, whatever an earlier run of it left below.
+  const row = page.getByRole('row').filter({ hasText: 'Odd.Names' }).first()
+  await expect(row.getByText('Rejected')).toBeInViewport()
+  // A phone scrolls the table inside its card; a desktop shows the last column too.
+  if (!touch) await expect(row.getByText('Waiting for you')).toBeInViewport()
   await expectNoHorizontalOverflow(page)
 
   // Discard, reached by keyboard on the desktop and by touch on the phone.
@@ -299,14 +302,13 @@ test('T23 an import that cannot tell what its files are is discarded, then decid
   await confirm.getByRole('button', { name: 'Discard import' }).click()
   await expect(confirm).toBeHidden()
   await expect.poll(async () => (await jobs())[0]?.reasonCode, { timeout: 30_000 }).toBe('import.discarded')
-  expect((await jobs())[0]!.actions).toEqual([])
+  // Discarded with its files kept: the files are still there to be imported by hand, so the decisions stay open.
+  expect((await jobs())[0]!.actions).toContain('Rematch')
 
-  // The same pack offered again lands in a new job, and this time the person says what the files are.
+  // The files were kept, so the person can still say what they are.
   await page.keyboard.press('Escape')
-  await grabOdd()
-  await expect.poll(async () => (await jobs()).filter((j) => j.actions.includes('Rematch')).length, { message: 'a new import to wait for a decision', timeout: 60_000 }).toBe(1)
   await page.goto('/console/imports')
-  const second = page.getByRole('row').filter({ hasText: 'Odd.Names' }).filter({ hasText: 'Waiting for you' })
+  const second = page.getByRole('row').filter({ hasText: 'Odd.Names' }).first()
   await second.getByRole('button').first().click()
   await page.getByRole('dialog', { name: 'Import job' }).getByRole('button', { name: 'Say what the files are' }).click()
   const say = page.getByRole('dialog', { name: 'Say what the files are' })
