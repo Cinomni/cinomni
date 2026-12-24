@@ -332,3 +332,16 @@ export async function ensureSeasonOne(api: Api, title: string, year: number, ext
   await expect.poll(async () => (await active()).length, { message: 'a file for every episode of season 1', timeout: 120_000, intervals: [1000, 2000] }).toBe(episodes.length)
   return { work, assets: await active(), episodes }
 }
+
+interface SettingView {
+  key: string
+  version: number
+}
+
+/** Sets an administrator setting the way the Settings page does, with the version it read. */
+export async function setSetting(api: Api, key: string, value: string | null): Promise<void> {
+  const all = await api.get<SettingView[]>('/api/operations/settings')
+  const current = all.find((s) => s.key === key)
+  if (!current) throw new Error(`There is no setting '${key}'.`)
+  await api.put(`/api/operations/settings/${encodeURIComponent(key)}`, { value, expectedVersion: current.version })
+}

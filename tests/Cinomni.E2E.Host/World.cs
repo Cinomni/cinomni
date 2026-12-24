@@ -125,7 +125,18 @@ internal static class World
     /// <summary>A movie as a provider describes it.</summary>
     public static ProviderMetadataResult MovieResult(Title title) => new(
         title.ExternalId, title.Name, title.Name, title.Year, "A synthetic film.", 98, "en",
-        PosterUrl: null, BackdropUrl: null, RawJson: $"{{\"id\":{title.ExternalId}}}", Artwork: []);
+        PosterUrl: null, BackdropUrl: null, RawJson: $"{{\"id\":{title.ExternalId}}}", Artwork: [],
+        ContentRating: RatingOf(title));
+
+    /// <summary>The classification a provider publishes for a title (US ladder), which is what the ceiling journey sorts by.</summary>
+    private static string? RatingOf(Title title) => title.ExternalId switch
+    {
+        MovieId => "PG",
+        SecondMovieId => "R",
+        HdrMovieId => "R",
+        TracksMovieId => "G",
+        _ => null,
+    };
 
     private static ProviderEpisode Ep(int season, int number, DateOnly airDate) => new(
         season, number, $"Episode {number}", Overview: null, AbsoluteNumber: null, airDate, AirDateTime: null,
