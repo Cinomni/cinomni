@@ -8,6 +8,9 @@
 #   movie-tracks.mkv      H.264 + two AAC tracks (English, Spanish) + two soft subtitle tracks, a different caption in each
 #   movie-2160-hdr.mkv    3840x2160 HEVC main10, BT.2020 / PQ (HDR10); beyond what a default limit allows
 #   episode-1..3.mkv      small H.264 + AAC episodes with distinct pictures
+#   recording.ts          a broadcast recording: H.264 + AC-3 in a transport stream whose clock starts at an hour, with
+#                         ten seconds between keyframes. Each picture carries its number as a row of twelve squares,
+#                         black or white, lowest digit first; a tone sounds in the first half of every second
 #
 # Idempotent: a file that is already there is kept, so a second run costs nothing.
 #
@@ -94,6 +97,19 @@ make movie-tracks.mkv \
   -c:a aac -b:a 64k -ac 2 -c:s srt \
   -metadata:s:a:0 language=eng -metadata:s:a:1 language=spa \
   -metadata:s:s:0 language=eng -metadata:s:s:1 language=spa -t 30
+
+if [ ! -s "$out/recording.ts" ]; then
+  squares=""
+  for digit in 0 1 2 3 4 5 6 7 8 9 10 11; do
+    squares="$squares,drawbox=x=$((digit * 80)):y=0:w=80:h=160:c=white:t=fill:enable='mod(floor(n/$((1 << digit))),2)'"
+  done
+  ffmpeg -hide_banner -loglevel error -y \
+    -f lavfi -i "color=c=black:size=1280x720:rate=25:duration=150$squares" \
+    -f lavfi -i "aevalsrc='if(lt(mod(t,1),0.5),0.5*sin(2*PI*600*t),0)':sample_rate=48000:duration=150" \
+    -c:v libx264 -preset veryfast -pix_fmt yuv420p -g 250 -keyint_min 250 -sc_threshold 0 -bf 3 \
+    -c:a ac3 -b:a 192k -ac 2 -output_ts_offset 3600 -f mpegts "$out/recording.ts.tmp"
+  mv "$out/recording.ts.tmp" "$out/recording.ts"
+fi
 
 rm -f "$srt" "$srt_es"
 printf 'Fixtures are in %s\n' "$out"
