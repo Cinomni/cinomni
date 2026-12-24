@@ -104,6 +104,18 @@ def uploaded(name):
     return next(t["totalUpload"] for t in peers["torrents"] if t["title"].startswith(name))
 
 
+def settled(name):
+    """The same, once the seeder has published it twice without a change. It does so every ten seconds, and a
+    count taken in the middle of the first fetch made that one fetch look like two."""
+    count, since = uploaded(name), time.time()
+    while time.time() - since < 25:
+        time.sleep(5)
+        latest = uploaded(name)
+        if latest != count:
+            count, since = latest, time.time()
+    return count
+
+
 def announces(info_hash):
     lines = compose("exec", "-T", "drill-services", "cat", "/swarm/announces.jsonl").splitlines()
     return [a for a in map(json.loads, lines) if a["infoHash"] == info_hash]
@@ -161,7 +173,8 @@ def slow_goes_on(before, what, listed=3):
 def interruptions():
     kept, deleted = task(KEPT), task(DELETED)
 
-    before, sent, marker = task(SLOW), uploaded(KEPT), now()
+    sent = settled(KEPT)
+    before, marker = task(SLOW), now()
     compose("rm", "-sf", "torrent-sidecar")
     compose("up", "-d", "--no-deps", "torrent-sidecar")
     check("after recreating the sidecar, the finished download seeds again",
@@ -169,9 +182,10 @@ def interruptions():
     slow_goes_on(before, "recreating the sidecar")
     said = until(lambda: [a for a in announces(kept["infoHash"]) if a["at"] > marker and a["event"] != "stopped"], 400)
     check("it announces itself complete", said and said[-1]["left"] == "0", str(said and said[-1]))
-    check("nothing of it was fetched again", uploaded(KEPT) == sent, f"{sent} bytes before and {uploaded(KEPT)} after")
+    check("nothing of it was fetched again", settled(KEPT) == sent, f"{sent} bytes before and {uploaded(KEPT)} after")
 
-    before, sent, files = task(SLOW), uploaded(DELETED), staged(DELETED)
+    sent = settled(DELETED)
+    before, files = task(SLOW), staged(DELETED)
     check("the finished download has its file in staging", len(files) == 1, str(files))
     compose("exec", "-T", "cinomni", "rm", *files)
     compose("rm", "-sf", "torrent-sidecar")
@@ -179,7 +193,7 @@ def interruptions():
     closed = until(lambda: next((h for h in history(deleted["id"]) if h["trigger"] == "SeedingLost"), None), 600)
     check("a finished download whose file is gone is closed, saying why", closed and closed.get("note"), str(closed and closed.get("note")))
     slow_goes_on(before, "deleting a finished file", listed=2)
-    check("the deleted file was not fetched again", uploaded(DELETED) == sent and not staged(DELETED))
+    check("the deleted file was not fetched again", settled(DELETED) == sent and not staged(DELETED))
     check("the film it belonged to is still in the library", len(assets()) == 2 and len(library_files()) == 2)
 
     before = task(SLOW)
