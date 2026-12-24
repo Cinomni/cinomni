@@ -69,14 +69,19 @@ async function recordPlayback(page: Page): Promise<void> {
       analyser.connect(audio.destination)
       const samples = new Float32Array(analyser.fftSize)
       let lastLoud = Number.POSITIVE_INFINITY
+      let lastLook = performance.now()
       window.setInterval(() => {
         analyser.getFloatTimeDomainData(samples)
         const now = performance.now()
+        // On a busy machine the page itself can stop for a moment. A tone found right after that began at a time
+        // nobody saw, so it says nothing about when it sounded.
+        const looked = now - lastLook < 50
+        lastLook = now
         if (!samples.some((sample) => Math.abs(sample) > 0.1)) {
           lastLoud = Math.min(lastLoud, now)
           return
         }
-        if (now - lastLoud > 200) recorded.tones.push(video.currentTime)
+        if (looked && now - lastLoud > 200) recorded.tones.push(video.currentTime)
         lastLoud = now
       }, 5)
     }
@@ -149,6 +154,13 @@ async function expectMovingPicturesFrom(page: Page, info: TestInfo, what: string
   expect(Math.abs(worst), summary).toBeLessThan(0.2)
 }
 
+// The other journeys find this title as they expect it, also after a failure here. No page of the application is
+// open meanwhile: Home would be looking up the film it offers to continue as it is deleted.
+test.afterEach(async ({ page, admin }) => {
+  await page.goto('about:blank')
+  await removeTitle(admin, 'Glass Meridian')
+})
+
 test('T10 a jump in a recording shows moving pictures from that place, repackaged and converted', async ({ page, admin }, info) => {
   test.setTimeout(420_000)
   await removeTitle(admin, 'Glass Meridian')
@@ -213,9 +225,4 @@ test('T10 a jump in a recording shows moving pictures from that place, repackage
   await page.goto(`/watch/${asset.id}?start=0`)
   await opened(converting, 'Transcode')
   await jumpAround()
-
-  // The other journeys find this title as they expect it. No page of the application is open meanwhile: Home
-  // would be looking up the film it offers to continue as it is deleted.
-  await page.goto('about:blank')
-  await removeTitle(admin, 'Glass Meridian')
 })
