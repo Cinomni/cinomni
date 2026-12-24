@@ -357,12 +357,12 @@ public static class FfmpegCommand
             return ["-map", "0:v:0", "-vf", chain];
         }
 
-        var index = subtitle.ToString(CultureInfo.InvariantCulture);
+        var (fitted, drawn, place) = SubtitlePlacement(subtitle, request.SourceSize);
         if (request.DolbyVisionDevice is null)
         {
             // The subtitle is drawn over the picture before anything else, at the source's own size, so it
             // scales and tone-maps with the frame it belongs to.
-            return ["-filter_complex", $"[0:v:0][0:{index}]overlay=eof_action=pass,{chain}[v]", "-map", "[v]"];
+            return ["-filter_complex", $"{fitted}[0:v:0]{drawn}{place},{chain}[v]", "-map", "[v]"];
         }
 
         // Dolby Vision's colour is read before anything is drawn on the picture: a subtitle drawn into the
@@ -372,9 +372,25 @@ public static class FfmpegCommand
         return
         [
             "-filter_complex",
-            $"[0:v:0]{converted}[dv];[dv][0:{index}]overlay=eof_action=pass,{EncoderChain(request, backend)}[v]",
+            $"{fitted}[0:v:0]{converted}[dv];[dv]{drawn}{place},{EncoderChain(request, backend)}[v]",
             "-map", "[v]",
         ];
+    }
+
+    /// <summary>
+    /// How a picture subtitle is laid on the frame. It is drawn for a canvas of its own, and a disc's is
+    /// 1920×1080 whether the film beside it is a 720p encode, a UHD picture or one cut to its scope. Laid on
+    /// as it is, it missed the picture or landed in a corner of it, so the whole canvas is fitted into the
+    /// frame and centred: nothing that was on it is lost, and the drawing keeps its shape.
+    /// </summary>
+    private static (string Fitted, string Drawn, string Place) SubtitlePlacement(int streamIndex, (int Width, int Height)? frame)
+    {
+        var stream = $"[0:{streamIndex.ToString(CultureInfo.InvariantCulture)}]";
+        return frame is var (width, height)
+            ? (string.Create(CultureInfo.InvariantCulture, $"{stream}scale=w={width}:h={height}:force_original_aspect_ratio=decrease[sub];"),
+                "[sub]",
+                "overlay=x=(W-w)/2:y=(H-h)/2:eof_action=pass")
+            : (string.Empty, stream, "overlay=eof_action=pass");
     }
 
     /// <summary>Filters for frames that never leave the device: its own scaler, which also converts 10-bit to 8-bit.</summary>

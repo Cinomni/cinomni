@@ -417,6 +417,12 @@ public sealed class FfmpegMediaEncoderTests
             $"[0:v:0]{converted}[dv];[dv][0:21]overlay=eof_action=pass,scale={Fit1080},format=yuv420p[v]",
             After(args, "-filter_complex"));
         Assert.Equal("vulkan=dv:1", After(args, "-init_hw_device"));
+
+        // The subtitle's own canvas is fitted to the frame here too, which the conversion leaves at its size.
+        Assert.Equal(
+            $"[0:21]scale=w=3840:h=2160:force_original_aspect_ratio=decrease[sub];[0:v:0]{converted}[dv];"
+                + $"[dv][sub]overlay=x=(W-w)/2:y=(H-h)/2:eof_action=pass,scale={Fit1080},format=yuv420p[v]",
+            After(Args(request with { SourceSize = (3840, 2160) }), "-filter_complex"));
     }
 
     [Fact]

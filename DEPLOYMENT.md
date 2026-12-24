@@ -1551,7 +1551,8 @@ A transcode moves each frame one of two ways, and the choice decides what it cos
 **Burn-in always converts.** A browser cannot draw PGS or VobSub subtitles, so when a viewer picks one
 the plan becomes a transcode, even for a file the device would otherwise play directly, and the
 subtitle is drawn over the picture at the source's own size (FFmpeg's `overlay` filter) before
-scaling and tone mapping. It takes the frame through system memory, so it never uses the device
+scaling and tone mapping. A subtitle made for another size, such as a disc's 1920x1080 on a 720p or a
+4K picture, is fitted whole into the frame and centred. It takes the frame through system memory, so it never uses the device
 pipeline, and it costs a full conversion slot (`CINOMNI_MAX_TRANSCODES`) for as long as it plays.
 With *Burn in picture subtitles* off, or a build without `overlay`, the stream plays without them and
 the plan says so. Text subtitles (SRT, ASS, WebVTT) are unaffected: they never cause a conversion.

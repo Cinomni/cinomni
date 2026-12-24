@@ -355,6 +355,8 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
         Assert.False(media.SubtitleTracks.Single(t => t.StreamIndex == EnglishText).CanBurnIn);
         var request = Assert.Single(_encoder.Requests);
         Assert.Equal(EnglishPictures, request.BurnInSubtitleIndex);
+        // The subtitle has a canvas of its own: the frame it is fitted to goes with it.
+        Assert.Equal((1920, 1080), request.SourceSize);
         Assert.Equal("libx264", request.VideoCodec);
     }
 

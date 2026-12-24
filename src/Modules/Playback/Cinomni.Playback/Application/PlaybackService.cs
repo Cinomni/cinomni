@@ -433,6 +433,7 @@ public sealed partial class PlaybackService(
                     ToneMap = plan.ToneMapped,
                     DolbyVisionDevice = plan.DolbyVisionDevice,
                     BurnInSubtitleIndex = plan.BurnInSubtitleIndex,
+                    SourceSize = source is { VideoWidth: > 0 and var width, VideoHeight: > 0 and var height } ? (width, height) : null,
                     AudioChannels = plan.AudioChannels,
                     // A browser plays HEVC only from fragmented MP4 — a conversion to it, or a copy of it.
                     // So it does a copy of AV1 or VP9.

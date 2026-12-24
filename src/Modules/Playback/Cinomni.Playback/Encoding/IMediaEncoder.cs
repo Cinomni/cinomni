@@ -58,6 +58,12 @@ public sealed record TranscodeRequest(
     /// <summary>The absolute index of a picture subtitle stream to burn into the video; null for none.</summary>
     public int? BurnInSubtitleIndex { get; init; }
 
+    /// <summary>
+    /// The size of the source's frame, which a burned-in subtitle is fitted to: it is drawn for a canvas of
+    /// its own, often another size. Null when it is not known, and the subtitle is laid on as it is.
+    /// </summary>
+    public (int Width, int Height)? SourceSize { get; init; }
+
     /// <summary>The channel count to fold the audio down to; null keeps the source's.</summary>
     public int? AudioChannels { get; init; }
 

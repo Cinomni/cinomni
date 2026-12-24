@@ -31,6 +31,9 @@ There are two kinds of subtitle track:
 
 When both exist, prefer a text track.
 
+A picture subtitle is drawn from the moment the new stream begins, so a line that is already being spoken when
+you turn it on, or when you go back to before the part being played, can be missing. The next line is there.
+
 ## For administrators
 
 Under **Console → Settings → Subtitles**:
