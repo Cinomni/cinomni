@@ -633,6 +633,8 @@ export type PlaybackEndReason =
   | 'TooSlow'
   /** The system killed the conversion, almost always for running out of memory. */
   | 'ResourceKilled'
+  /** The viewer ended it from another of their devices or tabs. */
+  | 'EndedElsewhere'
 
 /**
  * Why a session could not play, already worded for the viewer, and what an administrator can change.
@@ -843,6 +845,11 @@ export interface RequestPlaybackBody {
   assetId: string
   capability: ClientCapability
   preferences?: PlaybackPreferences
+  /**
+   * The session this one takes over from, which the server ends first. `automatic` when the player asks by
+   * itself, to get a dropped stream back: refused if its viewer has ended that stream from elsewhere.
+   */
+  continues?: { sessionId: string; automatic: boolean }
 }
 export interface PlaybackSessionDetail {
   session: {
@@ -864,6 +871,24 @@ export interface ProgressBody {
   isPaused: boolean
   /** Raised with every report of a session, so the server can tell a late one from a newer one. */
   sequence?: number
+  /**
+   * The page is out of sight, where the browser slows it down or suspends it. On the screen a player that
+   * goes quiet has died, and its stream is given back sooner.
+   */
+  isHidden?: boolean
+}
+/** The answer to a report whose stream is over, although nothing went wrong with it; there is none otherwise. */
+export interface ProgressReceipt {
+  streamEnded: boolean
+}
+/** One of the caller's own streams that takes up a slot. */
+export interface HeldStream {
+  sessionId: string
+  assetId: string
+  isPaused: boolean
+  startedAt: string
+  /** How long the server has heard nothing from its player. */
+  silentSeconds: number
 }
 export interface PlaybackProgressView {
   assetId: string

@@ -199,6 +199,24 @@ public sealed class AbandonedStreamTests : IAsyncLifetime, IDisposable
         await AssertPlayingAsync(alive);
     }
 
+    /// <summary>
+    /// The report a page sends as it is hidden overtakes the one it had just sent on the screen, and then it is
+    /// suspended: the one that arrives last must not make it look like a player that died.
+    /// </summary>
+    [Fact]
+    public async Task A_late_report_does_not_put_a_hidden_page_back_on_the_screen()
+    {
+        var viewer = Guid.NewGuid();
+        var suspended = await PlayAsync(viewer);
+        await ReportAsync(viewer, suspended, position: 110, isHidden: true, sequence: 2);
+        await ReportAsync(viewer, suspended, position: 100, isHidden: false, sequence: 1);
+
+        _clock.Advance(TimeSpan.FromMinutes(4));
+        await SweepAsync();
+
+        await AssertPlayingAsync(suspended);
+    }
+
     [Fact]
     public async Task A_short_network_cut_costs_a_player_nothing_even_on_a_full_server()
     {
@@ -435,11 +453,11 @@ public sealed class AbandonedStreamTests : IAsyncLifetime, IDisposable
     }
 
     private async Task<bool> ReportAsync(
-        Guid userId, PlaybackTicket stream, long position, bool isPaused = false, bool? isHidden = false)
+        Guid userId, PlaybackTicket stream, long position, bool isPaused = false, bool? isHidden = false, long? sequence = null)
     {
         await using var scope = _provider.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<IPlaybackSessionCommands>()
-            .ReportProgressAsync(Watcher(userId), stream.SessionId, position, RuntimeTicks, isPaused, isHidden: isHidden);
+            .ReportProgressAsync(Watcher(userId), stream.SessionId, position, RuntimeTicks, isPaused, sequence: sequence, isHidden: isHidden);
     }
 
     private async Task StopAsync(Guid userId, PlaybackTicket stream)

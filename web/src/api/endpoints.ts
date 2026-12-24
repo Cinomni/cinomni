@@ -98,9 +98,11 @@ import type {
   PlaybackSessionDetail,
   PlaybackTicket,
   HardwareReport,
+  HeldStream,
   PreparedCopyReport,
   ProgressBody,
   RecentWorks,
+  ProgressReceipt,
   RefreshMetadataRequest,
   ReleaseEvaluation,
   RequestPlaybackBody,
@@ -399,7 +401,11 @@ export const subtitlesApi = {
 export const playbackApi = {
   start: (body: RequestPlaybackBody) => api.post<PlaybackTicket>('/api/playback/sessions', body),
   progress: (sessionId: string, body: ProgressBody) =>
-    api.post<void>(`/api/playback/sessions/${sessionId}/progress`, body),
+    api.post<ProgressReceipt | undefined>(`/api/playback/sessions/${sessionId}/progress`, body),
+  /** The caller's own streams that take up a slot, wherever they play. Never anybody else's. */
+  streams: (signal?: AbortSignal) => api.get<HeldStream[]>('/api/playback/streams', signal),
+  /** Ends one of them; the player it is taken from is told, and does not start it again by itself. */
+  endStream: (sessionId: string) => api.del<void>(`/api/playback/streams/${sessionId}`),
   /** A subtitle track as WebVTT text, from the URL the ticket gave for it. */
   subtitles: (url: string, signal?: AbortSignal) => api.text(url, signal),
   /** What the last hardware probe found on this host (administrators). */

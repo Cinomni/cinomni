@@ -314,8 +314,14 @@ public sealed partial class PlaybackService(
                 return false;
             }
 
-            // A report is the viewer saying they are still there, whatever it says about the position.
-            transcodes.Touch(session.Id, onScreen: !isHidden);
+            var now = DateTimeOffset.UtcNow;
+            var progress = await dbContext.Progress.FirstOrDefaultAsync(
+                p => p.UserId == session.UserId && p.AssetId == session.AssetId, cancellationToken);
+            var isLate = progress?.IsStale(session.Id, session.StartedAt, sequence, now) == true;
+
+            // A report is the viewer saying they are still there, whatever it says about the position. A late one
+            // is not believed when it says that the page is in sight: it may have been hidden since.
+            transcodes.Touch(session.Id, onScreen: isLate && isHidden == false ? null : !isHidden);
 
             // A player that was away long enough to be taken for gone is told so, rather than left to play what
             // it has and find out from a segment that is not there. One whose stream failed finds out why there.
@@ -323,13 +329,9 @@ public sealed partial class PlaybackService(
                 || session.State != PlaybackState.Completed
                 || transcodes.IsTracked(session.Id);
 
-            var now = DateTimeOffset.UtcNow;
-            var progress = await dbContext.Progress.FirstOrDefaultAsync(
-                p => p.UserId == session.UserId && p.AssetId == session.AssetId, cancellationToken);
-
             // A late or repeated report must not take the position back from a newer one — nor move the
             // session, whose own position the sweep and the failure screens read.
-            if (progress?.IsStale(session.Id, session.StartedAt, sequence, now) == true)
+            if (isLate)
             {
                 return hasStream;
             }

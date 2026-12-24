@@ -1,12 +1,10 @@
-import { Fragment, useCallback, useContext, useEffect, useId, useRef, useState } from 'react'
+import { Fragment, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { catalogApi, libraryApi, playbackApi } from '@/api/endpoints'
+import { playbackApi } from '@/api/endpoints'
 import type { ClientCapability, NextUpEpisode, PlaybackPreferences, PlaybackTicket } from '@/api/types'
 import { AuthContext } from '@/auth/context'
 import { ApiError, errorMessage } from '@/lib/api'
-import { formatEpisodeCode } from '@/lib/format'
-import { workPath } from '@/lib/routes'
 import { Badge } from '@/ui/Badge'
 import { ErrorState } from '@/ui/ErrorState'
 import { SourceOffer } from '@/components/SourceOffer'
@@ -14,9 +12,11 @@ import { ChevronLeftIcon, CloseIcon } from '@/ui/icons'
 import { LoadingBlock } from '@/ui/LoadingBlock'
 import { detectCapability } from './capability'
 import { EndOfPlayback } from './EndOfPlayback'
+import { OwnStreams } from './OwnStreams'
 import { readQuality, writeQuality } from './qualityMemory'
 import { isTransientFailure, maxReconnectAttempts, reconnectDelay } from './reconnect'
 import { audioLabel } from './trackLabels'
+import { useTitleInfo } from './useTitleInfo'
 import { VideoStage } from './VideoStage'
 
 // The device capability doesn't change during a session; detect it once per tab.
@@ -26,39 +26,19 @@ function capability(): ClientCapability {
   return cachedCapability
 }
 
-/** The title text and the route back to it — one lookup shared by the header and the failure states below. */
-function useTitleInfo(assetId: string) {
-  return useQuery({
-    queryKey: ['playback-title', assetId],
-    queryFn: async () => {
-      const asset = await libraryApi.asset(assetId)
-      const work = await catalogApi.get(asset.asset.workId)
-      // An episode file plays one or more units of a series; the first names the session. A
-      // multi-episode file is deliberately labelled by the episode it starts at.
-      const unitId = work.kind === 'Series' ? asset.unitIds[0] : undefined
-      const path = workPath(work)
-      const base = { workTitle: work.title, isSeries: work.kind === 'Series' }
-      if (!unitId) return { ...base, label: work.title, path }
-      const episode = await catalogApi.episode(work.id, unitId)
-      return {
-        ...base,
-        label: `${work.title} · ${formatEpisodeCode(episode.seasonNumber, episode.number)}`,
-        path,
-      }
-    },
-    staleTime: Infinity,
-  })
-}
-
 /** One page per file: opening another episode starts a fresh player, with none of the last one's state. */
 export function PlayerPage() {
   const { assetId = '' } = useParams()
   return <PlayerSession key={assetId} assetId={assetId} />
 }
 
-/** What opening a session asked for, and a counter that makes asking again a new question. */
+/**
+ * What opening a session asked for, whether the player asks by itself to get a dropped stream back, and a
+ * counter that makes asking again a new question.
+ */
 interface StartRequest {
   preferences: PlaybackPreferences | null
+  automatic: boolean
   nonce: number
 }
 
@@ -72,10 +52,12 @@ function PlayerSession({ assetId }: { assetId: string }) {
   // A stream that failed part way is not the same as one that never started, so it has its own state
   // and its own copy.
   const [streamFailed, setStreamFailed] = useState(false)
-  // While a dropped stream is being brought back: which attempt, and whether it is waiting to make it.
+  // While a dropped stream is being brought back: which attempt, whether it is waiting to make it, and
+  // whether the viewer asked for it rather than the player by itself.
   const [reconnect, setReconnect] = useState<{
     attempt: number
     waiting: boolean
+    askedFor: boolean
   } | null>(null)
   const attempts = useRef(0)
   // Where the viewer was and what they were watching with when the stream last failed.
@@ -92,6 +74,7 @@ function PlayerSession({ assetId }: { assetId: string }) {
     }
     return {
       preferences: Object.keys(preferences).length > 0 ? preferences : null,
+      automatic: false,
       nonce: 0,
     }
   })
@@ -119,19 +102,39 @@ function PlayerSession({ assetId }: { assetId: string }) {
   // Until the server has answered, the default it would give: the next episode follows by itself.
   const autoplay = settings.data?.autoplayNext ?? true
 
+  // The last session opened here, which the next one takes over from: at the limit a change of quality would
+  // otherwise be refused because of the very stream it replaces.
+  const lastSession = useRef<string | null>(null)
+  // Which request is still wanted. A session opened for a viewer who has gone by the time the server answers
+  // has no player to end it, and would keep its slot until it was found idle.
+  const wanted = useRef<number | null>(null)
+  useEffect(() => {
+    wanted.current = request.nonce
+    return () => {
+      wanted.current = null
+    }
+  }, [request.nonce])
+
   const {
     data: ticket,
     isFetching,
     isError,
     error,
   } = useQuery({
-    queryKey: ['playback', assetId, request.preferences, request.nonce],
-    queryFn: () =>
-      playbackApi.start({
+    queryKey: ['playback', assetId, request],
+    queryFn: async () => {
+      const opened = await playbackApi.start({
         assetId,
         capability: capability(),
         ...(request.preferences ? { preferences: request.preferences } : {}),
-      }),
+        ...(lastSession.current
+          ? { continues: { sessionId: lastSession.current, automatic: request.automatic } }
+          : {}),
+      })
+      if (wanted.current === request.nonce) lastSession.current = opened.sessionId
+      else void playbackApi.stopOnUnload(opened.sessionId)
+      return opened
+    },
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
@@ -140,13 +143,13 @@ function PlayerSession({ assetId }: { assetId: string }) {
     meta: { opensServerState: true },
   })
 
-  const reopen = useCallback((preferences: PlaybackPreferences | null) => {
-    setRequest((current) => ({ preferences, nonce: current.nonce + 1 }))
+  const reopen = useCallback((preferences: PlaybackPreferences | null, automatic = false) => {
+    setRequest((current) => ({ preferences, automatic, nonce: current.nonce + 1 }))
   }, [])
 
   // The stream dropped. Open the session again in a moment, at the same place with the same tracks, as
   // many times as the bound allows; past it the viewer gets the failure screen and a Retry.
-  const dropped = useCallback((resume: PlaybackPreferences) => {
+  const dropped = useCallback((resume: PlaybackPreferences, askedFor = false) => {
     lastResume.current = resume
     attempts.current += 1
     if (attempts.current > maxReconnectAttempts()) {
@@ -154,20 +157,21 @@ function PlayerSession({ assetId }: { assetId: string }) {
       setStreamFailed(true)
       return
     }
-    setReconnect({ attempt: attempts.current, waiting: true })
+    setReconnect({ attempt: attempts.current, waiting: true, askedFor })
   }, [])
 
   const attempt = reconnect?.waiting ? reconnect.attempt : null
+  const askedFor = reconnect?.askedFor ?? false
   useEffect(() => {
     if (attempt === null) return
     let done = false
     const go = () => {
       if (done) return
       done = true
-      setReconnect({ attempt, waiting: false })
-      reopen(lastResume.current)
+      setReconnect({ attempt, waiting: false, askedFor })
+      reopen(lastResume.current, !askedFor)
     }
-    const timer = window.setTimeout(go, reconnectDelay(attempt))
+    const timer = window.setTimeout(go, askedFor && attempt === 1 ? 0 : reconnectDelay(attempt))
     // The network coming back is the moment to try, not the end of the wait.
     window.addEventListener('online', go)
     return () => {
@@ -175,7 +179,7 @@ function PlayerSession({ assetId }: { assetId: string }) {
       window.clearTimeout(timer)
       window.removeEventListener('online', go)
     }
-  }, [attempt, reopen])
+  }, [attempt, askedFor, reopen])
 
   // A reopened session that could not even start: the server is still restarting, or the network is
   // still out. That is another drop. An answer that will not change by waiting ends the recovery.
@@ -183,9 +187,9 @@ function PlayerSession({ assetId }: { assetId: string }) {
   const waiting = reconnect?.waiting ?? false
   useEffect(() => {
     if (!reconnecting || waiting || !isError || isFetching) return
-    if (isTransientFailure(error) && lastResume.current) dropped(lastResume.current)
+    if (isTransientFailure(error) && lastResume.current) dropped(lastResume.current, askedFor)
     else setReconnect(null)
-  }, [reconnecting, waiting, isError, isFetching, error, dropped])
+  }, [reconnecting, waiting, askedFor, isError, isFetching, error, dropped])
 
   const retry = () => {
     attempts.current = 0
@@ -313,20 +317,14 @@ function PlayerSession({ assetId }: { assetId: string }) {
           />
         ) : isError || !ticket ? (
           <PlaybackFailure
-            title={
-              isBusy(error)
-                ? 'No stream is free right now'
-                : isPreparing(error)
-                  ? 'This title is being prepared'
-                  : isMissing(error)
-                    ? "This title isn't available right now"
-                    : "This title can't be played"
-            }
+            title={refusalTitle(error)}
             message={errorMessage(error, 'The session could not be started.')}
             backHref={backHref}
             backLabel={backLabel}
             onRetry={retry}
-          />
+          >
+            {isBusy(error) && <OwnStreams onEnded={retry} />}
+          </PlaybackFailure>
         ) : (
           // The only other way here: a stream that started and then failed (a playing one returned above).
           <StreamFailure sessionId={ticket.sessionId} backHref={backHref} backLabel={backLabel} onRetry={retry} />
@@ -428,14 +426,16 @@ function isBusy(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'playback.transcode_limit'
 }
 
-/** The file is not where the library says it is; the message says what to do about it. */
-function isMissing(error: unknown): boolean {
-  return error instanceof ApiError && error.code === 'playback.source_missing'
+/** The refusals that say something other than "this title is broken"; the server's message says the rest. */
+const REFUSAL_TITLE: Readonly<Record<string, string>> = {
+  'playback.transcode_limit': 'No stream is free right now',
+  'playback.preparing': 'This title is being prepared',
+  'playback.source_missing': "This title isn't available right now",
+  'playback.stream_ended': 'You ended this stream',
 }
 
-/** The server cannot convert this file as fast as it plays and is preparing a copy; the message says when. */
-function isPreparing(error: unknown): boolean {
-  return error instanceof ApiError && error.code === 'playback.preparing'
+function refusalTitle(error: unknown): string {
+  return (error instanceof ApiError && REFUSAL_TITLE[error.code]) || "This title can't be played"
 }
 
 function PlaybackFailure({
@@ -444,16 +444,20 @@ function PlaybackFailure({
   backHref,
   backLabel,
   onRetry,
+  children,
 }: {
   title: string
   message: string
   backHref: string
   backLabel: string
   onRetry: () => void
+  /** What else the viewer can do about it. */
+  children?: ReactNode
 }) {
   return (
-    <div className="flex flex-col items-center gap-3">
-      <ErrorState title={title} message={message} onRetry={onRetry} />
+    <div className="flex max-h-full w-full flex-col items-center gap-3 overflow-y-auto pb-4">
+      <ErrorState title={title} message={message} onRetry={onRetry} className={children ? 'pb-4' : undefined} />
+      {children}
       <Link to={backHref} className="text-sm text-muted underline-offset-4 hover:text-fg hover:underline">
         {backLabel}
       </Link>

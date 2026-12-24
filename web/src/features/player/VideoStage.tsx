@@ -59,8 +59,11 @@ function writeSubtitleSize(size: SubtitleSize): void {
 
 interface VideoStageProps {
   ticket: PlaybackTicket
-  /** The stream failed for good; the argument is where the viewer was and what they were watching with. */
-  onPlaybackError: (resume: PlaybackPreferences) => void
+  /**
+   * The stream is gone; the first argument is where the viewer was and what they were watching with, the second
+   * whether they are asking for it back themselves, by pressing play.
+   */
+  onPlaybackError: (resume: PlaybackPreferences, askedFor?: boolean) => void
   /** Playback is under way (a frame has played): whatever was failing before has recovered. */
   onPlaying?: () => void
   /** The file ended. The last position is reported before this is called. */
@@ -143,6 +146,16 @@ export function VideoStage({
   positionRef.current = position
   // What a reopened session needs to carry on where this one is; set once the choices below are known.
   const resumePreferencesRef = useRef<() => PlaybackPreferences>(() => ({}))
+  // Paused by the viewer, as opposed to not playing yet; and a stream that is gone behind that pause.
+  const heldRef = useRef(false)
+  const lostRef = useRef(false)
+  // The stream is gone: the server took a long silence for a dead player, its viewer ended it from elsewhere, or
+  // nothing answers for it any more. A film that is playing is brought back at once. One the viewer has paused
+  // waits for them to press play: a pause nobody is looking at must not take a slot, nor start by itself.
+  const loseStream = useCallback(() => {
+    if (heldRef.current) lostRef.current = true
+    else failRef.current(resumePreferencesRef.current())
+  }, [])
   // Where a seek is waiting for the stream to reach it (stream time): the resume point, or a seek just
   // past what a conversion has produced.
   const pendingSeek = useRef<number | null>(null)
@@ -278,7 +291,7 @@ export function VideoStage({
             return
           }
           window.clearTimeout(reloadTimer)
-          failRef.current(resumePreferencesRef.current())
+          loseStream()
         })
         hls.loadSource(ticket.streamUrl)
         hls.attachMedia(element)
@@ -293,7 +306,7 @@ export function VideoStage({
       window.clearTimeout(reloadTimer)
       hls?.destroy()
     }
-  }, [ticket, offset, applyPendingSeek, play])
+  }, [ticket, offset, applyPendingSeek, play, loseStream])
 
   // Report progress on a cadence and on pause, and end the session on leave. Positions are the file's.
   // The runtime reported is the server's, or the file's own when the browser plays it directly. A
@@ -313,20 +326,25 @@ export function VideoStage({
     // Raised with every report of this session: a slow one that arrives after a newer one is ignored by
     // the server, so it cannot move the position back.
     let sequence = 0
-    const body = () => ({
+    const body = (isHidden = document.visibilityState === 'hidden') => ({
       positionTicks: secondsToTicks(positionRef.current),
       durationTicks: secondsToTicks(durationRef.current),
       isPaused: element.paused,
       sequence: ++sequence,
+      isHidden,
     })
-    const report = (): Promise<unknown> => {
-      if (!Number.isFinite(positionRef.current)) return Promise.resolve()
-      return playbackApi.progress(ticket.sessionId, body()).catch(() => undefined)
+    let left = false
+    const report = async (): Promise<void> => {
+      if (!Number.isFinite(positionRef.current)) return
+      const receipt = await playbackApi.progress(ticket.sessionId, body()).catch(() => undefined)
+      if (receipt?.streamEnded && !left && !finished) loseStream()
     }
     const reportNow = () => void report()
     // For a page that is going away or hidden: the request must outlive it, so it is a keepalive fetch.
     const reportOnLeave = (): Promise<void> =>
-      Number.isFinite(positionRef.current) ? playbackApi.progressOnUnload(ticket.sessionId, body()) : Promise.resolve()
+      Number.isFinite(positionRef.current)
+        ? playbackApi.progressOnUnload(ticket.sessionId, body(true))
+        : Promise.resolve()
 
     let seekTimer: number | undefined
     const reportAfterSeek = () => {
@@ -341,14 +359,26 @@ export function VideoStage({
       setEnded(true)
       void report().then(() => endedRef.current?.())
     }
+    const onPause = () => {
+      heldRef.current = true
+      reportNow()
+    }
     const onPlay = () => {
+      heldRef.current = false
+      if (lostRef.current) {
+        lostRef.current = false
+        failRef.current(resumePreferencesRef.current(), true)
+        return
+      }
       if (!finished) return
       finished = false
       setEnded(false)
     }
     const onPlayingOnce = () => playingRef.current?.()
+    // In sight again, it says so at once: a page suspended for long finds out here that its stream is over.
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') void reportOnLeave()
+      else reportNow()
     }
     // Not sendBeacon: a beacon cannot carry the Authorization header, so the token went in the URL.
     const onPageHide = (event: PageTransitionEvent) => {
@@ -362,7 +392,7 @@ export function VideoStage({
     }
 
     const timer = window.setInterval(reportNow, PROGRESS_INTERVAL_MS)
-    element.addEventListener('pause', reportNow)
+    element.addEventListener('pause', onPause)
     element.addEventListener('seeked', reportAfterSeek)
     element.addEventListener('ended', onEnded)
     element.addEventListener('play', onPlay)
@@ -372,9 +402,10 @@ export function VideoStage({
     window.addEventListener('pageshow', onPageShow)
 
     return () => {
+      left = true
       window.clearInterval(timer)
       window.clearTimeout(seekTimer)
-      element.removeEventListener('pause', reportNow)
+      element.removeEventListener('pause', onPause)
       element.removeEventListener('seeked', reportAfterSeek)
       element.removeEventListener('ended', onEnded)
       element.removeEventListener('play', onPlay)
@@ -401,7 +432,7 @@ export function VideoStage({
         ),
       )
     }
-  }, [ticket.sessionId, queryClient])
+  }, [ticket.sessionId, queryClient, loseStream])
 
   // The controls fade away while the film plays untouched, and come back on any movement.
   const revealControls = useCallback(() => {
@@ -450,8 +481,8 @@ export function VideoStage({
     }
     const reached = seekableEnd(element)
     // A stream made for this session only reaches as far as it has got. Just ahead of that, wait for it;
-    // further ahead or behind where it started, start it again from there.
-    if (local < 0 || local > reached + WAIT_FOR_CONVERSION_SECONDS) {
+    // further ahead or behind where it started, or once it is gone, start it again from there.
+    if (local < 0 || local > reached + WAIT_FOR_CONVERSION_SECONDS || lostRef.current) {
       onRestart({
         ...currentPreferences(),
         startPositionTicks: secondsToTicks(file),
