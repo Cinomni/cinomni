@@ -77,6 +77,12 @@ public sealed class Episode
     /// <summary>Availability: whether this episode has a playable asset. Set through <see cref="MarkAvailable"/>.</summary>
     public bool HasAsset { get; private set; }
 
+    /// <summary>
+    /// It had a file, the library still expects it, and the file is not where it was. Never true together with
+    /// <see cref="HasAsset"/>: an episode another copy plays is missing nothing.
+    /// </summary>
+    public bool FileMissing { get; private set; }
+
     public string? StillUrl { get; set; }
 
     /// <summary>The metadata snapshot this episode's descriptive fields came from, if any.</summary>
@@ -97,11 +103,17 @@ public sealed class Episode
         }
 
         HasAsset = true;
+        FileMissing = false;
         return true;
     }
 
     /// <summary>The library can no longer play it: its file is missing, or its folder was forgotten.</summary>
-    public void MarkUnavailable() => HasAsset = false;
+    /// <param name="fileMissing">Whether the library still expects the file; false once it has been forgotten.</param>
+    public void MarkUnavailable(bool fileMissing)
+    {
+        HasAsset = false;
+        FileMissing = fileMissing;
+    }
 
     /// <summary>
     /// Copies a provider snapshot's descriptive fields onto this episode (the ACL), following

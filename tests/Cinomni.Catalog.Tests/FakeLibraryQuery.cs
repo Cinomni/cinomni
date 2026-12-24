@@ -4,7 +4,7 @@ namespace Cinomni.Catalog.Tests;
 
 /// <summary>
 /// Stands in for the library while Catalog counts what plays. It knows only the assets a test serves and
-/// answers the one read Catalog makes, by unit; any other read fails loudly.
+/// answers the two reads Catalog makes, by unit and of what is missing; any other read fails loudly.
 /// </summary>
 internal sealed class FakeLibraryQuery : ILibraryQuery
 {
@@ -17,10 +17,23 @@ internal sealed class FakeLibraryQuery : ILibraryQuery
         return this;
     }
 
+    /// <summary>The library holds nothing any more, until a test serves something again.</summary>
+    public FakeLibraryQuery Forget()
+    {
+        _assets.Clear();
+        return this;
+    }
+
     public Task<IReadOnlyList<MediaAssetSummary>> GetByUnitsAsync(
         IReadOnlyList<Guid> unitIds, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<MediaAssetSummary>>(
             [.. _assets.Where(asset => asset.UnitIds!.Any(unitIds.Contains))]);
+
+    public Task<IReadOnlyCollection<Guid>> ListUnitsMissingAFileAsync(CancellationToken cancellationToken = default)
+    {
+        IEnumerable<Guid> In(MediaAssetState state) => _assets.Where(asset => asset.State == state).SelectMany(asset => asset.UnitIds!);
+        return Task.FromResult<IReadOnlyCollection<Guid>>([.. In(MediaAssetState.Missing).Except(In(MediaAssetState.Active))]);
+    }
 
     public Task<IReadOnlyList<MediaAssetSummary>> ListAsync(CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();

@@ -159,5 +159,6 @@ public sealed class CatalogBrowse(CatalogDbContext dbContext, ContentAccess acce
         work.RuntimeMinutes,
         work.Genres,
         work.AwaitingMetadata,
-        work.CollectionPinned);
+        work.CollectionPinned,
+        work.MissingFileCount);
 }

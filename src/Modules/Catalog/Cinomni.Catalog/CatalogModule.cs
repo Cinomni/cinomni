@@ -96,6 +96,10 @@ public static class CatalogModule
         services.AddScoped<IEventHandler<LibraryFileAdopted>, LibraryFileAdoptedHandler>();
         services.AddScoped<IEventHandler<MediaAssetAvailabilityChanged>, MediaAssetAvailabilityChangedHandler>();
 
+        // Files that were missing before the catalogue counted them; nothing announces those again.
+        services.AddScoped<MissingFileCatchUp>();
+        services.AddHostedService<MissingFileCatchUpService>();
+
         // Consumes Metadata's MetadataRefreshed → enqueue AttachMetadataSnapshot (the ACL) and, for a
         // series, SyncSeriesStructure.
         services.AddScoped<IEventHandler<MetadataRefreshed>, MetadataRefreshedHandler>();

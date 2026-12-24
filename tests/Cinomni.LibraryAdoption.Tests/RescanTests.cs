@@ -174,6 +174,34 @@ public sealed class RescanTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_catalogue_says_a_file_is_missing_until_it_is_back_or_its_folder_is_forgotten()
+    {
+        await _lab.ScanAsync(_folder);
+        await _lab.AdoptEverythingAsync(_folder);
+        Assert.Equal(0, await MissingFilesOfAsync("The Quiet Harbour"));
+        File.Move(_lab.Media.PathOf(Harbour), _lab.PathOf("elsewhere"));
+
+        await _lab.ScanAsync(_folder);
+        Assert.Equal(1, await MissingFilesOfAsync("The Quiet Harbour"));
+        Assert.Equal(0, await MissingFilesOfAsync("Copper Sky"));
+
+        File.Move(_lab.PathOf("elsewhere"), _lab.Media.PathOf(Harbour));
+        await _lab.ScanAsync(_folder);
+        Assert.Equal((true, 0), await AvailabilityOfAsync("The Quiet Harbour"));
+        Assert.Equal(0, await MissingFilesOfAsync("The Quiet Harbour"));
+
+        // Gone again, and this time the folder is taken out of the library: nobody waits for the file any more.
+        File.Move(_lab.Media.PathOf(Harbour), _lab.PathOf("elsewhere"));
+        await _lab.ScanAsync(_folder);
+        Assert.Equal(1, await MissingFilesOfAsync("The Quiet Harbour"));
+        await _lab.WithAsync<LibraryRootService>(async roots => Assert.True((await roots.RemoveAsync(_folder)).IsSuccess));
+        await _lab.SettleAsync();
+        Assert.Equal((false, 0), await AvailabilityOfAsync("The Quiet Harbour"));
+        Assert.Equal(0, await MissingFilesOfAsync("The Quiet Harbour"));
+        await _lab.AssertNothingWasAcquiredAsync();
+    }
+
+    [Fact]
     public async Task A_late_command_saying_a_file_is_gone_does_not_undo_its_return()
     {
         await _lab.ScanAsync(_folder);
@@ -198,6 +226,11 @@ public sealed class RescanTests : IAsyncLifetime
     {
         await _lab.ScanAsync(_folder);
         await _lab.AdoptEverythingAsync(_folder);
+        foreach (var work in await _lab.WorksAsync())
+        {
+            await _lab.MonitorAsync(work.Id);
+        }
+
         Directory.Move(_lab.Media.Root, _lab.PathOf("unplugged"));
 
         await AssertUnavailableAsync();
@@ -216,6 +249,12 @@ public sealed class RescanTests : IAsyncLifetime
             Assert.Equal((LibraryScanState.Failed, LibraryReasons.RootUnavailable), (scan.State, scan.Reason));
             Assert.All(await _lab.FilesAsync(_folder), file => Assert.Equal(LibraryFileState.Registered, file.State));
             Assert.All(await _lab.AssetsAsync(), asset => Assert.Equal(MediaAssetState.Active, asset.State));
+
+            // The titles stay in the library as they were, and looking for what is wanted finds nothing to get:
+            // the two goals are the ones that following the titles opened.
+            Assert.Equal(((true, 0), 0), (await AvailabilityOfAsync("Copper Sky"), await MissingFilesOfAsync("Copper Sky")));
+            await _lab.SweepAsync();
+            await _lab.AssertNothingWasAcquiredAsync(goals: 2);
         }
 
         async Task<(LibraryScanState State, int Unchanged)> StateAndUnchangedAsync()
@@ -256,6 +295,7 @@ public sealed class RescanTests : IAsyncLifetime
         Assert.Equal((LibraryScanState.Completed, 30, 0), (ended.State, ended.Missing, ended.MissingUnconfirmed));
         Assert.Equal(30, (await _lab.AssetsAsync()).Count(asset => asset.State == MediaAssetState.Missing));
         Assert.Equal((false, 0), await AvailabilityOfAsync("Northern Line"));
+        Assert.Equal(30, await MissingFilesOfAsync("Northern Line"));
 
         Directory.Move(_lab.PathOf("elsewhere"), _lab.Media.PathOf("Northern Line"));
         await _lab.ScanAsync(_folder);
@@ -269,6 +309,13 @@ public sealed class RescanTests : IAsyncLifetime
         var work = (await _lab.WorksAsync()).Single(candidate => candidate.Title == title);
         var summary = await _lab.WithAsync<ICatalogQuery, WorkSummary?>(catalog => catalog.GetByIdAsync(new WorkId(work.Id)));
         return (summary!.HasAsset, summary.AvailableEpisodeCount);
+    }
+
+    private async Task<int> MissingFilesOfAsync(string title)
+    {
+        var work = (await _lab.WorksAsync()).Single(candidate => candidate.Title == title);
+        var summary = await _lab.WithAsync<ICatalogQuery, WorkSummary?>(catalog => catalog.GetByIdAsync(new WorkId(work.Id)));
+        return summary!.MissingFileCount;
     }
 
     private static string Summary(LibraryFile file) =>

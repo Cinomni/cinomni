@@ -58,6 +58,21 @@ public sealed class LibraryQuery(LibraryDbContext dbContext) : ILibraryQuery
         return assets.Select(ToSummary).ToList();
     }
 
+    public async Task<IReadOnlyCollection<Guid>> ListUnitsMissingAFileAsync(CancellationToken cancellationToken = default)
+    {
+        var played = dbContext.Assets
+            .Where(a => a.State == MediaAssetState.Active)
+            .SelectMany(a => a.UnitLinks);
+        return await dbContext.Assets
+            .AsNoTracking()
+            .Where(a => a.State == MediaAssetState.Missing)
+            .SelectMany(a => a.UnitLinks)
+            .Where(link => !played.Any(other => other.UnitId == link.UnitId))
+            .Select(link => link.UnitId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<ReleaseQuality?> GetCurrentQualityAsync(Guid unitId, CancellationToken cancellationToken = default)
     {
         // Active only, and the primary version only: an upgraded-away version is history, and a

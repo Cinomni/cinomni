@@ -79,9 +79,14 @@ public interface ICatalogCommands
     /// is then counted again. Publishes nothing: a file that went missing is not something to announce, and
     /// Monitoring must not read it as a wish to have it downloaded. No-op for unknown units.
     /// </summary>
+    /// <param name="workId">The work.</param>
+    /// <param name="unitIds">The units that have nothing to play now.</param>
+    /// <param name="missingFiles">Those of them whose file the library still expects back.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
     Task MarkUnitsUnavailableAsync(
         Guid workId,
         IReadOnlyList<Guid> unitIds,
+        IReadOnlySet<Guid> missingFiles,
         CancellationToken cancellationToken = default);
 
     /// <summary>

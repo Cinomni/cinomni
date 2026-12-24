@@ -90,6 +90,10 @@ public sealed record ExternalId(MetadataProvider Provider, string Value);
 /// off the response, not off a summary built by hand.
 /// </para>
 /// </summary>
+/// <param name="MissingFileCount">
+/// How much of the work had a file that is no longer where it was, with no other copy to play: episodes of a
+/// series, 0 or 1 for a film. None of it is counted as available, and none of it is a reason to download anything.
+/// </param>
 public sealed record WorkSummary(
     WorkId Id,
     WorkKind Kind,
@@ -108,7 +112,8 @@ public sealed record WorkSummary(
     int? RuntimeMinutes = null,
     IReadOnlyList<string>? Genres = null,
     bool AwaitingMetadata = false,
-    bool CollectionPinned = false);
+    bool CollectionPinned = false,
+    int MissingFileCount = 0);
 
 /// <summary>
 /// One page of works, with <see cref="Total"/> counting every work the viewer may see under the same filter —
@@ -119,13 +124,19 @@ public sealed record WorkPage(IReadOnlyList<WorkSummary> Items, int Total, int O
 /// <summary>
 /// Where a work stands in the library, from its rollups: a movie (or a series whose structure has not
 /// synced, with no episodes counted) is complete or absent by its asset flag; a series is complete when
-/// every counted episode has a file, partial when some do, absent when none do.
+/// every counted episode has a file, partial when some do, absent when none do. What is absent although the
+/// library knows a file of it stands apart: that file is missing from the disk, not from the library.
 /// </summary>
 public enum WorkAvailability
 {
     Complete = 1,
     Partial = 2,
+
+    /// <summary>Nothing to play, and no file the library is waiting for either.</summary>
     None = 3,
+
+    /// <summary>Nothing to play, because the file that played is not where it was.</summary>
+    Missing = 4,
 }
 
 /// <summary>Orders the paged catalog list offers. Every one ends on the work id, so pages never overlap.</summary>
@@ -186,6 +197,7 @@ public static class CatalogPaging
 /// <summary>Minimal projection of a season of a series.</summary>
 /// <param name="EpisodeCount">Episodes Catalog knows for the season; zero until they are synchronised.</param>
 /// <param name="AvailableEpisodeCount">How many of them have a file to play right now.</param>
+/// <param name="MissingFileCount">How many of them had a file that is no longer where it was.</param>
 public sealed record SeasonSummary(
     SeasonId Id,
     WorkId WorkId,
@@ -195,13 +207,16 @@ public sealed record SeasonSummary(
     int? ExpectedEpisodeCount,
     string? PosterUrl,
     int EpisodeCount = 0,
-    int AvailableEpisodeCount = 0);
+    int AvailableEpisodeCount = 0,
+    int MissingFileCount = 0);
 
 /// <summary>
 /// Minimal projection of an episode. Carries both air-date representations on purpose:
 /// <see cref="AirDate"/> is the provider's published date and the key date-based release matching
 /// (<c>Show.2026.07.28</c>) compares against, while <see cref="AirDateTime"/> is populated only when a
 /// provider supplies a timezone-aware instant and is what the unaired gate should prefer.
+/// <see cref="FileMissing"/> is only ever true of an episode without an asset: it had a file, and the file is not
+/// where it was.
 /// </summary>
 public sealed record EpisodeSummary(
     EpisodeId Id,
@@ -214,7 +229,8 @@ public sealed record EpisodeSummary(
     DateOnly? AirDate,
     DateTimeOffset? AirDateTime,
     int? RuntimeMinutes,
-    bool HasAsset);
+    bool HasAsset,
+    bool FileMissing = false);
 
 /// <summary>
 /// A season as supplied by a provider snapshot, expressed in Catalog's own vocabulary. Metadata's

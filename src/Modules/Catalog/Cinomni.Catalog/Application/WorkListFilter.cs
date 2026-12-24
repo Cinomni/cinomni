@@ -51,12 +51,15 @@ internal static class WorkListFilter
             WorkAvailability.Partial => works.Where(w =>
                 w.Kind == WorkKind.Series && w.EpisodeCount > 0
                 && w.AvailableEpisodeCount > 0 && w.AvailableEpisodeCount < w.EpisodeCount),
-            WorkAvailability.None => works.Where(w =>
-                ((w.Kind != WorkKind.Series || w.EpisodeCount == 0) && !w.HasAsset)
-                || (w.Kind == WorkKind.Series && w.EpisodeCount > 0 && w.AvailableEpisodeCount <= 0)),
+            WorkAvailability.None => NothingToPlay(works).Where(w => w.MissingFileCount <= 0),
+            WorkAvailability.Missing => NothingToPlay(works).Where(w => w.MissingFileCount > 0),
             _ => works,
         };
     }
+
+    private static IQueryable<Work> NothingToPlay(IQueryable<Work> works) => works.Where(w =>
+        ((w.Kind != WorkKind.Series || w.EpisodeCount == 0) && !w.HasAsset)
+        || (w.Kind == WorkKind.Series && w.EpisodeCount > 0 && w.AvailableEpisodeCount <= 0));
 
     /// <summary>Every order ends on the id, so equal keys never let a work sit on two pages or on none.</summary>
     public static IOrderedQueryable<Work> Order(IQueryable<Work> works, WorkSort sort) => sort switch

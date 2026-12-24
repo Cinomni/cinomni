@@ -582,6 +582,8 @@ public static class CatalogEndpoints
         seasonCount,
         episodeCount = work.EpisodeCount,
         availableEpisodeCount = work.AvailableEpisodeCount,
+        // What had a file that is no longer where it was, so a list does not call it "not downloaded".
+        missingFileCount = work.MissingFileCount,
         collectionId = work.Collection?.ToString(),
         // Whether an administrator placed it by hand. Not hidden from a member who can already see the
         // title: the pin changes nothing they are not allowed to know, and the console reads this field.
@@ -609,6 +611,7 @@ public static class CatalogEndpoints
         expectedEpisodeCount = season.ExpectedEpisodeCount,
         episodeCount = season.EpisodeCount,
         availableEpisodeCount = season.AvailableEpisodeCount,
+        missingFileCount = season.MissingFileCount,
         posterUrl = season.PosterUrl,
         posterSmallUrl = ArtworkVariants.Resize(season.PosterUrl, ArtworkSize.PosterSmall),
     };
@@ -626,6 +629,7 @@ public static class CatalogEndpoints
         airDateTime = episode.AirDateTime,
         runtimeMinutes = episode.RuntimeMinutes,
         hasAsset = episode.HasAsset,
+        fileMissing = episode.FileMissing,
     };
 
     public sealed record AddMovieRequest(string Title, int? Year, List<ExternalId>? ExternalIds, Guid? CollectionId);

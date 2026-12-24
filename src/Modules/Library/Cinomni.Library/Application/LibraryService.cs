@@ -211,8 +211,8 @@ public sealed class LibraryService(
         TakeAwayAsync(assetId, revision, static (asset, now) => asset.MarkRemoved(now), cancellationToken);
 
     /// <summary>
-    /// The asset can no longer be played. Catalog is told only about the units nothing else serves, and
-    /// only when something changed: a file that was already gone takes nothing away by being forgotten.
+    /// The asset can no longer be played. Catalog is told only about the units nothing else serves, and only
+    /// when something changed. Forgetting a file that was already gone is a change: nobody expects it back.
     /// </summary>
     private async Task TakeAwayAsync(
         Guid assetId,
@@ -229,9 +229,7 @@ public sealed class LibraryService(
             return;
         }
 
-        var wasPlayable = asset.State == MediaAssetState.Active;
-        change(asset, DateTimeOffset.UtcNow);
-        var lost = wasPlayable ? await UnitsLeftWithoutAFileAsync([asset], [], cancellationToken) : [];
+        var lost = change(asset, DateTimeOffset.UtcNow) ? await UnitsLeftWithoutAFileAsync([asset], [], cancellationToken) : [];
 
         await unitOfWork.ExecuteAsync(async token =>
         {

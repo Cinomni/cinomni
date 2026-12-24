@@ -203,6 +203,7 @@ public sealed class CatalogCommands(
         }
 
         work.HasAsset = true;
+        work.MissingFileCount = 0;
         await unitOfWork.ExecuteAsync(async token =>
         {
             await dbContext.SaveChangesAsync(token);
@@ -235,11 +236,7 @@ public sealed class CatalogCommands(
 
             if (work is not null)
             {
-                // Recount inside the transaction instead of incrementing: the rollup can then never drift
-                // away from the rows, however many fan-out commands land for one import.
-                work.AvailableEpisodeCount = await dbContext.Episodes
-                    .CountAsync(e => e.WorkId == work.Id && e.HasAsset, token);
-                work.HasAsset = work.AvailableEpisodeCount > 0;
+                await RecountAsync(work, token);
                 await dbContext.SaveChangesAsync(token);
             }
 
@@ -267,6 +264,7 @@ public sealed class CatalogCommands(
     public async Task MarkUnitsUnavailableAsync(
         Guid workId,
         IReadOnlyList<Guid> unitIds,
+        IReadOnlySet<Guid> missingFiles,
         CancellationToken cancellationToken = default)
     {
         var work = await dbContext.Works.FirstOrDefaultAsync(w => w.Id == workId, cancellationToken);
@@ -283,25 +281,34 @@ public sealed class CatalogCommands(
         {
             foreach (var episode in episodes)
             {
-                episode.MarkUnavailable();
+                episode.MarkUnavailable(missingFiles.Contains(episode.Id));
             }
 
             if (episodes.Count > 0)
             {
                 await dbContext.SaveChangesAsync(token);
-
-                // Counted from the rows, as MarkEpisodeAvailableAsync does, so the rollup cannot drift.
-                work.AvailableEpisodeCount = await dbContext.Episodes
-                    .CountAsync(e => e.WorkId == work.Id && e.HasAsset, token);
-                work.HasAsset = work.AvailableEpisodeCount > 0;
+                await RecountAsync(work, token);
             }
             else if (unitIds.Contains(workId))
             {
                 work.HasAsset = false;
+                work.MissingFileCount = missingFiles.Contains(workId) ? 1 : 0;
             }
 
             await dbContext.SaveChangesAsync(token);
         }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Counts a series' episodes from the rows, inside the transaction that changed them, instead of adding and
+    /// taking away: the rollups can then never drift, however many commands land for one import.
+    /// </summary>
+    private async Task RecountAsync(Work work, CancellationToken cancellationToken)
+    {
+        var episodes = dbContext.Episodes.Where(e => e.WorkId == work.Id);
+        work.AvailableEpisodeCount = await episodes.CountAsync(e => e.HasAsset, cancellationToken);
+        work.MissingFileCount = await episodes.CountAsync(e => e.FileMissing, cancellationToken);
+        work.HasAsset = work.AvailableEpisodeCount > 0;
     }
 
     public async Task AttachMetadataSnapshotAsync(

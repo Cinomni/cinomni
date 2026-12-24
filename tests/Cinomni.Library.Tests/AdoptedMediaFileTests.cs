@@ -135,6 +135,29 @@ public sealed class AdoptedMediaFileTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_film_is_missing_its_file_until_the_file_is_back_or_the_library_stops_expecting_it()
+    {
+        var workId = await AddMovieAsync();
+        var assetId = Uuid7.New();
+        await CommandAsync(c => c.AttachMediaFileAsync(Attach(assetId, workId, revision: 1)));
+        await CommandAsync(c => c.MarkFileMissingAsync(assetId, revision: 2));
+        await DrainAsync();
+        Assert.Equal((false, 1), await MissingAsync(workId));
+        Assert.Equal([workId], await UnitsMissingAFileAsync());
+
+        await CommandAsync(c => c.AttachMediaFileAsync(Attach(assetId, workId, revision: 3)));
+        await DrainAsync();
+        Assert.Equal((true, 0), await MissingAsync(workId));
+        Assert.Empty(await UnitsMissingAFileAsync());
+
+        await CommandAsync(c => c.MarkFileMissingAsync(assetId, revision: 4));
+        await CommandAsync(c => c.ForgetFileAsync(assetId, revision: 5));
+        await DrainAsync();
+        Assert.Equal((false, 0), await MissingAsync(workId));
+        Assert.Empty(await UnitsMissingAFileAsync());
+    }
+
+    [Fact]
     public async Task A_file_an_asset_played_before_is_not_its_current_one()
     {
         var workId = await AddMovieAsync();
@@ -196,6 +219,19 @@ public sealed class AdoptedMediaFileTests : IAsyncLifetime
         await using var scope = _provider.CreateAsyncScope();
         var work = await scope.ServiceProvider.GetRequiredService<ICatalogQuery>().GetByIdAsync(new WorkId(workId));
         return work!.HasAsset;
+    }
+
+    private async Task<(bool HasAsset, int MissingFiles)> MissingAsync(Guid workId)
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        var work = await scope.ServiceProvider.GetRequiredService<ICatalogQuery>().GetByIdAsync(new WorkId(workId));
+        return (work!.HasAsset, work.MissingFileCount);
+    }
+
+    private async Task<IReadOnlyCollection<Guid>> UnitsMissingAFileAsync()
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<ILibraryQuery>().ListUnitsMissingAFileAsync();
     }
 
     private async Task DrainAsync()

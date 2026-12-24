@@ -169,6 +169,13 @@ public interface ILibraryQuery
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// The catalog units whose file is missing from the disk and that no active asset plays: what the library is
+    /// waiting for, which is not what somebody wants downloaded.
+    /// </summary>
+    Task<IReadOnlyCollection<Guid>> ListUnitsMissingAFileAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyCollection<Guid>>([]);
+
+    /// <summary>
     /// The quality of what is currently playable for a unit (an episode, or a movie's work), so a
     /// decision about acquiring a better release can be made against it. Null when nothing is on disk
     /// for it, which is the ordinary missing case and not an error.

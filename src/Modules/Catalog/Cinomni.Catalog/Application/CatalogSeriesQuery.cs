@@ -73,13 +73,18 @@ public sealed class CatalogSeriesQuery(CatalogDbContext dbContext) : ICatalogSer
             .ToListAsync(cancellationToken);
         var counts = await Episodes(workId)
             .GroupBy(e => e.SeasonNumber)
-            .Select(g => new { Season = g.Key, Known = g.Count(), Available = g.Count(e => e.HasAsset) })
+            .Select(g => new { Season = g.Key, Known = g.Count(), Available = g.Count(e => e.HasAsset), Missing = g.Count(e => e.FileMissing) })
             .ToDictionaryAsync(g => g.Season, cancellationToken);
 
         return
         [
             .. seasons.Select(season => counts.TryGetValue(season.Number, out var count)
-                ? ToSummary(season) with { EpisodeCount = count.Known, AvailableEpisodeCount = count.Available }
+                ? ToSummary(season) with
+                {
+                    EpisodeCount = count.Known,
+                    AvailableEpisodeCount = count.Available,
+                    MissingFileCount = count.Missing,
+                }
                 : ToSummary(season)),
         ];
     }
@@ -146,5 +151,6 @@ public sealed class CatalogSeriesQuery(CatalogDbContext dbContext) : ICatalogSer
         episode.AirDate,
         episode.AirDateTime,
         episode.RuntimeMinutes,
-        episode.HasAsset);
+        episode.HasAsset,
+        episode.FileMissing);
 }
