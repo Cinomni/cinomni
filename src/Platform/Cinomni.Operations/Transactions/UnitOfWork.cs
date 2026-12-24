@@ -76,15 +76,17 @@ public static class UnitOfWorkExtensions
 
 public sealed class UnitOfWork(OperationsDbContext owner, IEnumerable<ITransactionEnlister> enlisters) : IUnitOfWork
 {
+    private int _joined;
+
     public async Task ExecuteAsync(Func<CancellationToken, Task> work, CancellationToken cancellationToken = default)
     {
         // The outbox context owns the transaction (EF manages its lifecycle); module contexts
         // share the same underlying DbTransaction on the shared connection.
         // A caller that wraps a module command and its audit line in one unit of work calls into modules
         // that open their own. Those join the outer transaction: the outer one commits or rolls back for all.
-        if (owner.Database.CurrentTransaction is not null)
+        if (owner.Database.CurrentTransaction is { } outer)
         {
-            await work(cancellationToken);
+            await JoinAsync(outer.GetDbTransaction(), work, cancellationToken);
             return;
         }
 
@@ -131,6 +133,43 @@ public sealed class UnitOfWork(OperationsDbContext owner, IEnumerable<ITransacti
                 // event, and the worker then runs them all in a single scope.
                 await enlister.ReleaseAsync();
             }
+        }
+    }
+
+    /// <summary>
+    /// Runs nested work in the transaction already open, behind a savepoint. A module may catch what its
+    /// own unit of work threw and carry on: a concurrent install that lost the unique index reads the
+    /// winner. Without the savepoint PostgreSQL refuses every later statement of the transaction.
+    /// </summary>
+    private async Task JoinAsync(
+        DbTransaction transaction, Func<CancellationToken, Task> work, CancellationToken cancellationToken)
+    {
+        var savepoint = $"joined_{++_joined}";
+        await transaction.SaveAsync(savepoint, cancellationToken);
+        try
+        {
+            await work(cancellationToken);
+            await transaction.ReleaseAsync(savepoint, cancellationToken);
+        }
+        catch
+        {
+            try
+            {
+                await transaction.RollbackAsync(savepoint, CancellationToken.None);
+            }
+            catch (Exception ended) when (ended is DbException or InvalidOperationException)
+            {
+                // A lost connection has already ended the whole transaction. The failure of the work is
+                // what the caller has to see, not that there was nothing left to roll back to.
+            }
+
+            owner.ChangeTracker.Clear();
+            foreach (var enlister in enlisters)
+            {
+                enlister.DiscardChanges();
+            }
+
+            throw;
         }
     }
 }
