@@ -401,6 +401,22 @@ public sealed class ImportJob
     }
 
     /// <summary>
+    /// Plans setting aside a file that one this job landed has replaced from a path of its own. Unlike what
+    /// <see cref="PlanOperation"/> plans, it comes after the landing and moves no file of the download.
+    /// </summary>
+    public FileOperation PlanRecycling(string replacedPath, string recyclePath)
+    {
+        if (!Matches.Any(match => match.State == ImportFileMatchState.Registered))
+        {
+            throw new InvalidOperationException($"Job {Id} has registered nothing that could have replaced a file.");
+        }
+
+        var operation = FileOperation.Plan(Id, Operations.Count, FileOperationType.Recycle, replacedPath, recyclePath);
+        Operations.Add(operation);
+        return operation;
+    }
+
+    /// <summary>
     /// Drops the history lines and operations past the given counts: what an attempt wrote that ended
     /// where the one before it did, landing nothing new. A job that looks at the same problem every hour
     /// for a week has one thing to tell, not a hundred and seventy. Called before they are ever saved.

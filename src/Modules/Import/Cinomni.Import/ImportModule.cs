@@ -11,6 +11,7 @@ using Cinomni.Import.Persistence;
 using Cinomni.Import.Probe;
 using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Messaging;
+using Cinomni.Library.Contracts;
 using Cinomni.Operations;
 using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Settings;
@@ -82,6 +83,7 @@ public static class ImportModule
         services.AddCommand<RetryImportJobCommand>(ImportCommandNames.RetryImportJob, CommandRetryPolicy.Patient);
         services.AddCommand<RepairLibraryPathsCommand>(ImportCommandNames.RepairLibraryPaths);
         services.AddCommand<DeleteWorkFilesCommand>(ImportCommandNames.DeleteWorkFiles, CommandRetryPolicy.Patient);
+        services.AddCommand<RecycleReplacedFilesCommand>(ImportCommandNames.RecycleReplacedFiles, CommandRetryPolicy.Patient);
         services.AddCommand<RedriveDueImportsCommand>(ImportCommandNames.RedriveDueImports);
         services.AddCommand<StandDownImportsCommand>(ImportCommandNames.StandDownImports);
         services.AddCommand<RetryImportByHandCommand>(ImportCommandNames.RetryImportByHand, CommandRetryPolicy.Patient);
@@ -111,6 +113,7 @@ public static class ImportModule
         services.AddScoped<LibraryPathRepair>();
         services.AddScoped<LandedFiles>();
         services.AddScoped<WorkFileRemoval>();
+        services.AddScoped<ReplacedFiles>();
         services.AddScoped<ReleaseQualityReader>();
         services.AddScoped<IImportProcessor, ImportService>();
         services.AddScoped<IImportQuery, ImportJobQuery>();
@@ -121,6 +124,7 @@ public static class ImportModule
         services.AddScoped<ICommandExhaustedHandler<RetryImportJobCommand>, RetryImportJobCommandHandler>();
         services.AddScoped<ICommandHandler<RepairLibraryPathsCommand>, RepairLibraryPathsCommandHandler>();
         services.AddScoped<ICommandHandler<DeleteWorkFilesCommand>, DeleteWorkFilesCommandHandler>();
+        services.AddScoped<ICommandHandler<RecycleReplacedFilesCommand>, RecycleReplacedFilesCommandHandler>();
 
         services.AddScoped<ICommandHandler<RedriveDueImportsCommand>, RedriveDueImportsCommandHandler>();
         services.AddScoped<ICommandHandler<StandDownImportsCommand>, StandDownImportsCommandHandler>();
@@ -133,6 +137,7 @@ public static class ImportModule
         // Consumes Downloads' DownloadCompleted → enqueue a ProcessCompletedDownload command.
         services.AddScoped<IEventHandler<DownloadCompleted>, DownloadCompletedHandler>();
         services.AddScoped<IEventHandler<WorkRemoved>, WorkRemovedHandler>();
+        services.AddScoped<IEventHandler<MediaAssetRegistered>, MediaAssetRegisteredHandler>();
 
         // Consumes the ends of an acquisition attempt → stop the imports nobody waits for any more.
         services.AddScoped<IEventHandler<AcquisitionAttemptFailed>, AcquisitionEndedHandlers>();

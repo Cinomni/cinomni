@@ -150,6 +150,27 @@ public sealed class LibraryOrganizer(ImportOptions options)
         return ConfineWithinLengthLimit(Path.Combine(options.LibraryRoot, seriesFolder, seasonFolder, fileName));
     }
 
+    /// <summary>How many same-named copies may be set aside at one instant before the next is refused instead.</summary>
+    private const int MaxRecycleCopies = 100;
+
+    /// <summary>
+    /// The recycle path for a superseded file, never one that is already taken: the bin keeps every copy it
+    /// is given. Null when there is none, and then the file stays where it is.
+    /// </summary>
+    public string? FreeRecyclePath(string existingPath, DateTimeOffset stamp, Func<string, bool> isTaken)
+    {
+        for (var copy = 1; copy <= MaxRecycleCopies; copy++)
+        {
+            var candidate = BuildRecyclePath(existingPath, stamp, copy);
+            if (candidate is null || !isTaken(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// Where a superseded file is set aside so its replacement can take its path. The stamp keeps two
     /// upgrades of the same episode from colliding in the bin — otherwise the second would overwrite

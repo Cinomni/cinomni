@@ -45,16 +45,7 @@ public sealed class LibraryPathHolders(ImportDbContext dbContext, ILibraryQuery 
     private async Task<bool> IsIdentifiedAsSomethingElseAsync(
         string path, Func<Guid?, IReadOnlyCollection<Guid>, bool> isSomethingElse, CancellationToken cancellationToken)
     {
-        var managed = await dbContext.LibraryRoots.AsNoTracking()
-            .FirstOrDefaultAsync(root => root.Kind == LibraryRootKind.Managed, cancellationToken);
-        if (managed is null || !FolderOverlap.Contains(managed.Path, path))
-        {
-            return false;
-        }
-
-        var key = LibraryFile.KeyOf(Path.GetRelativePath(managed.Path, path).Replace(Path.DirectorySeparatorChar, '/'));
-        var file = await dbContext.LibraryFiles.AsNoTracking()
-            .FirstOrDefaultAsync(row => row.RootId == managed.Id && row.PathKey == key, cancellationToken);
+        var file = await FindScannedAsync(path, cancellationToken);
         return file?.State switch
         {
             LibraryFileState.Adopting => true,
@@ -69,11 +60,7 @@ public sealed class LibraryPathHolders(ImportDbContext dbContext, ILibraryQuery 
     private async Task<bool> HasJustLandedAsSomethingElseAsync(
         string path, Func<Guid?, IReadOnlyCollection<Guid>, bool> isSomethingElse, CancellationToken cancellationToken)
     {
-        var landed = await dbContext.Matches.AsNoTracking()
-            .Where(match => match.TargetPath == path
-                && (match.State == ImportFileMatchState.Operated
-                    || match.State == ImportFileMatchState.Probed
-                    || match.State == ImportFileMatchState.Registered))
+        var landed = await LandedAt(path)
             .Join(dbContext.Jobs, match => match.ImportJobId, job => job.Id, (match, job) => new { match.AssetId, match.UnitIds, job.WorkId, job.CreatedAt })
             .OrderByDescending(landing => landing.CreatedAt)
             .FirstOrDefaultAsync(cancellationToken);
@@ -81,6 +68,65 @@ public sealed class LibraryPathHolders(ImportDbContext dbContext, ILibraryQuery 
             && isSomethingElse(landed.WorkId, landed.UnitIds)
             && await StateOfAsync(landed.AssetId, cancellationToken) is null;
     }
+
+    /// <summary>
+    /// Whether anybody has a use for the file at <paramref name="path"/> besides
+    /// <paramref name="replacedAssetId"/>, the asset that played it until another file took over: another
+    /// asset that plays it, somebody who said what it is or left it out, or an import that has landed there
+    /// and that Library has not registered yet.
+    /// </summary>
+    public async Task<bool> IsHeldByAnybodyElseAsync(
+        string path, Guid replacedAssetId, CancellationToken cancellationToken = default)
+    {
+        if ((await library.FindFilesAsync([path], cancellationToken))
+            .Any(file => file.AssetId != replacedAssetId && file.IsCurrent && IsLive(file.State)))
+        {
+            return true;
+        }
+
+        if (await FindScannedAsync(path, cancellationToken) is { } scanned && !IsWhatItLeft(scanned, replacedAssetId))
+        {
+            return true;
+        }
+
+        var landed = await LandedAt(path).Select(match => match.AssetId).Distinct().ToListAsync(cancellationToken);
+        return (await library.FindFilesOfAssetsAsync(landed, cancellationToken)).Count < landed.Count;
+    }
+
+    /// <summary>
+    /// Whether the scans know the file as that asset's, and nobody has decided anything about it since. What
+    /// a scan by itself thinks of a file the library no longer plays is only a proposal, and it changes with
+    /// what else there is.
+    /// </summary>
+    private static bool IsWhatItLeft(LibraryFile file, Guid replacedAssetId) =>
+        file.AssetId == replacedAssetId && file.State switch
+        {
+            LibraryFileState.Registered => true,
+            LibraryFileState.Duplicate or LibraryFileState.NeedsReview or LibraryFileState.Matched => !file.MatchLocked,
+            _ => false,
+        };
+
+    /// <summary>What the scans have on record about a path of Cinomni's own library.</summary>
+    private async Task<LibraryFile?> FindScannedAsync(string path, CancellationToken cancellationToken)
+    {
+        var managed = await dbContext.LibraryRoots.AsNoTracking()
+            .FirstOrDefaultAsync(root => root.Kind == LibraryRootKind.Managed, cancellationToken);
+        if (managed is null || !FolderOverlap.Contains(managed.Path, path))
+        {
+            return null;
+        }
+
+        var key = LibraryFile.KeyOf(Path.GetRelativePath(managed.Path, path).Replace(Path.DirectorySeparatorChar, '/'));
+        return await dbContext.LibraryFiles.AsNoTracking()
+            .FirstOrDefaultAsync(row => row.RootId == managed.Id && row.PathKey == key, cancellationToken);
+    }
+
+    private IQueryable<ImportFileMatch> LandedAt(string path) =>
+        dbContext.Matches.AsNoTracking()
+            .Where(match => match.TargetPath == path
+                && (match.State == ImportFileMatchState.Operated
+                    || match.State == ImportFileMatchState.Probed
+                    || match.State == ImportFileMatchState.Registered));
 
     private async Task<MediaAssetState?> StateOfAsync(Guid assetId, CancellationToken cancellationToken) =>
         (await library.FindFilesOfAssetsAsync([assetId], cancellationToken)).FirstOrDefault()?.State;

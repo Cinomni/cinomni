@@ -58,8 +58,8 @@ public sealed class LibraryService(
         await unitOfWork.ExecuteAsync(async token =>
         {
             // In the same transaction as the arrival: an episode served by two active assets is one the
-            // library would offer twice, and the older file is already in the recycle folder by now, so
-            // the second offer plays nothing. Saved first, on its own: the replacement usually takes the
+            // library would offer twice, and the older file is in the recycle folder by now or goes there
+            // next, so the second offer plays nothing. Saved first, on its own: the replacement usually takes the
             // very path the version it replaces names, and only a retired version stops holding that
             // path — an insert ordered ahead of the retirement would collide with it.
             foreach (var previous in superseded)

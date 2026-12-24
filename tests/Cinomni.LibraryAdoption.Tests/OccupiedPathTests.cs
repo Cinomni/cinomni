@@ -60,7 +60,7 @@ public sealed class OccupiedPathTests : IAsyncLifetime
         // The next one of the same episode replaces its own, under the name it already has.
         await _lab.FinishEpisodesAsync(_line, [_parts[0]], "Northern.Line.S01E01.2160p.WEB.x265-NEW.mkv");
         Assert.Equal((beside, First), (await _lab.PlayedForAsync(_parts[0]), await _lab.PlayedForAsync(_parts[1])));
-        Assert.EndsWith(Path.GetFileName(beside), Assert.Single(SetAside()), StringComparison.Ordinal);
+        Assert.EndsWith(Path.GetFileName(beside), Assert.Single(_lab.SetAside()), StringComparison.Ordinal);
         Assert.Equal(before, await File.ReadAllTextAsync(_lab.Managed.PathOf(First)));
         await _lab.AssertCatalogueAgreesWithLibraryAsync();
         await _lab.AssertNothingWasDownloadedAsync();
@@ -247,8 +247,5 @@ public sealed class OccupiedPathTests : IAsyncLifetime
         Assert.Equal(LibraryScanState.Completed, (await _lab.ScanAsync(_managed)).State);
     }
 
-    private IReadOnlyList<string> SetAside() =>
-        Directory.Exists(_lab.Managed.PathOf(".recycle")) ? Directory.GetFiles(_lab.Managed.PathOf(".recycle")) : [];
-
-    private void AssertNothingWasSetAside() => Assert.Empty(SetAside());
+    private void AssertNothingWasSetAside() => Assert.Empty(_lab.SetAside());
 }

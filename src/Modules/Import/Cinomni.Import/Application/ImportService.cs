@@ -647,28 +647,6 @@ public sealed class ImportService(
         || await library.FindActiveByPathAsync(path, cancellationToken) is not null;
 
     /// <summary>
-    /// The recycle path for a superseded file, never one that is already taken: the bin keeps every copy
-    /// it is given. Stamped from the job, not the clock, so a re-drive composes the same candidates in
-    /// the same order.
-    /// </summary>
-    private string? FreeRecyclePath(string existingPath, DateTimeOffset stamp)
-    {
-        for (var copy = 1; copy <= MaxRecycleCopies; copy++)
-        {
-            var candidate = organizer.BuildRecyclePath(existingPath, stamp, copy);
-            if (candidate is null || !fileSystem.FileExists(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>How many same-named copies one job may set aside at one instant before it refuses instead.</summary>
-    private const int MaxRecycleCopies = 100;
-
-    /// <summary>
     /// Moves whatever already sits at a landing's target path into the recycle folder, as a recorded,
     /// recoverable operation of its own. The path is clear afterwards when the answer says so — including
     /// the ordinary case of there having been nothing there at all, which sets nothing aside.
@@ -739,7 +717,8 @@ public sealed class ImportService(
                 return (false, null);
             }
 
-            recyclePath = FreeRecyclePath(landing.TargetPath, job.CreatedAt);
+            // Stamped from the job, not the clock, so a re-drive composes the same candidates in the same order.
+            recyclePath = organizer.FreeRecyclePath(landing.TargetPath, job.CreatedAt, fileSystem.FileExists);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

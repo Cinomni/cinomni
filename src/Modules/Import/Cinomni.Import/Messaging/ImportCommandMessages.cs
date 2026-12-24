@@ -13,6 +13,8 @@ public static class ImportCommandNames
 
     public const string DeleteWorkFiles = "import.delete-work-files";
 
+    public const string RecycleReplacedFiles = "import.recycle-replaced-files";
+
     public const string PurgeRecycle = "import.purge-recycle";
 
     public const string EnqueueLibraryScans = "import.enqueue-library-scans";
@@ -77,6 +79,12 @@ public sealed record RetryImportJobCommand(Guid ImportJobId) : ICommand;
 
 /// <summary>Deletes the library files of a work removed from the catalog together with its files.</summary>
 public sealed record DeleteWorkFilesCommand(Guid WorkId) : ICommand;
+
+/// <summary>
+/// Sets aside the files that an import has replaced from paths of their own, now that the library plays
+/// <paramref name="AssetId"/> instead. Idempotent by <c>recycle-replaced-files:{assetId}</c>.
+/// </summary>
+public sealed record RecycleReplacedFilesCommand(Guid AssetId) : ICommand;
 
 /// <summary>
 /// Empties the recycle folder of what has stayed past the retention window an administrator opted into.

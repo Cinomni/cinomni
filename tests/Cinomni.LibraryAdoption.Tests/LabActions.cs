@@ -175,6 +175,10 @@ internal static class LabActions
             : Path.GetRelativePath(lab.Managed.Root, asset.CurrentVersion!.FullPath).Replace(Path.DirectorySeparatorChar, '/');
     }
 
+    /// <summary>What is in the recycle folder of Cinomni's own library.</summary>
+    public static IReadOnlyList<string> SetAside(this LibraryLab lab) =>
+        Directory.Exists(lab.Managed.PathOf(".recycle")) ? Directory.GetFiles(lab.Managed.PathOf(".recycle")) : [];
+
     /// <summary>
     /// The catalogue and the library say the same of every film and every episode: what is available has a
     /// file that is there, and what is missing a file is what the library still waits for.

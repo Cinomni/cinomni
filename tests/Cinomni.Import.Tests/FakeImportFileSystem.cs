@@ -193,6 +193,12 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
         return Task.CompletedTask;
     }
 
+    /// <summary>Runs right before a file is moved. What it throws is what goes wrong with the disk, or the process.</summary>
+    public Action? BeforeMove { get; set; }
+
+    /// <summary>Runs once a file has been moved, before anybody can write that down.</summary>
+    public Action? AfterMove { get; set; }
+
     /// <summary>Every file set aside to make room for a replacement, as (from, to).</summary>
     public List<(string From, string To)> Moved { get; } = [];
 
@@ -204,6 +210,8 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
             return Task.CompletedTask;
         }
 
+        BeforeMove?.Invoke();
+
         // Like the real adapter: never over a file that is already there.
         if (_files.ContainsKey(toPath))
         {
@@ -214,6 +222,7 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
         _files[toPath] = size;
         _fingerprints[toPath] = Fingerprint(fromPath);
         Moved.Add((fromPath, toPath));
+        AfterMove?.Invoke();
         return Task.CompletedTask;
     }
 }
