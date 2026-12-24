@@ -7,9 +7,10 @@ responsible for using it only with content you have the right to download and st
 
 ### Can I use it without downloading anything, just to play my existing files?
 
-Cinomni is built around acquisition: a title enters the library by being added, and a file becomes
-playable by being imported. Scanning an existing folder of media into the library is not a feature of
-the current version.
+Yes. Install with `scripts/init-env.sh --playback-only` and add the folder from **Console → Library
+folders** (`docker-compose.media.yml` mounts it read-only). See
+[Adopt an existing library](administration/adopt-an-existing-library.md) and
+[Installation](getting-started/installation.md#playback-only).
 
 ### Do I need a VPN?
 

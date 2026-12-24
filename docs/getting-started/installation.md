@@ -8,16 +8,19 @@ Before you start, check the [requirements](requirements.md), especially the stor
 
 ## 1. Get the compose files
 
-Either download `docker-compose.yml` and `.env.example` from the
-[latest release](https://github.com/Cinomni/cinomni/releases), or clone the repository:
+Either clone the repository:
 
 ```bash
 git clone https://github.com/cinomni/cinomni.git
 cd cinomni
 ```
 
-A clone also gives you the optional overlays (`docker-compose.vpn.yml`, `docker-compose.hwaccel.yml`,
-`docker-compose.nvidia.yml`).
+or download these files from the [latest release](https://github.com/Cinomni/cinomni/releases) into one
+empty folder and work there: `docker-compose.yml`, `init-env.sh`, `env.example` and the overlays you
+use (`docker-compose.playback-only.yml`, `docker-compose.media.yml`, `docker-compose.vpn.yml`,
+`docker-compose.hwaccel.yml`, `docker-compose.nvidia.yml`, `docker-compose.dns.yml`). Where this guide
+says `scripts/init-env.sh`, run `sh ./init-env.sh` from that folder, and where it says `.env.example`,
+use `env.example`.
 
 ## 2. Create `.env`
 
@@ -30,11 +33,16 @@ scripts/init-env.sh --playback-only                      # you only want to play
 scripts/init-env.sh --acquisition --egress direct        # you also want Cinomni to find and download titles
 ```
 
+Add `--media <folder>` (the full path of a folder of films and series that already exists) to read it where
+it is, read-only. The script refuses a folder that is, holds or sits inside the data folder, and writes
+`docker-compose.media.yml` into `COMPOSE_FILE`.
+
 Run it without options from a terminal and it asks. `--acquisition` always needs `--egress direct` or
 `--egress vpn` (read the box below first): it is a decision, so there is no default. The file is readable by
 its owner only. **Keep a copy away from this machine**: it holds the key stored credentials are encrypted
-with. The script prints the next steps; steps 3 and 4 below are then already done and you can go to
-[First run](first-run.md). Without the script, copy the example and fill it in by hand:
+with. The script prints the next steps. Step 3 below is already done: it created the folders, owned by the
+account it wrote to `.env`, so do **not** run the `chown` of step 3. Go on with step 4 (Start it). Without
+the script, copy the example and fill it in by hand:
 
 ```bash
 cp .env.example .env
@@ -46,16 +54,16 @@ If you do not want Cinomni to download anything, `--playback-only` selects `dock
 (through `COMPOSE_FILE` in `.env`, so a plain `docker compose up -d` is enough). Only PostgreSQL and the
 application start: no torrent sidecar, no indexer egress guard and no FlareSolverr. Cinomni reports itself
 healthy without them and anything that would need a download engine says it is not set up instead of
-failing. By hand:
+failing. By hand, put this line in `.env`:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.playback-only.yml up -d
+COMPOSE_FILE=docker-compose.yml:docker-compose.playback-only.yml
 ```
 
 Compose still insists on a value for `CINOMNI_TORRENT_EGRESS` and `CINOMNI_SIDECAR_CONTROL_TOKEN`, because
 it reads every file before it merges them. Neither names anything that runs in this mode, so put
 `CINOMNI_TORRENT_EGRESS=none` and any text for the token in `.env`; the script does this for you. To
-download later, take the overlay out, set a real egress decision and generate a token. Nothing in the
+download later, take the overlay out of `COMPOSE_FILE`, set a real egress decision and generate a token. Nothing in the
 database changes between the two.
 
 Three values have no default, and `docker compose up` refuses to start until each one is set (the script sets all three):
@@ -70,7 +78,7 @@ Strongly recommended as well:
 
 | Variable | Why |
 |---|---|
-| `CINOMNI_SECRET_KEY` | Encrypts the credentials you store in Cinomni (indexer passwords and API keys, metadata keys). Without it Cinomni refuses to store any credential. Generate one with `openssl rand -base64 32` and keep it as safe as the database password: losing it makes every stored credential unreadable. |
+| `CINOMNI_SECRET_KEY` | Encrypts the credentials you store in Cinomni (indexer passwords and API keys, metadata keys) and the authenticator secret of two-step sign-in. Without it Cinomni refuses to store any credential and nobody can turn two-step sign-in on. Generate one with `openssl rand -base64 32` and keep it as safe as the database password: losing it makes every stored credential unreadable. The script sets it. |
 | `TZ` | Your time zone, for example `Europe/Madrid`. |
 | `TMDB_API_KEY` | Needed to search for movies. It can also be entered later in the console. |
 
@@ -84,6 +92,8 @@ Every other variable is documented in `.env.example` itself and in
 [DEPLOYMENT.md §3](../../DEPLOYMENT.md#3-settings).
 
 ## 3. Prepare the media directory
+
+Skip this step if you used `scripts/init-env.sh`: it created the folders for the account it wrote to `.env`.
 
 The containers run as user and group `1654`, never as root. The data directory must belong to that
 account:
@@ -114,28 +124,36 @@ purpose: complete the [first run](first-run.md) before you make it reachable fro
 
 ## Optional overlays
 
-Overlays are extra compose files added with another `-f`. Use the same list of files for every
-`docker compose` command afterwards.
+Overlays are extra compose files. List them all once, on one line, in `.env`, and a plain
+`docker compose up -d` is always right:
+
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.playback-only.yml:docker-compose.media.yml
+```
+
+The separator is `:` (`;` on Windows). `scripts/init-env.sh` writes this line for the overlays it knows
+(playback only, VPN, media). Add the others to it yourself. **A `-f` on the command line replaces
+`COMPOSE_FILE`; it does not add to it.** If you use `-f`, name every file, the playback-only one included:
+without it the torrent sidecar, FlareSolverr and the egress guard start.
 
 | Overlay | Adds | Guide |
 |---|---|---|
+| `docker-compose.playback-only.yml` | Play what you have: no torrent engine, no indexer egress guard, no FlareSolverr | [Playback only](#playback-only) |
 | `docker-compose.vpn.yml` | The torrent engine sealed inside a VPN tunnel | [Downloads](../administration/downloads.md) |
 | `docker-compose.hwaccel.yml` | Intel/AMD GPU transcoding (VAAPI, Quick Sync) | [Transcoding](../administration/transcoding.md) |
 | `docker-compose.nvidia.yml` | NVIDIA GPU transcoding (NVENC) | [Transcoding](../administration/transcoding.md) |
 | `docker-compose.media.yml` | Read films and series you already have, mounted read-only | [Adopt an existing library](../administration/adopt-an-existing-library.md) |
+| `docker-compose.dns.yml` | Resolve indexer and metadata hosts through public resolvers | [Indexers](../administration/indexers.md#safety) |
 | `docker-compose.build.yml` | Build every image from the source checkout instead of pulling | [CONTRIBUTING.md](../../CONTRIBUTING.md) |
 
-For example, with a VPN:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.vpn.yml up -d
-```
+`docker-compose.build.yml` is the exception: it is for a source checkout, and is given with `-f`
+(see [Upgrading](../administration/upgrading.md#building-from-source)).
 
 ## Stopping and removing
 
 ```bash
 docker compose down        # stop; everything is kept
-docker compose down -v     # stop and DELETE the database, backup and transcode volumes
+docker compose down -v     # stop and DELETE the database, backup and transcode volumes (copy backups out first)
 ```
 
 Your media under `data/` is never touched by either command.

@@ -22,7 +22,7 @@ fix it. **Later** leaves a step alone without hiding it, and **Take up again** b
 media**. The acquisition steps are left out of the list at once and nothing is removed; **Add downloading
 back to the list** undoes it. An installation started with the
 [playback-only overlay](../getting-started/installation.md#playback-only) never needs the download engine.
-Put your files under `data/library` and add them from **Console → Imports**.
+Put your files under `data/library` and review and add them from **Console → Library folders** (the entry *Cinomni library*), or mount a folder you already have with `docker-compose.media.yml` (see [Adopt an existing library](../administration/adopt-an-existing-library.md)).
 
 An administrator who opens Home with an empty library finds a link to this checklist there; a member sees
 that the library is still being set up.
@@ -49,7 +49,7 @@ Work through this list in order. Each step switches on part of the pipeline; non
 to start the application, and none of it applies to a playback-only installation.
 
 1. **Metadata.** Under **Console → Settings → Metadata**, enter a TMDB API key (movies need it) and a
-   TheTVDB key (series need it for their seasons and episodes), unless you set them in `.env`. Keys
+   TheTVDB key (it gives series their seasons and episodes; without it TVmaze is used), unless you set them in `.env`. Keys
    entered here are stored encrypted, so `CINOMNI_SECRET_KEY` must be set.
 2. **Indexers.** Under **Console → Indexers**, add at least one place to search for releases. See
    [Indexers](../administration/indexers.md).
@@ -76,10 +76,11 @@ approval. See [Users and access](../administration/users-and-access.md).
 ## 7. Before you rely on it
 
 - Protect your own account with [two-factor sign-in](../user-guide/account.md), and store the
-  recovery codes somewhere safe.
+  recovery codes somewhere safe. It needs `CINOMNI_SECRET_KEY` to be set; the setup checklist says so
+  when it is not.
 - Read [Backup and restore](../administration/backup-and-restore.md). Cinomni backs up its database
   every day and can check each backup for you; your media files are yours to back up.
-- Past the first week, the **Activity** page under Administration lists who changed what.
+- Past the first week, **Console → Activity** lists who changed what.
 - If people will reach Cinomni from outside the server, read
   [Networking and reverse proxies](../administration/networking.md) first.
 
