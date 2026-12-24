@@ -69,6 +69,85 @@ public sealed class PlaybackHttpTests
         }
     }
 
+    /// <summary>
+    /// What a viewer whose account is full can do from the device in their hand: see which of their own streams
+    /// holds the slot, end it and play. The other device is told, and does not take the slot back by itself.
+    /// </summary>
+    [Fact]
+    public async Task A_viewer_ends_their_own_stream_from_another_device_and_nobody_elses()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "cinomni-playback-http", Guid.NewGuid().ToString("N"));
+        await using var app = await StartAsync($"{Database}_own_streams", root);
+        try
+        {
+            var other = await RequestsHttpTests.SignedInClientAsync(app); // an administrator, who sees no more here
+            var member = await MemberClientAsync(app);
+            var asset = await RegisterAssetAsync(app);
+            var session = await SessionIdAsync(await member.PostAsJsonAsync("/api/playback/sessions", Transcoding(asset)));
+            var othersSession = await SessionIdAsync(
+                await other.PostAsJsonAsync("/api/playback/sessions", Transcoding(await RegisterAssetAsync(app))));
+
+            using (var held = JsonDocument.Parse(await member.GetStringAsync("/api/playback/streams")))
+            {
+                var stream = Assert.Single(held.RootElement.EnumerateArray());
+                Assert.Equal(session, stream.GetProperty("sessionId").GetGuid());
+                Assert.Equal(asset, stream.GetProperty("assetId").GetGuid());
+                Assert.False(stream.GetProperty("isPaused").GetBoolean());
+                Assert.InRange(stream.GetProperty("silentSeconds").GetInt32(), 0, 60);
+                Assert.True(stream.TryGetProperty("startedAt", out _));
+            }
+
+            // Not theirs to end, and nothing says that it exists.
+            Assert.Equal(HttpStatusCode.NoContent, (await member.DeleteAsync($"/api/playback/streams/{othersSession}")).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, (await ReportAsync(other, othersSession)).StatusCode);
+
+            Assert.Equal(HttpStatusCode.NoContent, (await member.DeleteAsync($"/api/playback/streams/{session}")).StatusCode);
+            using (var held = JsonDocument.Parse(await member.GetStringAsync("/api/playback/streams")))
+            {
+                Assert.Empty(held.RootElement.EnumerateArray());
+            }
+
+            var told = await ReportAsync(member, session);
+            Assert.Equal(HttpStatusCode.OK, told.StatusCode);
+            using (var answer = JsonDocument.Parse(await told.Content.ReadAsStringAsync()))
+            {
+                Assert.True(answer.RootElement.GetProperty("streamEnded").GetBoolean());
+            }
+
+            var automatic = await member.PostAsJsonAsync("/api/playback/sessions", Transcoding(asset, continues: new { sessionId = session, automatic = true }));
+            Assert.Equal(HttpStatusCode.Conflict, automatic.StatusCode);
+            using (var refusal = JsonDocument.Parse(await automatic.Content.ReadAsStringAsync()))
+            {
+                Assert.Equal(PlaybackErrors.StreamEnded, refusal.RootElement.GetProperty("error").GetString());
+                Assert.False(string.IsNullOrWhiteSpace(refusal.RootElement.GetProperty("message").GetString()));
+            }
+
+            // Asked for by the viewer it starts, and at the limit it can still give way to the next one.
+            var again = await SessionIdAsync(
+                await member.PostAsJsonAsync("/api/playback/sessions", Transcoding(asset, continues: new { sessionId = session })));
+            await SessionIdAsync(
+                await member.PostAsJsonAsync("/api/playback/sessions", Transcoding(asset, continues: new { sessionId = again })));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    private static async Task<Guid> SessionIdAsync(HttpResponseMessage started)
+    {
+        Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+        using var ticket = JsonDocument.Parse(await started.Content.ReadAsStringAsync());
+        return ticket.RootElement.GetProperty("sessionId").GetGuid();
+    }
+
+    private static Task<HttpResponseMessage> ReportAsync(HttpClient client, Guid session) => client.PostAsJsonAsync(
+        $"/api/playback/sessions/{session}/progress",
+        new { positionTicks = TimeSpan.FromMinutes(20).Ticks, durationTicks = 0, isPaused = false, isHidden = false });
+
     [Fact]
     public async Task A_file_that_is_not_on_disk_is_a_422_with_its_own_code_and_opens_no_session()
     {
@@ -799,10 +878,11 @@ public sealed class PlaybackHttpTests
     }
 
     /// <summary>A client that cannot play the stored h264, so the plan has to transcode.</summary>
-    private static object Transcoding(Guid assetId) => new
+    private static object Transcoding(Guid assetId, object? continues = null) => new
     {
         assetId,
         capability = new { containers = new[] { "matroska" }, videoCodecs = new[] { "vp9" }, audioCodecs = new[] { "aac" } },
+        continues,
     };
 
     private static async Task<Guid> RegisterAssetAsync(

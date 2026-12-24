@@ -14,14 +14,16 @@ public interface IPlaybackSessionCommands
     /// Plans how to deliver <paramref name="assetId"/> to a client with the given capabilities
     /// (DirectPlay/Remux/Transcode, explained), opens a session and returns the ticket. Fails if the
     /// asset is unknown, or if <paramref name="preferences"/> names a track or quality the file does
-    /// not have.
+    /// not have. <paramref name="continues"/> is the viewer's session this one takes over from: it is ended
+    /// first, so it never stands in the way of its own replacement.
     /// </summary>
     Task<Result<PlaybackTicket>> RequestPlaybackAsync(
         Viewer viewer,
         Guid assetId,
         ClientCapability capability,
         PlaybackPreferences? preferences = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        PlaybackContinuation? continues = null);
 
     /// <summary>
     /// Reports the client's position (and pause state) for a session: advances the finite-state
@@ -31,15 +33,23 @@ public interface IPlaybackSessionCommands
     /// one that wrote the position a moment ago.
     /// No-op for a session that is not the viewer's or already terminal. Access to the title is checked
     /// again on every report: a viewer who may no longer see it has the session closed instead.
+    /// <paramref name="isHidden"/> says whether the player's page is out of sight, where a browser slows it down
+    /// or suspends it; null when the client does not say.
     /// </summary>
-    Task ReportProgressAsync(
+    /// <returns>
+    /// False when the viewer's stream is over, although nothing went wrong with it: the player was silent for too
+    /// long, or it was ended from elsewhere. The position is kept all the same. A player that wants to go on asks
+    /// for a new session.
+    /// </returns>
+    Task<bool> ReportProgressAsync(
         Viewer viewer,
         PlaybackSessionId sessionId,
         long positionTicks,
         long durationTicks,
         bool isPaused,
         CancellationToken cancellationToken = default,
-        long? sequence = null);
+        long? sequence = null,
+        bool? isHidden = null);
 
     /// <summary>
     /// Records that the viewer switched subtitles in the player (null: off), so the next session of the
@@ -75,6 +85,12 @@ public interface IPlaybackSessionCommands
 
     /// <summary>Ends a session (client stopped). No-op if it is not the user's or already terminal.</summary>
     Task StopPlaybackAsync(Guid userId, PlaybackSessionId sessionId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Ends one of the viewer's own streams from another of their devices. The same as a stop, except that the
+    /// player it is taken from does not get it back by itself. No-op if it is not the user's or already terminal.
+    /// </summary>
+    Task EndStreamAsync(Guid userId, PlaybackSessionId sessionId, CancellationToken cancellationToken = default);
 }
 
 /// <summary>Read model of playback sessions and resume progress.</summary>
@@ -89,6 +105,12 @@ public interface IPlaybackQuery
         Viewer viewer,
         PlaybackSessionId sessionId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The viewer's own streams that take up one of the conversions the server or the account may run, the one
+    /// started last first. Never anybody else's, whoever asks.
+    /// </summary>
+    Task<IReadOnlyList<HeldStreamView>> GetHeldStreamsAsync(Guid userId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// The viewer's own resume state for one file. A file of a title the viewer may not see, and a row

@@ -114,6 +114,10 @@ public sealed class ApiAuthorizationTests
         "POST /api/playback/sessions",
         "POST /api/playback/sessions/{id}/progress",
         "POST /api/playback/sessions/{id}/stop",
+        // Your own streams that hold a slot, and ending one of them: both resolve the caller from the principal,
+        // so another account's stream is neither listed nor touched.
+        "GET /api/playback/streams",
+        "DELETE /api/playback/streams/{sessionId}",
         "GET /api/playback/sessions/{id}",
         "GET /api/playback/sessions/{id}/stream",
         "GET /api/playback/sessions/{id}/hls/{file}",

@@ -16,6 +16,9 @@ public enum TranscodeAdmission
     AccountFull = 3,
 }
 
+/// <summary>One of an account's streams, and how long nothing has been heard from its player.</summary>
+public sealed record HeldSlot(Guid SessionId, TimeSpan Silent);
+
 /// <summary>How a transcode process ended on its own: its exit code and the end of its stderr.</summary>
 public sealed record TranscodeExit(Guid SessionId, int ExitCode, string Diagnostics);
 
@@ -170,15 +173,33 @@ public sealed class ActiveTranscodes(
         }
     }
 
-    /// <summary>Someone is still watching: a progress report or a segment request for this session.</summary>
-    public void Touch(Guid sessionId)
+    /// <summary>
+    /// Someone is still watching: a progress report or a segment request for this session.
+    /// <paramref name="onScreen"/> is what a report says about its page; a request that says nothing about it
+    /// leaves what was last said.
+    /// </summary>
+    public void Touch(Guid sessionId, bool? onScreen = null)
     {
         lock (_gate)
         {
             if (_entries.TryGetValue(sessionId, out var entry))
             {
                 entry.LastSeen = clock.GetUtcNow();
+                entry.OnScreen = onScreen ?? entry.OnScreen;
             }
+        }
+    }
+
+    /// <summary>The account's streams, each with a slot of its own, the one started last first.</summary>
+    public IReadOnlyList<HeldSlot> HeldBy(Guid userId)
+    {
+        var now = clock.GetUtcNow();
+        lock (_gate)
+        {
+            return [.. _entries
+                .Where(pair => pair.Value.UserId == userId)
+                .OrderByDescending(pair => pair.Value.AdmittedAt)
+                .Select(pair => new HeldSlot(pair.Key, now - pair.Value.LastSeen))];
         }
     }
 
@@ -199,13 +220,61 @@ public sealed class ActiveTranscodes(
         await StopAndReclaimAsync(sessionId, entry);
     }
 
-    /// <summary>The sessions nothing has asked for within <see cref="PlaybackOptions.TranscodeIdleTimeout"/>.</summary>
+    /// <summary>
+    /// The sessions nothing has asked for in longer than a living player goes without asking: a page on the
+    /// screen reports every ten seconds, and any other may be suspended by its browser, which is what
+    /// <see cref="PlaybackOptions.TranscodeIdleTimeout"/> is for.
+    /// </summary>
     public IReadOnlyList<Guid> Idle()
     {
-        var cutoff = IdleCutoff();
+        var now = clock.GetUtcNow();
         lock (_gate)
         {
-            return [.. _entries.Where(pair => pair.Value.LastSeen < cutoff).Select(pair => pair.Key)];
+            return [.. _entries.Where(pair => IsIdle(pair.Value, now)).Select(pair => pair.Key)];
+        }
+    }
+
+    /// <summary>
+    /// Ends the stream that has been silent longest among those whose player was on the screen and has said
+    /// nothing for <see cref="PlaybackOptions.OnScreenSilence"/>, chosen and taken out under one lock. For a slot
+    /// somebody is waiting for; <paramref name="record"/> saves why it ended, and the sweep keeps out until then.
+    /// </summary>
+    /// <param name="userId">Whose streams to look among, or null for everybody's.</param>
+    /// <returns>The session ended, or null when no player has died.</returns>
+    public async Task<Guid?> EndSilentAsync(Guid? userId, Func<Guid, Task> record)
+    {
+        var cutoff = clock.GetUtcNow() - PlaybackOptions.OnScreenSilence;
+        Guid sessionId;
+        Entry entry;
+        lock (_gate)
+        {
+            var silent = _entries
+                .Where(pair => pair.Value.OnScreen && pair.Value.LastSeen < cutoff && (userId is null || pair.Value.UserId == userId))
+                .OrderBy(pair => pair.Value.LastSeen)
+                .Take(1)
+                .ToList();
+            if (silent.Count == 0)
+            {
+                return null;
+            }
+
+            (sessionId, entry) = silent[0];
+            _entries.Remove(sessionId);
+            _closing.Add(sessionId);
+        }
+
+        try
+        {
+            await StopAndReclaimAsync(sessionId, entry);
+            await record(sessionId);
+            return sessionId;
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _closing.Remove(sessionId);
+            }
         }
     }
 
@@ -227,11 +296,10 @@ public sealed class ActiveTranscodes(
     /// <returns><c>true</c> when it was idle and has been ended.</returns>
     public async Task<bool> EndIfIdleAsync(Guid sessionId)
     {
-        var cutoff = IdleCutoff();
         Entry? entry;
         lock (_gate)
         {
-            if (!_entries.TryGetValue(sessionId, out entry) || entry.LastSeen >= cutoff)
+            if (!_entries.TryGetValue(sessionId, out entry) || !IsIdle(entry, clock.GetUtcNow()))
             {
                 return false;
             }
@@ -348,7 +416,12 @@ public sealed class ActiveTranscodes(
         }
     }
 
-    private DateTimeOffset IdleCutoff() => clock.GetUtcNow() - options.TranscodeIdleTimeout;
+    /// <summary>
+    /// A player last seen on the screen needs only the floor under the idle timeout: it is never slowed down, and
+    /// that is twelve reports missed. Nobody is waiting for the slot here, so a short network cut is ridden out.
+    /// </summary>
+    private bool IsIdle(Entry entry, DateTimeOffset now) =>
+        now - entry.LastSeen > (entry.OnScreen ? PlaybackOptions.MinimumTranscodeIdleTimeout : options.TranscodeIdleTimeout);
 
     private async Task StopAndReclaimAsync(Guid sessionId, Entry? entry)
     {
@@ -388,6 +461,12 @@ public sealed class ActiveTranscodes(
         public DateTimeOffset AdmittedAt { get; } = admittedAt;
 
         public DateTimeOffset LastSeen { get; set; } = lastSeen;
+
+        /// <summary>
+        /// Whether the player's last report said its page is on the screen. False until one does: a stream
+        /// adopted after a restart, or a client that does not say, gets the whole idle timeout.
+        /// </summary>
+        public bool OnScreen { get; set; }
 
         public IRunningTranscode? Process { get; set; }
 

@@ -89,7 +89,26 @@ public enum PlaybackEndReason
     /// it ran out of the memory it was given.
     /// </summary>
     ResourceKilled = 10,
+
+    /// <summary>The viewer ended it from another of their devices or tabs, to free the slot it held.</summary>
+    EndedElsewhere = 11,
 }
+
+/// <summary>
+/// The session a player is moving on from when it asks for a new one: another quality or sound, a jump outside
+/// what is prepared, a stream that dropped.
+/// </summary>
+/// <param name="IsAutomatic">
+/// The player is asking by itself, to get a dropped stream back, and not because its viewer chose something.
+/// </param>
+public sealed record PlaybackContinuation(PlaybackSessionId SessionId, bool IsAutomatic = false);
+
+/// <summary>
+/// One of the viewer's own streams that takes up a slot: what it plays, whether it is paused, and how long the
+/// server has heard nothing from its player.
+/// </summary>
+public sealed record HeldStreamView(
+    PlaybackSessionId SessionId, Guid AssetId, bool IsPaused, DateTimeOffset StartedAt, TimeSpan Silent);
 
 /// <summary>The lifecycle of an FFmpeg transcode job (isolated process; a failure never takes down the server).</summary>
 public enum TranscodeState

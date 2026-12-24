@@ -44,7 +44,8 @@ public static class PlaybackEndpoints
             }
 
             var result = await commands.RequestPlaybackAsync(
-                viewer, body.AssetId, body.Capability, body.Preferences, cancellationToken);
+                viewer, body.AssetId, body.Capability, body.Preferences, cancellationToken,
+                body.Continues is { } earlier ? new PlaybackContinuation(new PlaybackSessionId(earlier.SessionId), earlier.Automatic) : null);
             if (result.IsFailure)
             {
                 var envelope = new { error = result.Error.Code, message = result.Error.Message };
@@ -65,6 +66,9 @@ public static class PlaybackEndpoints
                         httpContext.Response.Headers.RetryAfter =
                             ((int)TranscodeReaper.Interval.TotalSeconds).ToString(CultureInfo.InvariantCulture);
                         return Results.Json(envelope, statusCode: StatusCodes.Status503ServiceUnavailable);
+                    case PlaybackErrors.StreamEnded:
+                        // The viewer's own later decision stands until they say otherwise.
+                        return Results.Conflict(envelope);
                     case PlaybackErrors.Preparing:
                         // Not now, but not a refusal of this viewer either: the file is being prepared, and
                         // the message says for how long.
@@ -89,10 +93,11 @@ public static class PlaybackEndpoints
                 return Results.Unauthorized();
             }
 
-            await commands.ReportProgressAsync(
+            var hasStream = await commands.ReportProgressAsync(
                 viewer, new PlaybackSessionId(id), body.PositionTicks, body.DurationTicks, body.IsPaused, cancellationToken,
-                body.Sequence);
-            return Results.NoContent();
+                body.Sequence, body.IsHidden);
+            // The report itself went well either way: the position is kept.
+            return hasStream ? Results.NoContent() : Results.Ok(new { streamEnded = true });
         });
 
         // The viewer switched subtitles in the player; recorded so the title remembers the choice.
@@ -125,6 +130,42 @@ public static class PlaybackEndpoints
             }
 
             await commands.StopPlaybackAsync(userId, new PlaybackSessionId(id), cancellationToken);
+            return Results.NoContent();
+        });
+
+        // What a viewer refused for want of a slot can do about it: see which of their own streams hold one, and
+        // end one of them. Only ever the caller's: a full server says no more than that it is full.
+        group.MapGet("/streams", async (ClaimsPrincipal principal, IPlaybackQuery query, CancellationToken cancellationToken) =>
+        {
+            if (CurrentUserId(principal) is not { } userId)
+            {
+                return Results.Unauthorized();
+            }
+
+            var streams = await query.GetHeldStreamsAsync(userId, cancellationToken);
+            return Results.Ok(streams.Select(stream => new
+            {
+                sessionId = stream.SessionId.Value,
+                assetId = stream.AssetId,
+                isPaused = stream.IsPaused,
+                startedAt = stream.StartedAt,
+                silentSeconds = (int)stream.Silent.TotalSeconds,
+            }));
+        });
+
+        group.MapDelete("/streams/{sessionId:guid}", async (
+            Guid sessionId,
+            ClaimsPrincipal principal,
+            IPlaybackSessionCommands commands,
+            CancellationToken cancellationToken) =>
+        {
+            if (CurrentUserId(principal) is not { } userId)
+            {
+                return Results.Unauthorized();
+            }
+
+            // The same answer for one that is over, one that never was and one that is somebody else's.
+            await commands.EndStreamAsync(userId, new PlaybackSessionId(sessionId), cancellationToken);
             return Results.NoContent();
         });
 
@@ -642,9 +683,13 @@ public static class PlaybackEndpoints
 
 /// <summary>
 /// Body of a playback request: the asset, what the client can play, and — optionally — what the viewer
-/// chose (track, quality, where to start).
+/// chose (track, quality, where to start) and the caller's session this one takes over from.
 /// </summary>
-public sealed record RequestPlaybackBody(Guid AssetId, ClientCapability Capability, PlaybackPreferences? Preferences = null);
+public sealed record RequestPlaybackBody(
+    Guid AssetId, ClientCapability Capability, PlaybackPreferences? Preferences = null, ContinuesBody? Continues = null);
+
+/// <summary>The session a player is moving on from, and whether it does so by itself or because its viewer chose to.</summary>
+public sealed record ContinuesBody(Guid SessionId, bool Automatic = false);
 
 /// <summary>Body of a subtitle switch: the subtitle stream now shown, or null for none.</summary>
 public sealed record SubtitleChoiceBody(int? SubtitleStreamIndex);
@@ -654,7 +699,12 @@ public sealed record SubtitleChoiceBody(int? SubtitleStreamIndex);
 /// Optional counter the client raises with every report of a session. A report whose number is not above the
 /// last applied one is a repeat or arrived late, and is left out, so a slow request cannot undo a newer one.
 /// </param>
-public sealed record ProgressBody(long PositionTicks, long DurationTicks, bool IsPaused, long? Sequence = null);
+/// <param name="IsHidden">
+/// Whether the player's page is out of sight (another tab, a locked phone). Absent, nothing is concluded from the
+/// client's silence before the whole idle timeout.
+/// </param>
+public sealed record ProgressBody(
+    long PositionTicks, long DurationTicks, bool IsPaused, long? Sequence = null, bool? IsHidden = null);
 
 /// <summary>Body of a mark watched / unwatched request for one file.</summary>
 public sealed record WatchedBody(bool Played);

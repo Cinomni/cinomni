@@ -95,6 +95,7 @@ public static class PlaybackModule
         services.AddSingleton<OrphanedTranscodeTerminator>();
         services.AddScoped<SessionUpdates>();
         services.AddScoped<SessionCloser>();
+        services.AddScoped<StreamSlots>();
         services.AddScoped<TranscodeSweep>();
         services.AddScoped<ProgressBackfill>();
         // Older resume points carry no work, which members' reads treat as hidden; this fills them in at start.

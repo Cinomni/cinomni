@@ -43,6 +43,7 @@ public sealed partial class PlaybackService(
     IMediaEncoder encoder,
     ActiveTranscodes transcodes,
     SessionCloser closer,
+    StreamSlots slots,
     PlaybackOptions options,
     PlaybackSourceReader sources,
     StreamStarts starts,
@@ -58,7 +59,8 @@ public sealed partial class PlaybackService(
         Guid assetId,
         ClientCapability capability,
         PlaybackPreferences? preferences = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        PlaybackContinuation? continues = null)
     {
         var userId = viewer.UserId;
 
@@ -76,6 +78,13 @@ public sealed partial class PlaybackService(
             || !await access.CanSeeWorkAsync(viewer, asset.Asset.WorkId, cancellationToken))
         {
             return Result<PlaybackTicket>.Failure(new Error(PlaybackErrors.AssetNotFound, "No playable asset was found."));
+        }
+
+        if (continues is not null && !await LeaveAsync(userId, continues, cancellationToken))
+        {
+            return Result<PlaybackTicket>.Failure(new Error(
+                PlaybackErrors.StreamEnded,
+                "You ended this stream from another device or tab. Press Retry to watch here again, from where you were."));
         }
 
         var version = PrimaryVersion(asset);
@@ -213,7 +222,7 @@ public sealed partial class PlaybackService(
             return Result<PlaybackTicket>.Failure(new Error(PlaybackErrors.StorageLow, StorageLowMessage(room)));
         }
 
-        var admission = transcodes.TryAdmit(session.Id, userId);
+        var admission = await slots.AdmitAsync(session.Id, userId, cancellationToken);
         if (admission != TranscodeAdmission.Admitted)
         {
             PlaybackMetrics.RecordRefused(plan.Method.ToString());
@@ -250,14 +259,42 @@ public sealed partial class PlaybackService(
         }
     }
 
-    public async Task ReportProgressAsync(
+    /// <summary>
+    /// Ends the session a player is moving on from, before the new one asks for a slot. The player also stops it
+    /// itself, but the two requests leave together and in no order: at the limit, a change of quality or a
+    /// reconnection was refused because of the very stream it replaced.
+    /// </summary>
+    /// <returns>False when the player must not go on by itself: its viewer ended the stream from elsewhere.</returns>
+    private async Task<bool> LeaveAsync(Guid userId, PlaybackContinuation continues, CancellationToken cancellationToken)
+    {
+        var earlier = await dbContext.Sessions
+            .AsNoTracking()
+            .Where(s => s.Id == continues.SessionId.Value && s.UserId == userId)
+            .Select(s => new { s.Id, s.EndReason })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (earlier is null)
+        {
+            return true; // unknown, or somebody else's: nothing to leave
+        }
+
+        if (continues.IsAutomatic && earlier.EndReason == PlaybackEndReason.EndedElsewhere)
+        {
+            return false;
+        }
+
+        await closer.CloseAsync(earlier.Id, PlaybackEndReason.Stopped, cancellationToken);
+        return true;
+    }
+
+    public async Task<bool> ReportProgressAsync(
         Viewer viewer,
         PlaybackSessionId sessionId,
         long positionTicks,
         long durationTicks,
         bool isPaused,
         CancellationToken cancellationToken = default,
-        long? sequence = null)
+        long? sequence = null,
+        bool? isHidden = null)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -265,7 +302,7 @@ public sealed partial class PlaybackService(
             var session = await dbContext.Sessions.FirstOrDefaultAsync(s => s.Id == sessionId.Value, cancellationToken);
             if (session is null || session.UserId != viewer.UserId)
             {
-                return; // unknown session or not the caller's
+                return true; // unknown session or not the caller's: nothing is said about it
             }
 
             // Access again, on every report, like every segment the streamer serves. A viewer who may no
@@ -274,11 +311,17 @@ public sealed partial class PlaybackService(
             if (session.WorkId is not { } workId || !await access.CanSeeWorkAsync(viewer, workId, cancellationToken))
             {
                 await closer.CloseAsync(session.Id, PlaybackEndReason.AccessRevoked, cancellationToken);
-                return;
+                return false;
             }
 
             // A report is the viewer saying they are still there, whatever it says about the position.
-            transcodes.Touch(session.Id);
+            transcodes.Touch(session.Id, onScreen: !isHidden);
+
+            // A player that was away long enough to be taken for gone is told so, rather than left to play what
+            // it has and find out from a segment that is not there. One whose stream failed finds out why there.
+            var hasStream = !PlaybackMetrics.IsEncoded(session.Method)
+                || session.State != PlaybackState.Completed
+                || transcodes.IsTracked(session.Id);
 
             var now = DateTimeOffset.UtcNow;
             var progress = await dbContext.Progress.FirstOrDefaultAsync(
@@ -288,13 +331,13 @@ public sealed partial class PlaybackService(
             // session, whose own position the sweep and the failure screens read.
             if (progress?.IsStale(session.Id, session.StartedAt, sequence, now) == true)
             {
-                return;
+                return hasStream;
             }
 
             var completed = session.ReportProgress(positionTicks, durationTicks, isPaused, now);
             if (session.State == PlaybackState.Starting)
             {
-                return; // a report before Begin — nothing to persist
+                return hasStream; // a report before Begin — nothing to persist
             }
 
             // Watched past the threshold completes the session, but the stream stays on the gauge until it
@@ -315,7 +358,7 @@ public sealed partial class PlaybackService(
                         await eventBus.PublishAsync(new PlaybackCompleted(session.Id, session.UserId, session.AssetId), token);
                     }
                 }, cancellationToken);
-                return;
+                return hasStream;
             }
             catch (Exception ex) when (ex is DbUpdateException && attempt < 3)
             {
@@ -361,7 +404,14 @@ public sealed partial class PlaybackService(
         return true;
     }
 
-    public async Task StopPlaybackAsync(Guid userId, PlaybackSessionId sessionId, CancellationToken cancellationToken = default)
+    public Task StopPlaybackAsync(Guid userId, PlaybackSessionId sessionId, CancellationToken cancellationToken = default) =>
+        CloseOwnAsync(userId, sessionId, PlaybackEndReason.Stopped, cancellationToken);
+
+    public Task EndStreamAsync(Guid userId, PlaybackSessionId sessionId, CancellationToken cancellationToken = default) =>
+        CloseOwnAsync(userId, sessionId, PlaybackEndReason.EndedElsewhere, cancellationToken);
+
+    private async Task CloseOwnAsync(
+        Guid userId, PlaybackSessionId sessionId, PlaybackEndReason reason, CancellationToken cancellationToken)
     {
         var owner = await dbContext.Sessions
             .AsNoTracking()
@@ -373,7 +423,7 @@ public sealed partial class PlaybackService(
             return; // unknown session or not the caller's: nothing is stopped
         }
 
-        await closer.CloseAsync(sessionId.Value, PlaybackEndReason.Stopped, cancellationToken);
+        await closer.CloseAsync(sessionId.Value, reason, cancellationToken);
     }
 
     private static string StorageLowMessage(StorageVerdict verdict) => verdict.Reason == StorageReasons.Missing
@@ -386,7 +436,7 @@ public sealed partial class PlaybackService(
     private static Error Refusal(TranscodeAdmission admission) => admission == TranscodeAdmission.AccountFull
         ? new Error(
             PlaybackErrors.TranscodeLimit,
-            "You already have as many streams being converted as your account allows. Stop one and try again; "
+            "You already have as many streams being converted as your account allows. End one of them to start this one; "
             + "one that was left open by a closed device ends by itself within a few minutes.")
         : new Error(
             PlaybackErrors.TranscodeLimit,

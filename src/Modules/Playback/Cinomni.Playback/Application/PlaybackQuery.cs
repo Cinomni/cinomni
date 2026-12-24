@@ -17,7 +17,8 @@ public sealed class PlaybackQuery(
     ICatalogQuery catalog,
     ICatalogSeriesQuery series,
     IContentAccess access,
-    ILibraryQuery library) : IPlaybackQuery
+    ILibraryQuery library,
+    ActiveTranscodes transcodes) : IPlaybackQuery
 {
     /// <summary>Season 0 is the specials bucket; "next up" walks the numbered seasons only.</summary>
     private const int SpecialsSeasonNumber = 0;
@@ -68,6 +69,25 @@ public sealed class PlaybackQuery(
             summary,
             session.Plan.ToView(),
             new StreamSelectionView(session.AudioStreamIndex, session.SubtitleStreamIndex));
+    }
+
+    public async Task<IReadOnlyList<HeldStreamView>> GetHeldStreamsAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        var held = transcodes.HeldBy(userId);
+        var ids = held.Select(slot => slot.SessionId).ToList();
+        var sessions = await dbContext.Sessions
+            .AsNoTracking()
+            .Where(s => ids.Contains(s.Id) && s.UserId == userId)
+            .Select(s => new { s.Id, s.AssetId, s.State, s.StartedAt })
+            .ToDictionaryAsync(s => s.Id, cancellationToken);
+
+        // One that is still starting has no row yet: it is left out until there is something to say about it.
+        return [.. held
+            .Where(slot => sessions.ContainsKey(slot.SessionId))
+            .Select(slot => (Slot: slot, Session: sessions[slot.SessionId]))
+            .Select(stream => new HeldStreamView(
+                new PlaybackSessionId(stream.Session.Id), stream.Session.AssetId,
+                stream.Session.State == PlaybackState.Paused, stream.Session.StartedAt, stream.Slot.Silent))];
     }
 
     /// <summary>Where the copy of the session's file and track stands: being prepared, ready, or neither.</summary>

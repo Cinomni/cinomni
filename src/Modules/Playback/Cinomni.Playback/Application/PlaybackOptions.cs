@@ -52,12 +52,20 @@ public sealed class PlaybackOptions
     /// treated as abandoned: its process is stopped, its output reclaimed and its session ended. An
     /// open player reports every few seconds, and even a paused one in a throttled background tab
     /// reports about once a minute, which is why this cannot be shorter than
-    /// <see cref="MinimumTranscodeIdleTimeout"/>.
+    /// <see cref="MinimumTranscodeIdleTimeout"/>. A player that was on the screen when it was last heard
+    /// from is not throttled, and gets only that floor.
     /// </summary>
     public TimeSpan TranscodeIdleTimeout { get; set; } = TimeSpan.FromMinutes(5);
 
-    /// <summary>The floor under <see cref="TranscodeIdleTimeout"/>.</summary>
+    /// <summary>The floor under <see cref="TranscodeIdleTimeout"/>, and the timeout of a player last seen on the screen.</summary>
     public static readonly TimeSpan MinimumTranscodeIdleTimeout = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// How long a player last seen on the screen may say nothing before its slot goes to somebody who would
+    /// otherwise be refused: six reports missed in a row. One whose network was only away finds out when it is
+    /// back and opens the stream again where it was.
+    /// </summary>
+    public static readonly TimeSpan OnScreenSilence = TimeSpan.FromMinutes(1);
 
     /// <summary>
     /// The longest one stream may hold its slot, however busy its player keeps it. Longer than any film

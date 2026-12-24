@@ -13,6 +13,12 @@ public static class PlaybackErrors
     public const string TranscodeLimit = "playback.transcode_limit";
 
     /// <summary>
+    /// A player tried by itself to carry on a stream its viewer had ended from another of their devices. Asked
+    /// for by the viewer, the same request starts a new one.
+    /// </summary>
+    public const string StreamEnded = "playback.stream_ended";
+
+    /// <summary>
     /// The file cannot be converted here as fast as it plays, and a copy that plays everywhere is being
     /// prepared for it; the message says when it should be ready.
     /// </summary>
