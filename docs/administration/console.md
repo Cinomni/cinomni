@@ -39,7 +39,7 @@ account whatever the interface shows.
 
 ## Activity
 
-**Activity** sits next to **Administration** in the side bar. It shows each title Cinomni is trying to
+**Activity** sits next to **Administration** in the side bar. This is not the activity log; that is **Console → Activity**. It shows each title Cinomni is trying to
 acquire (its *intent*), every attempt, the download with its progress, and the state history, so
 you can see what is happening and why. Downloads can be paused, resumed and retried from there. See
 [Downloads](downloads.md).

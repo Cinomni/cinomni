@@ -79,7 +79,13 @@ next search. Removing an indexer also removes its stored credential and session.
 
 Cinomni refuses to contact an indexer whose address resolves to your own machine or local network
 (loopback, private and link-local addresses). An indexer proxy running on the same host must therefore
-be reached by a public name, or run where its address is not private. See
+be reached by a public name, or run where its address is not private.
+
+Some internet providers "block" a site by answering its name with `127.0.0.1`; the indexer test then says
+it resolves to a private or local network. Resolve through public resolvers instead: add
+`docker-compose.dns.yml` to `COMPOSE_FILE` in `.env` (for example
+`COMPOSE_FILE=docker-compose.yml:docker-compose.dns.yml`, with every other overlay you use kept in the line),
+optionally set `CINOMNI_DNS_PRIMARY` and `CINOMNI_DNS_SECONDARY`, and run `docker compose up -d`. See
 [SECURITY.md](../../SECURITY.md#outbound-http-indexers-subtitles-metadata-torrent-links).
 
 ## When an indexer stops answering
@@ -87,7 +93,7 @@ be reached by a public name, or run where its address is not private. See
 An indexer that fails a search is left out of the searches that follow, for five minutes, then ten, then
 longer, up to six hours, so an outage costs a handful of requests and not one for every search. A search
 that left one out says so, and says which ones failed, with a code such as `discovery.indexer.test_timed_out`
-and never with the address, which holds your API key. **Test** on the indexer, or an answer from it, ends the
+and never with the address, which holds your API key. **Test now** on the indexer, or an answer from it, ends the
 wait at once. After three failures in a row the indexer is reported as degraded: it is on the attention list
 (`GET /api/operations/attention`) and in the administrators' notifications, and the notice goes away by
 itself when it answers again.

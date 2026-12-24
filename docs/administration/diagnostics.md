@@ -32,6 +32,6 @@ channels, credentials (that one was set or cleared, never its value), collection
 backups and their checks, and recycle cleanups. A line has when, who, what it was done to, the outcome and a
 short note. Setting changes come from the settings history, so one list covers both.
 
-The log is kept for a year by default (Settings → Operations, **Audit retention**) and then trimmed.
+The log is kept for a year by default (Settings → Operations, **Activity log retention**) and then trimmed.
 It never holds a secret: a secret setting shows only a fingerprint. Administrators can read it; the same
 list is `GET /api/operations/audit`.

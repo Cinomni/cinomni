@@ -27,6 +27,13 @@ parts, for example `Playback__Transcoding__MaxResolution=1080`.
 | Evaluation retention | How long release evaluations (the reasons behind every decision) are kept. |
 | Purge interval | How often old evaluations are purged. Takes effect after a restart. |
 
+## Downloads
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Stalled download timeout | 1 day | A download that has not moved for this long is given up on, and its goal looks for another release. Format `d.hh:mm:ss`. |
+| Magnet metadata timeout | 2 hours | How long a magnet link may take to resolve into a torrent before it is given up on. Shorter than the stall timeout. |
+
 ## Import
 
 | Setting | Meaning |
@@ -92,6 +99,7 @@ Details and the matching configuration paths are in
 | Encoder speed | fast | Faster uses less CPU/GPU; slower looks better at the same bitrate. |
 | Video quality (15–40) | 23 | Lower looks better and uses more bandwidth. |
 | Maximum resolution | original | Anything taller is converted down **for every viewer**. |
+| Software encoder maximum resolution | 1080 | When the CPU converts, taller video is brought down to this so it keeps up. A GPU encoder is not limited by it. |
 | Maximum bitrate (kbps) | 0 (no limit) | A file above it is converted down for every viewer. |
 | Software encoder threads | 0 (automatic) | Lower it to leave CPU for other services. |
 | HDR tone mapping | on | Bring HDR and Dolby Vision to SDR when a video is being converted anyway. |
@@ -112,8 +120,16 @@ The same page has the **Transcoding hardware** panel; see
 | Backups to keep | How many database backups are kept; older ones are removed after a successful backup. |
 | Backup interval | How often a backup is taken. |
 
+## Storage
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Free space floor (bytes) | 5 GiB (5368709120) | Below this much free space a volume is reported low, and what writes to it waits. See [Storage and cleanup](storage-and-cleanup.md). |
+| Recycle folder retention (days) | 0 | Files set aside when a better copy replaces them are removed after this many days. 0 keeps them until an administrator empties the folder. |
+
 ## Operations
 
 Retention of internal records: the outbox of processed events, completed and failed commands, the
-purge batch size and how often the purge runs (after a restart). The defaults suit almost every
+purge batch size and how often the purge runs (after a restart). **Activity log retention** (365 days by
+default) is how long the [activity log](diagnostics.md#the-activity-log) is kept. The defaults suit almost every
 installation; **Console → Operations → Retention** shows the policy in effect.

@@ -42,7 +42,7 @@ described by a definition.
 **Pinned.** A title moved to a collection by hand (**Console → Collections → Place a title**). Rules
 leave it where it is until the pin is released.
 
-**Recycle folder.** `library/.recycle`, where replaced files go. Never emptied automatically.
+**Recycle folder.** `library/.recycle`, where replaced files go. Kept for ever by default; an administrator can empty it or set a retention in days. See [Import and storage](administration/import-and-storage.md).
 
 **Release.** One specific upload of a title (a torrent), with a name that describes its quality,
 source and format.

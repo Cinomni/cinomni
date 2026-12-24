@@ -5,11 +5,12 @@ Adding a title is how an administrator tells Cinomni "get this". A member uses t
 
 ## Add a movie or a series
 
-1. Choose **Add a movie** or **Add a series** on **Home** or in **Movies** / **Series**, or type the
-   name in search (**Ctrl K**) and pick *Add a movie called …*.
+1. Choose **Add a movie** or **Add a series** on **Home**, or **Add movie** or **Add series** in
+   **Movies** / **Series** (a member sees **Request** instead of **Add**), or type the name in search
+   (**Ctrl K**) and pick *Add a movie called …*.
 2. Search by title (and optionally year). Results come from the metadata providers: TMDB for movies;
    TheTVDB, TMDB and TVmaze for series. If no provider is configured, the page says so; see
-   [First run](../getting-started/first-run.md#3-connect-your-sources).
+   [First run](../getting-started/first-run.md#4-connect-your-sources).
 3. Pick the right result and add it, with monitoring on if you want Cinomni to fetch it.
 
 The title appears in the library at once, with its artwork. It becomes playable when a file has been

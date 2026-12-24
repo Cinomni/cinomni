@@ -17,11 +17,18 @@ at `/media`, in the application container and nowhere else.
 
 1. In `.env`, set `CINOMNI_MEDIA_DIR` to the host folder that holds your films and series, for example the
    parent of `Films` and `Series`.
-2. Start with the overlay, and keep using the same list of files for every later command:
+2. List the overlay in `COMPOSE_FILE` in `.env`, and start as usual. `scripts/init-env.sh --media <folder>` does
+   both steps for a new installation.
 
    ```bash
-   docker compose -f docker-compose.yml -f docker-compose.media.yml up -d
+   COMPOSE_FILE=docker-compose.yml:docker-compose.media.yml
+   docker compose up -d
    ```
+
+   If you installed with `--playback-only`, the playback-only file stays in the list:
+   `COMPOSE_FILE=docker-compose.yml:docker-compose.playback-only.yml:docker-compose.media.yml`. A `-f` on the
+   command line replaces `COMPOSE_FILE`; if you use it, name every file, or the torrent sidecar, FlareSolverr
+   and the egress guard start.
 
 The folder must be readable by the container's user (`CINOMNI_UID`, 1654 by default). Nobody needs write
 permission on it.
@@ -87,8 +94,7 @@ the episode is unknown, or the provider did not answer. A provider that is down 
 stays pending and the next scan, or **Match again**, tries once more.
 
 With no metadata provider configured, a film can still be added by its file name: choose **Correct**, open
-**Use a name you type**, and confirm the title and year. A series needs a provider. TVmaze needs no key.
-Enable it in Settings.
+**Use a name you type**, and confirm the title and year. A series needs a provider; TVmaze is on by default and needs no key.
 
 ### Correct a file
 
@@ -152,7 +158,7 @@ Two situations stop a scan from marking anything, so that an unmounted disk does
 deleted from the disk.** Titles that only had files from this folder show as unavailable. Watch progress is
 kept.
 
-Removing a title from Cinomni with **Delete files** does not delete an adopted file either. The record is
+Removing a title from Cinomni with **Also delete the files from disk** does not delete an adopted file either. The record is
 retired and the file is left alone, and the next scan does not bring the title back.
 
 ## Limits

@@ -46,11 +46,17 @@ The standard image converts on the CPU. An overlay adds a GPU:
 
 1. Find the host's `render` group id: `getent group render`.
 2. Set it in `.env`: `CINOMNI_RENDER_GID=<id>`.
-3. Start with the overlay:
+3. Add the overlay to `COMPOSE_FILE` in `.env` (`;` instead of `:` on Windows) and start:
 
    ```bash
-   docker compose -f docker-compose.yml -f docker-compose.hwaccel.yml up -d
+   COMPOSE_FILE=docker-compose.yml:docker-compose.hwaccel.yml
+   docker compose pull
+   docker compose up -d
    ```
+
+   Keep every overlay you already use in that line: a playback-only installation, for instance, lists
+   `docker-compose.playback-only.yml` too. A `-f` on the command line replaces `COMPOSE_FILE`; if you use
+   it, name every file. The `-hwaccel` image follows `CINOMNI_IMAGE_TAG`, like every other image.
 
 If the server has more than one GPU, point `Playback__HardwareAcceleration__DevicePath` at the
 right `/dev/dri/renderD…` node in the `cinomni` service's environment.
@@ -59,10 +65,13 @@ right `/dev/dri/renderD…` node in the `cinomni` service's environment.
 
 1. Install and configure the NVIDIA Container Toolkit on the host, and check that Docker sees the GPU:
    `docker run --rm --gpus all ubuntu:26.04 nvidia-smi`.
-2. Start with the overlay:
+2. Add the overlay to `COMPOSE_FILE` in `.env` (`;` instead of `:` on Windows) and start. Keep every overlay
+   you already use in that line, the playback-only one included; a `-f` on the command line replaces
+   `COMPOSE_FILE`.
 
    ```bash
-   docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d
+   COMPOSE_FILE=docker-compose.yml:docker-compose.nvidia.yml
+   docker compose up -d
    ```
 
 ## The hardware test

@@ -32,8 +32,9 @@ A volume below its floor is reported as low, here and in readiness. What writes 
 | Downloads | Paused with their progress kept; new ones wait. Seeding goes on. See [Downloads](downloads.md#when-the-disk-is-full-or-away). |
 | Imports | Wait and are tried again by themselves, also when a file has to be copied and would not fit. See [Import and storage](import-and-storage.md#when-an-import-has-to-wait). |
 | Backups | Refused with the reason *the backup volume is too full*, and tried again by themselves. |
+| Conversions | A new conversion and a new prepared copy are refused (`503`, `playback.storage_low`). Direct Play and conversions already running are not affected. |
 
-Conversions do not look at it yet. A volume resumes only once it has a margin above the floor, so a disk
+A volume resumes only once it has a margin above the floor, so a disk
 hovering at the limit does not flap between paused and running. When you free space everything goes on by
 itself; there is nothing to press. Nothing that is already on the disk is deleted to make room.
 

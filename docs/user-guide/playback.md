@@ -33,7 +33,7 @@ next report is the later word.
 The audio and subtitle choices you make are remembered for the title, and for the series by
 language, so the next episode starts with the same language even when its file lists its tracks in
 another order. Turning subtitles off is remembered too. Your defaults (audio language, whether
-subtitles are off, forced only or always, and in what language) and **Autoplay next episode** are in
+subtitles are off, forced only or always, and in what language) and **Play the next episode automatically** are in
 **Your account → Playback**; they apply when nothing more specific was chosen. Quality is remembered
 per device.
 

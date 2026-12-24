@@ -5,13 +5,16 @@ to watch and request.
 
 ## Two-factor sign-in
 
-The screens call this "two-step sign-in"; it is the same thing.
+Administrators' reset buttons call it "two-step sign-in"; it is the same thing.
 
 Two-factor sign-in asks for a six-digit code from an authenticator app (any app that supports
 time-based codes) after your password. It is optional and per account. Turn it on if your Cinomni is
 reachable from the internet, and always for an administrator.
 
 To turn it on:
+
+Needs `CINOMNI_SECRET_KEY` to be set on the server. If the page says the server has no master key, ask
+whoever runs it.
 
 1. **Your account → Two-factor authentication**, then confirm your password.
 2. Scan the code with your authenticator app, or type the **setup key** into it.
@@ -27,7 +30,7 @@ If you lose your phone, sign in with a recovery code instead of the authenticati
 works once. When you are back in, turn two-factor off and on again to get a new authenticator and a
 new set of codes.
 
-If an administrator loses both the authenticator and every recovery code, the way back needs shell
+If the only administrator loses both the authenticator and every recovery code, the way back needs shell
 access to the server; see
 [DEPLOYMENT.md, "If you are locked out of an account"](../../DEPLOYMENT.md#if-you-are-locked-out-of-an-account).
 

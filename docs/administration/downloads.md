@@ -107,10 +107,12 @@ IP address is what every tracker and every peer sees. **Console → System → T
 ### Through a VPN
 
 With the VPN overlay, the engine runs inside a tunnel container's network and has no network of its
-own:
+own. List it in `COMPOSE_FILE` in `.env` (`scripts/init-env.sh --acquisition --egress vpn` writes this line;
+a `-f` on the command line replaces it, so with `-f` name every file):
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.vpn.yml up -d
+COMPOSE_FILE=docker-compose.yml:docker-compose.vpn.yml
+docker compose up -d
 ```
 
 Set `CINOMNI_TORRENT_EGRESS=vpn` and fill in the VPN block of `.env`: at least

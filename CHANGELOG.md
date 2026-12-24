@@ -236,6 +236,12 @@ under the rules in *Versioning* below.
 
 ### Added
 
+- **`scripts/init-env.sh --media <folder>`** reads a folder of films and series you already have, where it is,
+  in both modes and in the questions the script asks. It refuses a folder that does not exist, is not a full
+  path, or is, holds or sits inside the data or backup folder, and writes `CINOMNI_MEDIA_DIR` and
+  `docker-compose.media.yml` into `COMPOSE_FILE`. The script now writes every overlay it knows (playback
+  only, VPN, media) to `COMPOSE_FILE`, and the guides recommend that way everywhere: a `-f` on the command
+  line replaces it.
 - **A library you already have can be adopted where it is.** An administrator names a folder of films and
   series; Cinomni reads it, says what it believes each file is, and adds to the library what is accepted.
   The folder is only ever read: nothing in it is moved, renamed, changed or deleted, not when a title is
@@ -339,6 +345,11 @@ under the rules in *Versioning* below.
 
 ### Fixed
 
+- **A release attaches what the installation guide uses.** `init-env.sh` and
+  `docker-compose.playback-only.yml` are now release files, and the script runs beside the compose files
+  of a folder that is not a clone, reading `env.example` as the release names it. Several guides were also
+  corrected where they disagreed with the product (the three variables a first start needs, going back
+  after an upgrade, the secret key two-step sign-in needs, the storage floor, the recycle folder).
 - **A video that is only repackaged starts at its beginning, and resumes at once.** A film the browser
   cannot open as it is, but whose picture it can play, is copied into a stream while it is watched. That
   stream has no end while it grows, so the player took it for a live broadcast and joined it near its last
