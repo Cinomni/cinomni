@@ -158,7 +158,10 @@ public sealed class LibraryFolderHttpTests : IAsyncLifetime
     [Fact]
     public async Task Whatever_cannot_be_done_says_so_with_its_own_status()
     {
-        Assert.Equal("import.library_path_system", await RefusalAsync(HttpMethod.Post, "/roots", new { path = "/etc" }, HttpStatusCode.BadRequest));
+        // On Windows, where only a development host runs, a path without a drive is not absolute.
+        Assert.Equal(
+            OperatingSystem.IsWindows() ? "import.library_path_not_absolute" : "import.library_path_system",
+            await RefusalAsync(HttpMethod.Post, "/roots", new { path = "/etc" }, HttpStatusCode.BadRequest));
         Assert.Equal("import.library_path_required", await RefusalAsync(HttpMethod.Post, "/roots", new { name = "x" }, HttpStatusCode.BadRequest));
         var nobody = Guid.NewGuid();
         Assert.Equal("import.library_root_not_found", await RefusalAsync(HttpMethod.Get, $"/roots/{nobody}", null, HttpStatusCode.NotFound));
