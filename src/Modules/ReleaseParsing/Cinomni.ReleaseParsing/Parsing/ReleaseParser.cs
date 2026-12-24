@@ -77,7 +77,8 @@ public sealed class ReleaseParser : IReleaseParser
                 Year: year,
                 Identity: new ReleaseIdentity(canonicalKey, InfoHash: null),
                 ParserVersion: Version,
-                Numbering: numbering?.Numbering);
+                Numbering: numbering?.Numbering,
+                Title: TitleAnalyzer.DisplayTitle(titlePart));
 
             return Result<ParsedRelease>.Success(parsed);
         }

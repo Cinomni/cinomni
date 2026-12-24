@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Cinomni.Metadata.Contracts;
@@ -37,7 +38,12 @@ public sealed partial class TvMazeMetadataSource(
 
     public IReadOnlySet<MetadataMediaKind> SupportedKinds => Kinds;
 
-    public async Task<IReadOnlyList<ProviderMetadataCandidate>> SearchAsync(MetadataProviderQuery query, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<ProviderMetadataCandidate>> SearchAsync(MetadataProviderQuery query, CancellationToken cancellationToken = default) =>
+        await TrySearchAsync(query, cancellationToken) ?? [];
+
+    public async Task<IReadOnlyList<ProviderMetadataCandidate>?> TrySearchAsync(
+        MetadataProviderQuery query,
+        CancellationToken cancellationToken = default)
     {
         if (query.Kind != MetadataMediaKind.Series)
         {
@@ -52,8 +58,74 @@ public sealed partial class TvMazeMetadataSource(
         catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
         {
             logger.LogWarning(ex, "TVMaze search failed for '{Term}'.", query.Term);
+            return null;
+        }
+    }
+
+    public bool CanLookUp(string idProvider, MetadataMediaKind kind) =>
+        kind == MetadataMediaKind.Series && idProvider is IdProviders.TvMaze or IdProviders.Tvdb or IdProviders.Imdb;
+
+    public async Task<IReadOnlyList<ProviderMetadataCandidate>?> LookupAsync(
+        string idProvider,
+        string value,
+        MetadataMediaKind kind,
+        CancellationToken cancellationToken = default)
+    {
+        if (kind != MetadataMediaKind.Series)
+        {
             return [];
         }
+
+        try
+        {
+            var id = idProvider == IdProviders.TvMaze
+                ? value
+                : await FindShowIdAsync(idProvider == IdProviders.Tvdb ? "thetvdb" : "imdb", value, cancellationToken);
+            if (id is null)
+            {
+                return [];
+            }
+
+            using var response = await httpClient.GetAsync($"shows/{Uri.EscapeDataString(id)}", cancellationToken);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                return [];
+            }
+
+            response.EnsureSuccessStatusCode();
+            using var show = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            return ParseCandidate(show.RootElement) is { } found ? [found] : [];
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "TVMaze could not be asked about a {IdProvider} id.", idProvider);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// TVMaze answers a lookup by somebody else's id with a redirect to the show. The hardened client does
+    /// not follow redirects, so the show's own id is read off the address and asked for directly; nothing
+    /// else of that address is used.
+    /// </summary>
+    private async Task<string?> FindShowIdAsync(string parameter, string value, CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.GetAsync(
+            $"lookup/shows?{parameter}={Uri.EscapeDataString(value)}", cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        if (response.Headers.Location is { } location)
+        {
+            var last = location.OriginalString.TrimEnd('/').Split('/')[^1];
+            return last.Length is > 0 and <= 10 && last.All(char.IsAsciiDigit) ? last : null;
+        }
+
+        response.EnsureSuccessStatusCode();
+        using var show = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        return ProviderJson.Int(show.RootElement, "id")?.ToString(CultureInfo.InvariantCulture);
     }
 
     public async Task<ProviderMetadataResult?> FetchAsync(string externalId, MetadataMediaKind kind, CancellationToken cancellationToken = default)
@@ -111,28 +183,30 @@ public sealed partial class TvMazeMetadataSource(
                 continue;
             }
 
-            var id = ProviderJson.Int(show, "id");
-            var title = ProviderJson.String(show, "name");
-            if (id is null || title is null)
+            if (ParseCandidate(show) is not { } candidate
+                || (year is not null && candidate.Year is not null && candidate.Year != year))
             {
                 continue;
             }
 
-            var showYear = ProviderJson.Year(ProviderJson.String(show, "premiered"));
-            if (year is not null && showYear is not null && showYear != year)
-            {
-                continue;
-            }
-
-            candidates.Add(new ProviderMetadataCandidate(
-                id.Value.ToString(CultureInfo.InvariantCulture),
-                title,
-                showYear,
-                StripHtml(ProviderJson.String(show, "summary")),
-                ExternalIdsOf(show)));
+            candidates.Add(candidate);
         }
 
         return candidates;
+    }
+
+    private static ProviderMetadataCandidate? ParseCandidate(JsonElement show)
+    {
+        var id = ProviderJson.Int(show, "id");
+        var title = ProviderJson.String(show, "name");
+        return id is null || title is null
+            ? null
+            : new ProviderMetadataCandidate(
+                id.Value.ToString(CultureInfo.InvariantCulture),
+                title,
+                ProviderJson.Year(ProviderJson.String(show, "premiered")),
+                StripHtml(ProviderJson.String(show, "summary")),
+                ExternalIdsOf(show));
     }
 
     // externals: { "thetvdb": 121361, "imdb": "tt0944947", "tvrage": 24493 }. TheTVDB's id is numeric

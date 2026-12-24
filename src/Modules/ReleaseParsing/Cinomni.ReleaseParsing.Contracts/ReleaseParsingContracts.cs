@@ -106,6 +106,11 @@ public sealed record EpisodeNumbering(
 /// <remarks>
 /// <paramref name="Numbering"/> is a trailing optional member on purpose: this record is projected
 /// into persisted jsonb, so members may only ever be appended with a default.
+/// <para>
+/// <paramref name="Title"/> is the title as a person would write it: the words before the year or the
+/// numbering, with the separators a file name uses in place of spaces turned back into spaces. It is for
+/// showing and for searching; <see cref="ReleaseIdentity.CanonicalKey"/> is what identifies the content.
+/// </para>
 /// </remarks>
 public sealed record ParsedRelease(
     string SourceTitle,
@@ -118,4 +123,5 @@ public sealed record ParsedRelease(
     int? Year,
     ReleaseIdentity Identity,
     string ParserVersion,
-    EpisodeNumbering? Numbering = null);
+    EpisodeNumbering? Numbering = null,
+    string? Title = null);

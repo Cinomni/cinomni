@@ -63,12 +63,17 @@ public sealed class TvdbMetadataSource(
         }
     }
 
-    public async Task<IReadOnlyList<ProviderMetadataCandidate>> SearchAsync(MetadataProviderQuery query, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<ProviderMetadataCandidate>> SearchAsync(MetadataProviderQuery query, CancellationToken cancellationToken = default) =>
+        await TrySearchAsync(query, cancellationToken) ?? [];
+
+    public async Task<IReadOnlyList<ProviderMetadataCandidate>?> TrySearchAsync(
+        MetadataProviderQuery query,
+        CancellationToken cancellationToken = default)
     {
         // Asked up front only to stop early when there is no credential; each request asks again.
         if (await tokenProvider.GetTokenAsync(cancellationToken) is null)
         {
-            return [];
+            return null;
         }
 
         var type = query.Kind == MetadataMediaKind.Series ? "series" : "movie";
@@ -81,12 +86,68 @@ public sealed class TvdbMetadataSource(
         try
         {
             using var document = await GetJsonAsync(uri, cancellationToken);
-            return document is null ? [] : ParseSearch(document.RootElement);
+            return document is null ? null : ParseSearch(document.RootElement);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
         {
             logger.LogWarning(ex, "TVDB search failed for '{Term}'.", query.Term);
+            return null;
+        }
+    }
+
+    public bool CanLookUp(string idProvider, MetadataMediaKind kind) =>
+        idProvider is IdProviders.Tvdb or IdProviders.Imdb;
+
+    public async Task<IReadOnlyList<ProviderMetadataCandidate>?> LookupAsync(
+        string idProvider,
+        string value,
+        MetadataMediaKind kind,
+        CancellationToken cancellationToken = default)
+    {
+        var isSeries = kind == MetadataMediaKind.Series;
+        var id = Uri.EscapeDataString(value);
+        try
+        {
+            using var document = await GetJsonAsync(
+                idProvider == IdProviders.Tvdb ? $"{(isSeries ? "series" : "movies")}/{id}" : $"search/remoteid/{id}",
+                cancellationToken);
+            if (document is null)
+            {
+                return null;
+            }
+
+            // A record by its own id is one object. An id of somebody else's answers with a list that says
+            // of each hit what it is, since an IMDb id can also belong to a person or an episode.
+            var record = idProvider == IdProviders.Tvdb
+                ? ProviderJson.Object(document.RootElement, "data")
+                : ProviderJson.Array(document.RootElement, "data")
+                    .Select(item => ProviderJson.Object(item, isSeries ? "series" : "movie"))
+                    .FirstOrDefault(item => item is not null);
+            if (record is not { } found
+                || ProviderJson.Int(found, "id")?.ToString(CultureInfo.InvariantCulture) is not { } tvdbId
+                || ProviderJson.String(found, "name") is not { } title)
+            {
+                return [];
+            }
+
+            return
+            [
+                new ProviderMetadataCandidate(
+                    tvdbId,
+                    title,
+                    ProviderJson.Year(ProviderJson.String(found, "year") ?? ProviderJson.String(found, "firstAired")),
+                    ProviderJson.String(found, "overview"),
+                    new ProviderExternalIds(tvdbId, idProvider == IdProviders.Imdb ? value : null)),
+            ];
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest)
+        {
             return [];
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "TVDB could not be asked about a {IdProvider} id.", idProvider);
+            return null;
         }
     }
 
