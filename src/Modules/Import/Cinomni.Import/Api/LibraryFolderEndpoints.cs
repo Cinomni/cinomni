@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Persistence;
@@ -103,8 +104,8 @@ public static class LibraryFolderEndpoints
     private static void MapScans(RouteGroupBuilder group)
     {
         group.MapPost("/roots/{id:guid}/scans", async (
-            Guid id, Viewer viewer, LibraryScanService scans, CancellationToken cancellationToken) =>
-            Accepted(await scans.RequestAsync(id, LibraryScanTrigger.Manual, viewer.UserId, cancellationToken)));
+            Guid id, ClaimsPrincipal principal, LibraryScanService scans, CancellationToken cancellationToken) =>
+            Accepted(await scans.RequestAsync(id, LibraryScanTrigger.Manual, Viewer.From(principal)?.UserId, cancellationToken)));
 
         group.MapGet("/roots/{id:guid}/scans", async (Guid id, LibraryFolderQuery query, CancellationToken cancellationToken) =>
             Results.Ok((await query.ListScansAsync(id, cancellationToken)).Select(ToScanDto)));
@@ -122,8 +123,8 @@ public static class LibraryFolderEndpoints
 
         // Answers with a new scan, which looks again and then marks what it does not find.
         group.MapPost("/scans/{id:guid}/confirm-missing", async (
-            Guid id, Viewer viewer, LibraryScanService scans, CancellationToken cancellationToken) =>
-            Accepted(await scans.ConfirmMissingAsync(id, viewer.UserId, cancellationToken)));
+            Guid id, ClaimsPrincipal principal, LibraryScanService scans, CancellationToken cancellationToken) =>
+            Accepted(await scans.ConfirmMissingAsync(id, Viewer.From(principal)?.UserId, cancellationToken)));
     }
 
     private static void MapFiles(RouteGroupBuilder group)

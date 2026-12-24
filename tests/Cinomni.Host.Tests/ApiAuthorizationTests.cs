@@ -253,6 +253,19 @@ public sealed class ApiAuthorizationTests
     }
 
     [Fact]
+    public void No_route_lets_the_request_say_who_is_asking()
+    {
+        // A Viewer among a handler's parameters is read from the request body, so the caller would choose
+        // the account it acts for. It is always built from the principal.
+        var offenders = Surface()
+            .Where(route => route.Handler?.GetParameters().Any(parameter =>
+                (Nullable.GetUnderlyingType(parameter.ParameterType) ?? parameter.ParameterType) == typeof(Viewer)) == true)
+            .Select(route => route.Key);
+
+        Assert.Empty(offenders);
+    }
+
+    [Fact]
     public void No_user_facing_route_is_locked_behind_the_administrator_policy()
     {
         var overGated = Surface()
