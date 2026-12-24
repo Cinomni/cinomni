@@ -205,6 +205,20 @@ public sealed class ApiAuthorizationTests
     }
 
     [Fact]
+    public void The_check_for_new_releases_is_mapped_and_operator_only()
+    {
+        // It names the version that runs here beside the one that fixes it, and starting one makes the
+        // server talk to the internet: neither is something a household member reaches.
+        string[] expected = ["GET /api/operations/updates", "POST /api/operations/updates/check"];
+
+        var routes = Surface().Where(route => route.Key.Contains("/api/operations/updates", StringComparison.Ordinal)).ToList();
+
+        Assert.Equal(expected, routes.Select(route => route.Key));
+        Assert.All(routes, route => Assert.True(route.RequiresAdministrator, $"{route.Key} is open to any authenticated account"));
+        Assert.All(routes, route => Assert.DoesNotContain(route.Key, UserFacing));
+    }
+
+    [Fact]
     public void The_library_folders_are_mapped_and_operator_only()
     {
         // They show paths of the server and what lies in them, and decide what enters the library.

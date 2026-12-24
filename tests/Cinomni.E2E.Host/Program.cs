@@ -8,6 +8,7 @@ using Cinomni.Host.Health;
 using Cinomni.Host.Observability;
 using Cinomni.Import.Files;
 using Cinomni.Host.RateLimiting;
+using Cinomni.Host.Updates;
 using Cinomni.Metadata.Contracts;
 using Cinomni.Metadata.Providers;
 using Cinomni.Operations.Persistence;
@@ -16,8 +17,9 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 // The installation the browser journeys drive. It composes the real modules through the same two
 // shared pieces the shipped Host uses (CinomniModules and HostStartup) and replaces only what lives on
-// the internet: the metadata providers, the indexer and the transfer engine. Everything else — the
-// database, the filesystem, ffprobe, FFmpeg, playback, the workers — is the product.
+// the internet: the metadata providers, the indexer, the transfer engine and the list of published
+// releases. Everything else — the database, the filesystem, ffprobe, FFmpeg, playback, the workers —
+// is the product.
 //
 // Settings arrive as environment variables, in the same Section__Key form the Host reads. The extra ones
 // are named CINOMNI_E2E_*:
@@ -96,6 +98,8 @@ builder.Services.RemoveAll<IImportFileSystem>();
 builder.Services.AddSingleton<IImportFileSystem>(new CopyingImportFileSystem(new LocalImportFileSystem(), copies));
 builder.Services.RemoveAll<ITorrentEngine>();
 builder.Services.AddSingleton<ITorrentEngine>(engine);
+builder.Services.RemoveAll<IReleaseFeed>();
+builder.Services.AddSingleton<IReleaseFeed, FixtureReleaseFeed>();
 
 var app = builder.Build();
 

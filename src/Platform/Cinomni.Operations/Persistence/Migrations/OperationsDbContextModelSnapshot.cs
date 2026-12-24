@@ -347,6 +347,61 @@ namespace Cinomni.Operations.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Cinomni.Operations.Persistence.ReleaseCheckRecord", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<int>("ConsecutiveFailures")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("consecutive_failures");
+
+                    b.Property<DateTimeOffset?>("DueAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("due_at");
+
+                    b.Property<string>("ETag")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("etag");
+
+                    b.Property<string>("FailureReason")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("failure_reason");
+
+                    b.Property<int?>("FailureStatus")
+                        .HasColumnType("integer")
+                        .HasColumnName("failure_status");
+
+                    b.Property<DateTimeOffset?>("LastAttemptAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_attempt_at");
+
+                    b.Property<DateTimeOffset?>("LastSuccessAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_success_at");
+
+                    b.Property<DateTimeOffset?>("NotBefore")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("not_before");
+
+                    b.Property<string>("Releases")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("releases");
+
+                    b.HasKey("Id")
+                        .HasName("pk_release_check");
+
+                    b.ToTable("release_check", "operations", t =>
+                        {
+                            t.HasCheckConstraint("ck_release_check_single", "id = 1");
+                        });
+                });
+
             modelBuilder.Entity("Cinomni.Operations.Persistence.ScheduledJob", b =>
                 {
                     b.Property<string>("Name")

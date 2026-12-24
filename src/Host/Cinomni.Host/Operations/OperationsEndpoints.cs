@@ -89,6 +89,7 @@ public static class OperationsEndpoints
         group.MapAuditEndpoints();
         group.MapDiagnosticsEndpoints();
         group.MapSetupEndpoints();
+        group.MapUpdateEndpoints();
 
         return endpoints;
     }

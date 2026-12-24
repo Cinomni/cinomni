@@ -30,6 +30,8 @@ public sealed class OperationsDbContext(DbContextOptions<OperationsDbContext> op
 
     public DbSet<SetupDecision> SetupDecisions => Set<SetupDecision>();
 
+    public DbSet<ReleaseCheckRecord> ReleaseChecks => Set<ReleaseCheckRecord>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema(SchemaName);
@@ -165,5 +167,14 @@ public sealed class OperationsDbContext(DbContextOptions<OperationsDbContext> op
         setupDecision.ToTable("setup_decision");
         setupDecision.HasKey(x => x.Step);
         setupDecision.Property(x => x.Step).HasMaxLength(60);
+
+        var releaseCheck = modelBuilder.Entity<ReleaseCheckRecord>();
+        releaseCheck.ToTable("release_check", t => t.HasCheckConstraint("ck_release_check_single", "id = 1"));
+        releaseCheck.HasKey(x => x.Id);
+        releaseCheck.Property(x => x.Id).ValueGeneratedNever();
+        releaseCheck.Property(x => x.FailureReason).HasMaxLength(40);
+        releaseCheck.Property(x => x.ConsecutiveFailures).HasDefaultValue(0);
+        releaseCheck.Property(x => x.ETag).HasColumnName("etag").HasMaxLength(200);
+        releaseCheck.Property(x => x.Releases).HasColumnType("jsonb");
     }
 }
