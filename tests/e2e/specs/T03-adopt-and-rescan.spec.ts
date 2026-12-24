@@ -16,7 +16,7 @@ const TREE = {
 test('T03 a tree of own files is adopted, a rescan changes no identity, and nothing is downloaded or touched', async ({ page, admin }) => {
   await removeTitle(admin, 'Obsidian Tide', false)
   await removeTitle(admin, 'Lantern Bay', false)
-  const folder = await makeTree('t03', TREE)
+  const folder = await makeTree('t03', { ...TREE, 'Obsidian Tide (2022) {tmdb-90003}/Obsidian Tide-sample.mkv': 'episode-1.mkv' })
   const before = await hashesOf(folder, Object.keys(TREE))
   const downloads = scalar('select count(*) from downloads.download_tasks')
 
@@ -61,6 +61,14 @@ test('T03 a tree of own files is adopted, a rescan changes no identity, and noth
   expect(await identities()).toEqual(first)
   // A request made while one is queued joins it, so the count is not exactly the number of clicks.
   expect(Number(scalar(`select count(*) from import.library_scans where root_id = '${root.id}' and state = 'Completed'`))).toBeGreaterThanOrEqual(2)
+
+  // What the scan passed over is named with its reason, relative to the folder, and is still there after a reload.
+  await page.reload()
+  await page.getByRole('navigation', { name: 'Library folders' }).getByRole('button', { name: /Own tree/ }).click()
+  await page.getByText('Skipped', { exact: true }).click()
+  const extras = page.getByRole('region', { name: 'Samples, trailers and other extras, by their name' })
+  await expect(extras.getByRole('listitem')).toHaveText(['Obsidian Tide (2022) {tmdb-90003}/Obsidian Tide-sample.mkv'])
+  await expect(page.getByRole('main')).not.toContainText(`${folder}/Obsidian`)
 
   // Added without monitoring: no download was started, and the originals are byte for byte what they were.
   expect(scalar('select count(*) from downloads.download_tasks')).toBe(downloads)
