@@ -196,8 +196,7 @@ const FAILED_COMMAND_COLUMNS: Column<FailedCommand>[] = [
   },
   {
     key: 'retry',
-    header: 'Retry',
-    srOnlyHeader: true,
+    header: 'Action',
     render: (row) => <RetryCommandButton command={row} />,
   },
 ]

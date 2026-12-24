@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, errorMessage } from '@/lib/api'
 import type { AttentionAction, AttentionItem, AttentionKind } from '@/api/types'
 import { formatDateTime, formatRelative } from '@/lib/format'
-import { codeText, formatDue } from '@/lib/recovery'
+import { formatDue } from '@/lib/recovery'
 import { Badge } from '@/ui/Badge'
 import { Button, ButtonLink } from '@/ui/Button'
 import { Card } from '@/ui/Card'
@@ -69,7 +69,6 @@ export function AttentionPanel() {
 }
 
 function AttentionRow({ item }: { item: AttentionItem }) {
-  const known = codeText(item.code)
   return (
     <li className="space-y-1.5 py-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -78,7 +77,6 @@ function AttentionRow({ item }: { item: AttentionItem }) {
       </div>
       <p className="break-words text-meta text-muted">
         {item.cause}
-        {known && known !== item.cause ? ` ${known}.` : ''}
       </p>
       <p className="break-words text-meta text-muted">
         <span className="text-faint">Next: </span>

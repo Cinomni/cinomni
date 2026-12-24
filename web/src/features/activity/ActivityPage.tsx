@@ -8,6 +8,7 @@ import type {
   IntentState,
   MonitoredTarget,
   TunnelEgressStatus,
+  WaitingDownload,
   Work,
 } from '@/api/types'
 import { PageHeader } from '@/components/PageHeader'
@@ -129,7 +130,10 @@ export function ActivityPage() {
     queryFn: downloadsApi.waiting,
     refetchInterval: useFallbackRefetchInterval(5_000),
   })
-  const waitingRows = waiting.data ?? []
+  const listedIntentIds = new Set(intents?.map((intent) => intent.id))
+  const waitingByIntent = new Map((waiting.data ?? []).map((row) => [row.intentId, row]))
+  // A wait under a listed goal is shown on its row; only one whose goal is not listed needs its own place.
+  const waitingRows = (waiting.data ?? []).filter((row) => !listedIntentIds.has(row.intentId))
 
   const [selectedIntent, setSelectedIntent] = useState<AcquisitionIntentSummary | null>(null)
 
@@ -205,6 +209,7 @@ export function ActivityPage() {
                       intent={intent}
                       work={workFor(intent.workId)}
                       target={targetById.get(intent.targetId)}
+                      waiting={waitingByIntent.get(intent.id)}
                       transfers={transfersFor(intent.id)}
                       transfersKnown={transfers.isSuccess}
                       tunnel={tunnel.data}
@@ -225,7 +230,7 @@ export function ActivityPage() {
                 <span className="text-meta tabular-nums text-faint">{waitingRows.length}</span>
               </div>
               <p className="mb-4 text-meta text-muted">
-                A release was chosen but cannot be handed to the download client yet. Each one is tried again
+                A release was chosen but cannot be handed to the download client yet, and its goal is not listed above. Each one is tried again
                 by itself, and nothing is set aside while the cause is outside the release.
               </p>
               <ul className="divide-y divide-line-soft">
@@ -306,6 +311,7 @@ function IntentRow({
   intent,
   work,
   target,
+  waiting,
   transfers,
   transfersKnown,
   tunnel,
@@ -314,6 +320,8 @@ function IntentRow({
   intent: AcquisitionIntentSummary
   work: Work | null
   target: MonitoredTarget | undefined
+  /** Set while the chosen release cannot be handed to the download client yet. */
+  waiting: WaitingDownload | undefined
   transfers: readonly DownloadTaskSummary[]
   /** Whether the transfer list was read; only then can "none" be stated rather than assumed. */
   transfersKnown: boolean
@@ -331,6 +339,18 @@ function IntentRow({
       {/* Why it is not further on and what it does next, indented to the text column past the poster. */}
       <div className="mt-3 sm:pl-15">
         <GoalStatus intent={intent} compact />
+        {waiting && (
+          <div className="mt-1 space-y-1 text-meta">
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-fg">
+              <Badge tone={failureClassTone[waiting.failure.class]}>{failureClassLabel[waiting.failure.class]}</Badge>
+              <span className="min-w-0 break-words">Not started: {failureText(waiting.failure)}</span>
+            </p>
+            <p className="text-muted">
+              Waiting since {formatRelative(waiting.since)}, tried {waiting.tries} {waiting.tries === 1 ? 'time' : 'times'}.{' '}
+              {waiting.nextTryAt ? `Next try ${formatDue(waiting.nextTryAt)}.` : 'It is tried again soon.'}
+            </p>
+          </div>
+        )}
       </div>
       {isMissingTransfer && (
         <Alert tone="warning" className="mt-4 sm:ml-15">

@@ -2,12 +2,14 @@
 
 ## Where to look first
 
-1. **Console → System → Readiness**: which part is unhealthy.
-2. **Activity** for a title that does not arrive: its attempts, download and history, each with a
+1. **Console → System → Needs attention**: everything that needs a person, with the cause, since when, what happens
+   next by itself and where to deal with it. The count is also on **Administration** in the navigation.
+2. **Console → System → Readiness**: which part is unhealthy.
+3. **Activity** for a title that does not arrive: its attempts, download and history, each with a
    reason.
-3. **Console → Operations → Failed commands**: background work that failed, with the error and a
+4. **Console → Operations → Failed commands**: background work that failed, with the error and a
    **Retry** button.
-4. **The logs**:
+5. **The logs**:
 
    ```bash
    docker compose logs -f cinomni

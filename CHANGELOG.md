@@ -145,7 +145,7 @@ under the rules in *Versioning* below.
 - **An administrator can decide about an import.** `POST /api/imports/{id}/retry` tries it again,
   `/rematch` says which film or episodes its files are, and `/discard` gives it up, with or without deleting
   the downloaded files. Files a torrent still has to seed go when its seeding limit is met. Each decision is
-  in the activity log. The console does not have buttons for them yet.
+  in the activity log. Console → Imports has the buttons: *Retry now*, *Say what the files are* and *Discard*.
 - **A conversion is refused on a full disk, and Direct Play is not.** Below the free-space floor a video that
   needs converting answers `503` with `playback.storage_low` and a message saying why; a video that plays as it
   is, and the conversions already running, are not touched. A new prepared copy is not begun either.
@@ -167,8 +167,14 @@ under the rules in *Versioning* below.
 - **One list of what needs a person.** `GET /api/operations/attention` gathers titles that gave up, imports
   waiting for a decision, downloads that do not move, indexers that are down, a disk that takes no writes, a
   failing backup and failed background tasks, each with its cause, since when, what happens next and what to do.
-  Administrators get one notification for each, raised once and removed when the cause is gone. The console does
-  not show this list yet.
+  Administrators get one notification for each, raised once and removed when the cause is gone. The list is the
+  *Needs attention* panel at the top of Console → System, and a count on *Administration* in the navigation.
+- **The console shows what waits, what failed and what happens next.** Activity says under each title what it last
+  ran into, whose fault that was (the release, this installation, an indexer or a person), what it does next and
+  when. Its attempts window has *Retry now*, *Cancel this attempt*, *Choose another release* and the releases held
+  back, each of which can be let back in. A download held by the disk or not moving says so on its row. Wanted
+  shows the goal behind each missing title, Indexers shows how each has answered real searches with a *Test now*
+  button, and Operations has *Retry* on a failed command. *Settings → Downloads* has the stall and magnet timeouts.
 - **A stalled download says since when, and when it is given up.** The stall timeout can be changed while
   Cinomni runs (`downloads.stallTimeout`). A magnet link that never says what it contains is given up after
   two hours instead of a day (`downloads.metadataTimeout`, `Downloads__Transfers__MetadataTimeout`).

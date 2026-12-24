@@ -46,16 +46,28 @@ you can see what is happening and why. Downloads can be paused, resumed and retr
 
 For a title in the middle of a download or an import, an administrator can **cancel the attempt**
 (`POST /api/acquisition/intents/{id}/cancel-attempt`; the transfer is removed unless another title still needs it, and the
-release is not held against: `?excludeRelease=true` says it was bad), or **choose another release** with *Find releases* in
-any state. A title that gave up is searched again only once somebody presses **Retry now**. A release a failed attempt put
+release is not held against: `?excludeRelease=true` says it was bad), or **choose another release** (*Choose another release* in
+the attempts window) in any state. A title that gave up is searched again only once somebody presses **Retry now**. A release a failed attempt put
 out of reach of a title is listed by `GET /api/decision/targets/{id}/exclusions` and offered again with
 `DELETE /api/decision/exclusions/{id}`.
 
-`GET /api/operations/attention` lists everything that needs a person, most urgent first, with the cause, since when,
+Under each title Activity says what it last ran into, with a badge for whose fault it was (*The release*: another one is
+looked for; *This installation* or *An indexer*: the same thing is tried again; *Stopped by a person*), what it does
+next and when. A release chosen but not yet handed to the download client is shown under its title with its cause
+and the next try. In the attempts window, *Retry now* reopens a title that gave up, *Cancel this attempt* calls off
+the download or import in progress (tick the box only when the release itself is bad), and *Releases held back* lists
+what a failed attempt put out of reach, each with *Let it back in*.
+
+**Needs attention** is the first panel of **System**, and **Administration** carries its count in the navigation. It
+reads `GET /api/operations/attention`, which lists everything that needs a person, most urgent first, with the cause, since when,
 what happens next by itself and what to do: titles that gave up, imports waiting for a decision, downloads that do not
 move, indexers that are down, a disk that takes no writes, a failing backup and failed background tasks. A failed
-background task is given a fresh set of attempts with `POST /api/operations/commands/{id}/retry`; it is in the activity
-log. The console does not show this list yet.
+background task is given a fresh set of attempts with its **Retry** button there or in **Operations → Failed commands**
+(`POST /api/operations/commands/{id}/retry`); it is in the activity log. Each row has a link to the page that deals
+with it. An empty panel says nothing needs you.
+
+**Imports** lists each job with its reason and when it is tried again. Open one to retry it, say what its files are
+(the film itself, or the episodes of one season) or discard it, with or without deleting the downloaded files.
 
 ## Live updates
 

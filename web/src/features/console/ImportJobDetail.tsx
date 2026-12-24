@@ -11,7 +11,7 @@ import type {
 } from '@/api/types'
 import { errorMessage } from '@/lib/api'
 import { formatBytes, formatDateTime, formatEpisodeCode } from '@/lib/format'
-import { failureClassConsequence, failureClassLabel, failureClassTone, codeText, formatDue } from '@/lib/recovery'
+import { failureClassLabel, failureClassTone, codeText, formatDue } from '@/lib/recovery'
 import { Alert } from '@/ui/Alert'
 import { Badge, type Tone } from '@/ui/Badge'
 import { DataTable, type Column } from '@/ui/DataTable'
@@ -212,8 +212,7 @@ function JobWaiting({ job }: { job: ImportJobSummary }) {
       )}
       {!waiting && job.actions.length > 0 && (
         <p className="text-sm text-muted">
-          Nothing will happen until somebody decides.{' '}
-          {job.failureClass ? failureClassConsequence[job.failureClass] : ''}
+          Nothing will happen until somebody decides.
         </p>
       )}
     </div>

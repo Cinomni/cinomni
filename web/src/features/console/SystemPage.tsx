@@ -207,9 +207,9 @@ export function SystemPage() {
 
   return (
     <div className="space-y-4">
-      <SetupChecklistCard />
-
       <AttentionPanel />
+
+      <SetupChecklistCard />
 
       <Card as="section" className="space-y-3">
         <div className="flex items-center justify-between gap-3">

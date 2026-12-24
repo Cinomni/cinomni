@@ -69,7 +69,7 @@ describe('AttentionPanel', () => {
 
     expect(await screen.findByText('Gave up on Arrival')).toBeInTheDocument()
     expect(screen.getByText('Nothing, until somebody retries it.')).toBeInTheDocument()
-    expect(screen.getByText(/The library folder is not there\. The library folder is not there\./)).toBeInTheDocument()
+    expect(screen.getByText(/The library folder is not there\./)).toBeInTheDocument()
     expect(screen.getByText(/in 10 min/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Open the goal/ })).toHaveAttribute('href', '/activity')
     expect(screen.getByRole('link', { name: /See in Imports/ })).toHaveAttribute('href', '/console/imports')

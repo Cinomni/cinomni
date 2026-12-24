@@ -122,7 +122,7 @@ describe('ActivityPage', () => {
     expect(screen.queryByRole('heading', { name: 'Needs attention' })).not.toBeInTheDocument()
   })
 
-  it('ActivityPage_lists_a_release_waiting_to_start_with_its_cause_and_next_try', async () => {
+  it('ActivityPage_says_on_a_goals_row_why_its_release_has_not_started_and_when_it_is_tried_again', async () => {
     vi.mocked(catalogApi.list).mockResolvedValue([aWork({ id: 'w1', title: 'Arrival' })])
     vi.mocked(acquisitionApi.intents).mockResolvedValue([anIntent('i1', 'w1', 'CandidateSelected')])
     vi.mocked(downloadsApi.waiting).mockResolvedValue([
@@ -139,11 +139,11 @@ describe('ActivityPage', () => {
 
     renderWithProviders(<ActivityPage />)
 
-    const waiting = within(await screen.findByRole('region', { name: 'Waiting to start' }))
-    expect(waiting.getByText('Arrival')).toBeInTheDocument()
-    expect(waiting.getByText('The download engine is not available')).toBeInTheDocument()
-    expect(waiting.getByText(/tried 4 times/)).toBeInTheDocument()
-    expect(waiting.getByText(/Next try in 8 min/)).toBeInTheDocument()
+    // Under its goal's row, not in a list of its own.
+    expect(await screen.findByText(/Not started: The download engine is not available/)).toBeInTheDocument()
+    expect(screen.getByText(/tried 4 times/)).toBeInTheDocument()
+    expect(screen.getByText(/Next try in 8 min/)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Waiting to start' })).not.toBeInTheDocument()
   })
 
   it('ActivityPage_shows_under_a_goal_what_went_wrong_and_what_it_does_next', async () => {
@@ -162,5 +162,27 @@ describe('ActivityPage', () => {
     expect(await screen.findByText('An indexer')).toBeInTheDocument()
     expect(screen.getByText('The indexer could not be reached to fetch the release')).toBeInTheDocument()
     expect(screen.getByText(/Search again in 15 min/)).toBeInTheDocument()
+  })
+
+  it('ActivityPage_lists_a_wait_whose_goal_is_not_listed_so_it_is_not_lost', async () => {
+    vi.mocked(catalogApi.list).mockResolvedValue([aWork({ id: 'w1', title: 'Arrival' })])
+    vi.mocked(acquisitionApi.intents).mockResolvedValue([])
+    vi.mocked(downloadsApi.waiting).mockResolvedValue([
+      {
+        attemptId: 'a1',
+        intentId: 'gone',
+        workId: 'w1',
+        failure: { reason: 'x', class: 'Environment', code: 'downloads.engine_unavailable' },
+        since: new Date(Date.now() - 60_000).toISOString(),
+        tries: 1,
+        nextTryAt: null,
+      },
+    ])
+
+    renderWithProviders(<ActivityPage />)
+
+    const waiting = within(await screen.findByRole('region', { name: 'Waiting to start' }))
+    expect(waiting.getByText('Arrival')).toBeInTheDocument()
+    expect(waiting.getByText(/tried 1 time\./)).toBeInTheDocument()
   })
 })

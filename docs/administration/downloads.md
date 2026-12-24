@@ -12,7 +12,10 @@ recycle folder, never the database.
 - the **download**: progress, speed, peers, and its own history;
 - the **state history** of the acquisition as a whole.
 
-From there you can **Pause**, **Resume** and **Retry** a download.
+From there you can **Pause**, **Resume** and **Retry** a download. A transfer the disk holds says *Waiting for disk
+space* (or *for the disk*) and goes on by itself, so it has no Resume; one that is not moving says since when it is
+stalled and when it is given up. A release chosen but not yet handed to the engine is shown under its title with the
+cause and the next try.
 
 A download that fails does not give up on the title. Cinomni records why, whose fault it was, and does
 what follows from it:
