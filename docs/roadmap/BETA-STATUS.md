@@ -4,7 +4,7 @@
 
 ## Resume here
 
-- **Active milestone** — M6 and M7 in parallel (work packages A and B), M5 drills in the lab. M9, M8, M10, M11, M12 follow in that order; M13 last.
+- **Active milestone** — M6 (work package A) and M7 (B) finishing; M10 (E) started on top of B and D. M9 (D) is merged, its integrated verification is still to run. M8 (C) follows A and B, then M11 (F) and M12 (G); M13 last.
 - **Branch / HEAD** — `feat/road-to-beta`, local only, never pushed. It starts at `main` `fd8f958`. Work packages are written on `beta/wp-*` branches in their own worktrees and merged here after an independent review and one correction round.
 - **Next action** — When a work package comes back: read its report, merge it into `feat/road-to-beta`, run the full backend suite, the web gates and the CI gates (`cin-build-test`, `cin-gates`), record the evidence below, start the next package.
 - **Blockers** — None for the remaining work. `Cinomni/docs` cannot be read with the access available, so FR/NFR identifiers are taken as this directory words them. Real devices, GPUs, a commercial VPN and elapsed days are external.
@@ -40,3 +40,4 @@ Replace the “Resume here” block at each handoff. Include the active ID, file
 |---|---|---|---|
 | — | M5 | Planning baseline only | `/cinomni-beta start` |
 | 2026-12-24, `dd9ca10` | M5 | #89 integrated whole. From #90: history numbering, WireGuard drill, Dolby Vision colour, crop, prepared copies. Left out: Usenet repair and unpacking (`28524d8`, Q02) and its roadmap text. EV-001 to EV-006 | Recovery drill (G01), upgrade and restore drill (G02) |
+| 2026-12-24, `ef579f3` | M9 | Work package D merged after independent review and one correction round: next episode, reconnection, watched state, history, playback preferences, library address state. EV-007 and EV-008 for M5 | Full suite on the integrated tree together with packages A and B |
