@@ -2,11 +2,14 @@ import { Api } from '../support/api'
 import { scalar } from '../support/env'
 import { expect, expectNoHorizontalOverflow, openSignedIn, test } from '../support/fixtures'
 import { newSecret } from '../support/env'
+import { removeTitle } from '../support/world'
 
 // T13: create and restrict a member, exercise account recovery.
 // Expected: only the intended privileges and sessions remain.
 
 test('T13 a member is created and restricted, and recovery leaves only the sessions and privileges that were meant', async ({ page, admin }) => {
+  // The title asked for is one the library does not hold, and what is asked for is decided at the end, so nothing is left pending.
+  await removeTitle(admin, 'Aurora Harbor')
   const username = `member-${newSecret().slice(0, 6)}`.toLowerCase()
   const password = newSecret()
 
@@ -29,13 +32,14 @@ test('T13 a member is created and restricted, and recovery leaves only the sessi
   expect(scalar(`select role from identity.users where username = '${username}'`)).toBe('Member')
 
   // A member sees the library and nothing of the administration.
+  const memberId = scalar(`select id from identity.users where username = '${username}'`)
   const member = await Api.login(username, password)
   expect((await member.request('GET', '/api/catalog/works')).status).toBe(200)
   for (const path of ['/api/identity/users', '/api/downloads/', '/api/discovery/indexers', '/api/requests/pending-count']) {
     expect((await member.request('GET', path)).status, path).toBe(403)
   }
   const ask = (api: Api) =>
-    api.request('POST', '/api/requests', { title: 'Cobalt Fields', year: 2018, provider: 'tmdb', externalId: '90004', kind: 'Movie' })
+    api.request('POST', '/api/requests', { title: 'Aurora Harbor', year: 2019, provider: 'tmdb', externalId: '90001', kind: 'Movie' })
   expect([200, 201]).toContain((await ask(member)).status)
 
   // Restricted: taking away the right to request is enforced on the next call, with the same session.
@@ -76,4 +80,8 @@ test('T13 a member is created and restricted, and recovery leaves only the sessi
   expect((await Api.login(username, temporary)).token).toBeTruthy()
   expect(scalar(`select role from identity.users where username = '${username}'`)).toBe('Member')
   await expectNoHorizontalOverflow(page)
+
+  // Put back: the member's open request is rejected, so it does not stand in the way of another journey asking for the title.
+  const open = scalar(`select id from requests.media_requests where requested_by_user_id = '${memberId}' and status = 'Pending'`)
+  await admin.post(`/api/requests/${open}/reject`, { reason: 'Journey finished.' })
 })

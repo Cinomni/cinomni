@@ -49,6 +49,9 @@ test('T25 pages fit the width, dialogs hand focus back, and back and reload keep
   if (!touch) {
     // The keyboard gets past the navigation: the first stop is the skip link, and it lands on the page's content.
     await page.goto('/movies')
+    // The skip link belongs to the page's layout: Tab is pressed once the page has drawn it, not while it loads.
+    await expect(page.getByRole('main')).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeAttached()
     await page.keyboard.press('Tab')
     const skip = page.getByRole('link', { name: 'Skip to main content' })
     await expect(skip).toBeFocused()

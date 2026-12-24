@@ -1,6 +1,6 @@
 import { Api } from '../support/api'
 import { control } from '../support/api'
-import { scalar } from '../support/env'
+import { scalar, sql } from '../support/env'
 import { expect, expectNoHorizontalOverflow, openSignedIn, test } from '../support/fixtures'
 import { createMember, removeTitle, setIndexer } from '../support/world'
 
@@ -15,6 +15,11 @@ test('T14/T15 a request made twice is one request within the quota, and approvin
   await setIndexer(admin, false)
   await control('POST', '/engine/hold', { hold: true })
   await removeTitle(admin, 'Obsidian Tide')
+  // The title the quota refuses must not be in the library, or the refusal would be a different one.
+  await removeTitle(admin, 'Aurora Harbor')
+  // A request an earlier run (the phone project runs this journey too) left for these titles would stand in the way of the
+  // unique live request per title, so they are closed first. That is the journey's own reset, not something the product offers.
+  sql("update requests.media_requests set status = 'Rejected' where external_id in ('90001', '90003') and status <> 'Rejected'")
   const member = await createMember(admin, 'asker')
   // One open request at a time, and nothing is approved on its own.
   await admin.put(`/api/identity/users/${member.id}/permissions`, {
@@ -46,7 +51,7 @@ test('T14/T15 a request made twice is one request within the quota, and approvin
   expect(over.status).toBeGreaterThanOrEqual(400)
   expect((over.json as { error: string }).error).toBe('requests.quota_exceeded')
   expect(mine()).toBe('1')
-  expect(scalar(`select count(*) from catalog.works where title = 'Obsidian Tide'`)).toBe('0')
+  expect(scalar(`select count(*) from catalog.works where title = 'Obsidian Tide' and removed_at is null`)).toBe('0')
   expect(scalar(`select status from requests.media_requests where requested_by_user_id = '${member.id}'`)).toBe('Pending')
 
   // The member's own view says where it stands.
@@ -71,8 +76,8 @@ test('T14/T15 a request made twice is one request within the quota, and approvin
 
   await expect.poll(() => scalar(`select status from requests.media_requests where requested_by_user_id = '${member.id}'`)).toBe('Approved')
   // One work, one target, one intent for it.
-  await expect.poll(() => scalar(`select count(*) from catalog.works where title = 'Obsidian Tide'`)).toBe('1')
-  const work = scalar(`select id from catalog.works where title = 'Obsidian Tide'`)
+  await expect.poll(() => scalar(`select count(*) from catalog.works where title = 'Obsidian Tide' and removed_at is null`)).toBe('1')
+  const work = scalar(`select id from catalog.works where title = 'Obsidian Tide' and removed_at is null`)
   await expect
     .poll(() => scalar(`select count(*) from acquisition.acquisition_intents where work_id = '${work}'`), { message: 'the acquisition intent', timeout: 60_000 })
     .toBe('1')
