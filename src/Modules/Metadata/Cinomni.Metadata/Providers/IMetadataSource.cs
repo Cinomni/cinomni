@@ -46,14 +46,17 @@ public sealed record ProviderExternalIds(string? TvdbId = null, string? ImdbId =
 /// <summary>
 /// A search hit from a provider, with its opaque external id. <see cref="ExternalIds"/> is trailing and
 /// optional so a provider that publishes no cross-references (and every movie adapter that predates the
-/// series slice) constructs the record exactly as before.
+/// series slice) constructs the record exactly as before. So is <see cref="OriginalTitle"/>, which only a
+/// provider that answers in the installation's language has a reason to give.
 /// </summary>
 public sealed record ProviderMetadataCandidate(
     string ExternalId,
     string Title,
     int? Year,
     string? Overview,
-    ProviderExternalIds? ExternalIds = null);
+    ProviderExternalIds? ExternalIds = null,
+    string? OriginalTitle = null,
+    string? PosterUrl = null);
 
 /// <summary>
 /// One piece of artwork a provider offers for a work, with the attributes the selection policy ranks on.

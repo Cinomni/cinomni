@@ -237,6 +237,11 @@ public sealed record MetadataSnapshot(
 /// external ids let a series search be de-duplicated across providers — the same show otherwise comes
 /// back once per provider with no way to tell the rows apart.
 /// </summary>
+/// <param name="OriginalTitle">
+/// The title in the language the work was made in, when the provider says it. A file is as likely to
+/// carry that one as the title in the installation's language.
+/// </param>
+/// <param name="PosterUrl">The provider's own poster, for a person choosing between two titles of one name.</param>
 public sealed record MetadataCandidate(
     string Provider,
     MetadataMediaKind Kind,
@@ -246,4 +251,6 @@ public sealed record MetadataCandidate(
     string? Overview,
     string? TvdbId = null,
     string? ImdbId = null,
-    string? TmdbId = null);
+    string? TmdbId = null,
+    string? OriginalTitle = null,
+    string? PosterUrl = null);

@@ -174,6 +174,8 @@ public sealed class MetadataSearchService(
             candidate.Overview,
             externalIds.TvdbId,
             externalIds.ImdbId,
-            externalIds.TmdbId);
+            externalIds.TmdbId,
+            candidate.OriginalTitle,
+            candidate.PosterUrl);
     }
 }

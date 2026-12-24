@@ -99,6 +99,7 @@ public static class MetadataEndpoints
         title = candidate.Title,
         year = candidate.Year,
         overview = candidate.Overview,
+        posterUrl = candidate.PosterUrl,
         // The cross-references a candidate was merged on — the client shows one row per show, not one
         // row per provider, and needs the ids to add the work with every identity it is known by.
         tvdbId = candidate.TvdbId,

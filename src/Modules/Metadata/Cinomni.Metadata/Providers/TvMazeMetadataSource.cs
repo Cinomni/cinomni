@@ -206,7 +206,8 @@ public sealed partial class TvMazeMetadataSource(
                 title,
                 ProviderJson.Year(ProviderJson.String(show, "premiered")),
                 StripHtml(ProviderJson.String(show, "summary")),
-                ExternalIdsOf(show));
+                ExternalIdsOf(show),
+                PosterUrl: ImageOf(show));
     }
 
     // externals: { "thetvdb": 121361, "imdb": "tt0944947", "tvrage": 24493 }. TheTVDB's id is numeric

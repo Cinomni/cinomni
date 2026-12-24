@@ -326,10 +326,10 @@ public sealed class TmdbMetadataSource(
         _ => new ProviderExternalIds(TmdbId: tmdbId),
     };
 
-    private static IReadOnlyList<ProviderMetadataCandidate> ParseSearch(JsonElement root, bool isSeries) =>
+    private IReadOnlyList<ProviderMetadataCandidate> ParseSearch(JsonElement root, bool isSeries) =>
         ParseCandidates(ProviderJson.Array(root, "results"), isSeries);
 
-    private static List<ProviderMetadataCandidate> ParseCandidates(IEnumerable<JsonElement> items, bool isSeries)
+    private List<ProviderMetadataCandidate> ParseCandidates(IEnumerable<JsonElement> items, bool isSeries)
     {
         var titleProperty = isSeries ? "name" : "title";
         var originalTitleProperty = isSeries ? "original_name" : "original_title";
@@ -353,7 +353,9 @@ public sealed class TmdbMetadataSource(
                 title,
                 ProviderJson.Year(ProviderJson.String(item, dateProperty)),
                 ProviderJson.String(item, "overview"),
-                new ProviderExternalIds(TmdbId: externalId)));
+                new ProviderExternalIds(TmdbId: externalId),
+                ProviderJson.String(item, originalTitleProperty),
+                ImageUrl(ProviderJson.String(item, "poster_path"))));
         }
 
         return candidates;

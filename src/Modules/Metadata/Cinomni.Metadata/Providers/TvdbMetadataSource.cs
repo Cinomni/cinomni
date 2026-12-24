@@ -137,7 +137,8 @@ public sealed class TvdbMetadataSource(
                     title,
                     ProviderJson.Year(ProviderJson.String(found, "year") ?? ProviderJson.String(found, "firstAired")),
                     ProviderJson.String(found, "overview"),
-                    new ProviderExternalIds(tvdbId, idProvider == IdProviders.Imdb ? value : null)),
+                    new ProviderExternalIds(tvdbId, idProvider == IdProviders.Imdb ? value : null),
+                    PosterUrl: ProviderJson.String(found, "image")),
             ];
         }
         catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest)
@@ -390,7 +391,8 @@ public sealed class TvdbMetadataSource(
                 title,
                 ProviderJson.Year(ProviderJson.String(item, "year")),
                 ProviderJson.String(item, "overview"),
-                SearchExternalIdsOf(id, item)));
+                SearchExternalIdsOf(id, item),
+                PosterUrl: ProviderJson.String(item, "image_url")));
         }
 
         return candidates;
