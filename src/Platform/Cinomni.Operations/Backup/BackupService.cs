@@ -389,7 +389,8 @@ public sealed class BackupService(
 
     /// <summary>
     /// Whether any session — this process's worker, a manual run, the command line — holds the backup
-    /// lock right now. Read from the lock table, so asking never takes the lock and never disturbs a run.
+    /// lock right now. Read from the lock table, so asking never takes the lock and never disturbs a run. That table
+    /// covers the whole server, while the lock belongs to one database: only this one's counts.
     /// </summary>
     public async Task<bool> IsRunningAsync(CancellationToken cancellationToken = default)
     {
@@ -398,6 +399,7 @@ public sealed class BackupService(
                 SELECT EXISTS (
                     SELECT 1 FROM pg_locks
                     WHERE locktype = 'advisory' AND granted
+                      AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
                       AND ((classid::bigint << 32) | objid::bigint) = {AdvisoryLockKey}) AS "Value"
                 """)
             .ToListAsync(cancellationToken);

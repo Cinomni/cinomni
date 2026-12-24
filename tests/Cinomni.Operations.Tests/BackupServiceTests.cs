@@ -280,6 +280,27 @@ public sealed class BackupServiceTests : IAsyncLifetime
         Assert.Null(run.Stamp);
     }
 
+    /// <summary>
+    /// PostgreSQL keeps one table of locks for the whole server. Another installation in a database of its own that
+    /// is taking a backup must not read as this one doing so, or "Back up now" is refused for as long as it lasts.
+    /// </summary>
+    [Theory]
+    [InlineData(Database, true)]
+    [InlineData("postgres", false)]
+    public async Task Only_a_run_on_this_database_counts_as_under_way(string database, bool expected)
+    {
+        await using var holder = new NpgsqlConnection(OperationsTestHost.ConnectionStringFor(database));
+        await holder.OpenAsync();
+        await using (var command = holder.CreateCommand())
+        {
+            command.CommandText = $"SELECT pg_try_advisory_lock({BackupService.AdvisoryLockKey})";
+            Assert.True((bool)(await command.ExecuteScalarAsync())!);
+        }
+
+        await using var scope = _provider.CreateAsyncScope();
+        Assert.Equal(expected, await scope.ServiceProvider.GetRequiredService<BackupService>().IsRunningAsync());
+    }
+
     [Fact]
     public async Task Retention_keeps_the_configured_number_of_backups_across_runs()
     {
