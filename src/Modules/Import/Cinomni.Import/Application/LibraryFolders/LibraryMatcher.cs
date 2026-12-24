@@ -125,7 +125,7 @@ public sealed class LibraryMatchSession
         {
             // Asked all the same, so that the person who decides has something to choose from.
             var byName = await MatchTitleAsync(name, cancellationToken);
-            match = Review(LibraryReasons.NamesDisagree, "The file and its folder name two different titles or years.", byName.Candidates);
+            match = Review(LibraryReasons.NamesDisagree, "The file and its folder name two different titles or years.", FoundBy(byName));
         }
         else if (ids.Count > 0 && await MatchIdsAsync(name, ids, idSource, cancellationToken) is { } byId)
         {
@@ -195,14 +195,10 @@ public sealed class LibraryMatchSession
             return null;
         }
 
-        var byTitleInstead = await MatchTitleAsync(name, cancellationToken);
-        var candidates = byTitleInstead.Target is { } proposed && byTitleInstead.IsConfident
-            ? [CandidateOf(proposed)]
-            : byTitleInstead.Candidates;
         return Review(
             LibraryReasons.UnknownId,
             $"No provider knows {string.Join(", ", ids.Distinct().Select(id => $"{id.Provider} {id.Value}"))}.",
-            candidates);
+            FoundBy(await MatchTitleAsync(name, cancellationToken)));
     }
 
     private async Task<IdAnswer> AskForIdAsync(LibraryFileKind kind, LibraryExternalId id, CancellationToken cancellationToken)
@@ -405,6 +401,10 @@ public sealed class LibraryMatchSession
 
     private static LibraryMatch Review(string reason, string detail, IEnumerable<LibraryCandidate> candidates) =>
         new(LibraryMatchSource.None, LibraryMatchConfidence.None, null, Best(candidates), reason, detail);
+
+    /// <summary>What a search by title found, for a file whose title alone does not decide it.</summary>
+    private static IEnumerable<LibraryCandidate> FoundBy(LibraryMatch match) =>
+        match is { IsConfident: true, Target: { } target } ? [CandidateOf(target)] : match.Candidates;
 
     private static LibraryMatch Unavailable(IEnumerable<LibraryCandidate> candidates) => Review(
         LibraryReasons.ProviderUnavailable,

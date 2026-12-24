@@ -100,10 +100,15 @@ public sealed class LibraryNameReader(
 
         var numbered = PrepareNumbering(file.Text);
         var numbering = episodeParser.Read(numbered, folderSeason);
+        // The part of the name that can hold a title: all of it, or what comes before a bare number.
+        var titled = numbered;
         if (!HasUnits(numbering) && folderSeason is { } season)
         {
             var seriesKey = seasonAt + 1 < folders.Count ? Parse(folders[seasonAt + 1].Tagged.Text).Key : null;
-            numbering = BareEpisode(file.Text, season, seriesKey) ?? numbering;
+            if (BareEpisode(file.Text, season, seriesKey) is { } bare)
+            {
+                (numbering, titled) = (bare.Numbering, file.Text[..bare.At]);
+            }
         }
 
         // A folder per episode, as releases are unpacked: the folder carries the numbering its file lost.
@@ -123,7 +128,7 @@ public sealed class LibraryNameReader(
         var parent = folders.Count == 0 ? null : folders[0].Tagged.Text;
         var quality = qualityReader.Read(file.Text + ".x", parent);
         return isSeries
-            ? ReadSeries(file, numbered, folders, seasonAt, HasUnits(numbering) ? numbering : null, numberedByFolder, quality)
+            ? ReadSeries(file, titled, folders, seasonAt, HasUnits(numbering) ? numbering : null, numberedByFolder, quality)
             : ReadFilm(file, folders, quality);
     }
 
@@ -188,7 +193,7 @@ public sealed class LibraryNameReader(
 
     private LibraryPathReading ReadSeries(
         TaggedName file,
-        string numbered,
+        string titled,
         List<(TaggedName Tagged, string Path)> folders,
         int seasonAt,
         EpisodeFileNumbering? numbering,
@@ -196,7 +201,7 @@ public sealed class LibraryNameReader(
         ReleaseQualityInfo? quality)
     {
         // The title before the numbering. A file that is only a number, or numbered by its folder, has none.
-        var own = numbering is null || numberedByFolder ? NameParts.None : Parse(numbered, titleOnly: true);
+        var own = numbering is null || numberedByFolder || titled.Length == 0 ? NameParts.None : Parse(titled, titleOnly: true);
 
         // The folder above the season folder is the series. Without one it is the folder the file is in,
         // unless that is a season pack inside the folder of the series.
@@ -251,7 +256,7 @@ public sealed class LibraryNameReader(
     /// The number of a file inside a season folder that says nothing but the number: "05", "05 - Title",
     /// "Episode 5". Not a number the series itself starts with ("24", "30 Rock").
     /// </summary>
-    private static EpisodeFileNumbering? BareEpisode(string name, int season, string? seriesKey)
+    private static (EpisodeFileNumbering Numbering, int At)? BareEpisode(string name, int season, string? seriesKey)
     {
         var match = NamedEpisode.Match(name);
         if (!match.Success)
@@ -270,7 +275,7 @@ public sealed class LibraryNameReader(
             to = from;
         }
 
-        return new EpisodeFileNumbering(season, [.. Enumerable.Range(from, to - from + 1)], [], null);
+        return (new EpisodeFileNumbering(season, [.. Enumerable.Range(from, to - from + 1)], [], null), match.Index);
     }
 
     private static bool HasUnits(EpisodeFileNumbering? numbering) =>
@@ -351,7 +356,8 @@ public sealed class LibraryNameReader(
 
     private static TaggedName Strip(string name)
     {
-        var text = name.Length > MaxNameLength ? name[..MaxNameLength] : name;
+        // Half of a character, which a cut in the wrong place leaves behind, cannot be compared or stored.
+        var text = string.Concat((name.Length > MaxNameLength ? name[..MaxNameLength] : name).EnumerateRunes());
         var ids = new List<LibraryExternalId>();
         text = IdTag.Replace(text, match =>
         {
