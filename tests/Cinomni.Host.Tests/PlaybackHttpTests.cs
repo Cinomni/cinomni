@@ -70,6 +70,102 @@ public sealed class PlaybackHttpTests
     }
 
     [Fact]
+    public async Task A_file_that_is_not_on_disk_is_a_422_with_its_own_code_and_opens_no_session()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "cinomni-playback-http", Guid.NewGuid().ToString("N"));
+        await using var app = await StartAsync($"{Database}_missing_file", root, new MissingMediaFiles());
+        var client = await RequestsHttpTests.SignedInClientAsync(app);
+
+        var response = await client.PostAsJsonAsync("/api/playback/sessions", Transcoding(await RegisterAssetAsync(app)));
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(PlaybackErrors.SourceMissing, body.RootElement.GetProperty("error").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(body.RootElement.GetProperty("message").GetString()));
+        await using var scope = app.Services.CreateAsyncScope();
+        Assert.Empty(await scope.ServiceProvider.GetRequiredService<PlaybackDbContext>().Sessions.ToListAsync());
+    }
+
+    [Fact]
+    public async Task A_viewer_marks_watched_reads_history_and_saves_settings_over_http()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "cinomni-playback-http", Guid.NewGuid().ToString("N"));
+        await using var app = await StartAsync($"{Database}_viewing", root);
+        var client = await RequestsHttpTests.SignedInClientAsync(app);
+        var asset = await RegisterAssetAsync(app);
+
+        var marked = await client.PutAsJsonAsync($"/api/playback/progress/{asset}/watched", new { played = true });
+        Assert.Equal(HttpStatusCode.OK, marked.StatusCode);
+        using (var view = JsonDocument.Parse(await marked.Content.ReadAsStringAsync()))
+        {
+            Assert.True(view.RootElement.GetProperty("played").GetBoolean());
+            Assert.False(view.RootElement.GetProperty("resumable").GetBoolean());
+        }
+
+        using (var history = JsonDocument.Parse(await client.GetStringAsync("/api/playback/history?limit=5")))
+        {
+            Assert.Single(history.RootElement.GetProperty("entries").EnumerateArray());
+            Assert.Equal(JsonValueKind.Null, history.RootElement.GetProperty("nextCursor").ValueKind);
+        }
+
+        var batch = await client.PostAsJsonAsync("/api/playback/progress/watched", new { assetIds = new[] { asset, Guid.NewGuid() }, played = false });
+        using (var list = JsonDocument.Parse(await batch.Content.ReadAsStringAsync()))
+        {
+            Assert.Single(list.RootElement.EnumerateArray());
+        }
+
+        var unknown = await client.PutAsJsonAsync($"/api/playback/progress/{Guid.NewGuid()}/watched", new { played = true });
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/playback/history/{asset}")).StatusCode);
+        using (var history = JsonDocument.Parse(await client.GetStringAsync("/api/playback/history")))
+        {
+            Assert.Empty(history.RootElement.GetProperty("entries").EnumerateArray());
+        }
+
+        var saved = await client.PutAsJsonAsync(
+            "/api/playback/settings",
+            new { audioLanguage = "fr", subtitleMode = "Always", subtitleLanguage = "en", autoplayNext = false });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        using (var settings = JsonDocument.Parse(await client.GetStringAsync("/api/playback/settings")))
+        {
+            Assert.Equal("Always", settings.RootElement.GetProperty("subtitleMode").GetString());
+            Assert.False(settings.RootElement.GetProperty("autoplayNext").GetBoolean());
+        }
+
+        var refused = await client.PutAsJsonAsync(
+            "/api/playback/settings", new { audioLanguage = "../x", subtitleMode = "Off", autoplayNext = true });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_progress_report_with_a_counter_is_accepted_and_a_repeat_is_ignored()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "cinomni-playback-http", Guid.NewGuid().ToString("N"));
+        await using var app = await StartAsync($"{Database}_sequence", root);
+        var client = await RequestsHttpTests.SignedInClientAsync(app);
+        var asset = await RegisterAssetAsync(app);
+        using var ticket = JsonDocument.Parse(
+            await (await client.PostAsJsonAsync("/api/playback/sessions", Transcoding(asset))).Content.ReadAsStringAsync());
+        var session = ticket.RootElement.GetProperty("sessionId").GetString();
+
+        var ten = TimeSpan.FromMinutes(20).Ticks;
+        var twelve = TimeSpan.FromMinutes(24).Ticks;
+        var runtime = TimeSpan.FromHours(2).Ticks;
+        await client.PostAsJsonAsync($"/api/playback/sessions/{session}/progress", new { positionTicks = twelve, durationTicks = runtime, isPaused = false, sequence = 2 });
+        var late = await client.PostAsJsonAsync($"/api/playback/sessions/{session}/progress", new { positionTicks = ten, durationTicks = runtime, isPaused = false, sequence = 1 });
+
+        Assert.Equal(HttpStatusCode.NoContent, late.StatusCode);
+        using var progress = JsonDocument.Parse(await client.GetStringAsync($"/api/playback/progress/{asset}"));
+        Assert.Equal(twelve, progress.RootElement.GetProperty("positionTicks").GetInt64());
+    }
+
+    private sealed class MissingMediaFiles : IMediaFiles
+    {
+        public bool Exists(string path) => false;
+    }
+
+    [Fact]
     public async Task A_session_says_why_it_ended()
     {
         var root = Path.Combine(Path.GetTempPath(), "cinomni-playback-http", Guid.NewGuid().ToString("N"));
@@ -732,11 +828,14 @@ public sealed class PlaybackHttpTests
     }
 
     /// <summary>Identity, Catalog, Library and Playback over real HTTP, with FFmpeg faked out.</summary>
-    private static async Task<WebApplication> StartAsync(string database, string transcodeRoot)
+    private static async Task<WebApplication> StartAsync(string database, string transcodeRoot, IMediaFiles? files = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
+        // As the Host does: enums cross HTTP as names.
+        builder.Services.ConfigureHttpJsonOptions(options =>
+            options.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
 
         builder.Services.AddOperations(
             $"Host=localhost;Port=5442;Database={database};Username=cinomni;Password=cinomni_dev");
@@ -744,7 +843,7 @@ public sealed class PlaybackHttpTests
         builder.Services.AddIdentityAuthentication();
         builder.Services.AddCatalogModule();
         builder.Services.AddLibraryModule();
-        builder.Services.AddSingleton<IMediaFiles, PresentMediaFiles>();
+        builder.Services.AddSingleton(files ?? new PresentMediaFiles());
         builder.Services.AddPlaybackModule();
         builder.Services.AddSingleton(new PlaybackOptions { TranscodeRoot = transcodeRoot, MaxTranscodesPerAccount = 1 });
         builder.Services.AddSingleton<IMediaEncoder, IdleEncoder>();
