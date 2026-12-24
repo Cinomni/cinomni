@@ -122,6 +122,11 @@ const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
     label: 'Free space floor (bytes)',
     hint: 'Below this much free space a volume is reported low and writes to it pause: downloads, imports, conversions and backups. They resume by themselves once it has room again. The default is 5 GiB (5368709120).',
   },
+  'storage.recycleRetentionDays': {
+    section: 'Storage',
+    label: 'Recycle folder retention (days)',
+    hint: 'Files set aside when a better copy replaces them are removed after this many days. 0 keeps them until an administrator empties the folder.',
+  },
   'retention.operations.outboxRetention': { section: 'Operations', label: 'Outbox retention' },
   'retention.operations.completedCommandRetention': { section: 'Operations', label: 'Completed command retention' },
   'retention.operations.failedCommandRetention': { section: 'Operations', label: 'Failed command retention' },

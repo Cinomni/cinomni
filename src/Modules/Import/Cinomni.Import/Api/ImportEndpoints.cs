@@ -1,11 +1,15 @@
 using Cinomni.Import.Application;
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Messaging;
+using System.Security.Claims;
+using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Identifiers;
 using Cinomni.Kernel.Security;
 using Cinomni.Operations.Messaging;
+using Cinomni.Operations.Settings;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 
 namespace Cinomni.Import.Api;
@@ -17,9 +21,75 @@ namespace Cinomni.Import.Api;
 /// </summary>
 public static class ImportEndpoints
 {
+    /// <summary>The age a preview asks about when nothing was said and no retention window is set.</summary>
+    private const int DefaultPreviewDays = 30;
+
     public static IEndpointRouteBuilder MapImportEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/imports").RequireAuthorization(AuthorizationPolicies.Administrator);
+
+        // What is in the recycle folder and what an older-than-N-days purge would take. Names are relative to
+        // the folder; the folder's own location is a private layout and is never in the answer.
+        group.MapGet("/recycle", (
+            int? olderThanDays,
+            [FromServices] RecycleFolder recycle,
+            [FromServices] ILiveOptions<RecycleOptions> options,
+            CancellationToken cancellationToken) =>
+        {
+            var configured = options.Current.RetentionDays;
+            var days = olderThanDays ?? (configured > 0 ? configured : DefaultPreviewDays);
+            if (days is < 0 or > RecycleFolder.MaxDays)
+            {
+                return RecycleDaysRefused();
+            }
+
+            var summary = recycle.Summarize(cancellationToken);
+            var preview = recycle.Preview(days, cancellationToken);
+            return Results.Ok(new
+            {
+                present = summary.Present,
+                files = summary.Files,
+                bytes = summary.Bytes,
+                oldestAt = summary.OldestAt,
+                retentionDays = configured,
+                preview = new
+                {
+                    olderThanDays = preview.OlderThanDays,
+                    files = preview.Files,
+                    bytes = preview.Bytes,
+                    oldestAt = preview.OldestAt,
+                    truncated = preview.Truncated,
+                    names = preview.Names.Select(n => new { name = n.Name, bytes = n.Bytes, recycledAt = n.RecycledAt }),
+                },
+            });
+        });
+
+        // The explicit command: removes what was set aside more than N days ago, and only from the recycle
+        // folder. It is run in the request because it deletes files and nothing else, and it says what it did.
+        group.MapPost("/recycle/purge", async (
+            RecyclePurgeRequest request,
+            ClaimsPrincipal principal,
+            [FromServices] RecycleFolder recycle,
+            [FromServices] IAdminAudit audit,
+            CancellationToken cancellationToken) =>
+        {
+            if (request.OlderThanDays is not { } days || days is < 0 or > RecycleFolder.MaxDays)
+            {
+                return RecycleDaysRefused();
+            }
+
+            var result = recycle.Purge(days, cancellationToken);
+            await audit.RecordAsync(
+                new AdminAuditEntry(
+                    Viewer.From(principal)?.UserId,
+                    "storage.recycle_purged",
+                    "recycle",
+                    Outcome: result.Failed == 0 ? AdminAuditOutcome.Succeeded : AdminAuditOutcome.Failed,
+                    Detail: $"older than days={days}; removed={result.Removed}; bytes={result.RemovedBytes}; failed={result.Failed}"),
+                cancellationToken);
+
+            return Results.Ok(new { removed = result.Removed, removedBytes = result.RemovedBytes, failed = result.Failed });
+        });
 
         group.MapGet("/", async (IImportQuery query, CancellationToken cancellationToken) =>
             Results.Ok((await query.ListAsync(cancellationToken)).Select(ToSummaryDto)));
@@ -58,6 +128,10 @@ public static class ImportEndpoints
     /// so someone can see exactly which files a repair would move, and it is administrator-only, the
     /// same bar the rest of this group carries.
     /// </summary>
+    private static IResult RecycleDaysRefused() => Results.Json(
+        new { error = "import.invalid_days", message = $"The age must be between 0 and {RecycleFolder.MaxDays} days." },
+        statusCode: StatusCodes.Status400BadRequest);
+
     private static object ToRepairDto(PathRepairReport report) => new
     {
         entries = report.Entries.Select(entry => new
@@ -143,3 +217,9 @@ public static class ImportEndpoints
         }),
     };
 }
+
+/// <param name="OlderThanDays">
+/// Remove what was set aside more than this many days ago; 0 empties the folder. Required, because a body
+/// that forgot it must not read as the request to empty everything.
+/// </param>
+public sealed record RecyclePurgeRequest(int? OlderThanDays);

@@ -12,6 +12,8 @@ public static class ImportCommandNames
     public const string RepairLibraryPaths = "import.repair-library-paths";
 
     public const string DeleteWorkFiles = "import.delete-work-files";
+
+    public const string PurgeRecycle = "import.purge-recycle";
 }
 
 /// <summary>
@@ -64,3 +66,9 @@ public sealed record RetryImportJobCommand(Guid ImportJobId) : ICommand;
 
 /// <summary>Deletes the library files of a work removed from the catalog together with its files.</summary>
 public sealed record DeleteWorkFilesCommand(Guid WorkId) : ICommand;
+
+/// <summary>
+/// Empties the recycle folder of what has stayed past the retention window an administrator opted into.
+/// Scheduled daily and a no-op while the window is zero, which is the default and means keep everything.
+/// </summary>
+public sealed record PurgeRecycleCommand : ICommand;

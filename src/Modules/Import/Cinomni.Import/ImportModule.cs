@@ -7,11 +7,13 @@ using Cinomni.Import.Files;
 using Cinomni.Import.Messaging;
 using Cinomni.Import.Persistence;
 using Cinomni.Import.Probe;
+using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Operations;
 using Cinomni.Operations.Settings;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
 namespace Cinomni.Import;
@@ -62,6 +64,15 @@ public static class ImportModule
         services.AddCommand<RetryImportJobCommand>(ImportCommandNames.RetryImportJob);
         services.AddCommand<RepairLibraryPathsCommand>(ImportCommandNames.RepairLibraryPaths);
         services.AddCommand<DeleteWorkFilesCommand>(ImportCommandNames.DeleteWorkFiles);
+
+        // The opt-in retention window of the recycle folder. The job runs daily and does nothing while
+        // the window is zero, which is the default: nothing is deleted that nobody chose to delete.
+        services.AddSettingDefinition(RecycleSettingDefinitions.RetentionDays);
+        services.AddLiveOptions(RecycleSettingDefinitions.Bind);
+        services.TryAddScoped<IAdminAudit, NullAdminAudit>();
+        services.AddCommand<PurgeRecycleCommand>(ImportCommandNames.PurgeRecycle);
+        services.AddScoped<ICommandHandler<PurgeRecycleCommand>, PurgeRecycleCommandHandler>();
+        services.AddScheduledJob<PurgeRecycleCommand>("import.recycle-retention", ImportCommandNames.PurgeRecycle, TimeSpan.FromDays(1));
 
         services.AddScoped<ImportRecovery>();
         services.AddScoped<ImportPolicy>();

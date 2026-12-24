@@ -76,7 +76,7 @@ public sealed class SettingsEndpointsTests : IAsyncLifetime
     {
         var settings = await GetSettingsAsync();
 
-        Assert.Equal(35, settings.Count);
+        Assert.Equal(36, settings.Count);
 
         var batchSize = Assert.Single(settings, s => s.Key == "retention.operations.batchSize");
         Assert.Equal("Number", batchSize.Kind);
@@ -99,6 +99,7 @@ public sealed class SettingsEndpointsTests : IAsyncLifetime
             "retention.operations.completedCommandRetention",
             "retention.operations.failedCommandRetention",
             "retention.operations.auditRetention",
+            "storage.recycleRetentionDays",
             "retention.operations.batchSize",
             "retention.operations.interval",
             "monitoring.searchDelay",
