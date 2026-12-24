@@ -120,6 +120,7 @@ library plays without any of it.
 | `api.tvmaze.com` | The same for series. It needs no key, so it is used without configuring anything. |
 | `api.opensubtitles.com`, `api.subdl.com` and the hosts they name for a file | With the key of that subtitle provider. |
 | Your indexers, the sites their releases link to, and your indexer catalog source | On a search, a download, a test or a refresh. |
+| Your qBittorrent's Web UI | With `Downloads__Engine=Qbittorrent`. |
 | Your Usenet server | With `Downloads__Usenet__Host` set. |
 | Your notification channels | When something they subscribe to happens. |
 | Your OpenTelemetry collector | With `CINOMNI_OTLP_ENDPOINT` set. |
