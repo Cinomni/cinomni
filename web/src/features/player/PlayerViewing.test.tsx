@@ -532,3 +532,45 @@ describe('a stream that drops', () => {
     expect(await screen.findByText("This title isn't available right now")).toBeInTheDocument()
   })
 })
+
+describe('focus goes back to what opened a panel', () => {
+  it('returns to the settings button when Escape closes the settings', async () => {
+    const user = userEvent.setup()
+    vi.mocked(playbackApi.start).mockResolvedValue(
+      aTicket({
+        media: {
+          audioTracks: [{ index: 1, language: 'en', codec: 'aac', channels: 2, isDefault: true }],
+          subtitleTracks: [],
+          qualities: [{ id: 'original', maxWidth: null, maxHeight: null, maxBitrateKbps: null }],
+          quality: 'original',
+          streamOffsetTicks: 0,
+          durationTicks: 100 * TICKS,
+        },
+      }),
+    )
+    renderPlayer()
+    await theVideo()
+
+    const settings = screen.getByRole('button', { name: 'Settings' })
+    await user.click(settings)
+    expect(settings).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.keyDown(window, { key: 'Escape' })
+
+    await waitFor(() => expect(settings).toHaveAttribute('aria-expanded', 'false'))
+    expect(settings).toHaveFocus()
+  })
+
+  it('returns to the Why badge when Escape closes its panel', async () => {
+    const user = userEvent.setup()
+    renderPlayer()
+    await theVideo()
+
+    const badge = screen.getByRole('button', { name: 'Why DirectPlay?' })
+    await user.click(badge)
+    expect(screen.getByText(/plays as-is on this device/)).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'Escape' })
+
+    await waitFor(() => expect(screen.queryByText(/plays as-is on this device/)).not.toBeInTheDocument())
+    expect(badge).toHaveFocus()
+  })
+})

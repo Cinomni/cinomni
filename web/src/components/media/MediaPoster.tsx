@@ -3,7 +3,7 @@ import type { Work } from '@/api/types'
 import { cn } from '@/lib/cn'
 import { workPath } from '@/lib/routes'
 import { availabilityLabel, availabilityOf, mediaStateFromAvailability } from '@/lib/status'
-import { FilmIcon, TvIcon } from '@/ui/icons'
+import { CheckIcon, FilmIcon, TvIcon } from '@/ui/icons'
 import { StatusGlyph } from './MediaStatus'
 
 /** How far along a title the viewer is: a 0..1 fraction drawn as the marquee line on the bottom edge. */
@@ -70,22 +70,26 @@ export function PosterArt({
 export function MediaPoster({
   work,
   progress,
+  watched,
   subtitle,
   className,
 }: {
   work: Work
   /** 0..1 watched fraction, when known. */
   progress?: number
+  /** The viewer has finished it: a tick in the corner. */
+  watched?: boolean
   /** Replaces the year line, e.g. "Trending · added today". */
   subtitle?: string
   className?: string
 }) {
   const isSeries = work.kind === 'Series'
   const availability = availabilityOf(work)
-  const statusText =
+  const availabilityText =
     isSeries && work.episodeCount > 0
       ? `${availabilityLabel[availability]} — ${work.availableEpisodeCount} of ${work.episodeCount} episodes`
       : availabilityLabel[availability]
+  const statusText = watched ? `${availabilityText} — watched` : availabilityText
 
   return (
     <Link
@@ -112,6 +116,15 @@ export function MediaPoster({
             className="absolute left-2 top-2 grid size-6 place-items-center rounded-full bg-scrim/80"
           >
             <StatusGlyph state={mediaStateFromAvailability[availability]} className="size-3.5" />
+          </span>
+        )}
+
+        {watched && (
+          <span
+            aria-hidden="true"
+            className="absolute right-2 top-2 grid size-6 place-items-center rounded-full bg-scrim/80 text-success"
+          >
+            <CheckIcon className="size-3.5" />
           </span>
         )}
 

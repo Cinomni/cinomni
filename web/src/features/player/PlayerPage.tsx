@@ -524,6 +524,18 @@ function PlayerHeader({
 }) {
   const [showPlan, setShowPlan] = useState(false)
   const planPanelId = useId()
+  const planButton = useRef<HTMLButtonElement>(null)
+  // Escape closes the panel and hands focus back to the badge that opened it.
+  useEffect(() => {
+    if (!showPlan) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setShowPlan(false)
+      planButton.current?.focus()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [showPlan])
   const plan = ticket?.plan
   const audio = ticket?.selection.audio ?? null
   const audioTrack = ticket?.media?.audioTracks.find((t) => t.index === audio)
@@ -545,6 +557,7 @@ function PlayerHeader({
         <div className="flex items-center gap-2">
           {plan && (
             <button
+              ref={planButton}
               type="button"
               onClick={() => setShowPlan((v) => !v)}
               aria-expanded={showPlan}
