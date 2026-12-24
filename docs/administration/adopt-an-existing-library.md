@@ -34,8 +34,10 @@ The folder must be readable by the container's user (`CINOMNI_UID`, 1654 by defa
 permission on it.
 
 Cinomni refuses a folder that is, holds or lies inside its own library, the download staging area, the
-transcode folder, the prepared copies or the backups, because it deletes files by itself in those. Keep
-`CINOMNI_MEDIA_DIR` outside `CINOMNI_DATA_DIR` and the backup folder.
+transcode folder, the prepared copies or the backups, because it deletes files by itself in those. It compares
+the paths it sees, links included; the same folder of the server mounted into the container twice, under two
+names, is not noticed. `scripts/init-env.sh` checks that. If you edit `.env` by hand, keep `CINOMNI_MEDIA_DIR`
+outside `CINOMNI_DATA_DIR` and the backup folder yourself.
 
 The library cannot be moved onto a folder you added either. If `Import:LibraryRoot` is changed to one, to a
 folder inside it or to one that holds it, Cinomni starts and writes nothing there. See

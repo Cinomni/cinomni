@@ -86,9 +86,10 @@ one in place, Cinomni goes on playing the old files until they are gone.
 ### A library that overlaps an adopted folder
 
 Cinomni never writes to a folder you [adopted](adopt-an-existing-library.md). If the configured library is one,
-is inside one or holds one, whatever name or link it goes by, nothing is written to it: no import, no upgrade, no
-path repair, no emptying of the recycle folder and no deletion. The rest of Cinomni works, and what is in the
-library plays.
+is inside one or holds one, also through a link, nothing is written to it: no import, no upgrade, no path repair,
+no emptying of the recycle folder and no deletion. The rest of Cinomni works, and what is in the library plays. The
+same folder of the server mounted into the container twice, under two names, is not recognised: keep the two apart
+in `.env`.
 
 **Console → System → Needs attention** and **Console → Library folders** name the folder in the way. Do one of
 these:

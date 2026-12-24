@@ -28,8 +28,9 @@
 # BEFORE YOU APPLY IT
 # ---------------------------------------------------------------------------
 # 1. Put the host path in .env as CINOMNI_MEDIA_DIR. It must not be, hold or sit inside CINOMNI_DATA_DIR
-#    (the managed library, downloads and transcodes), nor the backup folder: Cinomni refuses such a
-#    folder when it is added, because it deletes files by itself in those.
+#    (the managed library, downloads and transcodes), nor the backup folder, because Cinomni deletes
+#    files by itself in those. scripts/init-env.sh refuses such a folder; Cinomni itself cannot see it,
+#    because inside the container each is a mount of its own.
 # 2. The container runs as a fixed, non-root user (CINOMNI_UID, default 1654). It must be allowed to
 #    read the folder and everything in it; the tree needs no write permission for anybody.
 # 3. `scripts/init-env.sh --media <folder>` does all of this, and writes COMPOSE_FILE.

@@ -60,7 +60,7 @@ public static class BackupRoot
     /// containment that really exists.
     /// <para>
     /// What it still cannot see is bind-mount aliasing: two container paths backed by the same host
-    /// directory are different paths and different inodes to everything reachable from here. In the
+    /// directory are different paths to everything compared here. In the
     /// packaged deployment the container's paths are fixed, so keeping the <em>host</em> path out of the
     /// media tree is the operator's own decision — <c>DEPLOYMENT.md</c> says so plainly rather than
     /// implying a guarantee this cannot make.
