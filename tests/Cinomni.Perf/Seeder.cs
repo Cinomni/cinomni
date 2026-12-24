@@ -103,6 +103,7 @@ internal sealed class Seeder(Options options)
             $"seed: {catalogue.Counts.Movies} films, {catalogue.Counts.Series} series, {catalogue.Counts.Episodes} episodes, {catalogue.Counts.Assets} assets, "
             + $"{catalogue.Counts.Versions} versions, {catalogue.Counts.Streams} streams, {catalogue.Counts.Targets} targets after {watch.Elapsed.TotalSeconds:F1}s");
 
+        await SeedPictureAreasAsync(playback, catalogue);
         var progress = await SeedProgressAsync(playback, catalogue, users);
         var other = await SeedNotificationsAndRequestsAsync(services, catalogue, users);
         Console.WriteLine($"seed: {progress} progress rows, {other.Notifications} notifications, {other.Requests} requests");
@@ -375,6 +376,7 @@ internal sealed class Seeder(Options options)
 
         counts.Versions++;
         counts.Streams += current.Streams.Count;
+        counts.Current.Add((current.Id, assetId, profile.Height));
         asset.LinkTarget(targetId);
         asset.LinkUnit(movie.Id);
         library.Assets.Add(asset);
@@ -534,6 +536,7 @@ internal sealed class Seeder(Options options)
                 counts.Assets++;
                 counts.Versions++;
                 counts.Streams += version.Streams.Count;
+                counts.Current.Add((version.Id, assetId, profile.Height));
                 episodes.Add(new EpisodeRef(episodeId, series.Id, seasonNumber, ep, assetId, aired));
             }
         }
@@ -590,6 +593,30 @@ internal sealed class Seeder(Options options)
             new(1, MediaStreamType.Audio, fixture.AudioCodec, "eng", fixture.AudioChannels, null, null, null, null, true, false),
         };
         return new Profile(streams, fixture.Height, fixture.Size, fixture.DurationSeconds, fixture.Bitrate);
+    }
+
+    /// <summary>
+    /// An installed library has had its black bars looked for: the Host does it once per file in the background, with one
+    /// FFmpeg each, after files land. A catalogue without these rows would spend the measurement on that backlog, so they are
+    /// written as already decided; the backlog itself is measured on its own in the run.
+    /// </summary>
+    private async Task SeedPictureAreasAsync(PlaybackDbContext playback, Catalogue catalogue)
+    {
+        var done = 0;
+        foreach (var (version, asset, height) in catalogue.Counts.Current)
+        {
+            var row = PictureArea.Request(version, asset, _anchor.AddDays(-30));
+            row.Decide(height * 16 / 9, height, new PictureAreaVerdict(PictureAreaOutcome.NoBars, null, "No black bars were found.", 6), _anchor.AddDays(-30));
+            playback.PictureAreas.Add(row);
+            if (++done % 500 == 0)
+            {
+                await playback.SaveChangesAsync();
+                playback.ChangeTracker.Clear();
+            }
+        }
+
+        await playback.SaveChangesAsync();
+        playback.ChangeTracker.Clear();
     }
 
     private async Task<int> SeedProgressAsync(PlaybackDbContext playback, Catalogue catalogue, Users users)
@@ -817,5 +844,8 @@ internal sealed class Seeder(Options options)
         public int Streams { get; set; }
 
         public int Targets { get; set; }
+
+        /// <summary>The version each asset plays and its frame height, for the picture-area rows an installed library already has.</summary>
+        public List<(Guid Version, Guid Asset, int Height)> Current { get; } = [];
     }
 }

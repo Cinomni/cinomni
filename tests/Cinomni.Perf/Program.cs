@@ -17,6 +17,10 @@ try
     {
         case "seed":
             return await new Seeder(options).RunAsync();
+        case "run":
+            return await new Runner(options).RunAsync();
+        case "compare":
+            return Compare.Run(args.Skip(1).Where(a => !a.StartsWith("--", StringComparison.Ordinal) && a != options.Get("markdown")).ToArray(), options.Get("markdown"));
         default:
             Console.Error.WriteLine($"Unknown command '{args[0]}'.");
             return 2;

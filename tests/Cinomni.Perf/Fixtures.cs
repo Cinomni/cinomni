@@ -110,22 +110,26 @@ internal static class Fixtures
     }
 
     /// <summary>
-    /// A copy of the tiny file that differs from every other by a trailing "free" box: a legal MP4 atom a reader
-    /// skips, so each file has its own size and tail, which is what a content fingerprint looks at.
+    /// A copy of the tiny file that differs from every other and is large enough to count as a movie: it ends in a "free" box,
+    /// a legal MP4 atom a reader skips, whose size is unique and whose body is a hole in the file, so a thousand of them
+    /// are a thousand different sizes and fingerprints and cost no disk.
     /// </summary>
     public static void WriteVariant(string source, string destination, int number)
     {
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(destination)!);
         File.Copy(source, destination, overwrite: true);
-        var payload = new byte[24 + number % 97];
+        var baseLength = new FileInfo(destination).Length;
+        var payload = new byte[24];
         new Random(number).NextBytes(payload);
-        var size = 8 + payload.Length;
-        using var stream = new FileStream(destination, FileMode.Append, FileAccess.Write);
+        var total = 8L + payload.Length + 52L * 1024 * 1024 + number;
+        using var stream = new FileStream(destination, FileMode.Open, FileAccess.Write);
+        stream.Seek(0, SeekOrigin.End);
         Span<byte> header = stackalloc byte[8];
-        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(header, size);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(header, (int)total);
         "free"u8.CopyTo(header[4..]);
         stream.Write(header);
         stream.Write(payload);
+        stream.SetLength(baseLength + total);
     }
 
     /// <summary>A hard link: another name for the same bytes, so six thousand library files cost one file of disk.</summary>
