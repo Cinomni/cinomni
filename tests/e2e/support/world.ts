@@ -196,11 +196,12 @@ export async function adoptOwnMovie(api: Api, folder: string, fixture: string, t
   await mkdir(directory, { recursive: true })
   await copyFile(join(e2eDir, 'fixtures', fixture), join(directory, `${title}${extname(fixture)}`))
 
-  const root = await api.post<LibraryRootView>('/api/imports/library/roots', {
-    name: 'Own media',
-    path: join(e2eDir, 'media'),
-    autoAdopt: false,
-  })
+  // One folder of own media per installation: a journey that comes after another that added it uses it.
+  const mediaPath = join(e2eDir, 'media')
+  const known = (await api.get<LibraryRootView[]>('/api/imports/library/roots')).find((r) => r.path === mediaPath)
+  const root =
+    known ??
+    (await api.post<LibraryRootView>('/api/imports/library/roots', { name: 'Own media', path: mediaPath, autoAdopt: false }))
   await api.post(`/api/imports/library/roots/${root.id}/scans`)
 
   let file: LibraryFileView | undefined
