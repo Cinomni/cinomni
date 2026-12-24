@@ -5,8 +5,9 @@
 ## Resume here
 
 - **Active milestone** — M8 (work package C) and M11 (F) in progress in their own worktrees. M6 (A), M7 (B), M9 (D) and M10 (E) are merged, reviewed and corrected, and pass together (EV-010). M12 (G) follows C, then M13.
-- **Branch / HEAD** — `feat/road-to-beta`, local only, never pushed. It starts at `main` `fd8f958`. Work packages are written on `beta/wp-*` branches in their own worktrees and merged here after an independent review and one correction round.
-- **Next action** — When a work package comes back: read its report, merge it into `feat/road-to-beta`, run the full backend suite, the web gates and the CI gates (`cin-build-test`, `cin-gates`), record the evidence below, start the next package.
+- **Branch / HEAD** — `feat/road-to-beta`, local only, never pushed. It starts at `main` `fd8f958`. Work packages are written on `beta/wp-*` branches in their own worktrees and merged here after an independent review and one correction round. Commits and pull requests carry no attribution lines (`Co-Authored-By` or similar): the maintainer asked for it on 2026-12-24, the messages of this branch were reworded without touching its contents, and package branches are reworded when they are merged.
+- **Done since the last package merge** — Product pass in a browser (EV-012) and codec matrix (EV-013). BUG-015 to BUG-021 found and fixed, two of them S1 in playback.
+- **Next action** — When package C or F comes back: read its report, rebase it onto `feat/road-to-beta`, run the full backend suite, the web gates and the CI gates, record the evidence below. Journey T09 of package F has to assert where playback starts, not only that a frame appears (BUG-015). Then package G.
 - **Blockers** — None for the remaining work. `Cinomni/docs` cannot be read with the access available, so FR/NFR identifiers are taken as this directory words them. Real devices, GPUs, a commercial VPN and elapsed days are external.
 
 ## Reference snapshot, 2026-12-24
