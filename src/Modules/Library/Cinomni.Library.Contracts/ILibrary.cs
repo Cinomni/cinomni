@@ -102,6 +102,12 @@ public interface ILibraryQuery
 {
     Task<IReadOnlyList<MediaAssetSummary>> ListAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// How many assets the library holds. The default lists them; the library's own implementation counts
+    /// in the database, which is what a status page that only needs a number should cost.
+    /// </summary>
+    async Task<int> CountAsync(CancellationToken cancellationToken = default) => (await ListAsync(cancellationToken)).Count;
+
     Task<MediaAssetDetail?> GetAsync(MediaAssetId id, CancellationToken cancellationToken = default);
 
     /// <summary>

@@ -1,4 +1,5 @@
 using Cinomni.Kernel.Audit;
+using Cinomni.Operations.Transactions;
 using System.Security.Claims;
 using Cinomni.Catalog.Application;
 using Cinomni.Catalog.Contracts;
@@ -381,15 +382,21 @@ public static class CatalogEndpoints
             ICollectionAdministration admin,
             ClaimsPrincipal principal,
             IAdminAudit audit,
+            IUnitOfWork unitOfWork,
             CancellationToken cancellationToken) =>
         {
-            var result = await admin.SetAccessModeAsync(new CollectionId(id), request.AccessMode, cancellationToken);
-            if (result.IsSuccess)
+            var result = await unitOfWork.RunAsync(async token =>
             {
-                await audit.RecordAsync(
-                    new AdminAuditEntry(Viewer.From(principal)?.UserId, "collection.access_mode_changed", "collection", id.ToString(),
-                        Detail: $"mode={request.AccessMode}"), cancellationToken);
-            }
+                var changed = await admin.SetAccessModeAsync(new CollectionId(id), request.AccessMode, token);
+                if (changed.IsSuccess)
+                {
+                    await audit.RecordAsync(
+                        new AdminAuditEntry(Viewer.From(principal)?.UserId, "collection.access_mode_changed", "collection", id.ToString(),
+                            Detail: $"mode={request.AccessMode}"), token);
+                }
+
+                return changed;
+            }, cancellationToken);
 
             return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
         })
@@ -409,6 +416,7 @@ public static class CatalogEndpoints
             ClaimsPrincipal principal,
             ICollectionAdministration admin,
             IAdminAudit audit,
+            IUnitOfWork unitOfWork,
             CancellationToken cancellationToken) =>
         {
             if (Viewer.From(principal) is not { } viewer)
@@ -416,13 +424,18 @@ public static class CatalogEndpoints
                 return Results.Unauthorized();
             }
 
-            var result = await admin.GrantAsync(new CollectionId(id), userId, viewer.UserId, cancellationToken);
-            if (result.IsSuccess)
+            var result = await unitOfWork.RunAsync(async token =>
             {
-                await audit.RecordAsync(
-                    new AdminAuditEntry(viewer.UserId, "collection.access_granted", "collection", id.ToString(),
-                        Detail: $"user={userId}"), cancellationToken);
-            }
+                var granted = await admin.GrantAsync(new CollectionId(id), userId, viewer.UserId, token);
+                if (granted.IsSuccess)
+                {
+                    await audit.RecordAsync(
+                        new AdminAuditEntry(viewer.UserId, "collection.access_granted", "collection", id.ToString(),
+                            Detail: $"user={userId}"), token);
+                }
+
+                return granted;
+            }, cancellationToken);
 
             return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
         })
@@ -434,15 +447,21 @@ public static class CatalogEndpoints
             ICollectionAdministration admin,
             ClaimsPrincipal principal,
             IAdminAudit audit,
+            IUnitOfWork unitOfWork,
             CancellationToken cancellationToken) =>
         {
-            var result = await admin.RevokeAsync(new CollectionId(id), userId, cancellationToken);
-            if (result.IsSuccess)
+            var result = await unitOfWork.RunAsync(async token =>
             {
-                await audit.RecordAsync(
-                    new AdminAuditEntry(Viewer.From(principal)?.UserId, "collection.access_revoked", "collection", id.ToString(),
-                        Detail: $"user={userId}"), cancellationToken);
-            }
+                var revoked = await admin.RevokeAsync(new CollectionId(id), userId, token);
+                if (revoked.IsSuccess)
+                {
+                    await audit.RecordAsync(
+                        new AdminAuditEntry(Viewer.From(principal)?.UserId, "collection.access_revoked", "collection", id.ToString(),
+                            Detail: $"user={userId}"), token);
+                }
+
+                return revoked;
+            }, cancellationToken);
 
             return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
         })

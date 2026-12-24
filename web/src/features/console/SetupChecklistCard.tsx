@@ -120,7 +120,12 @@ export function SetupChecklistCard() {
 
       {decide.isError && <Alert tone="danger">{errorMessage(decide.error, 'The decision could not be saved.')}</Alert>}
 
-      {checklist.playbackOnly ? (
+      {checklist.playbackOnlyByConfiguration ? (
+        <Alert tone="info">
+          This installation has no download engine, so finding and downloading titles is left out of this list.
+          Starting it with an engine, as the install guide describes, brings those steps back.
+        </Alert>
+      ) : checklist.playbackOnly ? (
         <Alert tone="info">
           Playback only: finding and downloading titles is left out of this list. Nothing is removed and you can
           turn it back on at any time.

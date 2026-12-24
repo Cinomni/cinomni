@@ -198,8 +198,18 @@ public sealed class BackupAdministration(
     }
 
     /// <summary>Records who took a manual backup and how it ended, once it has ended.</summary>
-    public Task RecordManualRunAsync(Guid actorId, Result<BackupManifest> outcome, CancellationToken cancellationToken = default) =>
-        audit.RecordAsync(
+    public Task RecordManualRunAsync(Guid actorId, Result<BackupManifest> outcome, CancellationToken cancellationToken = default)
+    {
+        // The scheduled run took the lock between the request's check and the start: it makes the set the
+        // operator asked for, so the request did not fail, it was folded into that run.
+        if (outcome.IsFailure && outcome.Error.Code == BackupService.InProgressCode)
+        {
+            return audit.RecordAsync(
+                new AdminAuditEntry(actorId, "backup.deferred", "backup", Detail: BackupService.InProgressCode),
+                cancellationToken);
+        }
+
+        return audit.RecordAsync(
             new AdminAuditEntry(
                 actorId,
                 "backup.created",
@@ -209,6 +219,7 @@ public sealed class BackupAdministration(
                 outcome.IsSuccess ? AdminAuditOutcome.Succeeded : AdminAuditOutcome.Failed,
                 outcome.IsFailure ? outcome.Error.Code : null),
             cancellationToken);
+    }
 
     private static BackupFailureView ToFailure(BackupRun failure, BackupRun? lastSuccess)
     {

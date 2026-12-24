@@ -48,7 +48,7 @@ beforeEach(() => {
   vi.mocked(downloadsApi.tunnel).mockResolvedValue(aTunnel())
   vi.mocked(systemApi.info).mockResolvedValue(aBuild())
   vi.mocked(operationsApi.queue).mockResolvedValue({ outboxPending: 0, oldestOutboxAgeSeconds: 0, commandsByState: {} })
-  vi.mocked(administrationApi.setup).mockResolvedValue({ playbackOnly: false, complete: true, steps: [] })
+  vi.mocked(administrationApi.setup).mockResolvedValue({ playbackOnly: false, playbackOnlyByConfiguration: false, complete: true, steps: [] })
   vi.mocked(administrationApi.storage).mockResolvedValue({
     generatedAt: '2026-07-30T10:00:00Z',
     floorBytes: 1,
@@ -205,9 +205,10 @@ describe('SystemPage playback only', () => {
   it('SystemPage_does_not_describe_torrent_traffic_when_no_download_engine_is_installed', async () => {
     // Arrange
     vi.mocked(administrationApi.setup).mockResolvedValue({
-      playbackOnly: false,
+      playbackOnly: true,
+      playbackOnlyByConfiguration: true,
       complete: false,
-      steps: [{ id: 'engine', state: 'todo', reason: 'downloads.not_configured', link: '/console', group: 'acquisition', skippable: true }],
+      steps: [{ id: 'engine', state: 'skipped', reason: 'downloads.not_configured', link: '/console', group: 'acquisition', skippable: true }],
     })
 
     // Act
@@ -216,5 +217,19 @@ describe('SystemPage playback only', () => {
     // Assert
     expect(await screen.findByText('No download engine')).toBeInTheDocument()
     expect(screen.queryByText(/Torrent traffic leaves over the ordinary network connection/)).not.toBeInTheDocument()
+  })
+
+  it('SystemPage_does_not_report_a_torrent_sidecar_as_healthy_when_none_is_installed', async () => {
+    vi.mocked(healthApi.ready).mockResolvedValue({ status: 'Healthy', checks: [{ name: 'sidecar', status: 'Healthy' }] })
+    vi.mocked(administrationApi.setup).mockResolvedValue({
+      playbackOnly: true,
+      playbackOnlyByConfiguration: true,
+      complete: false,
+      steps: [{ id: 'engine', state: 'skipped', reason: 'downloads.not_configured', link: '/console', group: 'acquisition', skippable: true }],
+    })
+
+    renderWithProviders(<SystemPage />)
+
+    expect(await screen.findByText('Not installed')).toBeInTheDocument()
   })
 })

@@ -21,6 +21,9 @@ public sealed class LibraryQuery(LibraryDbContext dbContext) : ILibraryQuery
         return assets.Select(ToSummary).ToList();
     }
 
+    public Task<int> CountAsync(CancellationToken cancellationToken = default) =>
+        dbContext.Assets.AsNoTracking().CountAsync(cancellationToken);
+
     public async Task<IReadOnlyList<MediaAssetSummary>> GetByWorkAsync(Guid workId, CancellationToken cancellationToken = default)
     {
         var assets = await dbContext.Assets

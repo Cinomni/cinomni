@@ -12,6 +12,7 @@ vi.mock('@/api/endpoints', () => ({ administrationApi: { setup: vi.fn(), decideS
 function aChecklist(overrides: Partial<SetupChecklist> = {}): SetupChecklist {
   return {
     playbackOnly: false,
+    playbackOnlyByConfiguration: false,
     complete: false,
     steps: [
       { id: 'storage', state: 'done', reason: null, link: '/console', group: 'core', skippable: false },
@@ -72,6 +73,25 @@ describe('SetupChecklistCard', () => {
     await user.click(undo)
 
     expect(administrationApi.decideSetup).toHaveBeenCalledWith('playback_only', false)
+  })
+
+  it('SetupChecklistCard_explains_an_installation_without_a_download_engine_and_offers_no_way_to_undo_it', async () => {
+    vi.mocked(administrationApi.setup).mockResolvedValue(
+      aChecklist({
+        playbackOnly: true,
+        playbackOnlyByConfiguration: true,
+        steps: [
+          { id: 'backups', state: 'todo', reason: 'backup.none_yet', link: '/console', group: 'core', skippable: true },
+          { id: 'engine', state: 'skipped', reason: 'downloads.not_configured', link: '/console', group: 'acquisition', skippable: true },
+        ],
+      }),
+    )
+
+    renderWithProviders(<SetupChecklistCard />)
+
+    expect(await screen.findByText(/This installation has no download engine/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add downloading back to the list' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'I only want to play my own media' })).not.toBeInTheDocument()
   })
 
   it('SetupChecklistCard_states_a_failed_read_and_offers_a_retry', async () => {

@@ -75,25 +75,46 @@ public sealed partial class RecycleFolder(ImportOptions options, TimeProvider cl
             return new RecycleSummary(false, 0, 0, null);
         }
 
-        var files = Enumerate(root, cancellationToken).ToList();
-        return new RecycleSummary(
-            true,
-            files.Count,
-            files.Sum(file => file.Bytes),
-            files.Count == 0 ? null : files.Min(file => file.RecycledAt));
+        return SummaryOf(Enumerate(root, cancellationToken).ToList());
     }
+
+    /// <summary>
+    /// The summary and the preview from one walk of the folder. A caller that wants both must not walk
+    /// twice: every file costs a link check, and on a network mount that is the slow part.
+    /// </summary>
+    public (RecycleSummary Summary, RecyclePreview Preview) Inspect(int olderThanDays, CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(olderThanDays);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(olderThanDays, MaxDays);
+
+        if (Root() is not { } root || !Directory.Exists(root))
+        {
+            return (new RecycleSummary(false, 0, 0, null), PreviewOf(olderThanDays, []));
+        }
+
+        var files = Enumerate(root, cancellationToken).ToList();
+        var cutoff = clock.GetUtcNow() - TimeSpan.FromDays(olderThanDays);
+        return (SummaryOf(files), PreviewOf(olderThanDays, [.. files.Where(file => file.RecycledAt <= cutoff)]));
+    }
+
+    private static RecycleSummary SummaryOf(List<RecycleFile> files) => new(
+        true,
+        files.Count,
+        files.Sum(file => file.Bytes),
+        files.Count == 0 ? null : files.Min(file => file.RecycledAt));
+
+    private static RecyclePreview PreviewOf(int olderThanDays, List<RecycleFile> due) => new(
+        olderThanDays,
+        due.Count,
+        due.Sum(file => file.Bytes),
+        due.Count == 0 ? null : due.Min(file => file.RecycledAt),
+        [.. due.OrderBy(file => file.RecycledAt).ThenBy(file => file.Name, StringComparer.Ordinal).Take(PreviewLimit)],
+        due.Count > PreviewLimit);
 
     /// <summary>What would go if everything set aside more than <paramref name="olderThanDays"/> days ago were removed.</summary>
     public RecyclePreview Preview(int olderThanDays, CancellationToken cancellationToken = default)
     {
-        var due = Due(olderThanDays, cancellationToken);
-        return new RecyclePreview(
-            olderThanDays,
-            due.Count,
-            due.Sum(file => file.Bytes),
-            due.Count == 0 ? null : due.Min(file => file.RecycledAt),
-            [.. due.OrderBy(file => file.RecycledAt).ThenBy(file => file.Name, StringComparer.Ordinal).Take(PreviewLimit)],
-            due.Count > PreviewLimit);
+        return PreviewOf(olderThanDays, Due(olderThanDays, cancellationToken));
     }
 
     /// <summary>Removes every file set aside more than <paramref name="olderThanDays"/> days ago. Idempotent.</summary>

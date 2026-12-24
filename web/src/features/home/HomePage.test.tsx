@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen } from '@testing-library/react'
-import { catalogApi, libraryApi, monitoringApi, playbackApi } from '@/api/endpoints'
+import { administrationApi, catalogApi, libraryApi, monitoringApi, playbackApi } from '@/api/endpoints'
 import { useAuth } from '@/auth/useAuth'
 import { ApiError } from '@/lib/api'
 import { secondsToTicks } from '@/lib/format'
@@ -9,6 +9,7 @@ import { renderWithProviders } from '@/test/render'
 import { HomePage } from './HomePage'
 
 vi.mock('@/api/endpoints', () => ({
+  administrationApi: { setup: vi.fn() },
   catalogApi: { list: vi.fn(), get: vi.fn(), importList: vi.fn() },
   libraryApi: { assets: vi.fn() },
   monitoringApi: { calendar: vi.fn() },
@@ -30,6 +31,12 @@ function signedInAsMember(canRequest = true) {
 
 beforeEach(() => {
   signedInAsMember()
+  vi.mocked(administrationApi.setup).mockResolvedValue({
+    playbackOnly: false,
+    playbackOnlyByConfiguration: false,
+    complete: false,
+    steps: [],
+  })
   vi.mocked(libraryApi.assets).mockResolvedValue([])
   vi.mocked(monitoringApi.calendar).mockResolvedValue([])
   vi.mocked(playbackApi.continueWatching).mockResolvedValue([])
@@ -170,6 +177,24 @@ describe('HomePage', () => {
     renderWithProviders(<HomePage />)
 
     expect(await screen.findByRole('link', { name: 'Open the setup checklist' })).toHaveAttribute('href', '/console')
+  })
+
+  it('HomePage_does_not_offer_to_download_to_an_administrator_of_a_playback_only_installation', async () => {
+    vi.mocked(useAuth).mockReturnValue(anAuthContext(aCurrentUser({ isAdministrator: true, role: 'Administrator' })))
+    vi.mocked(catalogApi.list).mockResolvedValue([])
+    vi.mocked(administrationApi.setup).mockResolvedValue({
+      playbackOnly: true,
+      playbackOnlyByConfiguration: true,
+      complete: false,
+      steps: [],
+    })
+
+    renderWithProviders(<HomePage />)
+
+    expect(await screen.findByText(/only plays media you already have/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Add a movie' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Add a series' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open the setup checklist' })).toBeInTheDocument()
   })
 
   it('HomePage_tells_a_member_the_library_is_not_ready_yet_and_offers_no_checklist', async () => {

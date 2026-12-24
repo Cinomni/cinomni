@@ -51,6 +51,7 @@ internal static class SetupEndpoints
     private static object ToDto(SetupView view) => new
     {
         playbackOnly = view.PlaybackOnly,
+        playbackOnlyByConfiguration = view.PlaybackOnlyByConfiguration,
         complete = view.Complete,
         steps = view.Steps.Select(s => new
         {

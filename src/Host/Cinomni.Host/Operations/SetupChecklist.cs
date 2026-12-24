@@ -6,7 +6,9 @@ using Cinomni.Kernel.Storage;
 using Cinomni.Operations.Backup;
 using Cinomni.Operations.Persistence;
 using Cinomni.Operations.Settings;
+using Cinomni.Operations.Transactions;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace Cinomni.Host.Operations;
 
@@ -31,10 +33,11 @@ internal static class SetupStates
 internal sealed record SetupStepView(string Id, string State, string? Reason, string Link, string Group, bool Skippable);
 
 /// <summary>The whole checklist.</summary>
-/// <param name="PlaybackOnly">Whether the operator said they only want to play media they already have.</param>
+/// <param name="PlaybackOnly">Whether the installation is playback only: the operator said so, or it was started without a download engine.</param>
+/// <param name="PlaybackOnlyByConfiguration">Whether the installation itself has no download engine, so the decision cannot be undone from the console.</param>
 /// <param name="Complete">Whether no step is left to do.</param>
 /// <param name="Steps">The steps, in the order to do them.</param>
-internal sealed record SetupView(bool PlaybackOnly, bool Complete, IReadOnlyList<SetupStepView> Steps);
+internal sealed record SetupView(bool PlaybackOnly, bool PlaybackOnlyByConfiguration, bool Complete, IReadOnlyList<SetupStepView> Steps);
 
 /// <summary>
 /// The first-run checklist. Whether a step is done is always worked out from what the installation
@@ -54,6 +57,7 @@ internal sealed class SetupChecklist(
     Cinomni.Downloads.Contracts.IDownloadQuery downloads,
     WritableProbe writable,
     IAdminAudit audit,
+    IUnitOfWork unitOfWork,
     TimeProvider clock)
 {
     /// <summary>The decision that skips every acquisition step at once.</summary>
@@ -84,11 +88,15 @@ internal sealed class SetupChecklist(
     {
         var decisions = (await dbContext.SetupDecisions.AsNoTracking().Select(d => d.Step).ToListAsync(cancellationToken))
             .ToHashSet(StringComparer.Ordinal);
-        var playbackOnly = decisions.Contains(PlaybackOnlyId);
+        var mode = DownloadEngineModes.Parse(configuration[DownloadEngineModes.ConfigurationKey]);
+
+        // An installation started without a download engine has already said it only plays: it needs
+        // no decision recorded for the acquisition steps to stop being asked for.
+        var byConfiguration = mode == DownloadEngineMode.None;
+        var playbackOnly = byConfiguration || decisions.Contains(PlaybackOnlyId);
         var counts = await facts.ReadAsync(cancellationToken);
         var summaries = (await settings.ListAsync(cancellationToken)).ToDictionary(s => s.Key, StringComparer.Ordinal);
         var backup = await backups.StatusAsync(cancellationToken);
-        var mode = DownloadEngineModes.Parse(configuration[DownloadEngineModes.ConfigurationKey]);
 
         var steps = new List<SetupStepView>();
         foreach (var definition in Definitions)
@@ -108,6 +116,7 @@ internal sealed class SetupChecklist(
 
         return new SetupView(
             playbackOnly,
+            byConfiguration,
             steps.All(s => s.State is SetupStates.Done or SetupStates.Skipped),
             steps);
     }
@@ -120,29 +129,42 @@ internal sealed class SetupChecklist(
             return null;
         }
 
-        var existing = await dbContext.SetupDecisions.FirstOrDefaultAsync(d => d.Step == id, cancellationToken);
-        if (skipped && existing is null)
+        try
         {
-            dbContext.SetupDecisions.Add(new SetupDecision
+            // The decision and its activity-log line commit together or not at all.
+            await unitOfWork.ExecuteAsync(async token =>
             {
-                Step = id,
-                DecidedAt = clock.GetUtcNow(),
-                DecidedBy = actor ?? Guid.Empty,
-            });
+                var existing = await dbContext.SetupDecisions.FirstOrDefaultAsync(d => d.Step == id, token);
+                if (skipped && existing is null)
+                {
+                    dbContext.SetupDecisions.Add(new SetupDecision
+                    {
+                        Step = id,
+                        DecidedAt = clock.GetUtcNow(),
+                        DecidedBy = actor ?? Guid.Empty,
+                    });
+                }
+                else if (!skipped && existing is not null)
+                {
+                    dbContext.SetupDecisions.Remove(existing);
+                }
+                else
+                {
+                    return;
+                }
+
+                await dbContext.SaveChangesAsync(token);
+                await audit.RecordAsync(
+                    new AdminAuditEntry(actor, skipped ? "setup.step_skipped" : "setup.step_restored", "setup_step", id),
+                    token);
+            }, cancellationToken);
         }
-        else if (!skipped && existing is not null)
+        catch (DbUpdateException failure) when (failure.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
-            dbContext.SetupDecisions.Remove(existing);
-        }
-        else
-        {
-            return true;
+            // A second request for the same step got there first: the step is already skipped, which is what was asked.
+            dbContext.ChangeTracker.Clear();
         }
 
-        await dbContext.SaveChangesAsync(cancellationToken);
-        await audit.RecordAsync(
-            new AdminAuditEntry(actor, skipped ? "setup.step_skipped" : "setup.step_restored", "setup_step", id),
-            cancellationToken);
         return true;
     }
 
@@ -164,7 +186,7 @@ internal sealed class SetupChecklist(
         switch (id)
         {
             case "storage":
-                return Storage();
+                return await StorageAsync(cancellationToken);
 
             case "secrets":
                 return cipher.IsAvailable
@@ -213,7 +235,7 @@ internal sealed class SetupChecklist(
         }
     }
 
-    private (Outcome, string?) Storage()
+    private async Task<(Outcome, string?)> StorageAsync(CancellationToken cancellationToken)
     {
         var verdict = storage.Check(StorageArea.Library);
         if (verdict.Reason == StorageReasons.Unreadable)
@@ -226,9 +248,16 @@ internal sealed class SetupChecklist(
             return (Outcome.Todo, verdict.Reason);
         }
 
-        if (sampler.RootFor(StorageArea.Library) is { } root && !writable.IsWritable(root.Path))
+        if (sampler.RootFor(StorageArea.Library) is { } root)
         {
-            return (Outcome.Todo, "storage.not_writable");
+            // Found out off the request path: a stale network mount can hold a write for a long time.
+            switch (await writable.IsWritableAsync(root.Path, cancellationToken))
+            {
+                case false:
+                    return (Outcome.Todo, "storage.not_writable");
+                case null:
+                    return (Outcome.Unknown, "storage.write_check_pending");
+            }
         }
 
         return (Outcome.Done, null);
@@ -260,6 +289,11 @@ internal sealed class SetupChecklist(
 /// <summary>
 /// Whether a folder can be written to, found out by writing a file that deletes itself when closed and
 /// remembering the answer for a minute, so a status page that is polled does not write on every poll.
+/// <para>
+/// The write runs on its own task and no lock is held across it. A request waits a short while for it and
+/// then reports that the answer is not known yet, so a mount that has gone stale parks no request threads:
+/// the next poll finds the answer once the write returns.
+/// </para>
 /// </summary>
 internal sealed class WritableProbe(TimeProvider clock)
 {
@@ -267,9 +301,18 @@ internal sealed class WritableProbe(TimeProvider clock)
 
     private readonly object _gate = new();
     private readonly Dictionary<string, (bool Writable, DateTimeOffset At)> _answers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Task<bool>> _running = new(StringComparer.Ordinal);
 
-    public bool IsWritable(string directory)
+    /// <summary>How long a request waits for a write that has not returned.</summary>
+    public TimeSpan WaitFor { get; init; } = TimeSpan.FromMilliseconds(750);
+
+    /// <summary>The write itself; replaceable so a test can make it hang.</summary>
+    internal Func<string, bool> Write { get; init; } = Try;
+
+    /// <summary>Whether the folder can be written to, or <c>null</c> while the check has not returned.</summary>
+    public async Task<bool?> IsWritableAsync(string directory, CancellationToken cancellationToken)
     {
+        Task<bool> probe;
         lock (_gate)
         {
             if (_answers.TryGetValue(directory, out var known) && clock.GetUtcNow() - known.At < KeepFor)
@@ -277,10 +320,34 @@ internal sealed class WritableProbe(TimeProvider clock)
                 return known.Writable;
             }
 
-            var writable = Try(directory);
-            _answers[directory] = (writable, clock.GetUtcNow());
-            return writable;
+            if (!_running.TryGetValue(directory, out probe!))
+            {
+                probe = Task.Run(() => Run(directory), CancellationToken.None);
+                _running[directory] = probe;
+            }
         }
+
+        var finished = await Task.WhenAny(probe, Task.Delay(WaitFor, cancellationToken));
+        return finished == probe ? await probe : null;
+    }
+
+    private bool Run(string directory)
+    {
+        var writable = false;
+        try
+        {
+            writable = Write(directory);
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _answers[directory] = (writable, clock.GetUtcNow());
+                _running.Remove(directory);
+            }
+        }
+
+        return writable;
     }
 
     private static bool Try(string directory)

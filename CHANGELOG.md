@@ -105,7 +105,8 @@ under the rules in *Versioning* below.
   connection detail or download is exposed.
 - **An activity log.** Account changes, first-run setup, indexers, notification channels, credentials (never
   their value), collection access, backups, setup decisions and recycle clean-ups are recorded with who did
-  them, together with setting changes, in one list: `GET /api/operations/audit` (administrators, paged).
+  them, together with setting changes, in one list: `GET /api/operations/audit` (administrators, paged). A line
+  is written in the same transaction as the change it describes, so a change whose line cannot be written is not kept.
 - **A diagnostic report to attach to a request for help.** `GET /api/operations/diagnostics` is built from an
   allow-list: version, uptime, readiness, storage states, backup status, queue depth, failed commands by type
   with error codes only, jobs, setting keys with where they come from and whether they are set, hardware
@@ -114,7 +115,8 @@ under the rules in *Versioning* below.
   secret storage, metadata, backups, second factor, library, sources, download engine, quality profile,
   subtitles) as done, to do, skipped or unavailable, with a reason and where to go. `PUT /api/operations/setup/{step}`
   skips or restores one; `playback_only` skips the whole acquisition side at once and can be undone. A step is
-  never done because of a stored flag.
+  never done because of a stored flag. An installation started with `Downloads:Engine=None` already counts as
+  playback only: its acquisition steps are left out without anyone pressing the button.
 - **Playback-only installations.** With `Downloads:Engine=None` no download engine or sidecar is configured,
   readiness is healthy, nothing polls an engine, and anything that would find or download media answers
   `downloads.not_configured` (`GET /api/system/acquisition` says so too). Without the key nothing changes.

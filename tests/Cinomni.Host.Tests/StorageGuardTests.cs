@@ -27,6 +27,29 @@ public sealed class StorageGuardTests
     }
 
     [Fact]
+    public async Task A_volume_inside_the_margin_is_not_reported_as_having_enough_room_while_writes_are_paused()
+    {
+        var fixture = new Fixture(floor: 5 * Gib, free: 20 * Gib);
+        await fixture.SampleAsync();
+        fixture.Free = 5 * Gib - 1;
+        await fixture.SampleAsync();
+        Assert.False(fixture.Guard.Check(StorageArea.Library).Allowed);
+
+        fixture.Free = 5 * Gib + 1;
+        await fixture.SampleAsync();
+        fixture.Guard.Check(StorageArea.Library);
+        var inside = fixture.Guard.Status(StorageArea.Library)!;
+
+        Assert.True(inside.WritesPaused);
+        Assert.Equal(StorageSpaceState.Low.ToString(), inside.State);
+
+        fixture.Free = 5 * Gib + StorageHysteresis.Margin(5 * Gib);
+        await fixture.SampleAsync();
+        fixture.Guard.Check(StorageArea.Library);
+        Assert.Equal(StorageSpaceState.Ample.ToString(), fixture.Guard.Status(StorageArea.Library)!.State);
+    }
+
+    [Fact]
     public async Task A_volume_pauses_below_the_floor_and_resumes_only_past_the_margin()
     {
         var fixture = new Fixture(floor: 5 * Gib, free: 20 * Gib);

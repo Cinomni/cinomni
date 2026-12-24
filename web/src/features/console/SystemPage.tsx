@@ -231,9 +231,13 @@ export function SystemPage() {
                   <li key={check.name} className="py-2 text-sm">
                     <div className="flex items-center justify-between gap-3">
                       <span className="text-fg">{checkLabel(check.name)}</span>
-                      <Badge tone={HEALTH_TONE[check.status]}>{check.status}</Badge>
+                      {noEngine && check.name === 'sidecar' ? (
+                        <Badge tone="neutral">Not installed</Badge>
+                      ) : (
+                        <Badge tone={HEALTH_TONE[check.status]}>{check.status}</Badge>
+                      )}
                     </div>
-                    {check.status !== 'Healthy' && (
+                    {check.status !== 'Healthy' && !(noEngine && check.name === 'sidecar') && (
                       <p className="mt-1 text-meta text-muted">
                         {advice ? `${advice.cause} ${advice.next}` : 'This check is not healthy. Read the application log around now.'}
                       </p>

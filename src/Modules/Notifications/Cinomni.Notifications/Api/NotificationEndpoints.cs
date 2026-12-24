@@ -1,4 +1,5 @@
 using Cinomni.Kernel.Audit;
+using Cinomni.Operations.Transactions;
 using System.Security.Claims;
 using Cinomni.Kernel.Security;
 using Cinomni.Notifications.Contracts;
@@ -74,16 +75,21 @@ public static class NotificationEndpoints
             Results.Ok((await store.ListAsync(cancellationToken)).Select(ToChannelDto)));
 
         channels.MapPost("/", async (AddChannelRequest request, INotificationChannels store, ClaimsPrincipal principal,
-            IAdminAudit audit, CancellationToken cancellationToken) =>
+            IAdminAudit audit, IUnitOfWork unitOfWork, CancellationToken cancellationToken) =>
         {
-            var result = await store.AddAsync(request.Kind, request.Name, request.Target, cancellationToken);
-            if (result.IsSuccess)
+            var result = await unitOfWork.RunAsync(async token =>
             {
-                // The target is a bearer-equivalent secret; the audit line carries the kind only.
-                await audit.RecordAsync(
-                    new AdminAuditEntry(Viewer.From(principal)?.UserId, "channel.added", "channel", result.Value.ToString(),
-                        Detail: $"kind={request.Kind}"), cancellationToken);
-            }
+                var added = await store.AddAsync(request.Kind, request.Name, request.Target, token);
+                if (added.IsSuccess)
+                {
+                    // The target is a bearer-equivalent secret; the audit line carries the kind only.
+                    await audit.RecordAsync(
+                        new AdminAuditEntry(Viewer.From(principal)?.UserId, "channel.added", "channel", added.Value.ToString(),
+                            Detail: $"kind={request.Kind}"), token);
+                }
+
+                return added;
+            }, cancellationToken);
 
             return result.IsSuccess
                 ? Results.Created($"/api/notifications/channels/{result.Value}", new { channelId = result.Value.ToString() })
@@ -91,21 +97,38 @@ public static class NotificationEndpoints
         });
 
         channels.MapPut("/{id:guid}/enabled", async (Guid id, SetEnabledRequest request, INotificationChannels store,
-            ClaimsPrincipal principal, IAdminAudit audit, CancellationToken cancellationToken) =>
+            ClaimsPrincipal principal, IAdminAudit audit, IUnitOfWork unitOfWork, CancellationToken cancellationToken) =>
         {
-            await store.SetEnabledAsync(id, request.Enabled, cancellationToken);
-            await audit.RecordAsync(
-                new AdminAuditEntry(Viewer.From(principal)?.UserId, request.Enabled ? "channel.enabled" : "channel.disabled",
-                    "channel", id.ToString()), cancellationToken);
+            await unitOfWork.ExecuteAsync(async token =>
+            {
+                // A call on an id that does not exist changes nothing, so it leaves no line saying it did.
+                if (!(await store.ListAsync(token)).Any(c => c.Id == id))
+                {
+                    return;
+                }
+
+                await store.SetEnabledAsync(id, request.Enabled, token);
+                await audit.RecordAsync(
+                    new AdminAuditEntry(Viewer.From(principal)?.UserId, request.Enabled ? "channel.enabled" : "channel.disabled",
+                        "channel", id.ToString()), token);
+            }, cancellationToken);
             return Results.NoContent();
         });
 
         channels.MapDelete("/{id:guid}", async (Guid id, INotificationChannels store, ClaimsPrincipal principal,
-            IAdminAudit audit, CancellationToken cancellationToken) =>
+            IAdminAudit audit, IUnitOfWork unitOfWork, CancellationToken cancellationToken) =>
         {
-            await store.DeleteAsync(id, cancellationToken);
-            await audit.RecordAsync(
-                new AdminAuditEntry(Viewer.From(principal)?.UserId, "channel.deleted", "channel", id.ToString()), cancellationToken);
+            await unitOfWork.ExecuteAsync(async token =>
+            {
+                if (!(await store.ListAsync(token)).Any(c => c.Id == id))
+                {
+                    return;
+                }
+
+                await store.DeleteAsync(id, token);
+                await audit.RecordAsync(
+                    new AdminAuditEntry(Viewer.From(principal)?.UserId, "channel.deleted", "channel", id.ToString()), token);
+            }, cancellationToken);
             return Results.NoContent();
         });
 

@@ -59,12 +59,35 @@ public interface IUnitOfWork
     Task ExecuteAsync(Func<CancellationToken, Task> work, CancellationToken cancellationToken = default);
 }
 
+public static class UnitOfWorkExtensions
+{
+    /// <summary>
+    /// Runs work that produces a value inside one unit of work. A caller that wraps a module's own
+    /// command and the activity-log line that describes it in this gets one commit for both.
+    /// </summary>
+    public static async Task<T> RunAsync<T>(
+        this IUnitOfWork unitOfWork, Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken = default)
+    {
+        T result = default!;
+        await unitOfWork.ExecuteAsync(async token => result = await work(token), cancellationToken);
+        return result;
+    }
+}
+
 public sealed class UnitOfWork(OperationsDbContext owner, IEnumerable<ITransactionEnlister> enlisters) : IUnitOfWork
 {
     public async Task ExecuteAsync(Func<CancellationToken, Task> work, CancellationToken cancellationToken = default)
     {
         // The outbox context owns the transaction (EF manages its lifecycle); module contexts
         // share the same underlying DbTransaction on the shared connection.
+        // A caller that wraps a module command and its audit line in one unit of work calls into modules
+        // that open their own. Those join the outer transaction: the outer one commits or rolls back for all.
+        if (owner.Database.CurrentTransaction is not null)
+        {
+            await work(cancellationToken);
+            return;
+        }
+
         owner.Database.AutoSavepointsEnabled = false;
         await using var transaction = await owner.Database.BeginTransactionAsync(cancellationToken);
         var dbTransaction = transaction.GetDbTransaction();

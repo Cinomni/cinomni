@@ -1,5 +1,6 @@
 ﻿using System.Security.Claims;
 using Cinomni.Kernel.Audit;
+using Cinomni.Operations.Transactions;
 using Cinomni.Discovery.Application;
 using Cinomni.Discovery.Contracts;
 using Cinomni.Kernel.Results;
@@ -28,14 +29,19 @@ public static class DiscoveryEndpoints
 
         group.MapPost("/indexer-catalog/{sourceId:guid}/{key}/install", async (
             Guid sourceId, string key, CatalogDraftRequest request, IIndexerAdministration admin,
-            ClaimsPrincipal principal, IAdminAudit audit, CancellationToken cancellationToken) =>
+            ClaimsPrincipal principal, IAdminAudit audit, IUnitOfWork unitOfWork, CancellationToken cancellationToken) =>
         {
-            var result = await admin.InstallCatalogIndexerAsync(new IndexerCatalogSourceId(sourceId),
-                key, request.Name, request.BaseUrl, request.Priority, request.Settings, cancellationToken);
-            if (result.IsSuccess)
+            var result = await unitOfWork.RunAsync(async token =>
             {
-                await audit.RecordAsync(Indexer(principal, "indexer.installed", result.Value.ToString()), cancellationToken);
-            }
+                var installed = await admin.InstallCatalogIndexerAsync(new IndexerCatalogSourceId(sourceId),
+                    key, request.Name, request.BaseUrl, request.Priority, request.Settings, token);
+                if (installed.IsSuccess)
+                {
+                    await audit.RecordAsync(Indexer(principal, "indexer.installed", installed.Value.ToString()), token);
+                }
+
+                return installed;
+            }, cancellationToken);
 
             return result.IsSuccess
                 ? Results.Ok(new { indexerId = result.Value.ToString() })
@@ -69,20 +75,24 @@ public static class DiscoveryEndpoints
 
         group.MapPost("/indexers",
             async (AddIndexerRequest request, IIndexerAdministration admin, ClaimsPrincipal principal,
-                IAdminAudit audit, CancellationToken cancellationToken) =>
+                IAdminAudit audit, IUnitOfWork unitOfWork, CancellationToken cancellationToken) =>
             {
                 var definitionId = request.DefinitionId is Guid id ? new IndexerDefinitionId(id) : (IndexerDefinitionId?)null;
                 var credential = request.Credential is { } c ? new NewIndexerCredential(c.Secret, c.Username) : null;
-                var result = await admin.AddIndexerAsync(
-                    request.Name, request.Protocol, request.BaseUrl, request.Priority, definitionId, credential,
-                    cancellationToken);
-                if (result.IsSuccess)
+                var result = await unitOfWork.RunAsync(async token =>
                 {
-                    // Only the fact that a credential came with it, never what it was.
-                    await audit.RecordAsync(
-                        Indexer(principal, "indexer.added", result.Value.ToString(), credential is null ? null : "credential=set"),
-                        cancellationToken);
-                }
+                    var added = await admin.AddIndexerAsync(
+                        request.Name, request.Protocol, request.BaseUrl, request.Priority, definitionId, credential, token);
+                    if (added.IsSuccess)
+                    {
+                        // Only the fact that a credential came with it, never what it was.
+                        await audit.RecordAsync(
+                            Indexer(principal, "indexer.added", added.Value.ToString(), credential is null ? null : "credential=set"),
+                            token);
+                    }
+
+                    return added;
+                }, cancellationToken);
 
                 // CredentialFailure: a missing master key is a 503 here too; everything else stays a 400.
                 return result.IsSuccess
@@ -108,41 +118,55 @@ public static class DiscoveryEndpoints
         // no master key to encrypt with, which is a deployment fact rather than a bad request.
         group.MapPut("/indexers/{id:guid}/credential",
             async (Guid id, SetCredentialRequest request, IIndexerAdministration admin, ClaimsPrincipal principal,
-                IAdminAudit audit, CancellationToken cancellationToken) =>
+                IAdminAudit audit, IUnitOfWork unitOfWork, CancellationToken cancellationToken) =>
             {
-                var result = await admin.SetCredentialAsync(
-                    new IndexerId(id), request.Username, request.Secret, cancellationToken);
-                if (result.IsSuccess)
+                var result = await unitOfWork.RunAsync(async token =>
                 {
-                    await audit.RecordAsync(Indexer(principal, "indexer.credential_set", id.ToString()), cancellationToken);
-                }
+                    var set = await admin.SetCredentialAsync(new IndexerId(id), request.Username, request.Secret, token);
+                    if (set.IsSuccess)
+                    {
+                        await audit.RecordAsync(Indexer(principal, "indexer.credential_set", id.ToString()), token);
+                    }
+
+                    return set;
+                }, cancellationToken);
 
                 return result.IsSuccess ? Results.NoContent() : CredentialFailure(result.Error);
             });
 
         group.MapDelete("/indexers/{id:guid}/credential",
-            async (Guid id, IIndexerAdministration admin, ClaimsPrincipal principal, IAdminAudit audit,
+            async (Guid id, IIndexerAdministration admin, ClaimsPrincipal principal, IAdminAudit audit, IUnitOfWork unitOfWork,
                 CancellationToken cancellationToken) =>
             {
-                var result = await admin.ClearCredentialAsync(new IndexerId(id), cancellationToken);
-                if (result.IsSuccess)
+                var result = await unitOfWork.RunAsync(async token =>
                 {
-                    await audit.RecordAsync(Indexer(principal, "indexer.credential_cleared", id.ToString()), cancellationToken);
-                }
+                    var cleared = await admin.ClearCredentialAsync(new IndexerId(id), token);
+                    if (cleared.IsSuccess)
+                    {
+                        await audit.RecordAsync(Indexer(principal, "indexer.credential_cleared", id.ToString()), token);
+                    }
+
+                    return cleared;
+                }, cancellationToken);
 
                 return result.IsSuccess ? Results.NoContent() : CredentialFailure(result.Error);
             });
 
         group.MapPut("/indexers/{id:guid}/enabled",
             async (Guid id, SetEnabledRequest request, IIndexerAdministration admin, ClaimsPrincipal principal,
-                IAdminAudit audit, CancellationToken cancellationToken) =>
+                IAdminAudit audit, IUnitOfWork unitOfWork, CancellationToken cancellationToken) =>
             {
-                var result = await admin.SetEnabledAsync(new IndexerId(id), request.Enabled, cancellationToken);
-                if (result.IsSuccess)
+                var result = await unitOfWork.RunAsync(async token =>
                 {
-                    await audit.RecordAsync(
-                        Indexer(principal, request.Enabled ? "indexer.enabled" : "indexer.disabled", id.ToString()), cancellationToken);
-                }
+                    var changed = await admin.SetEnabledAsync(new IndexerId(id), request.Enabled, token);
+                    if (changed.IsSuccess)
+                    {
+                        await audit.RecordAsync(
+                            Indexer(principal, request.Enabled ? "indexer.enabled" : "indexer.disabled", id.ToString()), token);
+                    }
+
+                    return changed;
+                }, cancellationToken);
 
                 return result.IsSuccess ? Results.NoContent() : NotFoundOr(result.Error);
             });
@@ -155,14 +179,19 @@ public static class DiscoveryEndpoints
             });
 
         group.MapDelete("/indexers/{id:guid}",
-            async (Guid id, IIndexerAdministration admin, ClaimsPrincipal principal, IAdminAudit audit,
+            async (Guid id, IIndexerAdministration admin, ClaimsPrincipal principal, IAdminAudit audit, IUnitOfWork unitOfWork,
                 CancellationToken cancellationToken) =>
             {
-                var result = await admin.DeleteIndexerAsync(new IndexerId(id), cancellationToken);
-                if (result.IsSuccess)
+                var result = await unitOfWork.RunAsync(async token =>
                 {
-                    await audit.RecordAsync(Indexer(principal, "indexer.deleted", id.ToString()), cancellationToken);
-                }
+                    var deleted = await admin.DeleteIndexerAsync(new IndexerId(id), token);
+                    if (deleted.IsSuccess)
+                    {
+                        await audit.RecordAsync(Indexer(principal, "indexer.deleted", id.ToString()), token);
+                    }
+
+                    return deleted;
+                }, cancellationToken);
 
                 return result.IsSuccess ? Results.NoContent() : NotFoundOr(result.Error);
             });

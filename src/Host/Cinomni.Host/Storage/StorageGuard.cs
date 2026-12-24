@@ -128,6 +128,13 @@ internal sealed class StorageGuard(
                     state = StorageSpaceState.Unreadable;
                 }
 
+                // Writes stay paused until free space is back to the floor plus the margin, so the card must
+                // not say "enough room" for a volume that is still refusing them.
+                if (memory.Paused && state == StorageSpaceState.Ample)
+                {
+                    state = StorageSpaceState.Low;
+                }
+
                 return (
                     new StorageVerdict(allowed, reason, freeBytes ?? snapshot.FreeBytes, floor),
                     new StorageAreaStatus(

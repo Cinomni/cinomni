@@ -1654,7 +1654,10 @@ export interface SetupStep {
   skippable: boolean
 }
 export interface SetupChecklist {
+  /** Playback only, because the operator said so or because the installation has no download engine. */
   playbackOnly: boolean
+  /** The installation itself has no download engine, so this cannot be undone from the console. */
+  playbackOnlyByConfiguration: boolean
   complete: boolean
   steps: SetupStep[]
 }

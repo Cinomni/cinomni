@@ -1,8 +1,11 @@
+import { useQuery } from '@tanstack/react-query'
 import { useMemo, type ReactNode } from 'react'
+import { administrationApi } from '@/api/endpoints'
 import type { Work } from '@/api/types'
 import { useAuth } from '@/auth/useAuth'
 import { MediaPoster } from '@/components/media/MediaPoster'
 import { MediaRail } from '@/components/media/MediaRail'
+import { setupQueryKey } from '@/features/console/SetupChecklistCard'
 import { errorMessage } from '@/lib/api'
 import { ApertureMark } from '@/ui/Brand'
 import { ButtonLink } from '@/ui/Button'
@@ -148,13 +151,18 @@ function RailNotice({ title, onRetry, children }: { title: string; onRetry: () =
 /** The first run: an empty library explains what the app does and offers the first step. */
 function WelcomeState({ isAdmin, canRequest }: { isAdmin: boolean; canRequest: boolean }) {
   const verb = isAdmin ? 'Add' : 'Request'
+  // Only an administrator can ask the installation whether it can download at all.
+  const setup = useQuery({ queryKey: setupQueryKey, queryFn: administrationApi.setup, enabled: isAdmin })
+  const playbackOnly = setup.data?.playbackOnly ?? false
   return (
     <section className="gutter flex min-h-[70vh] flex-col items-start justify-center py-16">
       <ApertureMark className="size-12 text-accent" />
       <h1 className="mt-6 max-w-xl text-title text-fg sm:text-display">Your library is empty</h1>
       <p className="mt-4 max-w-lg text-body text-muted">
         {isAdmin
-          ? 'Nothing is in the library yet. The setup checklist shows what is left to do, starting with getting your own media in. You can also add a movie or a series and Cinomni will find it, download it and import it.'
+          ? playbackOnly
+            ? 'Nothing is in the library yet. This installation only plays media you already have: the setup checklist shows how to get your own files in.'
+            : 'Nothing is in the library yet. The setup checklist shows what is left to do, starting with getting your own media in. You can also add a movie or a series and Cinomni will find it, download it and import it.'
           : canRequest
             ? 'There is nothing to watch yet: the administrator is still setting up the library. You can already request a movie or a series; once it is approved it appears here, ready to play.'
             : 'There is nothing to watch yet: the administrator is still setting up the library. Titles appear here as soon as they are added, so come back later.'}
@@ -166,7 +174,7 @@ function WelcomeState({ isAdmin, canRequest }: { isAdmin: boolean; canRequest: b
           </ButtonLink>
         </div>
       )}
-      {(isAdmin || canRequest) && (
+      {(isAdmin || canRequest) && !(isAdmin && playbackOnly) && (
         <div className="mt-4 flex flex-wrap gap-2">
           <ButtonLink to="/add" size="lg" variant={isAdmin ? 'subtle' : 'primary'} icon={<FilmIcon className="size-5" />}>
             {verb} a movie

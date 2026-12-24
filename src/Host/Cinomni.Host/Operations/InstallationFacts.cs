@@ -71,8 +71,8 @@ internal sealed class InstallationFacts(
 }
 
 /// <summary>
-/// How many assets the library holds, remembered for a while. The only way to count them through the
-/// library's contract is to list them, which is not something to do on every poll of a status page.
+/// How many assets the library holds, remembered for a while. It is a count in the
+/// database, but still not something to ask on every poll of a status page.
 /// A library that has some keeps the answer for minutes; an empty one is asked again soon, so the first
 /// import shows up without waiting.
 /// </summary>
@@ -100,9 +100,9 @@ internal sealed class LibraryAssetCount(IServiceScopeFactory scopes, TimeProvide
             }
 
             await using var scope = scopes.CreateAsyncScope();
-            var assets = await scope.ServiceProvider.GetRequiredService<ILibraryQuery>().ListAsync(cancellationToken);
-            _last = (assets.Count, clock.GetUtcNow());
-            return assets.Count;
+            var count = await scope.ServiceProvider.GetRequiredService<ILibraryQuery>().CountAsync(cancellationToken);
+            _last = (count, clock.GetUtcNow());
+            return count;
         }
         finally
         {

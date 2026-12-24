@@ -44,6 +44,20 @@ public sealed class RecycleFolderTests : IDisposable
     }
 
     [Fact]
+    public void One_walk_gives_the_same_summary_and_preview_as_asking_for_each()
+    {
+        Put(".recycle/20260101000000-Old Movie.mkv", 100);
+        Put(".recycle/Sub/20260601000000-Newer.mkv", 40);
+        var folder = Create();
+
+        var (summary, preview) = folder.Inspect(30);
+
+        Assert.Equal(folder.Summarize(), summary);
+        Assert.Equal(folder.Preview(30).Files, preview.Files);
+        Assert.Equal(folder.Preview(30).Names, preview.Names);
+    }
+
+    [Fact]
     public void The_summary_counts_files_and_bytes_and_names_the_oldest_by_the_stamp_in_its_name()
     {
         Put(".recycle/20260101000000-Old Movie.mkv", 100);

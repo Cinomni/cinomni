@@ -24,13 +24,16 @@ public static class ImportEndpoints
     /// <summary>The age a preview asks about when nothing was said and no retention window is set.</summary>
     private const int DefaultPreviewDays = 30;
 
+    /// <summary>How long a request waits for the walk of the recycle folder.</summary>
+    private static readonly TimeSpan RecycleWalkBudget = TimeSpan.FromSeconds(15);
+
     public static IEndpointRouteBuilder MapImportEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/imports").RequireAuthorization(AuthorizationPolicies.Administrator);
 
         // What is in the recycle folder and what an older-than-N-days purge would take. Names are relative to
         // the folder; the folder's own location is a private layout and is never in the answer.
-        group.MapGet("/recycle", (
+        group.MapGet("/recycle", async (
             int? olderThanDays,
             [FromServices] RecycleFolder recycle,
             [FromServices] ILiveOptions<RecycleOptions> options,
@@ -43,8 +46,22 @@ public static class ImportEndpoints
                 return RecycleDaysRefused();
             }
 
-            var summary = recycle.Summarize(cancellationToken);
-            var preview = recycle.Preview(days, cancellationToken);
+            // One walk, off the request thread, with a budget: a recycle folder on a network mount that has
+            // stopped answering must not hold the request for as long as the mount does.
+            (RecycleSummary Summary, RecyclePreview Preview) inspected;
+            try
+            {
+                inspected = await Task.Run(() => recycle.Inspect(days, cancellationToken), CancellationToken.None)
+                    .WaitAsync(RecycleWalkBudget, cancellationToken);
+            }
+            catch (TimeoutException)
+            {
+                return Results.Json(
+                    new { error = "import.recycle_slow", message = "The recycle folder did not answer in time. Try again in a moment." },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
+            var (summary, preview) = inspected;
             return Results.Ok(new
             {
                 present = summary.Present,
