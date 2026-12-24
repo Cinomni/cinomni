@@ -17,6 +17,12 @@ interface TaskView {
 
 const RELEASE = 'Glass.Meridian.2021.1080p.WEB-DL.DDP5.1.H.264-NORTH'
 
+/** Every transfer of that release on record, those an earlier journey removed included. */
+const transfersOnRecord = () => Number(scalar(`select count(*) from downloads.download_tasks where release_guid = 'glass-1080'`))
+
+// Whatever happens here, the next journey needs an engine that moves by itself.
+test.afterEach(() => control('POST', '/engine/hold', { hold: false }))
+
 test('T07 a transfer interrupted by a restart continues from its checkpoint, once, with the right totals', async ({ page, admin, allowConsole }) => {
   allowConsole(/api\/realtime\/stream/)
   // The page keeps asking while the host is deliberately down; that is the restart, not a defect.
@@ -28,6 +34,7 @@ test('T07 a transfer interrupted by a restart continues from its checkpoint, onc
   const work = await addTitle(admin, 'Movie', 'Glass Meridian', 2021, '90002')
   const target = await targetOf(admin, work.id)
   await setIndexer(admin, true)
+  const earlier = transfersOnRecord()
   const wanted = (await searchTarget(admin, target.id)).find((c) => c.releaseGuid === 'glass-1080')!
   await admin.post(`/api/decision/evaluations/${wanted.evaluationId}/grab`)
 
@@ -65,17 +72,16 @@ test('T07 a transfer interrupted by a restart continues from its checkpoint, onc
   const state = await control<{ engine: { held: number; hold: boolean; adds: number; resumedAdds: number } }>('GET', '/state')
   expect(state.engine).toMatchObject({ held: 1, hold: true, adds: 1, resumedAdds: 1 })
   expect(Number(scalar(`select checkpoint_seq from downloads.download_tasks where id = '${before.id}'`))).toBeGreaterThanOrEqual(Number(checkpoint))
-  expect(scalar(`select count(*) from downloads.download_tasks where release_guid = 'glass-1080'`)).toBe('1')
+  expect(transfersOnRecord()).toBe(earlier + 1)
 
   // Finishing it: the file is imported once and the totals are those of the file.
   await control('POST', '/engine/advance', { fraction: 1 })
   const asset = await waitForAsset(admin, work.id)
   const size = (await stat(join(e2eDir, 'fixtures', 'movie-1080.mkv'))).size
   expect(Number(scalar(`select all_time_download from downloads.download_tasks where id = '${before.id}'`))).toBe(size)
-  expect(scalar(`select count(*) from downloads.download_tasks where release_guid = 'glass-1080'`)).toBe('1')
+  expect(transfersOnRecord()).toBe(earlier + 1)
   expect((await admin.get<{ id: string }[]>(`/api/library/assets/?workId=${work.id}`)).filter((a) => a.id === asset.id)).toHaveLength(1)
   expect(scalar(`select count(*) from import.import_jobs where work_id = '${work.id}'`)).toBe('1')
 
-  await control('POST', '/engine/hold', { hold: false })
   await setIndexer(admin, false)
 })
