@@ -1,4 +1,4 @@
-import { admin, baseURL } from './env'
+import { admin, baseURL, keepOutOfTheLog } from './env'
 
 export class ApiFailure extends Error {
   constructor(
@@ -23,7 +23,7 @@ export class Api {
   static async login(username: string, password: string): Promise<Api> {
     const response = await rawRequest('POST', '/api/identity/login', { username, password })
     if (response.status !== 200) throw new ApiFailure(response.status, 'POST', '/api/identity/login', response.text)
-    return new Api((JSON.parse(response.text) as { token: string }).token)
+    return new Api(keepOutOfTheLog((JSON.parse(response.text) as { token: string }).token))
   }
 
   /**

@@ -1,7 +1,7 @@
 import { Api } from '../support/api'
 import { scalar } from '../support/env'
 import { expect, expectNoHorizontalOverflow, openSignedIn, test } from '../support/fixtures'
-import { newSecret } from '../support/env'
+import { keepOutOfTheLog, newSecret } from '../support/env'
 import { removeTitle } from '../support/world'
 
 // T13: create and restrict a member, exercise account recovery.
@@ -72,7 +72,7 @@ test('T13 a member is created and restricted, and recovery leaves only the sessi
   // Step three: a temporary password. The old secret and the open session are gone, the temporary one must be replaced.
   await row.getByRole('button', { name: 'Reset password' }).first().click()
   await page.getByRole('dialog').getByRole('button', { name: 'Reset password' }).click()
-  const temporary = (await page.getByTestId('temporary-password').innerText()).trim()
+  const temporary = keepOutOfTheLog((await page.getByTestId('temporary-password').innerText()).trim())
   await page.getByRole('button', { name: 'Done' }).click()
   expect((await again.request('GET', '/api/catalog/works')).status).toBe(401)
   await expect(Api.login(username, password)).rejects.toThrow()

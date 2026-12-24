@@ -25,9 +25,18 @@ function required(name: string): string {
   return value
 }
 
+/**
+ * Has GitHub show `***` in place of this for the rest of the job. A step that fails prints what it typed and what it
+ * found, and that log can be read by anybody. Everywhere else it does nothing.
+ */
+export function keepOutOfTheLog(secret: string): string {
+  if (process.env.GITHUB_ACTIONS) process.stdout.write(`::add-mask::${secret}\n`)
+  return secret
+}
+
 /** A secret for a test account: random, and long enough to pass the product's own rules. */
 export function newSecret(): string {
-  return 'pw-' + Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12)
+  return keepOutOfTheLog('pw-' + Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12))
 }
 
 /**

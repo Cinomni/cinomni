@@ -1,4 +1,4 @@
-import { test as base, expect, type Browser, type BrowserContext, type Page } from '@playwright/test'
+import { test as base, expect, type Browser, type BrowserContext, type Page, type TestInfo } from '@playwright/test'
 import { Api } from './api'
 import { baseURL } from './env'
 
@@ -16,7 +16,8 @@ const EXPECTED = [/by-external\/.*404|404.*by-external/]
 function watch(page: Page, sink: string[]): void {
   page.on('console', (message) => {
     if (message.type() !== 'error') return
-    const where = message.location().url
+    // A stream carries the session in its address, and what is collected here is printed when a journey fails.
+    const where = message.location().url.replace(/access_token=[^&]+/, 'access_token=***')
     sink.push(`${message.text()} ${where}`.trim())
   })
   page.on('pageerror', (error) => sink.push(`uncaught: ${error.message}`))
@@ -56,7 +57,7 @@ export const test = base.extend<Fixtures & { consoleWatch: void }>({
       return { context, page }
     })
     for (const context of opened) {
-      for (const page of context.pages()) await leave(page)
+      for (const page of context.pages()) await leave(page, testInfo)
       await context.close()
     }
   },
@@ -66,7 +67,7 @@ export const test = base.extend<Fixtures & { consoleWatch: void }>({
     async ({ page, allowConsole: _ }, use, testInfo) => {
       watch(page, errorsOf(testInfo))
       await use()
-      await leave(page)
+      await leave(page, testInfo)
       const allowed = allowedBy(testInfo)
       const unexpected = errorsOf(testInfo).filter((entry) => !allowed.some((pattern) => pattern.test(entry)))
       expect(unexpected, 'console errors during the journey').toEqual([])
@@ -79,8 +80,24 @@ export const test = base.extend<Fixtures & { consoleWatch: void }>({
  * Leaves the page the way closing a tab does. Playwright ends a page without telling it, so a player still
  * open kept its stream, and one of the account's two slots, for the journeys that came after.
  */
-async function leave(page: Page): Promise<void> {
-  if (!page.isClosed()) await page.goto('about:blank').catch(() => undefined)
+async function leave(page: Page, testInfo: TestInfo): Promise<void> {
+  if (page.isClosed()) return
+  if (testInfo.status !== testInfo.expectedStatus) await photograph(page, testInfo).catch(() => undefined)
+  await page.goto('about:blank').catch(() => undefined)
+}
+
+/**
+ * What a failed journey was looking at. CI keeps it for a week where others can download it, so every field that takes
+ * a secret and every secret the page spells out is painted over.
+ */
+async function photograph(page: Page, testInfo: TestInfo): Promise<void> {
+  const path = testInfo.outputPath(`failed-${testInfo.attachments.length + 1}.png`)
+  await page.screenshot({
+    path,
+    timeout: 10_000,
+    mask: [page.locator('input[type="password"], input[autocomplete*="password"], input[autocomplete="one-time-code"]'), page.getByTestId('temporary-password')],
+  })
+  testInfo.attachments.push({ name: 'screenshot', path, contentType: 'image/png' })
 }
 
 const allowances = new WeakMap<object, RegExp[]>()

@@ -34,7 +34,8 @@ export default defineConfig({
     // A trace carries the session token and the run's passwords. What CI keeps of a failed run can be downloaded by
     // others, so none is made there; run the journey locally to get one.
     trace: process.env.CI ? 'off' : 'retain-on-failure',
-    screenshot: 'only-on-failure',
+    // Taken by support/fixtures.ts, which covers what is secret on the page first.
+    screenshot: 'off',
     actionTimeout: 15_000,
     navigationTimeout: 30_000,
   },

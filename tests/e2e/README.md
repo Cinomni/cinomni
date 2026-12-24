@@ -40,6 +40,19 @@ committed; a spec starts from what it creates and does not rely on another spec'
 conditions, never fixed sleeps; `networkidle` is never used because the live-update stream never settles.
 Control endpoints (`/__e2e/...`) exist only in the test host and answer only on loopback.
 
+## What a failed run leaves behind
+
+On your own machine: a picture of every page the journey had open, a trace and the HTML report. The last two carry the
+session and the passwords of the run, so CI makes neither and keeps only the pictures, for a week.
+
+The picture and the log of a CI job can be seen by others, so nothing that signs anybody in may reach them:
+
+- `support/fixtures.ts` takes the picture and paints over every password or code field and the temporary password an
+  administrator is shown. A journey that puts another secret on the screen adds it there.
+- `newSecret()`, the administrator's password and every session the API hands out go through `keepOutOfTheLog`, which has
+  GitHub print `***` instead. A secret a journey reads off the page goes through it too.
+- The address of a stream carries the session; what a page logs about one is kept without it.
+
 ## The film the subtitle journeys watch
 
 `movie-disc.mkv` is made by `scripts/make-fixtures.sh` like the rest: 60 s of a flat picture, with two sounds (440 and

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { Api } from './support/api'
-import { restartHost } from './support/env'
+import { keepOutOfTheLog, restartHost } from './support/env'
 
 // Credentials exist for one run only: random, never written to a file, and handed to the workers
 // through the environment. The installation under test starts without an administrator, so these are
@@ -18,7 +18,7 @@ export default async function globalSetup(): Promise<void> {
 
   const secret = () => randomBytes(18).toString('base64url')
   process.env.E2E_ADMIN_USER = 'admin-' + randomBytes(3).toString('hex')
-  process.env.E2E_ADMIN_PASSWORD = secret()
+  process.env.E2E_ADMIN_PASSWORD = keepOutOfTheLog(secret())
 
   // The credentials above belong to this run. An installation that already has an administrator was
   // left by an earlier run and does not know them, so it is started again from an empty database.
