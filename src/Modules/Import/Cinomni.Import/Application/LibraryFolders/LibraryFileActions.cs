@@ -186,7 +186,37 @@ public sealed class LibraryFileActions(
             },
             cancellationToken);
         signal.AdoptionRequested();
+        if (result.IsSuccess && result.Value.Accepted > 0)
+        {
+            await AskAboutTheRestAsync([.. fileIds.Distinct()], cancellationToken);
+        }
+
         return result;
+    }
+
+    /// <summary>
+    /// What an administrator says one file is answers for the other files of the folder with the same title
+    /// in their names. Those still waiting because of that title are identified again: they become a
+    /// proposal, never part of the library by themselves.
+    /// </summary>
+    private async Task AskAboutTheRestAsync(IReadOnlyCollection<Guid> assigned, CancellationToken cancellationToken)
+    {
+        var titles = dbContext.LibraryFiles.AsNoTracking()
+            .Where(file => assigned.Contains(file.Id) && file.MatchLocked && file.TitleKey != null);
+        var waiting = await dbContext.LibraryFiles.AsNoTracking()
+            .Where(file => file.State == LibraryFileState.NeedsReview && !file.MatchLocked)
+            .Where(file => LibraryReasons.AboutTheTitle.Contains(file.Reason))
+            .Where(file => titles.Any(title =>
+                title.RootId == file.RootId
+                && title.Kind == file.Kind
+                && title.TitleKey == file.TitleKey
+                && title.ParsedYear == file.ParsedYear))
+            .Select(file => file.Id)
+            .ToListAsync(cancellationToken);
+        if (waiting.Count > 0)
+        {
+            await AskForMatchAsync(waiting, unlock: false, [LibraryFileState.NeedsReview], cancellationToken);
+        }
     }
 
     /// <summary>Leaves files out. One that was in the library leaves it, and stays on the disk.</summary>

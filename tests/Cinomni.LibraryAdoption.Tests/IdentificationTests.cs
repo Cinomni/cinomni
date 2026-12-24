@@ -290,6 +290,42 @@ public sealed class IdentificationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Naming_one_episode_proposes_the_same_series_for_the_ones_still_waiting()
+    {
+        _lab.Shows.Add("88", "The Night Shift", 2005, seasons: [3]);
+        for (var episode = 1; episode <= 3; episode++)
+        {
+            _lab.Media.Video(Episode(episode));
+        }
+
+        const string Other = "Another Shift/Season 01/Another Shift - S01E01.mkv";
+        _lab.Media.Video(Other);
+        await _lab.ScanAsync(_folder);
+        var waiting = await _lab.FileAsync(Episode(2));
+        Assert.Equal((LibraryFileState.NeedsReview, LibraryReasons.NoCandidate), (waiting.State, waiting.Reason));
+        var other = await _lab.FileAsync(Other);
+
+        await _lab.ActAsync(
+            (actions, ids) => actions.AssignAsync(
+                ids, new LibraryAssignment(LibraryFileKind.Series, Provider: _lab.Shows.Name, ExternalId: "88"), adopt: true),
+            Episode(1));
+
+        Assert.Equal(LibraryFileState.Registered, (await _lab.FileAsync(Episode(1))).State);
+        foreach (var episode in new[] { 2, 3 })
+        {
+            var file = await _lab.FileAsync(Episode(episode));
+            // A proposal: only the file that was named was asked to be part of the library.
+            Assert.Equal(
+                (LibraryFileState.Matched, "88", 1, episode, false),
+                (file.State, file.MatchExternalId, file.SeasonNumber, Assert.Single(file.EpisodeNumbers), file.MatchLocked));
+        }
+
+        Assert.Equal(other.Version, (await _lab.FileAsync(Other)).Version);
+
+        static string Episode(int number) => $"The Night Shift (US)/Season 01/The Night Shift (US) - S01E0{number}.mkv";
+    }
+
+    [Fact]
     public async Task A_file_in_the_library_as_the_wrong_title_is_corrected_and_starts_again()
     {
         const string Path = "Copper Sky (2011).mkv";

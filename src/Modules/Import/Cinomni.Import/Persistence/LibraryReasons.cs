@@ -68,6 +68,10 @@ public static class LibraryReasons
     public const string PathTooLong = "path_too_long";
     public const string UnreadableName = "unreadable_name";
 
+    /// <summary>Reasons that go away once somebody says which title the name stands for.</summary>
+    public static readonly string?[] AboutTheTitle =
+        [NoYear, YearDiffers, TitleDiffers, SeveralCandidates, NoCandidate, NoProvider, ProviderUnavailable];
+
     /// <summary>
     /// Reasons that say nothing about the file: the next scan tries again by itself, without reading an
     /// unchanged file a second time where it is only the identification that is owed.

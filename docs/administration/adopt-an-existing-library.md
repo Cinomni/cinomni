@@ -100,6 +100,10 @@ all the same title.
 By default a choice only changes what is proposed, and the file becomes ready to add. Tick **Add to the
 library right away** to add it at once. A choice you made is kept by every later scan.
 
+The choice also answers for the other files of the folder with the same title in their names: those still
+waiting because of the title become ready to add. Name one episode of a series and the rest follow. They
+are proposed, not added.
+
 **Leave out** hides a file from the folder's proposals. **Take back** undoes it.
 
 ## Add to the library
