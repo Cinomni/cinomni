@@ -29,9 +29,11 @@ public sealed class LibraryNameReaderTests
     [InlineData("Blade Runner 2049.mkv", "blade runner 2049", null)]
     [InlineData("1917 (2019).mkv", "1917", 2019)]
     [InlineData("300/movie.mkv", "300", null)]
+    [InlineData("300.mkv", "300", null)]
     [InlineData("Season 5 (2010).mkv", "season 5", 2010)]
     [InlineData("Harbour - 05 - The Storm (1980).mkv", "harbour 05 the storm", 1980)]
     // A shelf is not a title, and nothing at all is not one either.
+    [InlineData("movie.mkv", null, null)]
     [InlineData("Films/movie.mkv", null, null)]
     [InlineData("Disc 2/video.mkv", null, null)]
     [InlineData("----.mkv", null, null)]

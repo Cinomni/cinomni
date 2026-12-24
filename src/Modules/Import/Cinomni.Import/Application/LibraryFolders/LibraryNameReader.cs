@@ -148,12 +148,14 @@ public sealed class LibraryNameReader(
         var disagree = false;
         if (home.Path is null)
         {
-            if (LibraryTitles.IsGeneric(own.Key) && own.Year is null && near.Count > 0)
+            if (LibraryTitles.IsGeneric(own.Key) && own.Year is null)
             {
-                // "Films/movie.mkv" and "Disc 2/video.mkv" have no title anywhere; "300/movie.mkv" does.
-                name = near[0].Name.Key is { } shelf && LibraryTitles.IsGeneric(shelf) && !shelf.All(char.IsAsciiDigit)
+                // "movie.mkv", "Films/movie.mkv" and "Disc 2/video.mkv" have no title anywhere; "300/movie.mkv"
+                // does, and "300.mkv" too.
+                var nearest = near.Count > 0 ? near[0].Name : own;
+                name = nearest.Key is { } key && LibraryTitles.IsGeneric(key) && !key.All(char.IsAsciiDigit)
                     ? NameParts.None
-                    : near[0].Name;
+                    : nearest;
             }
         }
         else if (LibraryTitles.IsGeneric(own.Key) && own.Year is null)

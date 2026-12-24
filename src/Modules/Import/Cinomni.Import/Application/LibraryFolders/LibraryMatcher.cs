@@ -324,7 +324,7 @@ public sealed class LibraryMatchSession
                     new LibraryTarget(kind, title, year),
                     Best(known),
                     LibraryReasons.NoProvider,
-                    "No metadata provider is configured, so only the file name says what it is.");
+                    "No metadata provider for films is configured, so only the file name says what it is.");
         }
 
         return kind == LibraryFileKind.Movie && year is not null && known.Count == 0
