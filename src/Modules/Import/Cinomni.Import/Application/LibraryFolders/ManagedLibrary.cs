@@ -23,7 +23,7 @@ public sealed class ManagedLibrary(
 {
     private static readonly Failure NotOnRecord = new(
         "The configured library is not the one on record: another Cinomni that uses the same database has a different one. "
-        + "Give both the same Import:LibraryRoot and restart them.",
+        + "Give both the same library folder in their configuration and restart them.",
         FailureClass.Environment,
         ImportReasons.LibraryConflict);
 
@@ -64,7 +64,7 @@ public sealed class ManagedLibrary(
             ? null
             : new Failure(
                 $"The configured library is, holds or lies inside the library folder \"{adopted.Name}\", where Cinomni never writes. "
-                + $"Point Import:LibraryRoot at a folder of its own and restart, or remove \"{adopted.Name}\" from the library folders if it is to be the library.",
+                + $"Give the library a folder of its own in the server's configuration and restart, or remove \"{adopted.Name}\" from the library folders if it is to be the library.",
                 FailureClass.Environment,
                 ImportReasons.LibraryConflict);
     }

@@ -58,7 +58,9 @@ public sealed class LibraryFolderOptions
         Require(MaxFiles > 0, "Import:LibraryFolders:MaxFiles", "at least 1");
         Require(MaxDepth > 0, "Import:LibraryFolders:MaxDepth", "at least 1");
         Require(SettleTime >= TimeSpan.Zero, "Import:LibraryFolders:SettleTime", "zero or longer");
-        Require(Path.IsPathFullyQualified(AdoptionBase), "Import:AdoptionBase", "an absolute path");
+        // Rooted, not fully qualified: the default is a container's path, and a development host on Windows, where it
+        // has no drive, has to start all the same. There is simply nothing to suggest from it.
+        Require(Path.IsPathRooted(AdoptionBase), "Import:AdoptionBase", "an absolute path");
     }
 
     private static void Require(bool isUsable, string key, string expected)

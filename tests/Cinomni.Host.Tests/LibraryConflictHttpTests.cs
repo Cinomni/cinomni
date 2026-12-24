@@ -70,7 +70,7 @@ public sealed class LibraryConflictHttpTests : IAsyncLifetime
             (await GetAsync("/api/operations/attention")).GetProperty("items").EnumerateArray(),
             entry => entry.GetProperty("kind").GetString() == "library_conflict");
         Assert.Equal(("Error", Conflict), (item.GetProperty("severity").GetString(), item.GetProperty("code").GetString()));
-        Assert.Contains("Import:LibraryRoot", item.GetProperty("cause").GetString(), StringComparison.Ordinal);
+        Assert.Contains("a folder of its own", item.GetProperty("cause").GetString(), StringComparison.Ordinal);
         Assert.DoesNotContain(_root, item.GetRawText(), StringComparison.Ordinal);
 
         var folders = (await GetAsync("/api/imports/library/roots")).EnumerateArray().ToList();

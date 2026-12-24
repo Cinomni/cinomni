@@ -58,6 +58,7 @@ internal static class SettingNames
         ["subtitles.forced"] = "Forced only",
         ["subtitles.hearingImpaired"] = "Hearing-impaired only",
         ["subtitles.wantedLanguages"] = "Wanted languages",
+        ["updates.channel"] = "Check for new releases",
     };
 
     /// <summary>The name of a setting; its key when it has none, which is still better than nothing.</summary>
