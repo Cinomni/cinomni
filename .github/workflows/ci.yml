@@ -1,7 +1,7 @@
 # Cinomni continuous integration.
 #
 # Runs the gates CONTRIBUTING.md documents, on Linux, on every pull request and on every push to
-# main. Four jobs, each reproducible verbatim on a contributor machine:
+# main. Five jobs, each reproducible verbatim on a contributor machine:
 #
 #   web                  typecheck, lint, unit tests and production build of the SPA.
 #   gates                architecture and completeness scripts, the warnings-as-errors build of the
@@ -14,6 +14,10 @@
 #                        of the schema an existing installation already has, checked for model
 #                        drift, for destructive DDL and for schema ownership, then the real Host
 #                        started twice.
+#   e2e                  the browser journeys: a real browser drives the built web client against the
+#                        test-only host in tests/Cinomni.E2E.Host (real modules, real database, real
+#                        FFmpeg playback; scripted provider, indexer and transfer engine). Not among the
+#                        checks a pull request must pass; it is reported next to them.
 #
 # The upgrade pass is the one that matters most for a self-hosted product: every user upgrades a
 # database that already holds the previous schema and their data, so "applies from empty" is not
@@ -384,3 +388,93 @@ jobs:
       - name: PostgreSQL logs
         if: always()
         run: docker compose -f docker-compose.dev.yml logs postgres
+
+  # The browser journeys of tests/e2e. Reproduce it with tests/e2e/README.md. The traces it keeps on a
+  # failure can hold a session token and the run's throwaway passwords, so they are uploaded only when
+  # a test failed and are deleted after a week.
+  e2e:
+    name: e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CINOMNI_BUILD_CONFIGURATION: Release
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start PostgreSQL
+        run: docker compose -f docker-compose.dev.yml up -d --wait
+
+      # psql is what the journeys use to read back what the screen claims was saved; FFmpeg makes the media
+      # they play. The fixtures need libx265 (the 4K HDR file), so a build without it fails here by name
+      # and not later with an unreadable error.
+      - name: Install the PostgreSQL client and FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends postgresql-client-16 ffmpeg
+          ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx265 || { echo "This FFmpeg has no libx265 encoder."; exit 1; }
+          command -v ffprobe
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            tests/e2e/package-lock.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'src/Directory.Packages.props', '.config/dotnet-tools.json') }}
+          restore-keys: ${{ runner.os }}-nuget-
+
+      - name: Build the web client
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build the test host
+        run: dotnet build tests/Cinomni.E2E.Host --configuration Release -warnaserror
+
+      - name: Install the journeys and their browser
+        working-directory: tests/e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Start the test host
+        run: bash tests/e2e/scripts/e2e-up.sh
+
+      - name: Run the journeys
+        working-directory: tests/e2e
+        run: npx playwright test
+
+      - name: Stop the test host
+        if: always()
+        run: bash tests/e2e/scripts/e2e-down.sh
+
+      - name: Test host log
+        if: failure()
+        run: cat "${RUNNER_TEMP}/cinomni-e2e/host.log"
+
+      - name: Upload the report and traces of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-report
+          path: |
+            tests/e2e/playwright-report
+            tests/e2e/test-results
+          if-no-files-found: ignore
+          retention-days: 7
