@@ -13,8 +13,11 @@ namespace Cinomni.Import.Application;
 public sealed record LandedFile(string Path, Guid AssetId, string Fingerprint, Guid WorkId, DateTimeOffset At);
 
 /// <param name="Path">Where the file was.</param>
-/// <param name="At">When the import landed that replaced it, which is before it was set aside.</param>
-public sealed record SetAsideFile(string Path, DateTimeOffset At);
+/// <param name="At">When the import landed that replaced it.</param>
+/// <param name="IsForItsPlace">
+/// Whether it was set aside for that import to land in its place, and not because it landed somewhere else.
+/// </param>
+public sealed record SetAsideFile(string Path, DateTimeOffset At, bool IsForItsPlace = false);
 
 /// <summary>
 /// What imports have put in the library, by their own account of each landing. It is what tells a file that
@@ -96,19 +99,29 @@ public sealed class LandedFiles(ImportDbContext dbContext, IImportFileSystem fil
                 .ToListAsync(cancellationToken)).ToHashSet();
 
     /// <summary>
-    /// The files moved to the recycle folder from one of <paramref name="paths"/> because a better one had
-    /// landed under another name. One set aside to make room for a landing on its own path is not among them:
-    /// there the landing itself says that whatever was there before is gone.
+    /// The files moved to the recycle folder from one of <paramref name="paths"/>: those a better one had
+    /// replaced from another place, and those that made room for one. A move of the second kind is written
+    /// down with the file of the download it was for.
     /// </summary>
     private async Task<List<SetAsideFile>> ReadSetAsideAsync(List<string> paths, CancellationToken cancellationToken)
     {
+        var madeRoom = await Landed
+            .Where(match => match.TargetPath != null && paths.Contains(match.TargetPath)
+                && dbContext.Operations.Any(operation => operation.ImportJobId == match.ImportJobId
+                    && operation.Type == FileOperationType.Recycle && operation.Verified && operation.FromPath == match.SourcePath))
+            .Join(
+                dbContext.Jobs,
+                match => match.ImportJobId,
+                job => job.Id,
+                (match, job) => new SetAsideFile(match.TargetPath!, match.LandedAt ?? job.CreatedAt, true))
+            .ToListAsync(cancellationToken);
         var moves = await dbContext.Operations.AsNoTracking()
             .Where(operation => operation.Type == FileOperationType.Recycle && operation.Verified && paths.Contains(operation.FromPath))
             .Select(operation => new { operation.FromPath, operation.ImportJobId })
             .ToListAsync(cancellationToken);
         if (moves.Count == 0)
         {
-            return [];
+            return madeRoom;
         }
 
         var jobs = moves.Select(move => move.ImportJobId).Distinct().ToList();
@@ -117,7 +130,7 @@ public sealed class LandedFiles(ImportDbContext dbContext, IImportFileSystem fil
                 .Join(dbContext.Jobs, match => match.ImportJobId, job => job.Id, (match, job) => new { job.Id, At = match.LandedAt ?? job.CreatedAt })
                 .ToListAsync(cancellationToken))
             .ToLookup(landing => landing.Id, landing => landing.At);
-        return [.. moves.Where(move => landedAt.Contains(move.ImportJobId))
+        return [.. madeRoom, .. moves.Where(move => landedAt.Contains(move.ImportJobId))
             .Select(move => new SetAsideFile(move.FromPath, landedAt[move.ImportJobId].Max()))];
     }
 
@@ -184,20 +197,34 @@ public sealed class LandedRecord(IReadOnlyList<LandedFile> landings, IReadOnlyLi
     /// <summary>
     /// Whether <paramref name="fingerprint"/> is the content the last import put at <paramref name="path"/>, or
     /// where one of <paramref name="assetIds"/> landed, wherever that file is now. An earlier one was replaced
-    /// there, and one that was set aside is not there either: whoever has such a file in the library put it
-    /// back, and it is theirs. Null when no landing is on record for either, which says nothing.
+    /// there, unless it had another name by then, and one that was set aside is not there either: whoever has
+    /// such a file in the library put it back, and it is theirs. Null when no landing is on record for either,
+    /// which says nothing.
     /// </summary>
     public bool? Holds(string path, IReadOnlyCollection<Guid> assetIds, string fingerprint)
     {
         var known = landings.Where(landing => landing.Path == path || assetIds.Contains(landing.AssetId)).ToList();
         return known.Count == 0
             ? null
-            : known.Any(landing => landing.Fingerprint == fingerprint && IsTheLastThere(landing) && !WasSetAside(landing, path));
+            : known.Any(landing => landing.Fingerprint == fingerprint
+                && (IsTheLastThere(landing) || HadLeft(landing, path, assetIds)) && !WasSetAside(landing, path));
     }
 
-    private bool IsTheLastThere(LandedFile landing) =>
-        !landings.Any(other => other.Path == landing.Path && other.At > landing.At);
+    private bool IsTheLastThere(LandedFile landing) => !LandedThereAfter(landing).Any();
+
+    /// <summary>
+    /// Whether the file was under its other name when the next one landed where it had been: the library knows
+    /// it by that name, and nothing had to make room. When it knows the next one by that name too, the whole
+    /// library was moved, and the one replaced the other as ever.
+    /// </summary>
+    private bool HadLeft(LandedFile landing, string path, IReadOnlyCollection<Guid> assetIds) =>
+        landing.Path != path && assetIds.Contains(landing.AssetId)
+        && !LandedThereAfter(landing).Any(other => assetIds.Contains(other.AssetId))
+        && !setAside.Any(file => file.IsForItsPlace && file.Path == landing.Path && file.At > landing.At);
+
+    private IEnumerable<LandedFile> LandedThereAfter(LandedFile landing) =>
+        landings.Where(other => other.Path == landing.Path && other.At > landing.At);
 
     private bool WasSetAside(LandedFile landing, string path) =>
-        setAside.Any(file => (file.Path == landing.Path || file.Path == path) && file.At >= landing.At);
+        setAside.Any(file => !file.IsForItsPlace && (file.Path == landing.Path || file.Path == path) && file.At >= landing.At);
 }

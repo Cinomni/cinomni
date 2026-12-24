@@ -439,8 +439,7 @@ public sealed class LibraryFile
         }
 
         Register(workId, unitIds);
-        AssetId = assetId;
-        AssetRevision = Math.Max(AssetRevision, assetRevision);
+        BeBehind(assetId, assetRevision);
         Origin = origin;
         if (origin == LibraryFileOrigin.Imported)
         {
@@ -478,9 +477,18 @@ public sealed class LibraryFile
     /// <summary>Continues an asset the library still holds and no row is behind.</summary>
     public void ContinueAsset(Guid assetId, int assetRevision)
     {
-        AssetId = assetId;
-        AssetRevision = Math.Max(AssetRevision, assetRevision);
+        BeBehind(assetId, assetRevision);
         Version++;
+    }
+
+    /// <summary>
+    /// The events about an asset are counted for that asset. Of the same one the higher number counts; the
+    /// number of another one says nothing, and would make whatever the library knows of this one look old.
+    /// </summary>
+    private void BeBehind(Guid assetId, int assetRevision)
+    {
+        AssetRevision = AssetId == assetId ? Math.Max(AssetRevision, assetRevision) : assetRevision;
+        AssetId = assetId;
     }
 
     /// <summary>Counts one more event about the asset and returns the number that event carries.</summary>

@@ -32,7 +32,8 @@ public sealed class AdoptedFiles(
     /// <summary>
     /// A file of the managed library that no import put there, by its row or by what every import wrote down.
     /// The row of one that is gone protects nothing: somebody took it away, and its place is free again. Nor
-    /// does it speak for what an import has landed there since and no scan has met yet.
+    /// does it speak for what an import has landed there: a scan can have met that before the import had
+    /// written it down, or not have met it yet.
     /// </summary>
     private async Task<bool> IsHandPlacedAsync(LibraryRoot root, string fullPath, CancellationToken cancellationToken)
     {
@@ -45,8 +46,7 @@ public sealed class AdoptedFiles(
             return false;
         }
 
-        if (await ReadContentAsync(fullPath, cancellationToken) is not { } fingerprint
-            || (isOnRecordAsTheirs && file!.Fingerprint == fingerprint))
+        if (await ReadContentAsync(fullPath, cancellationToken) is not { } fingerprint)
         {
             return isOnRecordAsTheirs;
         }

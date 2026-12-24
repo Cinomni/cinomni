@@ -77,11 +77,25 @@ public sealed class LibraryFileOrigins(LandedFiles landed, LibraryFileInspector 
         LetGo(file, AssetStanding.Replaced);
     }
 
+    private static bool IsInQuestion(LibraryFinding finding) => HasOtherContent(finding) || IsReplacedAndRenamed(finding);
+
+    /// <summary>
+    /// A file that another has replaced and that is under a new name since: either somebody renamed it, or
+    /// somebody took it out of the recycle folder.
+    /// </summary>
+    private static bool IsReplacedAndRenamed(LibraryFinding finding) => finding is
+    {
+        Kind: FindingKind.Unchanged,
+        IsMoved: true,
+        Row: { State: LibraryFileState.Registered, Origin: LibraryFileOrigin.Imported, Fingerprint: not null },
+        Standing: AssetStanding.Replaced,
+    };
+
     /// <summary>
     /// A file that an import is on record for, or its row says is one, and whose content is not the one the
     /// row knows.
     /// </summary>
-    private static bool IsInQuestion(LibraryFinding finding) =>
+    private static bool HasOtherContent(LibraryFinding finding) =>
         finding.Inspection?.Fingerprint is { } fingerprint
         && !(finding.Row is { Origin: LibraryFileOrigin.Imported } row && row.Fingerprint == fingerprint)
         && finding.Kind switch
@@ -99,7 +113,7 @@ public sealed class LibraryFileOrigins(LandedFiles landed, LibraryFileInspector 
     private async Task DecideAsync(
         LibraryFinding finding, LandedRecord record, IReadOnlySet<Guid> underWay, CancellationToken cancellationToken)
     {
-        var fingerprint = finding.Inspection!.Fingerprint!;
+        var fingerprint = (finding.Inspection?.Fingerprint ?? finding.Row?.Fingerprint)!;
         var isLanded = record.Holds(finding.FullPath, AssetsOf(finding), fingerprint);
         if (isLanded != true && WorkOf(finding) is { } workId)
         {

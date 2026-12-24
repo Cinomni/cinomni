@@ -114,7 +114,7 @@ public sealed class ReplacedFiles(
                 return true;
             }
 
-            if (await WhyItStaysAsync(file, cancellationToken) is { } reason)
+            if (await WhyItStaysAsync(job, file, cancellationToken) is { } reason)
             {
                 logger.LogInformation(
                     "The file of replaced asset {AssetId} stays where it is in the library: {Reason}.", file.AssetId, reason);
@@ -212,7 +212,7 @@ public sealed class ReplacedFiles(
     }
 
     /// <summary>What speaks against setting the file aside, or null when nothing does.</summary>
-    private async Task<string?> WhyItStaysAsync(TrackedMediaFile file, CancellationToken cancellationToken)
+    private async Task<string?> WhyItStaysAsync(ImportJob job, TrackedMediaFile file, CancellationToken cancellationToken)
     {
         if (PathGuard.Confine(options.LibraryRoot, file.FullPath) is null || IsBehindALink(file.FullPath))
         {
@@ -236,10 +236,30 @@ public sealed class ReplacedFiles(
             return "it is not the file that was imported any more";
         }
 
+        if (await HasLandedSinceAsync(job, file.AssetId, cancellationToken))
+        {
+            return "it landed after the one that took over";
+        }
+
+        // Another file can have had this place after the one the asset is about, and with more in it.
+        var last = await library.FindFilesAsync([file.FullPath], cancellationToken);
+        List<Guid> holds = [.. file.UnitIds.Union(last.SelectMany(other => other.UnitIds))];
+
         // A file from before the library recorded what each one holds is not known to be replaced in full.
-        return file.UnitIds.Count > 0 && await holders.ArePlayedElsewhereAsync(file.FullPath, file.UnitIds, cancellationToken)
+        return file.UnitIds.Count > 0 && await holders.ArePlayedElsewhereAsync(file.FullPath, holds, cancellationToken)
             ? null
             : "nothing else plays all it holds";
+    }
+
+    /// <summary>
+    /// Whether the asset landed after everything <paramref name="job"/> did. Library heard of the two in the
+    /// other order, so it plays the older one; the newer one is not to go because of that.
+    /// </summary>
+    private Task<bool> HasLandedSinceAsync(ImportJob job, Guid assetId, CancellationToken cancellationToken)
+    {
+        var landedAt = job.Matches.Max(match => match.LandedAt);
+        return dbContext.Matches.AsNoTracking()
+            .AnyAsync(match => match.AssetId == assetId && match.LandedAt > landedAt, cancellationToken);
     }
 
     /// <summary>

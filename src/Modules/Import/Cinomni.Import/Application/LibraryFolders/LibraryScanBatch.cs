@@ -109,7 +109,19 @@ public sealed class LibraryScanBatch(
 
         var paths = entries.Select(entry => root.FullPathOf(entry.RelativePath)).ToList();
         var held = (await library.FindFilesAsync(paths, cancellationToken)).ToDictionary(file => file.FullPath, StringComparer.Ordinal);
-        var registered = known.Values.Where(file => file.State == LibraryFileState.Registered).Select(file => file.AssetId).ToList();
+        var identities = entries.Where(entry => entry.Identity is not null).Select(entry => entry.Identity).ToList();
+        var sameNumber = (await dbContext.LibraryFiles.AsNoTracking()
+                .Where(file => file.Identity != null && identities.Contains(file.Identity))
+                .ToListAsync(cancellationToken))
+            .ToLookup(file => file.Identity!);
+        // Those of files that may have been renamed too: one the library has replaced meanwhile is not to be
+        // played again because it has another name.
+        var registered = known.Values
+            .Concat(sameNumber.SelectMany(files => files).Where(file => file.RootId == root.Id))
+            .Where(file => file.State == LibraryFileState.Registered)
+            .Select(file => file.AssetId)
+            .Distinct()
+            .ToList();
         var assets = registered.Count == 0
             ? []
             : (await library.FindFilesOfAssetsAsync(registered, cancellationToken)).ToDictionary(asset => asset.AssetId);
@@ -134,11 +146,6 @@ public sealed class LibraryScanBatch(
                 .ToListAsync(cancellationToken)).ToHashSet(StringComparer.Ordinal)
             : [];
 
-        var identities = entries.Where(entry => entry.Identity is not null).Select(entry => entry.Identity).ToList();
-        var sameNumber = (await dbContext.LibraryFiles.AsNoTracking()
-                .Where(file => file.Identity != null && identities.Contains(file.Identity))
-                .ToListAsync(cancellationToken))
-            .ToLookup(file => file.Identity!);
         var roots = await dbContext.LibraryRoots.AsNoTracking().ToDictionaryAsync(row => row.Id, cancellationToken);
 
         var now = clock.GetUtcNow();
