@@ -183,6 +183,11 @@ under the rules in *Versioning* below.
     not counted as copies.
   - A later scan only opens what is new or changed, follows files that were renamed or moved, and carries on
     where it was if it is interrupted.
+  - The page is **Console → Library folders**: add a folder (the ones under `/media` are suggested), watch
+    the scan, correct what a file was taken for with a search, add the files, and confirm a mass
+    disappearance. A title whose file is missing says so and what to do. The optional
+    `docker-compose.media.yml` overlay mounts `CINOMNI_MEDIA_DIR` read-only at `/media` in the application
+    container only; [the guide](docs/administration/adopt-an-existing-library.md) walks through it.
 - **A file that disappears is shown as missing, and comes back by itself with everybody's progress.** It is
   not downloaded again. When a folder cannot be read, or many files are gone at once, nothing is marked
   until an administrator says it is true: an unmounted disk does not empty the library.
