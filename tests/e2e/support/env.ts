@@ -33,12 +33,12 @@ export function newSecret(): string {
 /**
  * Stops the test host and starts it again, on the same database (the default) or on an empty one.
  * This is the "reboot" of the journeys that say "survives a restart": it is the real process that goes
- * away, not a page reload.
+ * away, not a page reload. It is asked to stop, unless `kill` says that it goes without a word.
  */
-export function restartHost(options: { reset: boolean }): void {
+export function restartHost(options: { reset: boolean; kill?: boolean }): void {
   const scripts = join(here, '..', 'scripts')
   const env = { ...process.env, CINOMNI_E2E_RESET: options.reset ? '1' : '0' }
-  execFileSync('bash', [join(scripts, 'e2e-down.sh')], { env, stdio: 'inherit' })
+  execFileSync('bash', [join(scripts, 'e2e-down.sh')], { env: { ...env, CINOMNI_E2E_KILL: options.kill ? '1' : '0' }, stdio: 'inherit' })
   execFileSync('bash', [join(scripts, 'e2e-up.sh')], { env, stdio: 'inherit' })
 }
 

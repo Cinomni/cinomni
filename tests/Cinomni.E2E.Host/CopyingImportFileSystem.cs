@@ -18,8 +18,12 @@ internal sealed class CopySwitch
 /// this host share one disk, so every import links and needs no room; with this on the import behaves as it
 /// does when the two are on different disks, which is the case a full library disk matters for. The copy
 /// asks the guard for room first and lands under a name of its own, as the real one does.
+/// <para>
+/// It can also be made to stand still right after a file has landed, before the import hears of it: an import
+/// of several files is then certainly part of the way when the host goes away.
+/// </para>
 /// </summary>
-internal sealed class CopyingImportFileSystem(LocalImportFileSystem inner, CopySwitch copies) : IImportFileSystem
+internal sealed class CopyingImportFileSystem(LocalImportFileSystem inner, CopySwitch copies, StallSwitch landings) : IImportFileSystem
 {
     public bool DirectoryExists(string path) => inner.DirectoryExists(path);
 
@@ -42,11 +46,23 @@ internal sealed class CopyingImportFileSystem(LocalImportFileSystem inner, CopyS
     public Task EnsureDirectoryAsync(string directory, CancellationToken cancellationToken = default) =>
         inner.EnsureDirectoryAsync(directory, cancellationToken);
 
-    public Task<FileOperationType> HardlinkOrCopyAsync(
+    public async Task<FileOperationType> HardlinkOrCopyAsync(
         string fromPath,
         string toPath,
         Func<long, bool>? hasRoomForCopy = null,
         CancellationToken cancellationToken = default)
+    {
+        var performed = await LandAsync(fromPath, toPath, hasRoomForCopy, cancellationToken);
+        if (landings.Stalled)
+        {
+            await landings.HoldWhileStalledAsync(cancellationToken);
+        }
+
+        return performed;
+    }
+
+    private Task<FileOperationType> LandAsync(
+        string fromPath, string toPath, Func<long, bool>? hasRoomForCopy, CancellationToken cancellationToken)
     {
         if (!copies.CopyOnly || File.Exists(toPath))
         {

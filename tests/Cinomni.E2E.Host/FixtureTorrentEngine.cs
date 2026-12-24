@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Text.Json;
 using Cinomni.Downloads.Contracts;
 using Cinomni.Downloads.Engine;
@@ -111,6 +110,30 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
         }
     }
 
+    /// <summary>Drops every torrent and keeps the files, as an engine that starts again with nothing in it.</summary>
+    public int Forget()
+    {
+        lock (_gate)
+        {
+            var forgotten = _torrents.Count;
+            _torrents.Clear();
+            Save();
+            return forgotten;
+        }
+    }
+
+    /// <summary>Sets what a torrent has given back since it finished; it goes into its next checkpoint.</summary>
+    public void SetSeeded(string release, long uploaded, int seconds)
+    {
+        lock (_gate)
+        {
+            var torrent = _torrents[InfoHashPrefix + release];
+            torrent.Uploaded = uploaded;
+            torrent.SeedingSeconds = seconds;
+            Save();
+        }
+    }
+
     /// <summary>Moves the transfers that are not paused, or only the one of the named release.</summary>
     public void Advance(double fraction, string? release = null)
     {
@@ -129,7 +152,8 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
     {
         AddCount++;
         var resumed = request.ResumeData is { Length: > 0 };
-        var infoHash = resumed ? IdentityIn(request.ResumeData!) : InfoHashOf(request.DownloadUrl);
+        var checkpoint = resumed ? CheckpointIn(request.ResumeData!) : null;
+        var infoHash = resumed ? checkpoint?.InfoHash ?? string.Empty : InfoHashOf(request.DownloadUrl);
         if (infoHash.Length == 0)
         {
             return new TorrentAdded(string.Empty, string.Empty, false);
@@ -152,7 +176,11 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
         var parts = offer.Pack ?? [(name + offer.Extension, offer.Fixture)];
         // Written before the torrent is registered, so a status that says "finished" never precedes the files.
         var folder = Path.Combine(request.SavePath, name);
-        Directory.CreateDirectory(folder);
+        if (!request.SeedOnly)
+        {
+            Directory.CreateDirectory(folder);
+        }
+
         var files = new List<TorrentPart>();
         foreach (var (partName, fixture) in parts)
         {
@@ -162,9 +190,13 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
                 throw new FileNotFoundException("The fixture for this release was not generated.", source);
             }
 
-            var target = Path.Combine(folder, partName);
-            await Task.Run(() => File.Copy(source, target, overwrite: true), cancellationToken);
-            files.Add(new TorrentPart { Relative = $"{name}/{partName}", Size = new FileInfo(target).Length });
+            // Seed-only the engine takes what is on disk and never writes; anything else fetches the file again.
+            if (!request.SeedOnly)
+            {
+                await Task.Run(() => File.Copy(source, Path.Combine(folder, partName), overwrite: true), cancellationToken);
+            }
+
+            files.Add(new TorrentPart { Relative = $"{name}/{partName}", Size = new FileInfo(source).Length });
         }
 
         lock (_gate)
@@ -176,6 +208,9 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
                 SavePath = request.SavePath,
                 Files = files,
                 Size = files.Sum(f => f.Size),
+                Progress = request.SeedOnly ? 1.0 : 0.0,
+                Uploaded = checkpoint?.Uploaded ?? 0,
+                SeedingSeconds = checkpoint?.SeedingSeconds ?? 0,
                 StartedAt = DateTimeOffset.UtcNow,
             };
             Save();
@@ -234,7 +269,9 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
 
     public Task<byte[]?> SaveResumeDataAsync(string infoHash, CancellationToken cancellationToken = default) =>
         Task.FromResult<byte[]?>(
-            _torrents.ContainsKey(infoHash) ? [.. CheckpointMarker, .. Encoding.UTF8.GetBytes(infoHash)] : null);
+            _torrents.TryGetValue(infoHash, out var torrent)
+                ? [.. CheckpointMarker, .. JsonSerializer.SerializeToUtf8Bytes(new Checkpoint(infoHash, torrent.Uploaded, torrent.SeedingSeconds))]
+                : null);
 
     public Task RemoveAsync(string infoHash, bool deleteFiles, CancellationToken cancellationToken = default)
     {
@@ -275,8 +312,8 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
             torrent.InfoHash, torrent.Name, finished ? "seeding" : "downloading", progress,
             TotalDone: (long)(torrent.Size * progress), TotalWanted: torrent.Size,
             DownloadRate: finished || torrent.Paused ? 0 : 1_000_000, UploadRate: 0, NumPeers: 1, NumSeeds: 1,
-            finished, Error: null, AllTimeUpload: 0, AllTimeDownload: (long)(torrent.Size * progress),
-            SeedingSeconds: 0, torrent.Paused);
+            finished, Error: null, torrent.Uploaded, AllTimeDownload: (long)(torrent.Size * progress),
+            torrent.SeedingSeconds, torrent.Paused);
     }
 
     private void Freeze(string infoHash, bool paused)
@@ -298,10 +335,10 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
 
     private static string InfoHashOf(string downloadUrl) => InfoHashPrefix + KeyOf(downloadUrl);
 
-    private static string IdentityIn(byte[] resumeData) =>
+    private static Checkpoint? CheckpointIn(byte[] resumeData) =>
         resumeData.Length > CheckpointMarker.Length && resumeData.Take(CheckpointMarker.Length).SequenceEqual(CheckpointMarker)
-            ? Encoding.UTF8.GetString(resumeData, CheckpointMarker.Length, resumeData.Length - CheckpointMarker.Length)
-            : string.Empty;
+            ? JsonSerializer.Deserialize<Checkpoint>(resumeData.AsSpan(CheckpointMarker.Length))
+            : null;
 
     private void Load()
     {
@@ -317,6 +354,9 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
     }
 
     private void Save() => File.WriteAllText(_stateFile, JsonSerializer.Serialize(_torrents.Values.ToList()));
+
+    /// <summary>What a checkpoint says: which torrent it is and what it had given back.</summary>
+    private sealed record Checkpoint(string InfoHash, long Uploaded, int SeedingSeconds);
 
     private sealed class TorrentPart
     {
@@ -340,6 +380,10 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
         public double Progress { get; set; }
 
         public bool Paused { get; set; }
+
+        public long Uploaded { get; set; }
+
+        public int SeedingSeconds { get; set; }
 
         public DateTimeOffset StartedAt { get; set; }
     }

@@ -2,15 +2,15 @@ using Cinomni.Import.Files;
 
 namespace Cinomni.E2E.Host;
 
-/// <summary>Whether library walks hold still part of the way. Flipped by the control surface; in memory only, so a new process starts free.</summary>
-internal sealed class WalkSwitch
+/// <summary>Whether one kind of work holds still part of the way. Flipped by the control surface; in memory only, so a new process starts free.</summary>
+internal sealed class StallSwitch
 {
     private volatile bool _stalled;
     private int _waiting;
 
     public bool Stalled => _stalled;
 
-    /// <summary>How many walks are standing still right now.</summary>
+    /// <summary>How many are standing still right now.</summary>
     public int Waiting => Volatile.Read(ref _waiting);
 
     public void Set(bool stalled) => _stalled = stalled;
@@ -36,7 +36,7 @@ internal sealed class WalkSwitch
 /// The real reader, except that a walk can be made to stand still after its first entries. It gives a
 /// journey a scan that is certainly still running when the host goes away, which a fast disk never would.
 /// </summary>
-internal sealed class StallingLibraryFileReader(LocalLibraryFileReader inner, WalkSwitch walks) : ILibraryFileReader
+internal sealed class StallingLibraryFileReader(LocalLibraryFileReader inner, StallSwitch walks) : ILibraryFileReader
 {
     private const int EntriesBeforeStalling = 5;
 

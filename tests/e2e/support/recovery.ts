@@ -5,6 +5,8 @@ import { control } from './api'
 /** Everything the test host reports about its fake world and its clock. */
 export interface HostState {
   engine: { held: number; hold: boolean; adds: number; addsByRelease: Record<string, number>; resumedAdds: number; payloadFiles: number }
+  walks: { stalled: boolean; waiting: number }
+  landings: { stalled: boolean; waiting: number }
   providerDown: boolean
   providerCalls: number
   indexerStalled: boolean
@@ -34,6 +36,11 @@ export async function runSweep(): Promise<void> {
 /** The look at every goal in progress, which asks for the searches that have come due. */
 export async function runSupervision(): Promise<void> {
   await control('POST', '/scheduler/due', { job: 'acquisition.supervise-goals' })
+}
+
+/** The look at every transfer, which happens every half minute: totals and checkpoints are taken, seeding is taken up or ended. */
+export async function runCheckpoints(): Promise<void> {
+  await control('POST', '/scheduler/due', { job: 'downloads.checkpoint' })
 }
 
 /** Waits until the product has nothing queued or running: whatever it was going to retry on its own has been tried. */

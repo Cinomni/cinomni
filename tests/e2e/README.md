@@ -23,9 +23,17 @@ move the host, its folders and its database.
 The host also has controls for the journeys about waiting and failing (all in `tests/Cinomni.E2E.Host/ControlEndpoints.cs`):
 the provider and the indexer can be switched off, the engine held, the host's clock moved forward (every backoff and
 retry time the modules compute is arithmetic on it), a scheduled job made due now (the scheduler runs on the real clock),
-imports made to copy instead of link, and the call counts of the fakes read back. The storage drill the product ships
-(`Storage__AllowSimulation`, `Storage__SimulationFile`) is turned on by `e2e-up.sh` and the file does not exist until a
-journey writes it.
+imports made to copy instead of link, a scan or an import held part of the way, the engine emptied as if it had started
+again, and the call counts of the fakes read back (adds by release, so that one title fetched twice shows). The storage
+drill the product ships (`Storage__AllowSimulation`, `Storage__SimulationFile`) is turned on by `e2e-up.sh` and the file
+does not exist until a journey writes it.
+
+`restartHost({ reset: false })` stops the host's process and starts it again on the same data; with `kill: true` it goes
+without a word (`CINOMNI_E2E_KILL=1 bash scripts/e2e-down.sh`), as it does when the power goes. The transfer engine is part
+of that process and keeps its torrents in a file beside it, so a restart leaves them as a separate engine would.
+
+The host does not look for the hardware at start, as the product does. Picture subtitles are offered once it has, so a journey
+that needs them asks for it first (`POST /api/playback/hardware/probe`).
 
 Rules the suite keeps: credentials are random per run; media is generated with FFmpeg at run time and never
 committed; a spec starts from what it creates and does not rely on another spec's leftovers; waits are on

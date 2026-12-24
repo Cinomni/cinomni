@@ -4,6 +4,8 @@
 # port stops answering. A host that cannot be stopped fails the run instead of hanging it. The data
 # directory is left alone on purpose (see e2e-up.sh).
 #
+# CINOMNI_E2E_KILL=1 skips the SIGTERM: the process goes without a word, as it does when the power goes.
+#
 # Usage: bash tests/e2e/scripts/e2e-down.sh
 set -euo pipefail
 
@@ -19,7 +21,8 @@ port_in_use() {
 if [ -f "$pid_file" ]; then
   pid="$(cat "$pid_file")"
   if kill -0 "$pid" 2>/dev/null; then
-    kill -TERM "$pid" 2>/dev/null || true
+    [ "${CINOMNI_E2E_KILL:-0}" = "1" ] && signal=KILL || signal=TERM
+    kill -"$signal" "$pid" 2>/dev/null || true
     waited=0
     while [ "$waited" -lt "$stop_attempts" ] && kill -0 "$pid" 2>/dev/null; do
       sleep 1

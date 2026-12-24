@@ -16,9 +16,10 @@ internal static class ControlEndpoints
         FixtureTorrentEngine engine,
         ProviderSwitch provider,
         IndexerSwitch indexer,
-        WalkSwitch walks,
+        StallSwitch walks,
         ShiftableClock clock,
-        CopySwitch copies)
+        CopySwitch copies,
+        StallSwitch landings)
     {
         var control = app.MapGroup("/__e2e").AddEndpointFilter(LoopbackOnly);
 
@@ -37,6 +38,16 @@ internal static class ControlEndpoints
 
         // The staged files of every transfer go from disk while the engine still lists them: a payload that was lost.
         control.MapPost("/engine/lose-payload", () => Results.Ok(new { removed = engine.LosePayload() }));
+
+        // What a transfer has given back since it finished, which a real engine counts and this one is told.
+        control.MapPost("/engine/seeded", (SeededBody body) =>
+        {
+            engine.SetSeeded(body.Release, body.Uploaded, body.Seconds);
+            return Results.Ok();
+        });
+
+        // The engine starts again with nothing in it, as one whose container was made anew does. The files stay.
+        control.MapPost("/engine/forget", () => Results.Ok(new { forgotten = engine.Forget() }));
 
         // Library scans stand still a few entries into their walk, or run on.
         control.MapPost("/library/stall", (StallBody body) =>
@@ -93,6 +104,13 @@ internal static class ControlEndpoints
             return Results.Ok(new { copyOnly = copies.CopyOnly });
         });
 
+        // An import stands still once a file of it has landed, before it goes on to the next one.
+        control.MapPost("/import/stall", (StallBody body) =>
+        {
+            landings.Set(body.Stall);
+            return Results.Ok(new { stalled = landings.Stalled });
+        });
+
         // Facts that live on disk or in the engine, which the product shows only indirectly.
         control.MapGet("/state", (IConfiguration configuration) => Results.Ok(new
         {
@@ -107,6 +125,7 @@ internal static class ControlEndpoints
                 payloadFiles = engine.PayloadFileCount,
             },
             walks = new { stalled = walks.Stalled, waiting = walks.Waiting },
+            landings = new { stalled = landings.Stalled, waiting = landings.Waiting },
             providerDown = provider.IsDown,
             providerCalls = provider.Calls,
             indexerStalled = indexer.Stalled,
@@ -141,6 +160,8 @@ internal static class ControlEndpoints
     private sealed record StallBody(bool Stall);
 
     private sealed record AdvanceBody(double Fraction, string? Release = null);
+
+    private sealed record SeededBody(string Release, long Uploaded, int Seconds);
 
     private sealed record ClockBody(double Minutes);
 
