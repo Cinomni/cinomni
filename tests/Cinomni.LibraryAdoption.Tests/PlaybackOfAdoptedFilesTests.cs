@@ -64,9 +64,9 @@ public sealed class PlaybackOfAdoptedFilesTests : IAsyncLifetime
         await AssertPlaceAsync(Renamed);
 
         File.Move(_lab.Media.PathOf(Renamed), _lab.PathOf("elsewhere"));
-        Assert.Equal("playback.file_missing", (await RequestAsync(film.AssetId)).Error.Code);
+        Assert.Equal("playback.source_missing", (await RequestAsync(film.AssetId)).Error.Code);
         await _lab.ScanAsync(_folder);
-        Assert.Equal("playback.file_missing", (await RequestAsync(film.AssetId)).Error.Code);
+        Assert.Equal("playback.source_missing", (await RequestAsync(film.AssetId)).Error.Code);
 
         File.Move(_lab.PathOf("elsewhere"), _lab.Media.PathOf(Renamed));
         await _lab.ScanAsync(_folder);
@@ -81,7 +81,7 @@ public sealed class PlaybackOfAdoptedFilesTests : IAsyncLifetime
         {
             var file = await _lab.FileAsync(path);
             Assert.Equal((LibraryFileState.Registered, film.AssetId), (file.State, file.AssetId));
-            var progress = await _lab.WithAsync<IPlaybackQuery, PlaybackProgressView?>(query => query.GetProgressAsync(Watcher.UserId, film.AssetId));
+            var progress = await _lab.WithAsync<IPlaybackQuery, PlaybackProgressView?>(query => query.GetProgressAsync(Watcher, film.AssetId));
             Assert.Equal(TimeSpan.FromMinutes(40).Ticks, progress!.PositionTicks);
             Assert.True((await RequestAsync(film.AssetId)).IsSuccess);
         }
