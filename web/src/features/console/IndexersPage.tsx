@@ -12,6 +12,7 @@ import { cn } from '@/lib/cn'
 import { formatDateTime } from '@/lib/format'
 import { Alert } from '@/ui/Alert'
 import { Badge, type Tone } from '@/ui/Badge'
+import { IndexerHealthLine } from './IndexerHealthLine'
 import { Button } from '@/ui/Button'
 import { Card } from '@/ui/Card'
 import { Checkbox } from '@/ui/Checkbox'
@@ -487,6 +488,9 @@ function IndexerRow({ indexer, onSettings, onCredential, onCapabilities }: Index
           </dd>
         </div>
       </dl>
+      <div className="text-meta">
+        <IndexerHealthLine indexer={indexer} />
+      </div>
     </Card>
   )
 }

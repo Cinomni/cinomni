@@ -1,9 +1,12 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
-import { monitoringApi } from '@/api/endpoints'
-import type { MonitoredTarget, WorkKind } from '@/api/types'
+import { acquisitionApi, monitoringApi } from '@/api/endpoints'
+import type { AcquisitionIntentSummary, MonitoredTarget, WorkKind } from '@/api/types'
 import { errorMessage } from '@/lib/api'
+import { failureText } from '@/lib/recovery'
+import { intentLabel, intentTone } from '@/lib/status'
+import { nextStepText } from '@/features/activity/GoalStatus'
 import { formatAirDate, formatEpisodeCode, isUnaired } from '@/lib/format'
 import { workPath } from '@/lib/routes'
 import { Alert } from '@/ui/Alert'
@@ -77,7 +80,25 @@ function statusFor(target: MonitoredTarget): RowStatus {
   return { tone: 'warning', label: 'Missing' }
 }
 
-const columns: Column<MonitoredTarget>[] = [
+/**
+ * What the acquisition goal for a row is doing, when it has one: its state, and why it is not further on
+ * with what it does next. Without a goal the row says nothing rather than guessing.
+ */
+function GoalCell({ intent }: { intent: AcquisitionIntentSummary | undefined }) {
+  if (!intent) return <span className="text-faint">No goal yet</span>
+  const next = nextStepText(intent)
+  return (
+    <span className="block max-w-xs space-y-0.5 whitespace-normal">
+      <Badge tone={intentTone[intent.state]}>{intentLabel[intent.state]}</Badge>
+      {intent.lastFailure && intent.state !== 'Available' && intent.state !== 'Cancelled' && (
+        <span className="block break-words text-meta text-muted">{failureText(intent.lastFailure)}</span>
+      )}
+      {next && <span className="block text-meta text-faint">Next: {next}</span>}
+    </span>
+  )
+}
+
+const baseColumns: Column<MonitoredTarget>[] = [
   { key: 'title', header: 'Title', render: titleFor },
   {
     key: 'type',
@@ -112,6 +133,29 @@ export function WantedPage() {
     queryKey: ['monitoring', 'missing', limit],
     queryFn: () => monitoringApi.missing(limit),
   })
+
+  // The goal behind each row. It enriches the list only: without it the rows still say what is missing.
+  const intents = useQuery({ queryKey: ['intents'], queryFn: acquisitionApi.intents })
+  const intentByTarget = useMemo(() => {
+    // A target can have had several goals; the one still open is the one that explains the row.
+    const map = new Map<string, AcquisitionIntentSummary>()
+    for (const intent of intents.data ?? []) {
+      const known = map.get(intent.targetId)
+      if (!known || known.state === 'Cancelled' || known.state === 'Available') map.set(intent.targetId, intent)
+    }
+    return map
+  }, [intents.data])
+  const columns = useMemo<Column<MonitoredTarget>[]>(
+    () => [
+      ...baseColumns,
+      {
+        key: 'goal',
+        header: 'Goal',
+        render: (target) => <GoalCell intent={intentByTarget.get(target.id)} />,
+      },
+    ],
+    [intentByTarget],
+  )
 
   const atLimit = missing.data !== undefined && missing.data.length === limit
 

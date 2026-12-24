@@ -1542,7 +1542,14 @@ export type ImportJobState =
   | 'Registered'
   | 'Rejected'
   | 'Unmatched'
-export type ImportFileMatchState = 'Planned' | 'Operated' | 'Probed' | 'Registered' | 'Failed' | 'Unresolved'
+export type ImportFileMatchState =
+  | 'Planned'
+  | 'Operated'
+  | 'Probed'
+  | 'Registered'
+  | 'AlreadyRegistered'
+  | 'Failed'
+  | 'Unresolved'
 /** What an administrator can do about an import now. */
 export type ImportAction = 'Retry' | 'Rematch' | 'Discard'
 export type ImportOperationType = 'Hardlink' | 'Copy' | 'Move' | 'Rename' | 'Recycle' | 'Unknown'

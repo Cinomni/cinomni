@@ -46,7 +46,7 @@ const ENUM_VALUE_LABEL: Readonly<Record<string, string>> = {
   bt2390: 'BT.2390 (broadcast)',
 }
 
-type SettingsSection = 'Catalog' | 'Decision' | 'Import' | 'Metadata' | 'Monitoring' | 'Requests' | 'Backup' | 'Storage' | 'Operations' | 'Playback' | 'Security' | 'Subtitles'
+type SettingsSection = 'Catalog' | 'Decision' | 'Downloads' | 'Import' | 'Metadata' | 'Monitoring' | 'Requests' | 'Backup' | 'Storage' | 'Operations' | 'Playback' | 'Security' | 'Subtitles'
 
 interface SettingFieldMeta {
   section: SettingsSection
@@ -79,6 +79,16 @@ const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
   'metadata.snapshotRetention': { section: 'Metadata', label: 'Snapshot retention' },
   'retention.metadata.interval': { section: 'Metadata', label: 'Purge interval', hotReloadWarning: true },
   // Empty is the shipped state: no region means no classification, not a guessed one.
+  'downloads.stallTimeout': {
+    section: 'Downloads',
+    label: 'Stalled download timeout',
+    hint: 'A download that has not moved for this long is given up on, and its goal looks for another release. Activity shows since when a transfer is stalled and when it will be given up. Applies within a minute. Format: days.hours:minutes:seconds.',
+  },
+  'downloads.metadataTimeout': {
+    section: 'Downloads',
+    label: 'Magnet metadata timeout',
+    hint: 'How long a magnet link may take to resolve into a torrent before it is given up on. Shorter than the stall timeout because nothing has been downloaded yet. Applies within a minute. Format: days.hours:minutes:seconds.',
+  },
   'catalog.trendingList.enabled': {
     section: 'Catalog',
     label: 'Add trending titles',
@@ -125,7 +135,7 @@ const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
   'storage.minFreeBytes': {
     section: 'Storage',
     label: 'Free space floor (bytes)',
-    hint: 'Below this much free space a volume is reported low and backups to it are refused; they resume by themselves once it has room again. The default is 5 GiB (5368709120).',
+    hint: 'Below this much free space a volume is reported low. Backups, downloads and imports that would write to it wait, and resume by themselves once it has room again; what is already playing or downloaded is left alone. The default is 5 GiB (5368709120).',
   },
   'storage.recycleRetentionDays': {
     section: 'Storage',
@@ -249,6 +259,7 @@ const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
 const SECTION_ORDER: readonly SettingsSection[] = [
   'Catalog',
   'Decision',
+  'Downloads',
   'Import',
   'Metadata',
   'Monitoring',
