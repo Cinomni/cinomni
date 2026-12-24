@@ -81,8 +81,12 @@ public sealed record AdvanceUsenetCommand : ICommand;
 /// Leave finished and seeding downloads alone: the goal was met some other way, and only a transfer still
 /// moving is wasted.
 /// </param>
+/// <param name="LastAttemptId">
+/// The goal's last attempt, when known. Its release may still be on its way here, in a command that has not
+/// run; it is remembered as called off, so that the command starts nothing when it does.
+/// </param>
 public sealed record RemoveGoalDownloadsCommand(
-    Guid IntentId, bool DeleteFiles, Guid? AttemptId = null, bool InFlightOnly = false) : ICommand;
+    Guid IntentId, bool DeleteFiles, Guid? AttemptId = null, bool InFlightOnly = false, Guid? LastAttemptId = null) : ICommand;
 
 /// <summary>
 /// Deletes the files of a finished download whose import an administrator discarded, once nothing has to be

@@ -591,6 +591,7 @@ public sealed class DownloadService(
         bool deleteFiles,
         Guid? attemptId = null,
         bool inFlightOnly = false,
+        Guid? lastAttemptId = null,
         CancellationToken cancellationToken = default)
     {
         var taskIds = await dbContext.Tasks
@@ -636,6 +637,29 @@ public sealed class DownloadService(
                 .Where(w => w.IntentId == intentId && w.AbandonedAt == null && (attemptId == null || w.AttemptId == attemptId))
                 .ExecuteUpdateAsync(setters => setters.SetProperty(w => w.AbandonedAt, now), token),
             cancellationToken);
+        if (lastAttemptId is { } last)
+        {
+            await CallOffBeforeItStartsAsync(last, intentId, now, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Remembers an attempt nobody wants any more and whose release has not arrived here. It is in a command
+    /// that waits its turn, behind a long import for one, and without this it would start a transfer for a
+    /// goal that had already moved on.
+    /// </summary>
+    private async Task CallOffBeforeItStartsAsync(Guid attemptId, Guid intentId, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (await dbContext.Claims.AnyAsync(c => c.AttemptId == attemptId, cancellationToken)
+            || await dbContext.Tasks.AnyAsync(t => t.AttemptId == attemptId, cancellationToken)
+            || await dbContext.Waiting.AnyAsync(w => w.AttemptId == attemptId, cancellationToken))
+        {
+            return;
+        }
+
+        dbContext.ChangeTracker.Clear();
+        dbContext.Waiting.Add(WaitingDownload.CalledOff(attemptId, intentId, now));
+        await unitOfWork.ExecuteAsync(dbContext.SaveChangesAsync, cancellationToken);
     }
 
     public async Task<bool> RemoveAsync(DownloadTaskId id, bool deleteFiles, CancellationToken cancellationToken = default)

@@ -11,7 +11,7 @@ public sealed class RemoveGoalDownloadsCommandHandler(DownloadService service)
     public async Task<Result> HandleAsync(RemoveGoalDownloadsCommand command, CancellationToken cancellationToken = default)
     {
         await service.RemoveForGoalAsync(
-            command.IntentId, command.DeleteFiles, command.AttemptId, command.InFlightOnly, cancellationToken);
+            command.IntentId, command.DeleteFiles, command.AttemptId, command.InFlightOnly, command.LastAttemptId, cancellationToken);
         return Result.Success();
     }
 }

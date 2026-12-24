@@ -197,6 +197,47 @@ public sealed class StorageHoldTests : IAsyncLifetime
         Assert.Empty(await WaitingAsync());
     }
 
+    /// <summary>
+    /// The release is still in a command nobody has run: the worker is busy with something long. Calling the
+    /// attempt off finds no transfer and nothing waiting, and the command must not start one afterwards.
+    /// </summary>
+    [Fact]
+    public async Task An_attempt_called_off_before_its_release_arrives_never_starts()
+    {
+        var goal = await ArrangeGoalAsync("g1");
+        for (var time = 0; time < 2; time++)
+        {
+            await ControlAsync(async service =>
+            {
+                await service.RemoveForGoalAsync(
+                    goal.IntentId, deleteFiles: false, goal.AttemptId, inFlightOnly: true, lastAttemptId: goal.AttemptId);
+                return true;
+            });
+        }
+
+        await DrainAsync();
+
+        Assert.Empty(_engine.Adds);
+        Assert.Null(await GetTaskAsync(goal.AttemptId));
+        Assert.Empty(await WaitingAsync());
+    }
+
+    [Fact]
+    public async Task Calling_off_an_attempt_says_nothing_about_the_next_one()
+    {
+        var goal = await ArrangeGoalAsync("g1");
+        await ControlAsync(async service =>
+        {
+            await service.RemoveForGoalAsync(
+                goal.IntentId, deleteFiles: false, Guid.NewGuid(), inFlightOnly: true, lastAttemptId: Guid.NewGuid());
+            return true;
+        });
+
+        await DrainAsync();
+
+        Assert.Single(_engine.Adds);
+    }
+
     [Fact]
     public async Task An_engine_that_runs_out_of_disk_first_is_held_and_not_failed()
     {

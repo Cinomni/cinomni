@@ -17,14 +17,16 @@ public sealed class GoalNoLongerNeedsTransferHandlers(ICommandQueue commandQueue
     public Task HandleAsync(AcquisitionAttemptFailed domainEvent, CancellationToken cancellationToken = default) =>
         domainEvent.Code == AcquisitionFailureCodes.CancelledByPerson
             ? commandQueue.EnqueueAsync(
-                new RemoveGoalDownloadsCommand(domainEvent.IntentId, DeleteFiles: false, domainEvent.AttemptId, InFlightOnly: true),
+                new RemoveGoalDownloadsCommand(
+                    domainEvent.IntentId, DeleteFiles: false, domainEvent.AttemptId, InFlightOnly: true, domainEvent.AttemptId),
                 idempotencyKey: $"release-attempt-downloads:{domainEvent.AttemptId}",
                 cancellationToken)
             : Task.CompletedTask;
 
     public Task HandleAsync(AcquisitionSucceeded domainEvent, CancellationToken cancellationToken = default) =>
         commandQueue.EnqueueAsync(
-            new RemoveGoalDownloadsCommand(domainEvent.IntentId, DeleteFiles: false, AttemptId: null, InFlightOnly: true),
+            new RemoveGoalDownloadsCommand(
+                domainEvent.IntentId, DeleteFiles: false, AttemptId: null, InFlightOnly: true, domainEvent.AttemptId),
             idempotencyKey: $"release-met-goal-downloads:{domainEvent.IntentId}",
             cancellationToken);
 }

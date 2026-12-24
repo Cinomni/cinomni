@@ -61,6 +61,19 @@ public sealed class WaitingDownload
         LastTriedAt = now,
     };
 
+    /// <summary>
+    /// An attempt called off before its release got here. The row only says so to the add that is still
+    /// queued; it is trimmed with the other rows nobody touches.
+    /// </summary>
+    public static WaitingDownload CalledOff(Guid attemptId, Guid intentId, DateTimeOffset now) => new()
+    {
+        AttemptId = attemptId,
+        IntentId = intentId,
+        Since = now,
+        LastTriedAt = now,
+        AbandonedAt = now,
+    };
+
     /// <summary>Records one more try that did not become a download.</summary>
     public void TriedAgain(Failure why, DateTimeOffset? nextTryAt, DateTimeOffset now)
     {
