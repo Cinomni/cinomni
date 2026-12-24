@@ -276,6 +276,10 @@ namespace Cinomni.Acquisition.Persistence.Migrations
                     b.HasIndex("WorkId")
                         .HasDatabaseName("ix_acquisition_intents_work_id");
 
+                    b.HasIndex("CreatedAt", "Id")
+                        .HasDatabaseName("ix_acquisition_intents_finished_newest")
+                        .HasFilter("state IN ('Available', 'Cancelled')");
+
                     b.HasIndex("State", "NextActionAt")
                         .HasDatabaseName("ix_acquisition_intents_state_next_action");
 

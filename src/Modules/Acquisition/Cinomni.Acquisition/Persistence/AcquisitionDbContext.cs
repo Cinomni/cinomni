@@ -42,6 +42,11 @@ public sealed class AcquisitionDbContext(DbContextOptions<AcquisitionDbContext> 
         intent.Ignore(x => x.NextOrdinal);
         // The supervisor asks every minute for the goals in progress and the searches that are due.
         intent.HasIndex(x => new { x.State, x.NextActionAt }).HasDatabaseName("ix_acquisition_intents_state_next_action");
+        // Nearly every goal of a library is a finished one, and Activity shows the newest of them: without an index in
+        // that order each look at the page reads and sorts them all. The states in progress are few, and use the one above.
+        intent.HasIndex(x => new { x.CreatedAt, x.Id })
+            .HasDatabaseName("ix_acquisition_intents_finished_newest")
+            .HasFilter("state IN ('Available', 'Cancelled')");
         // One persistent goal per monitored target (get-or-create keys off this).
         intent.HasIndex(x => x.TargetId).IsUnique().HasDatabaseName("ix_acquisition_intents_target_id");
         intent.HasIndex(x => x.WorkId).HasDatabaseName("ix_acquisition_intents_work_id");
