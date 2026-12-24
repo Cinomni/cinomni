@@ -33,14 +33,25 @@ internal sealed record MachineReading(DateTimeOffset At, double BusySeconds, dou
 internal sealed class MachineMeter(HostProcess host)
 {
     private readonly int? _database = DatabasePid(Defaults.Port);
+    private readonly HashSet<int> _allowed = AllowedCpus();
 
     public MachineReading Read()
     {
-        var cpu = File.ReadLines("/proc/stat").First().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        // Only the processors this tool may run on count: work on others cannot take time from it.
+        var busy = 0.0;
+        foreach (var line in File.ReadLines("/proc/stat").Where(l => l.StartsWith("cpu", StringComparison.Ordinal) && l.Length > 3 && char.IsDigit(l[3])))
+        {
+            var cpu = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (!_allowed.Contains(int.Parse(cpu[0][3..], System.Globalization.CultureInfo.InvariantCulture)))
+            {
+                continue;
+            }
 
-        // user nice system idle iowait irq softirq steal: idle and iowait are the machine waiting, the rest is work or work lost.
-        double Jiffies(int index) => double.Parse(cpu[index], System.Globalization.CultureInfo.InvariantCulture);
-        var busy = (Jiffies(1) + Jiffies(2) + Jiffies(3) + Jiffies(6) + Jiffies(7) + Jiffies(8)) / 100.0;
+            // user nice system idle iowait irq softirq steal: idle and iowait are the machine waiting, the rest is work or work lost.
+            double Jiffies(int index) => double.Parse(cpu[index], System.Globalization.CultureInfo.InvariantCulture);
+            busy += (Jiffies(1) + Jiffies(2) + Jiffies(3) + Jiffies(6) + Jiffies(7) + Jiffies(8)) / 100.0;
+        }
+
         var database = 0.0;
         if (_database is { } pid)
         {
@@ -61,6 +72,25 @@ internal sealed class MachineMeter(HostProcess host)
         }
 
         return new MachineReading(DateTimeOffset.UtcNow, busy, host.Read().TreeCpuSeconds, database);
+    }
+
+    /// <summary>The processors this process may run on, from its own status (for example "0-3" or "0,2-5").</summary>
+    private static HashSet<int> AllowedCpus()
+    {
+        var line = File.ReadLines("/proc/self/status").First(l => l.StartsWith("Cpus_allowed_list:", StringComparison.Ordinal));
+        var allowed = new HashSet<int>();
+        foreach (var part in line.Split(':')[1].Trim().Split(','))
+        {
+            var range = part.Split('-');
+            var first = int.Parse(range[0], System.Globalization.CultureInfo.InvariantCulture);
+            var last = int.Parse(range[^1], System.Globalization.CultureInfo.InvariantCulture);
+            for (var cpu = first; cpu <= last; cpu++)
+            {
+                allowed.Add(cpu);
+            }
+        }
+
+        return allowed;
     }
 
     /// <summary>
@@ -129,6 +159,8 @@ internal sealed class Gathered(string group, string name, string actor, int samp
     public double Seconds { get; set; }
 
     public double HostCpuSeconds { get; set; }
+
+    public double CallSeconds { get; set; }
 
     public DbCounters Delta { get; set; }
 }
@@ -208,23 +240,25 @@ internal sealed class Measurer(HostProcess host, Db db, Options options)
             await scenario.Call(-1 - i);
         }
 
+        var dbBefore = await db.SettledCountersAsync();
         var machineBefore = _machine.Read();
         var cpuBefore = host.Read();
-        var dbBefore = await db.SettledCountersAsync();
         var share = new List<Sample>(count);
         for (var i = 0; i < count; i++)
         {
             share.Add(await scenario.Call(scenario.Measured.Count + i));
         }
 
-        var dbAfter = await db.SettledCountersAsync();
+        // The Host's CPU and the machine's are read the moment the calls end, so the settling wait is not in them.
         var cpuAfter = host.Read();
         var machineAfter = _machine.Read();
+        var dbAfter = await db.SettledCountersAsync();
         scenario.Measured.AddRange(share);
         scenario.PassMedians.Add(Stats.Median(share.Select(s => s.Ms).ToList()));
         scenario.OtherCores.Add(MachineReading.OtherCores(machineBefore, machineAfter));
         scenario.Seconds += (dbAfter.At - dbBefore.At).TotalSeconds;
         scenario.HostCpuSeconds += cpuAfter.TreeCpuSeconds - cpuBefore.TreeCpuSeconds;
+        scenario.CallSeconds += (cpuAfter.At - cpuBefore.At).TotalSeconds;
         scenario.Delta += dbAfter - dbBefore;
     }
 
@@ -260,7 +294,7 @@ internal sealed class Measurer(HostProcess host, Db db, Options options)
                 ["rowsWrittenPerCall"] = Stats.Round(PerCall(delta.TuplesWritten, idle.WrittenPerSecond)),
                 ["buffersPerCall"] = Stats.Round(PerCall(delta.BlocksHit + delta.BlocksRead, idle.BlocksPerSecond)),
             },
-            ["hostCpuMsPerCall"] = Stats.Round(Math.Max(0, scenario.HostCpuSeconds - idle.CpuSecondsPerSecond * seconds) * 1000 / count),
+            ["hostCpuMsPerCall"] = Stats.Round(Math.Max(0, scenario.HostCpuSeconds - idle.CpuSecondsPerSecond * scenario.CallSeconds) * 1000 / count),
             ["otherProcessesCores"] = Stats.Summarise(scenario.OtherCores),
         };
         Console.WriteLine(
