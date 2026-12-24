@@ -1,0 +1,42 @@
+# Cinomni beta handoff
+
+[Gate state](BETA-CHECKLIST.md) · [Plan](BETA-MASTER-PLAN.md) · [Test matrix](TEST-MATRIX.md) · [Issues](KNOWN-ISSUES.md)
+
+## Resume here
+
+- **Active milestone** — M6 and M7 in parallel (work packages A and B), M5 drills in the lab. M9, M8, M10, M11, M12 follow in that order; M13 last.
+- **Branch / HEAD** — `feat/road-to-beta`, local only, never pushed. It starts at `main` `fd8f958`. Work packages are written on `beta/wp-*` branches in their own worktrees and merged here after an independent review and one correction round.
+- **Next action** — When a work package comes back: read its report, merge it into `feat/road-to-beta`, run the full backend suite, the web gates and the CI gates (`cin-build-test`, `cin-gates`), record the evidence below, start the next package.
+- **Blockers** — None for the remaining work. `Cinomni/docs` cannot be read with the access available, so FR/NFR identifiers are taken as this directory words them. Real devices, GPUs, a commercial VPN and elapsed days are external.
+
+## Reference snapshot, 2026-12-24
+
+The remote reference examined while preparing this plan was [fd8f958](https://github.com/Cinomni/cinomni/commit/fd8f958335751fb3c282d37556400b528308fd9b). Its root roadmap named `0.1.0-alpha.5`. [#89](https://github.com/Cinomni/cinomni/pull/89) and [#90](https://github.com/Cinomni/cinomni/pull/90) were open at that observation. PR evidence belongs to the tested branch. Confirm status again before taking action.
+
+The root README had inconsistent version labels and a React 18 badge. `web/package.json` declared React `^19.3.1`. Use the actual checkout and lockfile. The separate design repository was read at [b25da5a](https://github.com/Cinomni/docs/commit/b25da5a9dd446c677ae09d8a23824987185794bd). See the [requirements map](ROAD-TO-BETA.md) for design links and known discrepancies.
+
+## Evidence ledger
+
+Append one row per meaningful check. Reuse an ID across gates where the same run proves several claims. Keep sensitive outputs in approved protected storage. Record only sanitized references here.
+
+| ID | Date and build | Gate / case | Environment and input | Command or manual action | Expected and observed | Result / reference |
+|---|---|---|---|---|---|---|
+| EV-001 | 2026-12-24, `fd8f958` | Baseline | Agent machine, .NET 10.0.405, PostgreSQL 16, FFmpeg 6.1.1 | Full build with `-warnaserror`; the 21 backend test projects one by one | 0 warnings. 2,857 passed, 0 failed, 1 skipped (platform-gated) | PASS |
+| EV-002 | 2026-12-24, M5 tree before `dd9ca10` | M5 / C1 | Same | Full backend suite after integrating #89 and the selected parts of #90 | 3,020 passed, 1 failed, 5 skipped (4 need FFmpeg 8 with libplacebo, 1 platform-gated). The failure is BUG-001 | FAIL, fixed in `dd9ca10` |
+| EV-003 | 2026-12-24, `dd9ca10` | M5 / T09 | FFmpeg 6.1.1 here and the shipped 8.0.1 in the lab image | `PreparedCopy` tests plus frame comparison of the seam on both FFmpeg versions | 63 passed. The new freeze check fails without the fix | PASS |
+| EV-004 | 2026-12-24, `dd9ca10` | C1 web | Node 22 | `typecheck`, `lint`, `test`, `build` | All pass, 68 test files | PASS |
+| EV-005 | 2026-12-24, `dd9ca10` | C1 gates and migrations | PostgreSQL 16, Debug build | The CI `gates` and `migrations` steps: boundaries, completeness, restore guard, migration safety, from empty, twice, drift, schemas, upgrade from `main`, Host boot twice | 13 of 13 steps pass | PASS |
+| EV-006 | 2026-12-24, `dd9ca10` | C1 sidecar | Lab host, Docker 29, `docker build --target test ./sidecar/torrent` | Sidecar unit tests in the image | 137 tests, OK | PASS |
+| EV-007 | 2026-12-24, `dd9ca10` | G01 / T07, T19 | Lab host, Docker 29, images built from the tree, FFmpeg 8.0.1, libtorrent 2.0.8, local tracker and seeder, three generated films | `scripts/recovery-drill`: `arrange`, `interruptions`, `finish` | Sidecar recreated, staged file deleted, application killed, database restarted, application killed as the last transfer completed. The transfer in flight went on from its checkpoint every time as the same task; a finished download seeded again with 0 bytes fetched; the one whose file was gone closed with the reason and was not fetched; three films, three files, no failed command. Three checks of the first run failed because the drill expected closed downloads to be listed; the drill was corrected and is run again on the candidate | PASS for the product; rerun on the candidate |
+| EV-008 | 2026-12-24, `0.1.0-alpha.5` to `bb96c18` | G02 / T18, T20, T21 | Same lab, both versions built from source | Populated `0.1.0-alpha.5`, backup taken and verified, upgraded, second start, then restored into a clean PostgreSQL cluster with `0.1.0-alpha.5` images | Accounts, works, assets, progress, indexers and downloads identical after the upgrade, after a second start and after the restore, except that `0.1.0-alpha.5` closes finished downloads when its sidecar is recreated (Q01, fixed in this line). The changed setting was not exercised: the drill picked a key fixed by the environment; corrected for the candidate run | PASS with that gap; rerun on the candidate |
+
+Use `EV-001` onward. Identify real hardware, emulation, CI and fixtures separately. Results are `PASS`, `FAIL`, `SKIP` or `BLOCKED`. Record skip counts and causes. Reuse an older result only if its revision and tested behavior still support the exact claim.
+
+## End-of-session handoff
+
+Replace the “Resume here” block at each handoff. Include the active ID, files changed, observed behavior, open issues, next smallest safe action and exact command. Append a short entry below when the milestone changes.
+
+| Date / revision | Milestone | Change and proof IDs | Remaining work / next command |
+|---|---|---|---|
+| — | M5 | Planning baseline only | `/cinomni-beta start` |
+| 2026-12-24, `dd9ca10` | M5 | #89 integrated whole. From #90: history numbering, WireGuard drill, Dolby Vision colour, crop, prepared copies. Left out: Usenet repair and unpacking (`28524d8`, Q02) and its roadmap text. EV-001 to EV-006 | Recovery drill (G01), upgrade and restore drill (G02) |
