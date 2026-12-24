@@ -32,6 +32,19 @@ under the rules in *Versioning* below.
 
 ### Added
 
+- **Watched state you can trust, and the next episode.** A finished title watched again and left half
+  way is resumable again and shows in Continue watching, without losing how many times you finished it;
+  a finished title starts from the beginning. You can mark a film, an episode or a season as watched or
+  unwatched, and the server decides what is resumable. The next episode follows what you watched
+  (skipping episodes the same file covers, and specials only follow specials), `GET
+  /api/playback/next-after/{assetId}` answers what comes after a file, and Continue watching names the
+  episode and carries a finished series to its next one. A watch history lists what you watched, with
+  removal. Audio and subtitle choices travel between episodes by language, subtitles off is remembered,
+  and your defaults (audio language, subtitles, autoplay) are saved per account. A late progress report
+  from an older session no longer moves a newer position back, and a file missing from disk is reported
+  as such before any session or conversion starts. Playback adds columns to `playback.playback_progress`
+  and two small tables; the migration runs on the first start and changes no existing row.
+
 - **The VPN drop drill can be run without a VPN subscription, and it has passed.**
   `scripts/vpn-drill/` builds, next to the stack from your checkout, a WireGuard peer hosted on the same
   machine, a household router that a leak would really take, and a local tracker and seeder. Nothing

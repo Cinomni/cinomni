@@ -6,8 +6,34 @@ own controls.
 ## Picking up where you left off
 
 Your position is saved as you watch, per account, and **Home → Continue watching** takes you back to
-it. The audio and subtitle tracks you chose are remembered per title, so the next episode starts with
-the same language.
+it. A title you left part way through offers **Resume**; one you finished offers **Play again** and
+starts from the beginning. Watching a finished title again and leaving it in the middle makes it
+resumable again: Cinomni keeps that you finished it before, and the number of times, either way.
+
+How often the position is saved: **every 10 seconds while the video plays**, and at once when you pause,
+seek, reach the end, switch tabs or close the page. If a browser is killed without a word, you lose at
+most those 10 seconds. If you watch the same title on two devices, the one you started last is the one
+that counts for a couple of minutes after it last reported, so a slow report from the first device does
+not undo it.
+
+Continue watching shows the episode (S02E03) and, for a series whose last episode you finished, the
+next one. The server picks it: the episode you were part way through; otherwise the first one after the
+last one you watched that has a file and that you have not finished. Episodes covered by the same file
+are offered once, and specials follow specials.
+
+**Mark as watched** and **Mark as unwatched** are on a film, an episode and a season. Saying it twice
+changes nothing. If you mark a title that is open in another tab, whichever happens last wins: that tab's
+next report is the later word.
+
+The audio and subtitle choices you make are remembered for the title, and for the series by
+language, so the next episode starts with the same language even when its file lists its tracks in
+another order. Turning subtitles off is remembered too. Your defaults (audio language, whether
+subtitles are off, forced only or always, and in what language) and **Autoplay next episode** are in
+**Your account → Playback**; they apply when nothing more specific was chosen. Quality is remembered
+per device.
+
+**Watch history** lists what you have watched, newest first; removing an entry also forgets its
+position and that you watched it.
 
 ## The controls
 
@@ -64,6 +90,8 @@ codec (the *why* panel names it).
   streams being converted as your account allows"**: the server limits how many videos it converts at
   once, in total and per account. Direct Play is never limited. Stop another stream, or try again
   later.
+- **"This title is not available right now"**: the file is not where the library says it is. The
+  administrator sees what to check: that the library folder is mounted and the file is still there.
 - **Buffering on a 4K or HDR film**: the server may not convert it fast enough. Ask your
   administrator; see [Transcoding and hardware](../administration/transcoding.md).
 - **Colours look washed out**: an HDR film is being converted without tone mapping. Ask your
