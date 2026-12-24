@@ -56,6 +56,9 @@ async function readThePlan(page: Page): Promise<string> {
   const badge = page.getByRole('button', { name: /^Why (DirectPlay|Remux|Transcode|a prepared copy)\?$/ })
   await expect(badge).toBeVisible()
   const method = ((await badge.getAttribute('aria-label')) ?? '').replace(/^Why |\?$/g, '')
+  // The controls fade three seconds into a film nobody touches, and what they cover takes the click from then on.
+  await page.mouse.move(300, 300)
+  await page.mouse.move(320, 320)
   await badge.click()
   await expect(badge).toHaveAttribute('aria-expanded', 'true')
   await expect(page.getByText(`Why ${method}?`, { exact: true }).last()).toBeVisible()
@@ -67,6 +70,8 @@ async function readThePlan(page: Page): Promise<string> {
 
 /** Leaves the player the way a person does, and waits until the page they land on is the title's. */
 async function closePlayer(page: Page, titlePattern: RegExp): Promise<void> {
+  await page.mouse.move(300, 300)
+  await page.mouse.move(320, 320)
   await page.getByRole('link', { name: 'Back' }).click()
   await expect(page).toHaveURL(titlePattern)
 }

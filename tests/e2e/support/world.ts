@@ -158,7 +158,7 @@ export async function ensurePilotEpisode(api: Api, title: string, year: number, 
 }
 
 /** Waits until the work (or, for an episode, its unit) has an active file. */
-export async function waitForAsset(api: Api, workId: string, unitId?: string): Promise<Asset> {
+export async function waitForAsset(api: Api, workId: string, unitId?: string, timeout = 90_000): Promise<Asset> {
   let found: Asset | undefined
   await expect
     .poll(
@@ -168,7 +168,7 @@ export async function waitForAsset(api: Api, workId: string, unitId?: string): P
         )
         return found !== undefined
       },
-      { message: `an active file for ${workId}`, timeout: 90_000, intervals: [500, 1000, 1000, 2000] },
+      { message: `an active file for ${workId}`, timeout, intervals: [500, 1000, 1000, 2000] },
     )
     .toBe(true)
   return found!

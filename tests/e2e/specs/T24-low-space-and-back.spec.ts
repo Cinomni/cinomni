@@ -83,6 +83,8 @@ test.afterEach(async () => {
 })
 
 test('T24 space runs out: downloads pause, an import that needs a copy waits, a conversion is refused, what is there is untouched, and all of it goes on by itself', async ({ page, admin, allowConsole }) => {
+  // Two waits of the product are waited out here: see the last one.
+  test.slow()
   allowConsole(/503.*playback\/sessions|409.*playback\/sessions|playback\/sessions/)
   await writeFile(SIMULATION, `*=${500 * GIB}\n`)
   // The viewer's own file is an MP4 with AAC sound, which the browser plays as it is: Direct Play needs no room.
@@ -160,9 +162,19 @@ test('T24 space runs out: downloads pause, an import that needs a copy waits, a 
   // Room comes back. Nobody presses anything.
   await writeFile(SIMULATION, `*=${500 * GIB}\n`)
   await expect.poll(async () => (await taskNamed(admin, 'Obsidian.Tide'))?.holdCode, { message: 'the download to go on', timeout: 90_000 }).toBeNull()
-  await control('POST', '/engine/advance', { fraction: 1 })
+  // Said more than once: the task goes on a moment before the engine hears of it, and a paused transfer does not advance.
+  await expect
+    .poll(
+      async () => {
+        await control('POST', '/engine/advance', { fraction: 1 })
+        return (await taskNamed(admin, 'Obsidian.Tide'))?.state
+      },
+      { message: 'the transfer to finish', timeout: 30_000 },
+    )
+    .toBe('Seeding')
   await waitForAsset(admin, inFlight)
-  const landed = await waitForAsset(admin, finishing)
+  // An import that found no room waits a minute, and whatever is due is looked at once a minute.
+  const landed = await waitForAsset(admin, finishing, undefined, 150_000)
   expect(landed.state).toBe('Active')
   await expectAttentionClear(admin)
   expect((await attentionOf(admin)).count).toBe(0)
