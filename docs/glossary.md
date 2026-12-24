@@ -47,7 +47,8 @@ leave it where it is until the pin is released.
 **Release.** One specific upload of a title (a torrent), with a name that describes its quality,
 source and format.
 
-**Remux.** Repackaging a video into another container without re-encoding it.
+**Remux.** Repackaging a video into another container without re-encoding the picture. The sound is
+converted only when the browser cannot play it.
 
 **Sidecar.** The separate container that runs the BitTorrent engine.
 

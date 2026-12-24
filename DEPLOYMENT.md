@@ -1528,7 +1528,7 @@ whose HEVC encode passed its test. Either missing, the conversion is H.264 and t
 Software x265 is never used for a stream. When it applies, HEVC needs roughly 40% less bandwidth than
 H.264 at the same quality, which matters on a slow uplink and little on a home network. Browsers
 play HEVC only from **fragmented MP4 HLS segments** tagged `hvc1`, so an HEVC stream (converted, or an
-HEVC source copied through a remux) is written as `init.mp4` plus `.m4s` segments rather than MPEG-TS
+HEVC, AV1 or VP9 source copied through a remux) is written as `init.mp4` plus `.m4s` segments rather than MPEG-TS
 `.ts`; an H.264 stream keeps `.ts`. Nothing to configure, but a proxy or cache in front of Cinomni
 should pass both.
 

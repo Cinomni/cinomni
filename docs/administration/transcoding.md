@@ -6,7 +6,8 @@ For every playback, Cinomni picks one of three methods and records why (viewers 
 see [Watching](../user-guide/playback.md#direct-play-remux-and-transcode)):
 
 - **Direct Play**: the file as it is. Almost free.
-- **Remux**: same video and audio, repackaged. Cheap.
+- **Remux**: the same video, repackaged. The sound is copied too, or converted to AAC when the browser or
+  the stream cannot take it. Cheap: the picture is never converted.
 - **Transcode**: converted to HLS on the fly with FFmpeg. Expensive.
 
 A transcode happens when the browser cannot play the video codec, when a picture subtitle is burned
