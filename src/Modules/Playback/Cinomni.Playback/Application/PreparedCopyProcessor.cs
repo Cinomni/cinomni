@@ -1,4 +1,5 @@
 using System.Globalization;
+using Cinomni.Kernel.Storage;
 using Cinomni.Library.Contracts;
 using Cinomni.Operations.Settings;
 using Cinomni.Playback.Contracts;
@@ -34,6 +35,7 @@ public sealed class PreparedCopyProcessor(
     OrphanedTranscodeTerminator orphans,
     ILiveOptions<PreparedCopyOptions> settings,
     ILiveOptions<TranscodingOptions> transcoding,
+    IStorageGuard guard,
     ILogger<PreparedCopyProcessor> logger)
 {
     /// <summary>Passes that fail without moving forward before a copy is given up on.</summary>
@@ -210,6 +212,17 @@ public sealed class PreparedCopyProcessor(
         if (store.FilePath(copy.Id) is not null)
         {
             await CompleteAsync(copy, cancellationToken);
+            return;
+        }
+
+        // Below the floor nothing new is begun; a copy already under way is left to go on, as the guard
+        // is only asked about writes that have not started.
+        if (!guard.Check(StorageArea.Prepared, (long)EstimateBytes(copy.DurationSeconds, plan)).Allowed
+            && store.BytesOf(copy.Id) == 0)
+        {
+            await FailAsync(copy,
+                "The disk where copies are kept is below its free-space floor. Free some space and play the file again to prepare it.",
+                null, cancellationToken);
             return;
         }
 

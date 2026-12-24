@@ -1,4 +1,5 @@
 using Cinomni.Kernel.Identifiers;
+using Cinomni.Kernel.Storage;
 using Cinomni.Operations.Settings;
 using Cinomni.Playback.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -15,6 +16,7 @@ public sealed class PreparedCopies(
     PlaybackDbContext dbContext,
     PreparedCopyStore store,
     ILiveOptions<PreparedCopyOptions> settings,
+    IStorageGuard guard,
     ILogger<PreparedCopies> logger)
 {
     public bool Enabled => settings.Current.Enabled;
@@ -38,6 +40,14 @@ public sealed class PreparedCopies(
     {
         if (!settings.Current.Enabled || durationSeconds <= 0 || !double.IsFinite(durationSeconds))
         {
+            return false;
+        }
+
+        // A volume below its floor takes no new copy: a copy is hours of writing that would only be abandoned
+        // half done. The stream that asked is unaffected, and the sweep asks again once space is back.
+        if (!guard.Check(StorageArea.Prepared).Allowed)
+        {
+            logger.LogInformation("No prepared copy is queued for version {VersionId}: the volume for copies is below its floor.", versionId);
             return false;
         }
 

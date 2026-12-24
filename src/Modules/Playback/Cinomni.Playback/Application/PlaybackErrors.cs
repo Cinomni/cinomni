@@ -29,4 +29,10 @@ public static class PlaybackErrors
 
     /// <summary>A playback setting was not valid (a language that is not a language code).</summary>
     public const string InvalidSetting = "playback.invalid_setting";
+
+    /// <summary>
+    /// The disk that conversions write to is below its free-space floor, so no new conversion is started.
+    /// Direct play and streams already running are not affected.
+    /// </summary>
+    public const string StorageLow = "playback.storage_low";
 }

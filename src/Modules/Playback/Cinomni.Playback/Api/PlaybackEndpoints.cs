@@ -59,6 +59,12 @@ public static class PlaybackEndpoints
                         httpContext.Response.Headers.RetryAfter =
                             ((int)TranscodeReaper.Interval.TotalSeconds).ToString(CultureInfo.InvariantCulture);
                         return Results.Json(envelope, statusCode: StatusCodes.Status429TooManyRequests);
+                    case PlaybackErrors.StorageLow:
+                        // Not now: the same request works once space is back. The reaper's pace is a
+                        // reasonable time to look again.
+                        httpContext.Response.Headers.RetryAfter =
+                            ((int)TranscodeReaper.Interval.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+                        return Results.Json(envelope, statusCode: StatusCodes.Status503ServiceUnavailable);
                     case PlaybackErrors.Preparing:
                         // Not now, but not a refusal of this viewer either: the file is being prepared, and
                         // the message says for how long.

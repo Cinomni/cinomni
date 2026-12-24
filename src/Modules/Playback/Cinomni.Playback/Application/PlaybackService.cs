@@ -5,6 +5,7 @@ using Cinomni.Kernel.Diagnostics;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Results;
 using Cinomni.Kernel.Security;
+using Cinomni.Kernel.Storage;
 using Cinomni.Library.Contracts;
 using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Settings;
@@ -49,6 +50,7 @@ public sealed partial class PlaybackService(
     PreparedCopies copies,
     HardwareCapabilitiesCache hardware,
     ILiveOptions<TranscodingOptions> transcoding,
+    IStorageGuard guard,
     ILogger<PlaybackService> logger) : IPlaybackSessionCommands
 {
     public async Task<Result<PlaybackTicket>> RequestPlaybackAsync(
@@ -200,6 +202,16 @@ public sealed partial class PlaybackService(
             }
 
             return Result<PlaybackTicket>.Success(ticket);
+        }
+
+        // Below the floor nothing new is converted, and a session that was never admitted leaves no row and
+        // no process. Direct play returned above and streams already running are not asked.
+        var room = guard.Check(StorageArea.Transcodes);
+        if (!room.Allowed)
+        {
+            PlaybackMetrics.RecordRefused(plan.Method.ToString());
+            logger.LogInformation("Refused a {Method} for session {SessionId}: {Reason}.", plan.Method, session.Id, room.Reason);
+            return Result<PlaybackTicket>.Failure(new Error(PlaybackErrors.StorageLow, StorageLowMessage(room)));
         }
 
         var admission = transcodes.TryAdmit(session.Id, userId);
@@ -364,6 +376,13 @@ public sealed partial class PlaybackService(
 
         await closer.CloseAsync(sessionId.Value, PlaybackEndReason.Stopped, cancellationToken);
     }
+
+    private static string StorageLowMessage(StorageVerdict verdict) => verdict.Reason == StorageReasons.Missing
+        ? "The disk where converted streams are written is not available right now, so this video cannot be converted. "
+            + "Videos that play without conversion still work. Ask the administrator to check the server's storage."
+        : "The server is low on disk space, so this video cannot be converted right now. "
+            + "Videos that play without conversion still work, and streams already running are not affected. "
+            + "Ask the administrator to free some space.";
 
     private static Error Refusal(TranscodeAdmission admission) => admission == TranscodeAdmission.AccountFull
         ? new Error(
