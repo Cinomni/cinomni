@@ -9,11 +9,11 @@
 | Field | Record at assessment |
 |---|---|
 | Date and reviewers | 2026-12-24. Assessed by whoever wrote the changes. Three separate reviewers who had not seen the code looked at the candidate (EV-027, EV-028); all of this was automated. **No person has reviewed it yet** |
-| Branch and revision | `feat/road-to-beta`, local, never pushed, from `main` `fd8f958`. Drills, images and gates on `e17a516`; the final suites on `3b0565b`, which differs from it in the web client only (three texts and two styles). What follows is documentation and tests |
+| Branch and revision | `feat/road-to-beta`, from `main` `fd8f958`. Drills, images and gates on `e17a516`; the final suites on `3b0565b`, which differs from it in the web client only (three texts and two styles). What follows is documentation and tests |
 | Previous alpha and migrations | `0.1.0-alpha.5`. Upgraded from it with its own images and data, and from `main` in the migration gates |
 | Sidecar | libtorrent 2.0.8, built from the same tree |
 | Environment | Linux amd64, PostgreSQL 16, Docker 29. FFmpeg 8.0.1 in the image, 6.1.1 on the test machine. Headless Chromium 160 at the size of a computer and of a phone. No physical phone, television, Safari, Firefox or GPU |
-| CI | The steps of the workflow were reproduced locally: 13 of 13, EV-026. **Not run on GitHub for this branch**, the new `e2e` job included |
+| CI | The steps of the workflow were reproduced locally: 13 of 13, EV-026. **Not run on GitHub when this was assessed**, the new `e2e` job included |
 
 ## Decision rules
 
@@ -46,7 +46,7 @@ Open defects, none above S2, all accepted for the beta: BUG-010 (S2, Home and se
 |---|---|---|---|
 | Closed beta | **O01.** Play a real film, an episode and a real 4K HDR title in the web player; change the sound and the quality; show text and picture subtitles | Maintainer, a computer and a phone, about an hour | R1 of the [test matrix](TEST-MATRIX.md), one row for each title |
 | Closed beta | **O04.** On the real installation: back up, copy the backup out of the volume, upgrade to a build of this branch published as the next alpha, look at accounts, progress and library | Maintainer, about half an hour | R2. Both versions, the time of the backup and of the upgrade |
-| Before merging | Push the branch and let CI run, the new `e2e` job included | Maintainer | The URL of the run |
+| Before merging | Let CI run on the pull request, the new `e2e` job included | Maintainer | The URL of the run |
 | Public beta | **P01.** Seven days in a row of ordinary use | Maintainer | L3, one line a day |
 | Public beta | **P02.** Safari, Firefox and a real phone; one GPU on the new image; or keep saying they were not tried | Maintainer and testers | R1, R3 |
 

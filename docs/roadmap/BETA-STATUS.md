@@ -5,9 +5,9 @@
 ## Resume here
 
 - **State** — M5 to M12 are done and M13 as far as this repository allows. Decision: [ready for internal testing](BETA-READINESS-REPORT.md). No S0 or S1 is open.
-- **Branch / HEAD** — `feat/road-to-beta`, local only, never pushed. It starts at `main` `fd8f958`. The proposal of version `0.1.0-beta.1` is one commit on top, in `release/0.1.0-beta.1-proposal`: no tag, nothing published. Commits and pull requests carry no attribution lines (`Co-Authored-By` or similar): the maintainer asked for it.
+- **Branch / HEAD** — `feat/road-to-beta`, with a pull request open against `main`. It starts at `main` `fd8f958`. The proposal of version `0.1.0-beta.1` is one commit on top, in the local branch `release/0.1.0-beta.1-proposal`: no tag, nothing published. Commits and pull requests carry no attribution lines (`Co-Authored-By` or similar): the maintainer asked for it.
 - **Waiting for a person** — O01, a pass on real titles; O04, an upgrade of a real installation with a backup first; CI on GitHub for this branch. For a public beta, P01 and P02.
-- **Next action** — Push the branch, open the pull request and read the five jobs of CI. Then publish it as the next alpha, upgrade the real installation with a backup first (O04) and make the pass of O01 on it. Record both here and in the [register](BETA-CHECKLIST.md).
+- **Next action** — Read the five jobs of CI on the pull request. Then publish it as the next alpha, upgrade the real installation with a backup first (O04) and make the pass of O01 on it. Record both here and in the [register](BETA-CHECKLIST.md).
 - **Not integrated on purpose** — Repair and unpacking of Usenet releases (`28524d8`, Q02) and the dependency updates #95 to #98.
 - **Limits of this record** — `Cinomni/docs` cannot be read with the access available, so FR/NFR identifiers are taken as this directory words them.
 
