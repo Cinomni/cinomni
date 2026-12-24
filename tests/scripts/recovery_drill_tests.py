@@ -15,6 +15,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 PASSWORD, SESSION = "sentinel-password", "sentinel-session"
 FEED, LIMIT = "http://sentinel.example/torznab", "sentinel-limit"
@@ -289,6 +290,29 @@ class SeedTests(DrillTests):
     def test_a_write_that_was_accepted_and_not_kept_fails(self):
         self.installation.answers["PUT", SETTINGS + "/requests.defaultOpenRequestLimit"] = (200, None)
         self.assertEqual(1, self.run_drill("seed")[0])
+
+
+class InterruptionTests(unittest.TestCase):
+    """What the drill takes for a transfer that goes on after an interruption."""
+
+    def goes_on(self, *progress):
+        rows = [{"id": "d1", "name": "One", "state": "Downloading", "progress": p, "downloadRate": 70_000} for p in progress]
+
+        def until(probe, seconds, every=3):
+            return next((found for found in (probe() for _ in rows) if found), None)
+
+        said = io.StringIO()
+        with mock.patch.object(drill, "task", side_effect=rows), mock.patch.object(drill, "until", until), \
+                mock.patch.object(drill, "RESULTS", []), mock.patch.object(drill.api, "token", return_value=SESSION), \
+                mock.patch.object(drill.api, "downloads", return_value=rows[:1]), contextlib.redirect_stdout(said):
+            drill.slow_goes_on({"id": "d1", "progress": 0.40}, "the test", listed=1)
+            return drill.RESULTS[0]["passed"]
+
+    def test_the_row_stored_before_the_interruption_is_not_progress(self):
+        self.assertFalse(self.goes_on(0.40, 0.40, 0.40))
+
+    def test_a_transfer_that_moves_has_gone_on(self):
+        self.assertTrue(self.goes_on(0.40, 0.41))
 
 
 if __name__ == "__main__":

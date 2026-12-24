@@ -122,7 +122,7 @@ def _compare(category, before, after):
         return False, "two rows have the same identity"
     if category == "transfer progress":
         lost = [i for i in first if i not in second or second[i]["progress"] < first[i]["progress"] - CHECKPOINT_LAG]
-        return not lost, f"{len(first)} went on" if not lost else f"{len(lost)} of {len(first)} fell back or are gone"
+        return not lost, f"{len(first)} kept what they had" if not lost else f"{len(lost)} of {len(first)} fell back or are gone"
     missing, added = first.keys() - second.keys(), second.keys() - first.keys()
     changed = [i for i in first.keys() & second.keys() if first[i] != second[i]]
     if not (missing or added or changed):

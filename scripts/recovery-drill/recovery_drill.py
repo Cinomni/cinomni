@@ -167,7 +167,9 @@ def slow_goes_on(before, what, listed=3):
         current = task(SLOW)
         if current and current["state"] in ("Downloading", "Completed", "Seeding"):
             lowest[0] = min(lowest[0], current["progress"])
-        return current if current and current["downloadRate"] > 0 and current["progress"] >= before["progress"] else None
+        # More than before, and not only as much: the last row stored before the interruption still says it is
+        # moving, and would pass here with nothing transferring at all.
+        return current if current and current["downloadRate"] > 0 and current["progress"] > before["progress"] else None
 
     after = until(moving, 900)
     check(f"after {what}, the transfer in flight goes on", after, f"{before['progress']:.3f} -> {after and round(after['progress'], 3)}")
