@@ -670,10 +670,11 @@ export function VideoStage({
         Number.isFinite(duration) &&
         duration - position <= NEXT_BUTTON_SECONDS &&
         duration - position > 0 && (
+          // Opaque, or Firefox takes the click for its own button over the picture (see PlayerSettings).
           <button
             type="button"
             onClick={onNext}
-            className="absolute bottom-28 right-4 z-10 rounded-control bg-white/90 px-4 py-2 text-sm font-semibold text-black shadow-[var(--shadow-lift)] hover:bg-white focus-visible:outline-2 focus-visible:outline-accent sm:right-6"
+            className="absolute bottom-28 right-4 z-10 rounded-control bg-white px-4 py-2 text-sm font-semibold text-black shadow-[var(--shadow-lift)] hover:bg-fg focus-visible:outline-2 focus-visible:outline-accent sm:right-6"
           >
             Next episode
           </button>

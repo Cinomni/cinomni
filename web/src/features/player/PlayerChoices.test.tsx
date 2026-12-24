@@ -155,6 +155,20 @@ describe('PlayerPage choices', () => {
     })
   })
 
+  it('PlayerPage_opens_settings_nothing_shows_through_so_Firefox_leaves_their_clicks_alone', async () => {
+    // Arrange
+    const user = userEvent.setup()
+    vi.mocked(playbackApi.start).mockResolvedValue(aTicket())
+    renderWithProviders(<PlayerPage />)
+
+    // Act
+    const settings = await openSettings(user)
+
+    // Assert — Firefox has a button of its own over the picture, and takes clicks through anything translucent.
+    expect(settings).toHaveClass('bg-surface')
+    expect(settings.className).not.toMatch(/\bbg-\S+\/\d|\bopacity-/)
+  })
+
   it('PlayerPage_asks_the_server_for_the_quality_the_viewer_picks_from_the_offered_ladder', async () => {
     // Arrange
     const user = userEvent.setup()

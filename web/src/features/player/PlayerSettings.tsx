@@ -53,6 +53,10 @@ function distinct<T>(choices: Choice<T>[]): Choice<T>[] {
  * The player's settings: the audio track, the subtitles, the quality and the speed, each a list of
  * radio choices under a summary row. Changing the audio or the quality opens a new session where the
  * viewer is; subtitles and speed switch in place.
+ *
+ * The panel is opaque because Firefox puts a picture-in-picture button of its own over every video, half way up its
+ * right edge, and takes any click there that does not land on something fully opaque: a choice made through a
+ * translucent panel opened that window instead.
  */
 export function PlayerSettings(props: PlayerSettingsProps) {
   const { media, audio, subtitle, rate } = props
@@ -88,7 +92,7 @@ export function PlayerSettings(props: PlayerSettingsProps) {
       ref={panelRef}
       role="dialog"
       aria-label="Playback settings"
-      className="absolute bottom-full right-2 mb-2 max-h-[min(70dvh,26rem)] w-72 animate-menu-in overflow-y-auto rounded-panel border border-line bg-surface/95 p-1.5 text-sm shadow-[var(--shadow-lift)] backdrop-blur"
+      className="absolute bottom-full right-2 mb-2 max-h-[min(70dvh,26rem)] w-72 animate-menu-in overflow-y-auto rounded-panel border border-line bg-surface p-1.5 text-sm shadow-[var(--shadow-lift)]"
     >
       {view === 'main' && (
         <ul className="flex flex-col">
