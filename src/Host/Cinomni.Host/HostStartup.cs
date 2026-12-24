@@ -108,6 +108,9 @@ internal static class HostStartup
 
         app.UseCinomniApiErrors();
 
+        // Before anything that writes a body worth compressing: the web client's files and the API.
+        app.UseResponseCompression();
+
         // UseStaticFiles (not MapStaticAssets) reads wwwroot at runtime, so the bundle can be laid down
         // by a packaging step after the backend was published. WebClientFiles decides how long a
         // browser may keep each file — see it for why an upgrade depends on it.

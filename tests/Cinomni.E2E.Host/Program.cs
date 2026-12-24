@@ -54,6 +54,7 @@ builder.Services.AddCinomniApiErrors();
 builder.Services.AddCinomniModules(builder.Configuration, connectionString);
 builder.Services.AddCinomniHealthChecks(observability);
 builder.Services.AddCinomniRateLimiting();
+builder.Services.AddCinomniResponseCompression();
 
 // The fake world. Last registration wins, so these replace what the modules registered.
 var fixtures = Environment.GetEnvironmentVariable("CINOMNI_E2E_FIXTURES")

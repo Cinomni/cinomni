@@ -316,6 +316,9 @@ under the rules in *Versioning* below.
 
 ### Changed
 
+- **Pages and data travel compressed.** Home with a library of a thousand films sent over two megabytes each
+  time; it sends about 0.6 now, and the web application itself a third of what it did. Video and artwork are sent
+  as before. [Performance and limits](docs/administration/performance.md) has what one machine was measured to do.
 - **The runtime image is built on Ubuntu 26.04** (`aspnet:10.0-resolute`), with FFmpeg 8.0.1, libplacebo
   7.360 and Mesa's Vulkan drivers. Ubuntu 24.04's libplacebo (6.338) drew Dolby Vision with blocks and
   stripes that changed from run to run; 26.04's draws it right, so only libplacebo 7.360 or newer is used

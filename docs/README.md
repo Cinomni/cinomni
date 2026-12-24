@@ -46,6 +46,7 @@ For the person who runs the installation.
 | [Notifications](administration/notifications.md) | Discord and webhook channels |
 | [Settings reference](administration/settings.md) | Every page under **Console → Settings** |
 | [Transcoding and hardware](administration/transcoding.md) | Direct Play, remux, transcode, GPUs |
+| [Performance and limits](administration/performance.md) | What one machine was measured to do, and how many people can watch |
 | [Networking and reverse proxies](administration/networking.md) | Reaching Cinomni from outside the machine |
 | [Backup and restore](administration/backup-and-restore.md) | What is backed up, and how to restore |
 | [Upgrading](administration/upgrading.md) | Moving to a newer build |

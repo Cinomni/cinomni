@@ -60,6 +60,8 @@ builder.Services.AddCinomniHealthChecks(observability);
 // same settings catalogue every module contributes to.
 builder.Services.AddCinomniRateLimiting();
 
+builder.Services.AddCinomniResponseCompression();
+
 var app = builder.Build();
 
 // Pure path arithmetic, so it runs in every environment: a backup root that overlaps a media root would

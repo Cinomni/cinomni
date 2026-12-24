@@ -85,10 +85,10 @@ test.afterEach(async () => {
 test('T24 space runs out: downloads pause, an import that needs a copy waits, a conversion is refused, what is there is untouched, and all of it goes on by itself', async ({ page, admin, allowConsole }) => {
   allowConsole(/503.*playback\/sessions|409.*playback\/sessions|playback\/sessions/)
   await writeFile(SIMULATION, `*=${500 * GIB}\n`)
-  // The viewer's own file is an MP4, the container the browser plays as it is: Direct Play needs no room.
+  // The viewer's own file is an MP4 with AAC sound, which the browser plays as it is: Direct Play needs no room.
   await removeTitle(admin, 'Cobalt Fields', false)
   const mp4 = join(e2eDir, 'fixtures', 'movie-1080-direct.mp4')
-  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', join(e2eDir, 'fixtures', 'movie-1080.mkv'), '-map', '0:v', '-map', '0:a', '-c', 'copy', '-movflags', '+faststart', mp4])
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', join(e2eDir, 'fixtures', 'movie-1080.mkv'), '-map', '0:v', '-map', '0:a', '-c:v', 'copy', '-c:a', 'aac', '-movflags', '+faststart', mp4])
   const existing = await adoptOwnMovie(admin, 'Cobalt Fields (2018) {tmdb-90004}', 'movie-1080-direct.mp4', 'Cobalt Fields')
   await control('POST', '/import/copy-only', { copyOnly: true })
   await control('POST', '/engine/hold', { hold: true })
