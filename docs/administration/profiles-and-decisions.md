@@ -60,7 +60,8 @@ The **cutoff rank** is the quality at which a title is *good enough*. The defaul
 ## Upgrades
 
 With **Search for upgrades** on, a file below the cutoff is replaced when a better release turns up.
-The replaced file is moved to the recycle folder, never deleted (see
+The replaced file is moved to the recycle folder, never deleted. One that Cinomni did not import, or that holds
+another episode as well, stays where it is (see
 [Import and storage](import-and-storage.md#the-recycle-folder)). With it off, a file that is already
 there stays as it is.
 

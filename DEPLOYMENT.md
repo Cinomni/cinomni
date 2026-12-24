@@ -443,7 +443,7 @@ What lives where:
 | Path | Contents | Backup? |
 |---|---|---|
 | `/data/library` | Your media, organised and renamed. | Yes, **and it is your job**, not Cinomni's. Section 6. |
-| `/data/library/.recycle` | Where a superseded file is set aside when a better release replaces it. By default nothing empties it: deleting a household's only copy of something is not a decision Cinomni takes for you. An administrator can empty it from Console → System → Storage, or set **Recycle folder retention (days)** in Settings → Storage to age it out (0, the default, keeps everything). Nothing in it is ever overwritten: a second copy of the same name set aside at the same moment gets a numbered name. | It is your safety net. |
+| `/data/library/.recycle` | Where a file that Cinomni imported is set aside when a better release replaces it, whatever the two are called. A file it did not import, or that still holds an episode nothing else has, stays where it is. By default nothing empties it: deleting a household's only copy of something is not a decision Cinomni takes for you. An administrator can empty it from Console → System → Storage, or set **Recycle folder retention (days)** in Settings → Storage to age it out (0, the default, keeps everything). Nothing in it is ever overwritten: a second copy of the same name set aside at the same moment gets a numbered name. | It is your safety net. |
 | `/data/downloads` | Torrent staging. Files stay here while seeding. | No. |
 | `/data/transcodes` | Just-in-time HLS output, on its own volume to keep the churn off the media disk. A stream's directory goes when the stream ends; after a restart, a conversion that had finished is picked up again and anything half-done is removed. | No, it is scratch. |
 | `/data/prepared` | Prepared copies: a file this machine cannot convert as fast as it plays, converted ahead of time (section 9, "HDR and Dolby Vision"). Inside the data mount, so on the media disk; bounded by `playback.preparedCopySpaceGb`. | No. A lost copy is prepared again the next time it is needed. |
@@ -526,7 +526,7 @@ Reproducible (losing it costs time, not information):
 
 **The media is your job.** Cinomni will not copy tens of terabytes anywhere, and pretending otherwise
 would be the most dangerous sentence in this document. Back up `CINOMNI_DATA_DIR/library`, including
-`.recycle` (which holds the last copy of anything a better release replaced), with whatever you already
+`.recycle` (which holds the last copy of what a better release replaced), with whatever you already
 use for your own files. Subtitle files sit beside their video and are covered by the same copy.
 
 ### What is taken, and when

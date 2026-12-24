@@ -40,7 +40,7 @@ itself; there is nothing to press. Nothing that is already on the disk is delete
 
 ## The recycle folder
 
-Files replaced by a better copy are set aside in `library/.recycle` and kept. The card shows how many there
+Imported files replaced by a better copy are set aside in `library/.recycle` and kept. The card shows how many there
 are and how large. **Empty the recycle folder** asks for an age in days, shows how many files and bytes
 would go and their names relative to the folder, and removes them only when you confirm. It deletes inside
 the recycle folder and nowhere else, and never follows a link out of it. The action is recorded in the

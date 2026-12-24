@@ -32,6 +32,11 @@ For movies, **Console → Settings → Import → Movie file names** chooses:
 
 A change applies to new imports only. File names are cleaned of characters that are unsafe on disk.
 
+An import never takes the place of a file that plays something else. If you said under **Console → Library
+folders** that a file is another episode than its name says, the next download of the episode in the name
+lands beside it, in a folder with a tag after the title: `Harbour Watch (2014) [1f2e3d4c]`. When that name is
+taken in the same way, the file is not imported and the job under **Console → Imports** says why.
+
 ## Season packs
 
 A download that contains a whole season is one import job that matches every episode file inside it.
@@ -39,9 +44,25 @@ Open the job under **Console → Imports** to see every file it matched.
 
 ## The recycle folder
 
-When an upgrade replaces a file, the old one is moved to `library/.recycle`, never deleted. **By
-default nothing empties that folder**: deleting the only copy of something is left to you. Review it from
-time to time, and include it in your backups.
+When an upgrade replaces a file that Cinomni imported, the old one is moved to `library/.recycle`, never
+deleted. **By default nothing empties that folder**: deleting the only copy of something is left to you.
+Review it from time to time, and include it in your backups.
+
+It does not matter whether both have the same name. The job of the new file under **Console → Imports** lists
+the move. Subtitle files beside the old one stay where they are. Somebody who is watching it at that moment may
+have to press play again.
+
+The old file stays where it is, and the next scan lists it under **Console → Library folders**, when:
+
+- it is not certain that Cinomni put it there: you adopted it, placed it by hand or put another file under its
+  name;
+- it holds something that no other file does. A file with two episodes stays until both have been replaced;
+- you have said since that it is something else, or left it out;
+- it is not in the current library folder, or is reached through a link inside it; or
+- the library folder could not be written to for several hours after the upgrade.
+
+Earlier versions moved the old file only when the new one had the same name. What they left in the library
+stays there until its title is upgraded again; you can delete it yourself.
 
 **Console → System → Storage** shows how much is in it and lets you empty it: **Empty the recycle folder**
 asks for a number of days, shows how many files and bytes that would remove and which, and removes them only
@@ -65,6 +86,9 @@ progress. A video that was placed in the library folder by hand is listed for re
 renamed or deleted by Cinomni. That includes one you put in the place of a file Cinomni imported, under the
 same name: its title plays it from the next scan on, and it is yours. An upgrade lands beside it instead of
 moving it to the recycle folder.
+
+When a file with two episodes is replaced by a better file of only one of them, the other episode is not
+playable any more. It is not downloaded by itself either: use **Find releases** beside it.
 
 When the folder cannot be read, or many files are gone at once, nothing is marked: the scan says so and
 waits for an administrator to confirm. A disk that was not mounted does not empty the library. The page for

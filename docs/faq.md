@@ -50,7 +50,9 @@ reasons it was accepted or rejected. See [Profiles and decisions](administration
 
 ### Where did the old file go after an upgrade?
 
-To `library/.recycle`. Nothing is deleted automatically; empty it yourself when you are sure.
+To `library/.recycle`, if Cinomni imported it and nothing else needs it; otherwise it stays where it was. Nothing
+is deleted automatically; empty the folder yourself when you are sure. See
+[Import and storage](administration/import-and-storage.md#the-recycle-folder).
 
 ### Why is my video being transcoded?
 
