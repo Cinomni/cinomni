@@ -1629,7 +1629,10 @@ Checks are `postgres`, `sidecar`, `library-storage` and `transcode-storage`. A s
 `Degraded` below the free-space floor (5 GiB by default) and `Unhealthy` if it has vanished, which is what a missing mount looks
 like; a root that stops answering at all (the usual sign of a stale NAS mount) reports `Degraded`
 within a minute. The free space is read on a timer inside the application and never while a probe is
-being answered, so a wedged mount can never stop `/health` from replying.
+being answered, so a wedged mount can never stop `/health` from replying. `sidecar` is the download engine,
+whichever one is configured, and reports `Degraded` when it does not answer. When an administrator has chosen
+to only play and nothing is being downloaded or acquired, nobody needs it and it reports `Healthy` whether it
+answers or not, so a monitor is not woken for it.
 
 Neither the free byte count nor the path is in the answer, and no description, exception or duration
 ever is. What an anonymous caller does learn is the list of check names and each one's status: that

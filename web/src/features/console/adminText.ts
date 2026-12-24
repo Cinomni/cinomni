@@ -74,6 +74,7 @@ export const SETUP_REASON_TEXT: Record<string, string> = {
   'decision.no_profile': 'There is no quality profile.',
   'subtitles.no_language': 'No subtitle language is chosen.',
   'downloads.not_configured': 'The download engine is not installed in this installation.',
+  'downloads.not_used': 'Nothing here uses the download engine.',
   'downloads.egress_not_configured': 'How torrent traffic leaves this machine has not been decided.',
   'downloads.egress_unverified': 'Torrent egress is not verified yet. See the egress card below.',
 }

@@ -24,7 +24,9 @@
 | `/health/ready` | Is it worth sending requests? `503` when the database is unreachable; `Degraded` when the torrent engine is down or storage is low. |
 | `/health` | Same as `/health/ready`. |
 
-The checks are `postgres`, `sidecar`, `library-storage` and `transcode-storage`. Storage is
+The checks are `postgres`, `sidecar`, `library-storage` and `transcode-storage`. `sidecar` is the download
+engine: *Degraded* when it does not answer, unless an administrator chose to only play and nothing is being
+downloaded or acquired, when nobody needs it and it is *Healthy*. Storage is
 *Degraded* below the free-space floor (5 GiB by default), and *Unhealthy* when the folder has disappeared (typically an unmounted
 disk).
 
@@ -69,7 +71,7 @@ disk).
 | **System → Backups** says *Newest one failed its check* | That set does not match its manifest or could not be read. Do not restore it. Take another, check it, and look at the drive the folder is on. |
 | **System → Backups** says the backup volume is too full | Free space on that volume or lower the floor in Settings → Storage. The next attempt follows by itself once there is room. |
 | A storage area is *Low on space* | Downloads, imports and backups to it wait until free space is back above the floor plus a margin, then go on by themselves. Free space, or lower **Free space floor** in Settings → Storage. See [Storage and cleanup](storage-and-cleanup.md). |
-| I only play media and Readiness complains about the torrent sidecar | Start with the [playback-only overlay](../getting-started/installation.md#playback-only), or set `Downloads__Engine=None`. |
+| I only play media and Readiness complains about the torrent sidecar | Press **I only want to play my own media** on the setup checklist. As long as nothing is being downloaded or acquired, the engine then shows *Not used* and Readiness no longer waits for it. If it still says *Degraded*, a title or a transfer still needs the engine: see **Activity**. To leave the engine out altogether, start with the [playback-only overlay](../getting-started/installation.md#playback-only), or set `Downloads__Engine=None`. |
 | The setup checklist is still on **System** | Each step says why. Skip what you do not want with **Later**, or **I only want to play my own media**. |
 | Log says *Using an ephemeral key repository* | Harmless and expected. |
 

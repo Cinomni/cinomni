@@ -247,4 +247,35 @@ describe('SystemPage playback only', () => {
 
     expect(await screen.findByText('Not installed')).toBeInTheDocument()
   })
+
+  it('SystemPage_says_an_engine_nobody_uses_is_not_used_instead_of_healthy_or_failing', async () => {
+    vi.mocked(healthApi.ready).mockResolvedValue({ status: 'Healthy', checks: [{ name: 'sidecar', status: 'Healthy' }] })
+    vi.mocked(downloadsApi.tunnel).mockResolvedValue(aTunnel({ verified: false, reason: 'sidecar-unreachable' }))
+    vi.mocked(administrationApi.setup).mockResolvedValue({
+      playbackOnly: true,
+      playbackOnlyByConfiguration: false,
+      complete: true,
+      steps: [{ id: 'engine', state: 'skipped', reason: 'downloads.not_used', link: '/console', group: 'acquisition', skippable: true }],
+    })
+
+    renderWithProviders(<SystemPage />)
+
+    expect(await screen.findAllByText('Not used')).toHaveLength(2)
+    expect(screen.queryByText('Unverified')).not.toBeInTheDocument()
+  })
+
+  it('SystemPage_still_shows_a_failing_engine_when_the_server_does_not_say_it_is_unused', async () => {
+    vi.mocked(healthApi.ready).mockResolvedValue({ status: 'Degraded', checks: [{ name: 'sidecar', status: 'Degraded' }] })
+    vi.mocked(administrationApi.setup).mockResolvedValue({
+      playbackOnly: true,
+      playbackOnlyByConfiguration: false,
+      complete: true,
+      steps: [{ id: 'engine', state: 'skipped', reason: 'downloads.egress_unverified', link: '/console', group: 'acquisition', skippable: true }],
+    })
+
+    renderWithProviders(<SystemPage />)
+
+    expect(await screen.findByText(/The download engine does not answer/)).toBeInTheDocument()
+    expect(screen.queryByText('Not used')).not.toBeInTheDocument()
+  })
 })

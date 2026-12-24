@@ -27,6 +27,20 @@ const HEALTH_TONE: Record<HealthStatus, Tone> = {
   Unhealthy: 'danger',
 }
 
+/** What the server gives as the reason the download engine is not something to watch, in words. */
+const ENGINE_NOT_WATCHED: Record<string, { check: string; badge: string; text: string }> = {
+  'downloads.not_configured': {
+    check: 'Not installed',
+    badge: 'No download engine',
+    text: 'This installation is set up to play the media it already has: no download engine is installed, so there is no torrent traffic to report on.',
+  },
+  'downloads.not_used': {
+    check: 'Not used',
+    badge: 'Not used',
+    text: 'You chose to only play your own media and nothing is being downloaded, so nothing depends on the download engine. It is watched again as soon as a title is acquired.',
+  },
+}
+
 function TunnelPanel({ status }: { status: TunnelEgressStatus }) {
   const tone = tunnelTone(status)
 
@@ -195,9 +209,10 @@ export function SystemPage() {
     refetchInterval: 15_000,
   })
 
-  // The checklist is read by its own card under the same key; here it only says whether an engine exists.
+  // The checklist is read by its own card under the same key; here it only says whether the engine matters.
   const setup = useQuery({ queryKey: setupQueryKey, queryFn: administrationApi.setup, refetchInterval: 30_000 })
-  const noEngine = setup.data?.steps.some((step) => step.id === 'engine' && step.reason === 'downloads.not_configured') ?? false
+  const engineReason = setup.data?.steps.find((step) => step.id === 'engine')?.reason
+  const notWatched = engineReason ? ENGINE_NOT_WATCHED[engineReason] : undefined
 
   const tunnel = useQuery({
     queryKey: ['downloads', 'tunnel'],
@@ -234,13 +249,13 @@ export function SystemPage() {
                   <li key={check.name} className="py-2 text-sm">
                     <div className="flex items-center justify-between gap-3">
                       <span className="text-fg">{checkLabel(check.name)}</span>
-                      {noEngine && check.name === 'sidecar' ? (
-                        <Badge tone="neutral">Not installed</Badge>
+                      {notWatched && check.name === 'sidecar' ? (
+                        <Badge tone="neutral">{notWatched.check}</Badge>
                       ) : (
                         <Badge tone={HEALTH_TONE[check.status]}>{check.status}</Badge>
                       )}
                     </div>
-                    {check.status !== 'Healthy' && !(noEngine && check.name === 'sidecar') && (
+                    {check.status !== 'Healthy' && !(notWatched && check.name === 'sidecar') && (
                       <p className="mt-1 text-meta text-muted">
                         {advice ? `${advice.cause} ${advice.next}` : 'This check is not healthy. Read the application log around now.'}
                       </p>
@@ -266,16 +281,13 @@ export function SystemPage() {
 
       <BuildPanel />
 
-      {noEngine ? (
+      {notWatched ? (
         <Card as="section" className="space-y-2">
           <div className="flex items-center justify-between gap-3">
             <h2 className="font-medium text-fg">Torrent egress</h2>
-            <Badge tone="neutral">No download engine</Badge>
+            <Badge tone="neutral">{notWatched.badge}</Badge>
           </div>
-          <p className="text-sm text-muted">
-            This installation is set up to play the media it already has: no download engine is installed, so there is
-            no torrent traffic to report on.
-          </p>
+          <p className="text-sm text-muted">{notWatched.text}</p>
         </Card>
       ) : tunnel.isPending ? (
         <LoadingBlock size="sm" label="Reading egress status" />

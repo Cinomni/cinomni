@@ -14,13 +14,15 @@ it first, and the first account becomes the administrator.
 Open **Administration** (the server icon in the side bar). The **System** page starts with **Finish setting
 up** for as long as something is left. Each step is worked out from the installation itself, never from a
 box you ticked: storage that accepts writes and has room, a secret key, a working metadata provider,
-a good backup, two-step sign-in, your media in the library, and (if you download) an indexer, the download
+backups being taken, two-step sign-in, your media in the library, and (if you download) an indexer, the download
 engine, a quality profile and subtitle languages. A step says why it is not done and links to where to
 fix it. **Later** leaves a step alone without hiding it, and **Take up again** brings it back.
 
 **Play first.** If you only want to play media you already have, press **I only want to play my own
 media**. The acquisition steps are left out of the list at once and nothing is removed; **Add downloading
-back to the list** undoes it. An installation started with the
+back to the list** undoes it. From then on, and as long as nothing is being downloaded or acquired, the System
+page shows the download engine as *Not used* and does not report it as a fault when it does not answer. An
+installation started with the
 [playback-only overlay](../getting-started/installation.md#playback-only) never needs the download engine.
 Put your files under `data/library` and review and add them from **Console → Library folders** (the entry *Cinomni library*), or mount a folder you already have with `docker-compose.media.yml` (see [Adopt an existing library](../administration/adopt-an-existing-library.md)).
 

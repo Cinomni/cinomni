@@ -65,6 +65,7 @@ internal static class HealthRegistration
         services.AddSingleton<LibraryAssetCount>();
         services.AddSingleton<WritableProbe>();
         services.AddScoped<SetupChecklist>();
+        services.AddScoped<DownloadEngineUse>();
         services.AddSingleton<StorageSimulation>();
         services.AddSingleton<StorageGuard>();
 

@@ -58,6 +58,7 @@ internal sealed class SetupChecklist(
     BackupAdministration backups,
     IConfiguration configuration,
     Cinomni.Downloads.Contracts.IDownloadQuery downloads,
+    DownloadEngineUse engineUse,
     LibraryFolderQuery libraryFolders,
     ManagedLibraryStatus library,
     WritableProbe writable,
@@ -320,6 +321,11 @@ internal sealed class SetupChecklist(
         if (mode == DownloadEngineMode.None)
         {
             return (Outcome.Todo, DownloadEngineModes.NotConfiguredCode);
+        }
+
+        if (!await engineUse.IsNeededAsync(cancellationToken))
+        {
+            return (Outcome.Todo, DownloadEngineUse.NotUsedCode);
         }
 
         var tunnel = await downloads.GetTunnelStatusAsync(cancellationToken);

@@ -39,6 +39,7 @@ internal static partial class DiagnosticsEndpoints
             [FromServices] SettingsQuery settings,
             [FromServices] HardwareCapabilitiesCache hardware,
             [FromServices] IDownloadQuery downloads,
+            [FromServices] DownloadEngineUse engineUse,
             [FromServices] InstallationFacts facts,
             [FromServices] IConfiguration configuration,
             [FromServices] TimeProvider clock,
@@ -55,7 +56,7 @@ internal static partial class DiagnosticsEndpoints
             var build = BuildInfo.Current;
             var mode = DownloadEngineModes.Parse(configuration[DownloadEngineModes.ConfigurationKey]);
 
-            var egress = await EgressAsync(mode, downloads, cancellationToken);
+            var egress = await EgressAsync(mode, downloads, engineUse, cancellationToken);
             var started = Process.GetCurrentProcess().StartTime.ToUniversalTime();
 
             return Results.Ok(new
@@ -158,17 +159,19 @@ internal static partial class DiagnosticsEndpoints
         return group;
     }
 
-    private static async Task<object> EgressAsync(DownloadEngineMode mode, IDownloadQuery downloads, CancellationToken cancellationToken)
+    private static async Task<object> EgressAsync(
+        DownloadEngineMode mode, IDownloadQuery downloads, DownloadEngineUse engineUse, CancellationToken cancellationToken)
     {
         if (mode == DownloadEngineMode.None)
         {
-            return new { engine = "none", tunnelConfigured = false, tunnelVerified = false, state = DownloadEngineModes.NotConfiguredCode };
+            return new { engine = "none", engineNeeded = false, tunnelConfigured = false, tunnelVerified = false, state = DownloadEngineModes.NotConfiguredCode };
         }
 
         var tunnel = await downloads.GetTunnelStatusAsync(cancellationToken);
         return new
         {
             engine = mode.ToString().ToLowerInvariant(),
+            engineNeeded = await engineUse.IsNeededAsync(cancellationToken),
             tunnelConfigured = tunnel.Configured,
             tunnelVerified = tunnel.Verified,
             policy = tunnel.Policy.ToString(),

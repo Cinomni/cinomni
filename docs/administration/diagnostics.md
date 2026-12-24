@@ -18,8 +18,8 @@ it:
   ran;
 - which settings exist, where each comes from (default, database or environment) and whether it is set,
   and never the value;
-- hardware acceleration flags, the egress mode, and counts of accounts, indexers, channels, profiles and
-  library files.
+- hardware acceleration flags, the egress mode, whether anything needs the download engine, and counts of
+  accounts, indexers, channels, profiles and library files.
 
 It never holds a password, key or token, a folder path, a host name or address, a user name, an e-mail
 address, an indexer URL or a media title. A failure's free-form text is replaced by its code. The report is
