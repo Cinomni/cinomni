@@ -94,7 +94,7 @@ internal static partial class DiagnosticsEndpoints
                     running = backup.Running,
                     keepCount = backup.KeepCount,
                     sets = backup.Sets.Count,
-                    verifiedSets = backup.Sets.Count(s => s.Verification.State == "Verified"),
+                    verifiedSets = backup.Sets.Count(s => s.Verification.State == "verified"),
                     lastSuccessAgeSeconds = backup.LastSuccess?.AgeSeconds,
                     lastSuccessSizeBytes = backup.LastSuccess?.SizeBytes,
                     lastFailureCode = backup.LastFailure is { } failure ? Code(failure.ReasonCode) : null,
