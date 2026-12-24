@@ -29,12 +29,16 @@ under the rules in *Versioning* below.
   on each account in Users (the temporary password is shown once), a screen that asks a recovered
   account for a new password before anything else, Your account lists where you are signed in, and
   each request tells its member where it stands. Signing out returns the browser to the front page for
-  the next account.
+  the next account. The temporary password stays on screen until Done, a member whose session an
+  administrator ended is told so on the sign-in screen, and Reset two-step sign-in is only offered for
+  accounts that use it. A password and a two-step reset made before the member signs in are told together.
 
 **Upgrade notes (household accounts):**
 
 - New migrations in Identity (recovery and session label columns), Notifications (recipient column) and
   Requests (version token; no schema change). They run on first start and change no existing row.
+- On first start after the upgrade, resume points written before they recorded their title are stamped with it, so members' older progress shows again.
+- `identity reset-password --password-stdin` now refuses an empty standard input instead of setting a password nobody sees.
 - `relativePath` of a media version is now `null` for members; administrators still receive it.
 - `GET /api/metadata/search` now requires the right to request.
 - Signed-in sessions are not affected, but accounts reset by an administrator must change their password

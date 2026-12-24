@@ -137,9 +137,12 @@ An administrator can help a member who is locked out. **Console → Users** show
 
 - **Reset password** sets a temporary password. It is shown once, with a **Copy** button; hand it to the member in person or over a channel you trust. The account's sessions end, and at the next sign-in the
   member must choose a new password before anything else works.
-- **Clear two-factor sign-in.** Removes the factor and its recovery codes, with the same effect on
-  sessions and the same forced password change.
+- **Reset two-step sign-in.** Removes the factor and its recovery codes, with the same effect on
+  sessions and the same forced password change. The button is only available for an account that uses
+  two-step sign-in. ("Two-step" is the name on screen for what the guide elsewhere calls two-factor.)
 - **Sign out everywhere.** Ends every session of the account without changing anything else.
+
+If you close the temporary password by mistake you cannot read it again: use **Reset password** once more. A member whose session was ended sees a short line about it on the sign-in screen.
 
 Both recoveries tell the member, at next sign-in, what an administrator did. You cannot do either to
 your own account, but you can to another administrator. If the only administrator is locked out, use

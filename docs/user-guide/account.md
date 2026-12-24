@@ -5,6 +5,8 @@ to watch and request.
 
 ## Two-factor sign-in
 
+The screens call this "two-step sign-in"; it is the same thing.
+
 Two-factor sign-in asks for a six-digit code from an authenticator app (any app that supports
 time-based codes) after your password. It is optional and per account. Turn it on if your Cinomni is
 reachable from the internet, and always for an administrator.
