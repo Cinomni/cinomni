@@ -17,6 +17,8 @@ describe('codeText', () => {
     expect(codeText('nope')).toBeNull()
     expect(codeText(null)).toBeNull()
     expect(codeText('import.storage_low')).toBe('The library disk has no room')
+    // An indexer that failed a search is described in words, not by its code.
+    expect(codeText('discovery.indexer.test_timed_out')).toBe('It did not answer in time')
   })
 })
 
