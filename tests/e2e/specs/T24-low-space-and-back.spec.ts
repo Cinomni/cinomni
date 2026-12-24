@@ -83,6 +83,8 @@ test.afterEach(async () => {
 })
 
 test('T24 space runs out: downloads pause, an import that needs a copy waits, a conversion is refused, what is there is untouched, and all of it goes on by itself', async ({ page, admin, allowConsole }) => {
+  // Its waits, each with a limit of its own, add up to more than the default for a whole journey.
+  test.setTimeout(240_000)
   // Two waits of the product are waited out here: see the last one.
   test.slow()
   allowConsole(/503.*playback\/sessions|409.*playback\/sessions|playback\/sessions/)
