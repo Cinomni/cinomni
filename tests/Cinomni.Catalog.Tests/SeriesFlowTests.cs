@@ -4,6 +4,7 @@ using Cinomni.Catalog.Persistence;
 using Cinomni.Import.Contracts;
 using Cinomni.Kernel.Identifiers;
 using Cinomni.Kernel.Messaging;
+using Cinomni.Library.Contracts;
 using Cinomni.Metadata.Contracts;
 using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Persistence;
@@ -390,6 +391,48 @@ public sealed class SeriesFlowTests : IAsyncLifetime
         Assert.Empty(_sink.EpisodeAvailable);
     }
 
+    [Fact]
+    public async Task Adopted_episodes_are_available_until_their_file_is_missing_and_again_when_it_is_back()
+    {
+        var workId = await SeededSeriesAsync("Harbour Watch", episodeCount: 3);
+        var units = await EpisodeIdsAsync(workId);
+        var assetId = Uuid7.New();
+        var adopted = new LibraryFileAdopted(assetId, workId, units.Take(2).ToList(), "/media/a.mkv", 1, MediaInfo.Empty, Revision: 1);
+        var gone = new MediaAssetAvailabilityChanged(assetId, workId, units.Take(2).ToList(), Available: false, Revision: 2);
+
+        // Everything arrives twice, as an outbox may deliver it.
+        await DeliverAsync(adopted);
+        await DeliverAsync(adopted);
+        await DrainAsync();
+        Assert.Equal((true, 2), await AvailabilityAsync(workId));
+
+        await DeliverAsync(gone);
+        await DeliverAsync(gone);
+        await DrainAsync();
+        Assert.Equal((false, 0), await AvailabilityAsync(workId));
+
+        // The same asset can go and come back any number of times.
+        await DeliverAsync(gone with { Available = true, Revision = 3 });
+        await DrainAsync();
+        Assert.Equal((true, 2), await AvailabilityAsync(workId));
+        await DeliverAsync(gone with { UnitIds = [units[0]], Revision = 4 });
+        await DrainAsync();
+        Assert.Equal((true, 1), await AvailabilityAsync(workId));
+    }
+
+    [Fact]
+    public async Task A_film_whose_file_is_missing_is_not_available()
+    {
+        var workId = await AddMovieAsync("Harbour");
+        await DeliverAsync(new LibraryFileAdopted(Uuid7.New(), workId, [workId], "/media/a.mkv", 1, MediaInfo.Empty, Revision: 1));
+        await DrainAsync();
+        Assert.True((await WorkAsync(workId)).HasAsset);
+
+        await DeliverAsync(new MediaAssetAvailabilityChanged(Uuid7.New(), workId, [workId], Available: false, Revision: 2));
+        await DrainAsync();
+        Assert.False((await WorkAsync(workId)).HasAsset);
+    }
+
     // -- fixtures --------------------------------------------------------------------------------
 
     private static MetadataSeason Season(int number, string? title = null) =>
@@ -510,13 +553,22 @@ public sealed class SeriesFlowTests : IAsyncLifetime
         await commands.MarkEpisodeAvailableAsync(episodeId, assetId, targetId);
     }
 
-    private async Task DeliverMediaAvailableAsync(MediaAvailable domainEvent)
+    private Task DeliverMediaAvailableAsync(MediaAvailable domainEvent) => DeliverAsync(domainEvent);
+
+    private async Task DeliverAsync<TEvent>(TEvent domainEvent)
+        where TEvent : IDomainEvent
     {
         await using var scope = _provider.CreateAsyncScope();
-        foreach (var handler in scope.ServiceProvider.GetServices<IEventHandler<MediaAvailable>>())
+        foreach (var handler in scope.ServiceProvider.GetServices<IEventHandler<TEvent>>())
         {
             await handler.HandleAsync(domainEvent);
         }
+    }
+
+    private async Task<(bool HasAsset, int Episodes)> AvailabilityAsync(Guid workId)
+    {
+        var work = await WorkAsync(workId);
+        return (work.HasAsset, work.AvailableEpisodeCount);
     }
 
     private async Task<Work> WorkAsync(Guid workId)

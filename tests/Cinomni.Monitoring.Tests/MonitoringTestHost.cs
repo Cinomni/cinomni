@@ -34,6 +34,7 @@ internal static class MonitoringTestHost
         // outbox (in the Host, Import registers it). Catalog already registers WorkAdded and
         // SeriesStructureChanged, the other two events Monitoring subscribes to.
         services.AddIntegrationEvent<MediaAvailable>(ImportEventNames.MediaAvailable);
+        services.AddIntegrationEvent<LibraryFileAdopted>(LibraryFolderEventNames.LibraryFileAdopted);
         services.AddIntegrationEvent<UpgradeAssessed>(DecisionEventNames.UpgradeAssessed);
 
         configure?.Invoke(services);
