@@ -53,7 +53,7 @@ public sealed class AttentionNotices(
             await commandQueue.EnqueueAsync(
                 new RaiseNotificationCommand(
                     NotificationKind.NeedsAttention, WorkId: null, Detail: null, dedupKey,
-                    notice.Title, notice.Body, notice.Severity),
+                    Title: notice.Title, Body: notice.Body, Severity: notice.Severity),
                 // A condition that clears and comes back under the same key is a new notice, so the queue must not
                 // remember the last one: the command that raises it ignores a notice that is still there.
                 idempotencyKey: $"notify:{dedupKey}:{clock.GetUtcNow().UtcTicks}",

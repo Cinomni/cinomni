@@ -719,7 +719,7 @@ public sealed class ImportService(
             {
                 logger.LogWarning(
                     "Import job {JobId} refused to replace a file that Cinomni has no record of putting in the library.", job.Id);
-                return false;
+                return (false, null);
             }
 
             recyclePath = FreeRecyclePath(landing.TargetPath, job.CreatedAt);
