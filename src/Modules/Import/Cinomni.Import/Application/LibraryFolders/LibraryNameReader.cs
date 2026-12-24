@@ -145,7 +145,10 @@ public sealed class LibraryNameReader(
         {
             if (LibraryTitles.IsGeneric(own.Key) && own.Year is null && near.Count > 0)
             {
-                name = near[0].Name;
+                // "Films/movie.mkv" and "Disc 2/video.mkv" have no title anywhere; "300/movie.mkv" does.
+                name = near[0].Name.Key is { } shelf && LibraryTitles.IsGeneric(shelf) && !shelf.All(char.IsAsciiDigit)
+                    ? NameParts.None
+                    : near[0].Name;
             }
         }
         else if (LibraryTitles.IsGeneric(own.Key) && own.Year is null)
