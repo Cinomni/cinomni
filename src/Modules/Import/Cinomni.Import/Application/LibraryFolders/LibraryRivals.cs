@@ -136,8 +136,8 @@ public sealed class LibraryRivals(
 
         // What the library has at the very path of this file is this file, under the asset it had before an
         // administrator corrected it. The library lets go of that one a moment later.
-        var root = await dbContext.LibraryRoots.AsNoTracking().FirstAsync(candidate => candidate.Id == file.RootId, cancellationToken);
-        var own = root.FullPathOf(file.RelativePath);
+        var root = await dbContext.LibraryRoots.AsNoTracking().FirstOrDefaultAsync(candidate => candidate.Id == file.RootId, cancellationToken);
+        var own = root?.FullPathOf(file.RelativePath);
         var held = await library.FindFilesOfAssetsAsync(assets, cancellationToken);
         return [.. held.Where(asset => !string.Equals(asset.FullPath, own, StringComparison.Ordinal))];
     }

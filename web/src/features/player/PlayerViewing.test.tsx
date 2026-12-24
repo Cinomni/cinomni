@@ -462,6 +462,43 @@ describe('carrying on where the viewer left off', () => {
     expect(play).toHaveBeenCalledTimes(1)
   })
 
+  it('waits as long as the stream keeps growing, and plays from as near as it got when it stands still', async () => {
+    vi.mocked(playbackApi.start).mockResolvedValue(aRemuxedFilm(0))
+    renderPlayer()
+    const video = await theVideo()
+    vi.useFakeTimers()
+    // A seek that ends the wait and starts another gives the clock above to the timer as well.
+    fireEvent.change(screen.getByRole('slider', { name: 'Seek' }), { target: { value: '20' } })
+
+    for (let seconds = 1; seconds <= 4; seconds++) {
+      Object.defineProperty(video, 'seekable', { configurable: true, value: { length: 1, start: () => 0, end: () => seconds * 4 } })
+      act(() => {
+        vi.advanceTimersByTime(10_000)
+      })
+    }
+    expect(play).not.toHaveBeenCalled()
+
+    act(() => {
+      vi.advanceTimersByTime(20_000)
+    })
+    expect(play).toHaveBeenCalledTimes(1)
+    expect(video.currentTime).toBe(15)
+  })
+
+  it('resumes a file played as it is even when it does not say how long it is', async () => {
+    vi.mocked(playbackApi.start).mockResolvedValue(aTicket({ resumePositionTicks: 1800 * TICKS }))
+    renderPlayer()
+    const video = await theVideo()
+    Object.defineProperty(video, 'duration', { configurable: true, value: Number.POSITIVE_INFINITY })
+
+    act(() => {
+      video.dispatchEvent(new Event('loadedmetadata'))
+    })
+
+    expect(video.currentTime).toBe(1800)
+    expect(play).toHaveBeenCalled()
+  })
+
   it('opens the stream again further on instead of waiting for a long way to be copied', async () => {
     vi.mocked(playbackApi.start).mockResolvedValue(aRemuxedFilm(1794))
     renderPlayer()

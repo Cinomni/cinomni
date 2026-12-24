@@ -144,6 +144,34 @@ public static class FfmpegCommand
     /// </summary>
     internal const double PastKeyframeSeconds = 0.2;
 
+    /// <summary>
+    /// What a copied picture needs to be playable from where the stream begins. Many films have open groups
+    /// of pictures: every keyframe but the first is followed by frames shown before it, which refer to the
+    /// group before.
+    /// </summary>
+    private static List<string> CopyFilters(TranscodeRequest request)
+    {
+        var filters = new List<string>();
+        if (Copies(request, "h264") && !request.Fmp4Segments)
+        {
+            // What a decoder needs to begin is written before every keyframe. FFmpeg writes it only before
+            // the kind such a film has one of, at its start: a stream begun elsewhere could not be read.
+            filters.AddRange(["h264_mp4toannexb", "dump_extra=freq=keyframe"]);
+        }
+
+        if (request.StartSeconds > 0)
+        {
+            // The frames shown before the keyframe the stream begins with refer to pictures it does not
+            // hold. FFmpeg conceals them; a browser stops at the first with a decoding error.
+            filters.Add(@"noise=drop='lt(pts\,startpts)'");
+        }
+
+        return filters;
+    }
+
+    private static bool Copies(TranscodeRequest request, string codec) =>
+        string.Equals(request.CopiedVideo, codec, StringComparison.OrdinalIgnoreCase);
+
     private static int RoundUpToEven(int value) => value + (value & 1);
 
     private static int RoundDownToEven(int value) => value - (value & 1);
@@ -265,7 +293,13 @@ public static class FfmpegCommand
         if (copy)
         {
             args.AddRange(["-map", "0:v:0", "-c:v", "copy"]);
-            if (request.CopiesHevc)
+            var filters = CopyFilters(request);
+            if (filters.Count > 0)
+            {
+                args.AddRange(["-bsf:v", string.Join(',', filters)]);
+            }
+
+            if (Copies(request, "hevc"))
             {
                 args.AddRange(["-tag:v", "hvc1"]);
             }

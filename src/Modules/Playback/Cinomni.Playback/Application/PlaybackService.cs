@@ -140,14 +140,19 @@ public sealed partial class PlaybackService(
                     new Error(PlaybackErrors.Preparing, PlaybackFailureExplainer.Preparing(plan, preparing)));
             }
         }
+        var durationTicks = DurationTicksOf(version, progress);
         var resumePosition = preferences?.StartPositionTicks is { } start
             ? Math.Max(0, start)
             : progress is { Resumable: true } ? progress.PositionTicks : 0;
-        var durationTicks = DurationTicksOf(version, progress);
+        if (durationTicks is { } runtime)
+        {
+            // A place past the end is one no stream ever reaches, and the player would wait for it.
+            resumePosition = Math.Min(resumePosition, runtime - Math.Min(TimeSpan.TicksPerSecond, runtime / 100));
+        }
 
-        var streamOffset = NearTheEnd(resumePosition, durationTicks)
-            ? 0
-            : await StreamOffsetAsync(plan.Method, version.FullPath, resumePosition, cancellationToken);
+
+        var streamOffset = await StreamOffsetAsync(
+            plan.Method, version.FullPath, NoLaterThanTheLastPart(resumePosition, durationTicks), cancellationToken);
 
         var session = PlaybackSession.Create(
             userId, assetId, asset.Asset.WorkId, version.Id.Value, version.FullPath, ContainerOf(version.FullPath),
@@ -413,7 +418,7 @@ public sealed partial class PlaybackService(
                     // A browser plays HEVC only from fragmented MP4 — a conversion to it, or a copy of it.
                     // So it does a copy of AV1 or VP9.
                     Fmp4Segments = hevcOut || (copy && StreamFormat.NeedsFragmentedMp4(source.VideoCodec)),
-                    CopiesHevc = copy && string.Equals(source.VideoCodec, "hevc", StringComparison.OrdinalIgnoreCase),
+                    CopiedVideo = copy ? source.VideoCodec : null,
                     Tuning = EncodeTuning.From(transcoding.Current),
                     // Never on a copy: there is no frame to crop when the video is not decoded.
                     Crop = copy ? null : plan.StreamCrop,
@@ -545,7 +550,6 @@ public sealed partial class PlaybackService(
         return progress is { DurationTicks: > 0 } ? progress.DurationTicks : null;
     }
 
-    /// <summary>A start this close to the end would convert nothing worth watching; the stream starts at zero instead.</summary>
     /// <summary>
     /// How far into the file the stream begins. A conversion starts exactly at the viewer's place. A
     /// repackage starts at the keyframe before it, because it copies the picture; without that, the player
@@ -566,8 +570,15 @@ public sealed partial class PlaybackService(
                 : 0;
     }
 
-    private static bool NearTheEnd(long positionTicks, long? durationTicks) =>
-        durationTicks is { } duration && positionTicks >= duration - TimeSpan.FromSeconds(30).Ticks;
+    /// <summary>
+    /// A runtime on record can be a little longer than the file, and a stream asked to begin after its last
+    /// frame has nothing in it and fails to start. So none begins in the last half minute: the player seeks
+    /// the rest of the way, which takes a moment. Beginning at zero instead made it wait for the whole film.
+    /// </summary>
+    private static long NoLaterThanTheLastPart(long positionTicks, long? durationTicks) =>
+        durationTicks is { } duration
+            ? Math.Min(positionTicks, Math.Max(0, duration - TimeSpan.FromSeconds(30).Ticks))
+            : positionTicks;
 
     private static MediaVersionSummary PrimaryVersion(MediaAssetDetail asset) =>
         asset.Versions.FirstOrDefault(v => v.Id == asset.Asset.PrimaryVersionId) ?? asset.Versions[0];

@@ -56,8 +56,11 @@ public sealed record TranscodeRequest(
 
     public bool Fmp4Segments { get; init; }
 
-    /// <summary>A copied video is HEVC, which a browser only plays under the <c>hvc1</c> tag. No other codec may carry it.</summary>
-    public bool CopiesHevc { get; init; }
+    /// <summary>
+    /// What a copied video is, since each codec needs something of its own in the stream; null when it is
+    /// converted or not known. Compared with the names it knows, never put in an argument.
+    /// </summary>
+    public string? CopiedVideo { get; init; }
 
     /// <summary>
     /// The picture inside black bars the file carries, to crop the frame to before anything else, and the

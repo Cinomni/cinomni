@@ -35,6 +35,9 @@ const HIDE_CONTROLS_MS = 3_000
  * the conversion again from there.
  */
 const WAIT_FOR_CONVERSION_SECONDS = 30
+/** How often a stream that is waited for is asked how far it has got, and how long it may stand still. */
+const RESUME_POLL_MS = 500
+const RESUME_PATIENCE_MS = 15_000
 const SUBTITLE_SIZE_KEY = 'cinomni.player.subtitleSize'
 
 function readSubtitleSize(): SubtitleSize {
@@ -180,12 +183,33 @@ export function VideoStage({
     const element = videoRef.current
     const target = pendingSeek.current
     if (!element || target === null) return
-    const ready = ticket.method === 'DirectPlay' ? Number.isFinite(element.duration) : seekableEnd(element) >= target
+    // A file that states no length has an endless one, and can be sought all the same.
+    const ready = ticket.method === 'DirectPlay' ? !Number.isNaN(element.duration) : seekableEnd(element) >= target
     if (!ready) return
     pendingSeek.current = null
     if (ticket.method !== 'DirectPlay' || target < element.duration - 5) element.currentTime = target
     finishResuming()
   }, [ticket.method, finishResuming])
+
+  // The element's events say when there is more, but a browser may load nothing more until it plays, and a
+  // file can end before the length on record. A stream that stands still is played from as near as it got.
+  useEffect(() => {
+    if (resuming === null) return
+    let furthest = 0
+    let waited = 0
+    const timer = window.setInterval(() => {
+      applyPendingSeek()
+      const element = videoRef.current
+      if (!element || resumingRef.current === null) return
+      const reached = seekableEnd(element)
+      waited = reached > furthest ? 0 : waited + RESUME_POLL_MS
+      furthest = Math.max(furthest, reached)
+      if (reached === 0 || waited < RESUME_PATIENCE_MS) return
+      element.currentTime = Math.max(0, reached - 1)
+      finishResuming()
+    }, RESUME_POLL_MS)
+    return () => window.clearInterval(timer)
+  }, [resuming, applyPendingSeek, finishResuming])
 
   // Attach the source: native file for Direct Play, hls.js (with bearer auth) for HLS. hls.js is a
   // large dependency, so it is loaded lazily and only when a session actually needs it.

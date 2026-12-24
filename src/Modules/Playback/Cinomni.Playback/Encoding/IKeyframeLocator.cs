@@ -15,7 +15,8 @@ public interface IKeyframeLocator
 {
     /// <summary>
     /// The time of the last keyframe at or before <paramref name="seconds"/>, both counted from the start
-    /// of the file, or null when it cannot be told.
+    /// of the file, or null when it cannot be told. A file whose clock does not start at exactly zero can
+    /// put it a fraction of a second after.
     /// </summary>
     Task<double?> BeforeAsync(string path, double seconds, CancellationToken cancellationToken = default);
 }
@@ -122,7 +123,7 @@ public sealed class FfprobeKeyframeLocator(FfmpegEncoderOptions options, ILogger
         }
 
         var keyframe = time - zero;
-        return keyframe >= 0 && keyframe <= seconds ? keyframe : null;
+        return keyframe >= 0 && keyframe <= seconds + LatestStart ? keyframe : null;
     }
 
     private static double? Number(JsonElement element, string name) =>

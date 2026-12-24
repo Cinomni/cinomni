@@ -129,9 +129,7 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
 
     [Theory]
     [InlineData(600, null)]
-    // Already at the start, and near enough to the end to be a new viewing: nothing to look for.
-    [InlineData(0, 0.0)]
-    [InlineData(7190, 7185.0)]
+    [InlineData(0, 0.0)] // already at the start: nothing to look for
     public async Task A_repackage_that_cannot_start_part_way_starts_at_the_beginning(int place, double? keyframe)
     {
         var assetId = await RegisterAsync();
@@ -144,6 +142,23 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
         Assert.Equal(PlaybackMethod.Remux, ticket.Method);
         Assert.Equal(0, ticket.Media?.StreamOffsetTicks);
         Assert.Equal(0, Assert.Single(_encoder.Requests).StartSeconds);
+    }
+
+    // Two hours long. Beginning at zero for a place in the last seconds made the viewer wait for the whole
+    // film to be converted; and no stream ever reaches a place past the end.
+    [Theory]
+    [InlineData(7190, 7190)]
+    [InlineData(9000, 7199)]
+    public async Task A_conversion_for_a_place_near_the_end_begins_half_a_minute_before_it(int asked, int place)
+    {
+        var assetId = await RegisterAsync();
+
+        var ticket = await RequestAsync(
+            Uuid7.New(), assetId, new PlaybackPreferences(Quality: "480p", StartPositionTicks: TimeSpan.FromSeconds(asked).Ticks));
+
+        Assert.Equal(TimeSpan.FromSeconds(place).Ticks, ticket.ResumePositionTicks);
+        Assert.Equal(TimeSpan.FromSeconds(7170).Ticks, ticket.Media?.StreamOffsetTicks);
+        Assert.Equal(7170, Assert.Single(_encoder.Requests).StartSeconds);
     }
 
     [Fact]

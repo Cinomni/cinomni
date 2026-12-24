@@ -44,6 +44,9 @@ public sealed class PlaybackPlanner(
     private const string Fail = "fail";
     private const string PictureAreaDecision = "pictureArea";
 
+    /// <summary>7.1: with more, the AAC encoder refuses to start.</summary>
+    private const int MostAacChannels = 8;
+
     public PlaybackPlan Plan(PlaybackSource source, ClientCapability capability, QualityStep? quality = null)
     {
         var options = transcoding.Current;
@@ -160,12 +163,14 @@ public sealed class PlaybackPlanner(
     /// <summary>The channel count converted sound is folded to, or null to keep the source's.</summary>
     private static int? FoldedChannels(PlaybackSource source, TranscodingOptions options, List<string> reasons)
     {
-        if (options.MaxAudioChannels is not { } channels || source.AudioChannels is not { } sourceChannels || sourceChannels <= channels)
+        var channels = Math.Min(options.MaxAudioChannels ?? MostAacChannels, MostAacChannels);
+        if (source.AudioChannels is not { } sourceChannels || sourceChannels <= channels)
         {
             return null;
         }
 
-        reasons.Add($"audio is folded from {sourceChannels} to {channels} channels (server setting)");
+        reasons.Add($"audio is folded from {sourceChannels} to {channels} channels "
+            + (options.MaxAudioChannels == channels ? "(server setting)" : "(the most AAC holds)"));
         return channels;
     }
 

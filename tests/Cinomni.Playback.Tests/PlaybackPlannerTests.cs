@@ -214,6 +214,13 @@ public sealed class PlaybackPlannerTests
         Assert.Null(_planner.Plan(surround with { AudioCodecs = ["aac"] }, Client(containers: ["mp4"])).AudioChannels);
     }
 
+    [Theory]
+    [InlineData(8, null)]
+    [InlineData(10, 8)]
+    public void Converted_sound_never_has_more_channels_than_aac_holds(int source, int? folded) =>
+        Assert.Equal(folded, _planner.Plan(
+            new PlaybackSource("matroska", "h264", 1080, ["dts"], AudioChannels: source), Client(containers: ["mp4"])).AudioChannels);
+
     [Fact]
     public void The_plan_records_a_decision_for_every_property()
     {

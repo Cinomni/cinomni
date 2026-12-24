@@ -42,6 +42,7 @@ public sealed class RemuxStartTests : IDisposable
         var request = new TranscodeRequest(source, output, "copy", "copy", EncoderBackend.Software, false, 1, null, StartSeconds: at)
         {
             Fmp4Segments = segments == "m4s",
+            CopiedVideo = "h264",
         };
         await RunAsync("ffmpeg", [.. FfmpegCommand.Transcode(request, EncoderBackend.Software, 6, "/dev/null")]);
 
@@ -49,6 +50,45 @@ public sealed class RemuxStartTests : IDisposable
         Assert.Equal(
             await FirstFrameAsync("-ss", (at - 0.01).ToString("0.###", CultureInfo.InvariantCulture), "-i", source),
             await FirstFrameAsync("-i", manifest));
+    }
+
+    /// <summary>
+    /// In a film with open groups of pictures only the first keyframe is one a decoder can always begin at,
+    /// and what it needs to begin was written to the stream only there.
+    /// </summary>
+    [FfmpegTheory]
+    [InlineData("mkv", 20)]
+    [InlineData("mp4", 20)]
+    [InlineData("ts", 0)] // stored the way the stream is, and never begun anywhere but at its start
+    public async Task A_film_with_open_groups_of_pictures_can_be_decoded_from_where_the_stream_begins(string container, int start)
+    {
+        var source = Path.Combine(_root, "open." + container);
+        await RunAsync("ffmpeg", "-v", "error", "-nostdin", "-y",
+            "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24", "-t", "40", "-c:v", "libx264",
+            "-x264opts", "open-gop=1:keyint=48:min-keyint=48:bframes=3", "-pix_fmt", "yuv420p", source);
+        var output = Path.Combine(_root, "open-out");
+        Directory.CreateDirectory(output);
+        var request = new TranscodeRequest(source, output, "copy", "copy", EncoderBackend.Software, false, null, null, StartSeconds: start)
+        {
+            CopiedVideo = "h264",
+        };
+        await RunAsync("ffmpeg", [.. FfmpegCommand.Transcode(request, EncoderBackend.Software, 6, "/dev/null")]);
+
+        var frames = await RunAsync(
+            "ffmpeg", "-v", "quiet", "-i", Path.Combine(output, FfmpegCommand.ManifestName), "-map", "0:v:0", "-f", "framemd5", "-");
+
+        // A browser stops with an error at a frame shown before the keyframe the stream begins with: it
+        // refers to pictures that are not there. FFmpeg only conceals it, so it is looked for by its time.
+        var times = (await RunAsync(
+                "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0",
+                Path.Combine(output, "seg_000.ts")))
+            .Split('\n').Select(line => line.Trim(',', ' ', '\r')).Where(line => line.Length > 0)
+            .Select(line => double.Parse(line, CultureInfo.InvariantCulture)).ToList();
+        Assert.Equal(times[0], times.Min());
+
+        // Forty seconds at 24 a second from there on, less the few that depended on the group before.
+        var expected = (40 - start) * 24;
+        Assert.InRange(frames.Split('\n').Count(line => line.Length > 0 && line[0] != '#'), expected - 20, expected + 5);
     }
 
     /// <summary>
@@ -72,6 +112,7 @@ public sealed class RemuxStartTests : IDisposable
         var request = new TranscodeRequest(source, output, "copy", "aac", EncoderBackend.Software, false, 1, null, StartSeconds: at)
         {
             Fmp4Segments = fragmented,
+            CopiedVideo = fragmented ? "av1" : "h264",
         };
         await RunAsync("ffmpeg", [.. FfmpegCommand.Transcode(request, EncoderBackend.Software, 6, "/dev/null")]);
 
@@ -116,6 +157,7 @@ public sealed class RemuxStartTests : IDisposable
     [InlineData("""{"packets":[{"pts_time":"24.024","flags":"K__"}],"format":{"start_time":"0.000000"}}""", 24.024)]
     [InlineData("""{"packets":[{"pts_time":"24.024","flags":"K__"}],"format":{"start_time":"0.024000"}}""", 24.0)]
     [InlineData("""{"packets":[{"pts_time":"24.024","flags":"___"}],"format":{"start_time":"0.000000"}}""", null)]
+    [InlineData("""{"packets":[{"pts_time":"27.29","flags":"K__"}],"format":{"start_time":"-0.021000"}}""", 27.311)]
     [InlineData("""{"packets":[{"pts_time":"28.028","flags":"K__"}],"format":{"start_time":"0.000000"}}""", null)]
     [InlineData("""{"packets":[{"pts_time":"N/A","flags":"K__"}],"format":{"start_time":"0.000000"}}""", null)]
     [InlineData("""{"packets":[{"pts_time":"24.024","flags":"K__"}],"format":{}}""", null)]
