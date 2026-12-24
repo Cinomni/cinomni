@@ -1,4 +1,5 @@
-import { NavLink, Outlet } from 'react-router'
+import { useEffect } from 'react'
+import { NavLink, Outlet, useLocation } from 'react-router'
 import { RequireAdmin } from '@/components/RequireAdmin'
 import { PageHeader } from '@/components/PageHeader'
 import { cn } from '@/lib/cn'
@@ -56,6 +57,17 @@ function sectionClass({ isActive }: { isActive: boolean }): string {
  */
 export function ConsoleLayout() {
   const { ref: stripRef, atStart, atEnd } = useScrollEdges<HTMLDivElement>()
+  const { pathname } = useLocation()
+
+  // On a phone the strip opened at its start whichever section was open, so the last ones never showed
+  // where one is. Only the strip moves: scrolling the element into view would move the page as well.
+  useEffect(() => {
+    const strip = stripRef.current
+    const current = strip?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!strip || !current) return
+    const offset = current.getBoundingClientRect().left - strip.getBoundingClientRect().left
+    strip.scrollLeft += offset - (strip.clientWidth - current.clientWidth) / 2
+  }, [pathname, stripRef])
 
   return (
     <RequireAdmin>
