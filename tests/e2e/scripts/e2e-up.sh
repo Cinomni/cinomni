@@ -83,12 +83,12 @@ bash "$here/make-fixtures.sh" "$base/fixtures" >/dev/null
 # mistyped variable away from somebody's media.
 marker="$base/.cinomni-e2e"
 if [ "$reset" = "1" ] && [ -f "$marker" ]; then
-  for folder in library downloads transcodes prepared backups media; do
+  for folder in library downloads transcodes prepared backups media trees; do
     [ -d "$base/$folder" ] && find "$base/$folder" -mindepth 1 -delete
   done
 fi
 touch "$marker"
-mkdir -p "$base/library" "$base/downloads" "$base/transcodes" "$base/prepared" "$base/backups" "$base/media"
+mkdir -p "$base/library" "$base/downloads" "$base/transcodes" "$base/prepared" "$base/backups" "$base/media" "$base/trees"
 
 # Created when missing, so a developer machine needs only the server running.
 if command -v psql >/dev/null; then

@@ -29,6 +29,28 @@ internal sealed class FakeMetadataSource(string name, MetadataMediaKind kind, Pr
         return Task.FromResult<IReadOnlyList<ProviderMetadataCandidate>>(hits);
     }
 
+    public bool CanLookUp(string idProvider, MetadataMediaKind requested) =>
+        requested == kind && string.Equals(idProvider, name, StringComparison.OrdinalIgnoreCase);
+
+    // Answers for an id the way a provider does: empty when it knows no such id, null when it cannot answer.
+    public Task<IReadOnlyList<ProviderMetadataCandidate>?> LookupAsync(
+        string idProvider,
+        string value,
+        MetadataMediaKind requested,
+        CancellationToken cancellationToken = default)
+    {
+        if (provider.IsDown)
+        {
+            return Task.FromResult<IReadOnlyList<ProviderMetadataCandidate>?>(null);
+        }
+
+        var hits = World.Titles
+            .Where(t => t.IsSeries == (kind == MetadataMediaKind.Series) && t.ExternalId == value)
+            .Select(t => new ProviderMetadataCandidate(t.ExternalId, t.Name, t.Year, "A synthetic title."))
+            .ToList();
+        return Task.FromResult<IReadOnlyList<ProviderMetadataCandidate>?>(hits);
+    }
+
     public Task<ProviderMetadataResult?> FetchAsync(
         string externalId,
         MetadataMediaKind requested,

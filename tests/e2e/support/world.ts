@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test'
-import { copyFile, mkdir } from 'node:fs/promises'
+import { copyFile, mkdir, readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { Api } from './api'
 import { e2eDir, newSecret, sql } from './env'
@@ -228,9 +229,9 @@ export async function adoptOwnMovie(api: Api, folder: string, fixture: string, t
 }
 
 /** Removes every work of this name, files included, so a journey starts from a title nobody has touched. */
-export async function removeTitle(api: Api, title: string): Promise<void> {
+export async function removeTitle(api: Api, title: string, deleteFiles = true): Promise<void> {
   const works = (await api.get<Work[]>('/api/catalog/works')).filter((w) => w.title === title)
-  for (const work of works) await api.request('DELETE', `/api/catalog/works/${work.id}?deleteFiles=true`)
+  for (const work of works) await api.request('DELETE', `/api/catalog/works/${work.id}?deleteFiles=${deleteFiles}`)
 }
 
 /** An account of the household, made through the administrator's own API, with a name no other run or journey shares. */
@@ -239,4 +240,60 @@ export async function createMember(api: Api, prefix: string): Promise<{ id: stri
   const password = newSecret()
   const created = await api.post<{ userId: string }>('/api/identity/users', { username, password, role: 'Member' })
   return { id: created.userId, username, password }
+}
+
+export interface LibraryRoot {
+  id: string
+  name: string
+  path: string
+}
+
+export interface LibraryFile {
+  id: string
+  state: string
+  path: string
+  reason: string | null
+  match: { title: string; year: number | null; workId: string | null; locked: boolean } | null
+}
+
+/**
+ * Lays out a small tree of the household's own files under a folder of this run, copying generated
+ * fixtures to the names given (relative paths). The folder lives beside the managed ones and never inside them.
+ */
+export async function makeTree(name: string, files: Record<string, string>): Promise<string> {
+  const root = join(e2eDir, 'trees', name)
+  for (const [relative, fixture] of Object.entries(files)) {
+    const target = join(root, relative)
+    await mkdir(join(target, '..'), { recursive: true })
+    await copyFile(join(e2eDir, 'fixtures', fixture), target)
+  }
+  return root
+}
+
+/** The SHA-256 of every file under the given relative paths, so a journey can show the originals were not touched. */
+export async function hashesOf(root: string, relatives: string[]): Promise<Record<string, string>> {
+  const result: Record<string, string> = {}
+  for (const relative of relatives) {
+    result[relative] = createHash('sha256').update(await readFile(join(root, relative))).digest('hex')
+  }
+  return result
+}
+
+export async function addLibraryRoot(api: Api, name: string, path: string): Promise<LibraryRoot> {
+  return api.post<LibraryRoot>('/api/imports/library/roots', { name, path, autoAdopt: false })
+}
+
+export async function libraryFiles(api: Api, rootId: string): Promise<LibraryFile[]> {
+  return (await api.get<{ items: LibraryFile[] }>(`/api/imports/library/files?rootId=${rootId}&limit=200`)).items
+}
+
+/** Starts a scan of a folder and waits for it to finish. */
+export async function scanAndWait(api: Api, rootId: string): Promise<void> {
+  const scan = await api.post<{ id: string }>(`/api/imports/library/roots/${rootId}/scans`)
+  await expect
+    .poll(async () => (await api.get<{ state: string }>(`/api/imports/library/scans/${scan.id}`)).state, {
+      message: 'the scan to finish',
+      timeout: 60_000,
+    })
+    .toMatch(/Completed|Failed|Cancelled/)
 }
