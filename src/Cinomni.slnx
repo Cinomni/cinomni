@@ -97,4 +97,5 @@
   <Project Path="../tests/Cinomni.LibraryAdoption.Tests/Cinomni.LibraryAdoption.Tests.csproj" />
   <Project Path="../tests/Cinomni.Recovery.Tests/Cinomni.Recovery.Tests.csproj" />
   <Project Path="../tests/Cinomni.E2E.Host/Cinomni.E2E.Host.csproj" />
+  <Project Path="../tests/Cinomni.Perf/Cinomni.Perf.csproj" />
 </Solution>
