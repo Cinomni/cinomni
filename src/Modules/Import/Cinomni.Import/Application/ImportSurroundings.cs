@@ -56,7 +56,9 @@ public sealed class ImportSurroundings(
             return obstacle;
         }
 
-        return libraryVerdict.Allowed ? null : StorageLow;
+        // Below the floor is no obstacle here: a hard link needs no room, and a copy asks for its own bytes
+        // before it is made.
+        return null;
     }
 
     /// <summary>

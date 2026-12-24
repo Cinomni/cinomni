@@ -41,6 +41,7 @@ public sealed class LateImportTests : IAsyncLifetime
     {
         // Arrange
         var download = await _scenario.FilmArrivesAsync();
+        _scenario.Files.FallsBackToCopy = true;
         _scenario.Storage.Free[StorageArea.Library] = 10;
         await _scenario.FinishAsync(download);
 
@@ -78,6 +79,7 @@ public sealed class LateImportTests : IAsyncLifetime
     public async Task The_same_news_twice_and_news_from_before_attempts_were_named_change_nothing_more()
     {
         var download = await _scenario.FilmArrivesAsync();
+        _scenario.Files.FallsBackToCopy = true;
         _scenario.Storage.Free[StorageArea.Library] = 10;
         await _scenario.FinishAsync(download);
         var command = new StandDownImportsCommand(download.IntentId, AttemptId: null, _scenario.Clock.Now);
@@ -112,6 +114,7 @@ public sealed class LateImportTests : IAsyncLifetime
         var download = await _scenario.FilmArrivesAsync();
         var (otherIntent, otherAttempt) = (Uuid7.New(), Uuid7.New());
         _downloads.Serve(download.DownloadTaskId, (download.IntentId, download.AttemptId), (otherIntent, otherAttempt));
+        _scenario.Files.FallsBackToCopy = true;
         _scenario.Storage.Free[StorageArea.Library] = 10;
         await _scenario.FinishAsync(download);
         await _scenario.EnqueueAsync(new StandDownImportsCommand(download.IntentId, download.AttemptId, _scenario.Clock.Now));

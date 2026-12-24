@@ -573,21 +573,27 @@ public sealed class ImportJob
     /// Pending, Unmatched or Rejected → Pending: an administrator asked for another try. Everything the
     /// job had counted against itself is forgotten, and it no longer matters whether its goal moved on.
     /// </summary>
-    public void RetryByHand(DateTimeOffset now)
+    /// <param name="now">When it is carried out.</param>
+    /// <param name="requestedAt">
+    /// When it was asked for, which is what its line in the history says: actions are ordered by when
+    /// they were asked for, and not by when the worker got to them.
+    /// </param>
+    public void RetryByHand(DateTimeOffset now, DateTimeOffset? requestedAt = null)
     {
         if (!CanRetry)
         {
             throw new InvalidOperationException($"Import job {Id} is {State} and cannot be tried again.");
         }
 
-        ReopenByHand(RetriedByHand, now, null);
+        ReopenByHand(RetriedByHand, now, null, requestedAt);
     }
 
     /// <summary>
     /// → Pending, with what an administrator said each of the named files is. They are imported as that
     /// from now on, whatever their names say.
     /// </summary>
-    public void RematchByHand(IReadOnlyDictionary<int, ChosenUnits> chosen, DateTimeOffset now)
+    public void RematchByHand(
+        IReadOnlyDictionary<int, ChosenUnits> chosen, DateTimeOffset now, DateTimeOffset? requestedAt = null)
     {
         if (!CanRematch || chosen.Count == 0 || chosen.Keys.Any(seq => !Matches.Any(m => m.Seq == seq && !m.IsSettled)))
         {
@@ -602,7 +608,7 @@ public sealed class ImportJob
             }
         }
 
-        ReopenByHand(RematchedByHand, now, chosen.Count == 1 ? "1 file" : $"{chosen.Count} files");
+        ReopenByHand(RematchedByHand, now, chosen.Count == 1 ? "1 file" : $"{chosen.Count} files", requestedAt);
     }
 
     /// <summary>
@@ -610,7 +616,7 @@ public sealed class ImportJob
     /// tried again by itself. One already discarded can be again, to delete the files that were kept.
     /// </summary>
     /// <param name="withFiles">Whether the downloaded files go too, which leaves nothing to retry.</param>
-    public void DiscardByHand(bool withFiles, DateTimeOffset now)
+    public void DiscardByHand(bool withFiles, DateTimeOffset now, DateTimeOffset? requestedAt = null)
     {
         if (!CanDiscard)
         {
@@ -619,15 +625,15 @@ public sealed class ImportJob
 
         const string reason = "An administrator discarded this import.";
         FilesDiscarded = withFiles;
-        RecordTransition(ImportJobState.Rejected, DiscardedByHand, now, withFiles ? "with its files" : "files kept");
+        RecordTransition(ImportJobState.Rejected, DiscardedByHand, now, withFiles ? "with its files" : "files kept", requestedAt);
         Explain(new Failure(reason, Fault.Manual, ImportReasons.Discarded));
     }
 
-    private void ReopenByHand(string trigger, DateTimeOffset now, string? note)
+    private void ReopenByHand(string trigger, DateTimeOffset now, string? note, DateTimeOffset? requestedAt)
     {
         DrivenByHand = true;
         RecoveryAttempts = 0;
-        RecordTransition(ImportJobState.Pending, trigger, now, note);
+        RecordTransition(ImportJobState.Pending, trigger, now, note, requestedAt);
         StartOver();
         HandOut(now);
     }
@@ -752,7 +758,8 @@ public sealed class ImportJob
     /// </summary>
     private int NextSeq() => History.Count == 0 ? 0 : History.Max(h => h.Seq) + 1;
 
-    private void RecordTransition(ImportJobState to, string trigger, DateTimeOffset now, string? note)
+    private void RecordTransition(
+        ImportJobState to, string trigger, DateTimeOffset now, string? note, DateTimeOffset? lineAt = null)
     {
         var seq = NextSeq();
         History.Add(new ImportHistoryRecord
@@ -762,7 +769,7 @@ public sealed class ImportJob
             FromState = State,
             ToState = to,
             Trigger = Text.Truncate(trigger, TriggerMaxLength)!,
-            OccurredAt = now,
+            OccurredAt = lineAt ?? now,
             Note = Text.Truncate(note, NoteMaxLength),
         });
         State = to;

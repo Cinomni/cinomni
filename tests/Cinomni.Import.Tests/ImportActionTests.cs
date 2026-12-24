@@ -79,6 +79,7 @@ public sealed class ImportActionTests : IAsyncLifetime
     public async Task A_retry_ends_a_wait_early()
     {
         var download = await _scenario.FilmArrivesAsync();
+        _scenario.Files.FallsBackToCopy = true;
         _scenario.Storage.Free[StorageArea.Library] = 10;
         await _scenario.FinishAsync(download);
         await _scenario.PassAsync(TimeSpan.FromHours(1));
@@ -214,13 +215,13 @@ public sealed class ImportActionTests : IAsyncLifetime
     public async Task Discarding_a_waiting_import_ends_it_and_blames_nobody(bool deleteFiles)
     {
         var download = await _scenario.FilmArrivesAsync();
-        _scenario.Storage.Free[StorageArea.Library] = 10;
+        _scenario.Files.MissingRoots.Add(ImportScenario.LibraryRoot);
         await _scenario.FinishAsync(download);
         var job = await _scenario.JobAsync(download);
 
         await _scenario.AskAsync(a => a.RequestDiscardAsync(job.Id, deleteFiles, Admin));
         await _scenario.DrainAsync();
-        _scenario.Storage.Free[StorageArea.Library] = long.MaxValue / 2;
+        _scenario.Files.MissingRoots.Clear();
         await _scenario.PassAsync(TimeSpan.FromHours(2));
 
         // The goal is told it was a person, so the release is neither excluded nor counted.
@@ -326,5 +327,49 @@ public sealed class ImportActionTests : IAsyncLifetime
         Assert.DoesNotContain(ended.History, h => h.Trigger == ImportJob.RematchedByHand);
         Assert.Single(ended.History, h => h.Trigger == ImportJob.DiscardedByHand);
         Assert.Single(_scenario.Events<ImportDiscarded>());
+    }
+
+    [Fact]
+    public async Task Actions_are_ordered_by_when_they_were_asked_for_and_not_by_when_they_ran()
+    {
+        // Arrange — an import that keeps failing, with a retry asked for and a discard asked for a minute
+        // later, both before the worker gets to either.
+        var download = await _scenario.FilmArrivesAsync();
+        _scenario.Probe.Fail = true;
+        await _scenario.FinishAsync(download);
+        var job = await _scenario.JobAsync(download);
+        Assert.True((await _scenario.AskAsync(a => a.RequestRetryAsync(job.Id, Admin))).IsSuccess);
+        _scenario.Clock.Now += TimeSpan.FromMinutes(1);
+        Assert.True((await _scenario.AskAsync(a => a.RequestDiscardAsync(job.Id, deleteFiles: false, Admin))).IsSuccess);
+
+        // Act — the worker comes much later.
+        _scenario.Clock.Now += TimeSpan.FromMinutes(30);
+        await _scenario.DrainAsync();
+
+        // Assert — both were carried out in the order they were asked for, and the job ends discarded.
+        var ended = await _scenario.JobAsync(download);
+        Assert.Equal(ImportJobState.Rejected, ended.State);
+        Assert.Equal(ImportReasons.Discarded, ended.ReasonCode);
+        Assert.Single(ended.History, h => h.Trigger == ImportJob.RetriedByHand);
+        Assert.Single(ended.History, h => h.Trigger == ImportJob.DiscardedByHand);
+    }
+
+    [Fact]
+    public async Task A_retry_asked_for_after_a_rematch_still_waiting_is_not_dropped()
+    {
+        var download = await _scenario.FilmArrivesAsync();
+        _scenario.Probe.Fail = true;
+        await _scenario.FinishAsync(download);
+        var job = await _scenario.JobAsync(download);
+        await _scenario.AskAsync(a => a.RequestRematchAsync(job.Id, [new RematchedFile(0, [download.WorkId])], Admin));
+        _scenario.Clock.Now += TimeSpan.FromSeconds(5);
+        await _scenario.AskAsync(a => a.RequestRetryAsync(job.Id, Admin));
+
+        _scenario.Clock.Now += TimeSpan.FromMinutes(10);
+        await _scenario.DrainAsync();
+
+        var ended = await _scenario.JobAsync(download);
+        Assert.Single(ended.History, h => h.Trigger == ImportJob.RematchedByHand);
+        Assert.Single(ended.History, h => h.Trigger == ImportJob.RetriedByHand);
     }
 }

@@ -82,7 +82,7 @@ public sealed class WaitingImportTests : IAsyncLifetime
     public async Task The_wait_grows_to_an_hour_and_the_history_tells_it_once()
     {
         var download = await _scenario.FilmArrivesAsync();
-        Break("library full");
+        Break("library away");
         await _scenario.FinishAsync(download);
 
         for (var round = 0; round < 12; round++)
@@ -116,6 +116,22 @@ public sealed class WaitingImportTests : IAsyncLifetime
         var told = Assert.Single(_scenario.Events<ImportFailed>());
         Assert.Equal((nameof(FailureClass.Environment), ImportReasons.LibraryUnavailable), (told.FailureClass, told.Code));
         Assert.NotEqual(IntentState.Importing, await _scenario.GoalStateAsync(download));
+    }
+
+    [Fact]
+    public async Task A_hard_link_lands_on_a_library_disk_below_its_floor()
+    {
+        // Arrange — the library disk is below its floor, and the download is on the same disk.
+        var download = await _scenario.FilmArrivesAsync();
+        _scenario.Storage.Free[StorageArea.Library] = 10;
+
+        // Act
+        await _scenario.FinishAsync(download);
+
+        // Assert — a link takes no bytes, so it is made and nothing waits.
+        var done = await _scenario.JobAsync(download);
+        Assert.Equal(ImportJobState.Registered, done.State);
+        Assert.Single(_scenario.Files.Linked);
     }
 
     [Fact]
@@ -386,6 +402,7 @@ public sealed class WaitingImportTests : IAsyncLifetime
                 _scenario.Files.EmptyRoots.Add(ImportScenario.StagingRoot);
                 break;
             case "library full":
+                _scenario.Files.FallsBackToCopy = true;
                 _scenario.Storage.Free[StorageArea.Library] = 10;
                 break;
             default:

@@ -111,7 +111,7 @@ public sealed class ImportActions(
         }
 
         var historyBefore = job.History.Count;
-        job.RetryByHand(clock.GetUtcNow());
+        job.RetryByHand(clock.GetUtcNow(), command.RequestedAt);
         await DriveAgainAsync(job, historyBefore, cancellationToken);
     }
 
@@ -130,7 +130,7 @@ public sealed class ImportActions(
         }
 
         var historyBefore = job.History.Count;
-        job.RematchByHand(choice.Value, clock.GetUtcNow());
+        job.RematchByHand(choice.Value, clock.GetUtcNow(), command.RequestedAt);
         await DriveAgainAsync(job, historyBefore, cancellationToken);
     }
 
@@ -145,7 +145,7 @@ public sealed class ImportActions(
         // when it did.
         var goalWaits = job.State is ImportJobState.Pending;
         var historyBefore = job.History.Count;
-        job.DiscardByHand(command.DeleteFiles, clock.GetUtcNow());
+        job.DiscardByHand(command.DeleteFiles, clock.GetUtcNow(), command.RequestedAt);
         await unitOfWork.ExecuteAsync(async token =>
         {
             dbContext.History.AddRange(job.History.Skip(historyBefore));
@@ -215,11 +215,16 @@ public sealed class ImportActions(
     }
 
     /// <summary>
-    /// Whether an administrator's action that was carried out after this one was asked for is already on the
-    /// job: this very one, delivered twice, or a later one that must not be undone.
+    /// Whether an administrator's action that was asked for at this moment or later is already on the job:
+    /// this very one, delivered twice, or a later one that must not be undone. Their lines in the history
+    /// say when they were asked for, so an earlier request carried out late is not mistaken for a later one.
     /// </summary>
-    private static bool IsSuperseded(ImportJob job, DateTimeOffset requestedAt) =>
-        job.History.Any(line => ByHand.Contains(line.Trigger) && line.OccurredAt > requestedAt);
+    private static bool IsSuperseded(ImportJob job, DateTimeOffset requestedAt)
+    {
+        // The database keeps microseconds; the request carries the full tick.
+        var asked = requestedAt.AddTicks(-(requestedAt.Ticks % (TimeSpan.TicksPerMillisecond / 1000)));
+        return job.History.Any(line => ByHand.Contains(line.Trigger) && line.OccurredAt >= asked);
+    }
 
     private async Task DriveAgainAsync(ImportJob job, int historyBefore, CancellationToken cancellationToken)
     {
