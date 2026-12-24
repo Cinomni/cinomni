@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, SESSION_EXPIRED_EVENT, UNREADABLE_RESPONSE, api, postOnUnload } from './api'
+import { ApiError, errorMessage, SESSION_EXPIRED_EVENT, UNREADABLE_RESPONSE, api, postOnUnload } from './api'
 import { tokenStore } from './token'
 
 /** A fetch that answers once with the given status and body. */
@@ -137,5 +137,20 @@ describe('api 401 on a token another tab replaced', () => {
 
     expect(expired).toBe(0)
     expect(tokenStore.get()).toBe('a-newer-token')
+  })
+})
+
+describe('errorMessage', () => {
+  // What Chromium, Firefox and Safari say when nobody answers.
+  it.each(['Failed to fetch', 'NetworkError when attempting to fetch resource.', 'Load failed'])(
+    'says that the server does not answer instead of "%s"',
+    (words) => {
+      expect(errorMessage(new TypeError(words))).toMatch(/Cinomni does not answer/)
+    },
+  )
+
+  it('keeps the words of any other failure', () => {
+    expect(errorMessage(new TypeError('x is not a function'))).toBe('x is not a function')
+    expect(errorMessage(new ApiError(409, 'a.code', 'Said by the server.'))).toBe('Said by the server.')
   })
 })

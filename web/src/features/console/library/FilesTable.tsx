@@ -295,9 +295,11 @@ export function FilesTable({ root }: { root: LibraryRoot }) {
           description={
             debounced || state
               ? 'Change the filter or the search to see more.'
-              : root.lastScan
-                ? 'The last scan found no video files in this folder.'
-                : 'Scan the folder to see what is in it.'
+              : root.lastScan?.state === 'Queued' || root.lastScan?.state === 'Running'
+                ? 'The folder is being read. What is found shows up here.'
+                : root.lastScan
+                  ? 'The last scan found no video files in this folder.'
+                  : 'Scan the folder to see what is in it.'
           }
         />
       ) : (

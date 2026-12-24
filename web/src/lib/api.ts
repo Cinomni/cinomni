@@ -26,8 +26,14 @@ export const SESSION_EXPIRED_EVENT = 'cinomni:session-expired'
  */
 export function errorMessage(error: unknown, fallback = 'The request failed.'): string {
   if (error instanceof ApiError) return error.message
+  if (isUnreachable(error)) return 'Cinomni does not answer. This page reads again by itself once it does.'
   if (error instanceof Error) return error.message
   return fallback
+}
+
+/** A request that got no answer at all: each browser engine has its own words for it, and none are for a person. */
+function isUnreachable(error: unknown): boolean {
+  return error instanceof TypeError && /^(failed to fetch|networkerror when attempting|load failed)/i.test(error.message)
 }
 
 interface ErrorEnvelope {

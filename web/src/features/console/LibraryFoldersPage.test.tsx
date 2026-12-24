@@ -196,6 +196,18 @@ describe('LibraryFoldersPage', () => {
     expect(libraryFoldersApi.cancelScan).toHaveBeenCalledWith('scan-1')
   })
 
+  it('does_not_say_a_folder_holds_no_video_while_it_is_still_being_read', async () => {
+    vi.mocked(libraryFoldersApi.roots).mockResolvedValue([
+      aRoot({ lastScan: aScan({ state: 'Running', phase: 'Reading', expected: null, seen: 0, finishedAt: null }) }),
+    ])
+    vi.mocked(libraryFoldersApi.files).mockResolvedValue({ items: [], total: 0, offset: 0, limit: 50, counts: {} } as never)
+
+    renderWithProviders(<LibraryFoldersPage />)
+
+    expect(await screen.findByText(/The folder is being read/)).toBeInTheDocument()
+    expect(screen.queryByText(/found no video files/)).not.toBeInTheDocument()
+  })
+
   it('says_the_files_stay_on_the_disk_when_a_folder_is_removed', async () => {
     // Arrange
     const user = userEvent.setup()
