@@ -333,6 +333,11 @@ public sealed class ImportJob
     public void MarkOperated(DateTimeOffset now)
     {
         RequireState(ImportJobState.Operating, ImportJobState.Probing);
+        foreach (var match in Matches.Where(m => m.State == ImportFileMatchState.Operated))
+        {
+            match.RecordLanding(now);
+        }
+
         var landed = Matches.FirstOrDefault(m => m.IsLanded) ?? Matches.FirstOrDefault(m => m.IsSettled);
         TargetPath = Text.Truncate(landed?.TargetPath, PathMaxLength);
         RecordTransition(ImportJobState.Probing, "Operated", now, TargetPath);

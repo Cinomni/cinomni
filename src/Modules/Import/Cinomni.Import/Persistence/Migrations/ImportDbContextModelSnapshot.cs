@@ -95,6 +95,10 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasColumnType("character varying(128)")
                         .HasColumnName("hash");
 
+                    b.Property<DateTimeOffset?>("LandedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("landed_at");
+
                     b.Property<string>("MediaInfoJson")
                         .HasColumnType("jsonb")
                         .HasColumnName("media_info_json");
@@ -425,6 +429,10 @@ namespace Cinomni.Import.Persistence.Migrations
                     b.Property<DateTimeOffset>("LastSeenAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_seen_at");
+
+                    b.Property<Guid?>("LetGoByWorkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("let_go_by_work_id");
 
                     b.Property<string>("MatchExternalId")
                         .HasMaxLength(100)

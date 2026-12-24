@@ -59,9 +59,10 @@ public sealed class LibraryWorkRelease(ImportDbContext dbContext, IUnitOfWork un
     /// <summary>
     /// What played for the title, or was about to. So is a file that is being deleted with it, whatever was
     /// thought of it: deleting may have to wait for a disk, and a scan that ran meanwhile and found a file
-    /// without a word about it would bring the title back. Its row goes when the file does.
+    /// without a word about it would bring the title back. Its row goes when the file does. One that somebody
+    /// had left out stays that: it was not the title's any more, and is not deleted with it.
     /// </summary>
     private static bool IsLetGo(LibraryFile file, bool filesDeleted) =>
         file.State is LibraryFileState.Registered or LibraryFileState.Adopting or LibraryFileState.Duplicate
-        || (filesDeleted && file.Origin == LibraryFileOrigin.Imported);
+        || (filesDeleted && file.Origin == LibraryFileOrigin.Imported && file.State != LibraryFileState.Ignored);
 }

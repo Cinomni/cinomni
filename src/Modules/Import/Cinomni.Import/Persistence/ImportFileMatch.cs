@@ -49,6 +49,11 @@ public sealed class ImportFileMatch
     /// <summary>Where the file landed in the library (set once its operation verifies).</summary>
     public string? TargetPath { get; private set; }
 
+    /// <summary>
+    /// When it landed. Null on a row an earlier version wrote: its job says roughly when that was.
+    /// </summary>
+    public DateTimeOffset? LandedAt { get; private set; }
+
     /// <summary>The <see cref="FileOperation.Seq"/> planned for this file, if one was planned yet.</summary>
     public int? OperationSeq { get; private set; }
 
@@ -118,9 +123,18 @@ public sealed class ImportFileMatch
             State = ImportFileMatchState.Planned,
         };
 
-    /// <summary>Refreshes the fingerprint of an already-recorded file (a re-drive re-scans the content).</summary>
+    /// <summary>
+    /// Refreshes the fingerprint of an already-recorded file (a re-drive re-scans the content). Not of one that
+    /// is in the library: what landed is what was written down then. The download is as a rule another name of
+    /// the same file, so whoever writes over the one in the library changes it here too.
+    /// </summary>
     public void RefreshFingerprint(long size, string? hash)
     {
+        if (IsSettled)
+        {
+            return;
+        }
+
         Size = size;
         Hash = Text.Truncate(hash, HashMaxLength);
     }
@@ -165,6 +179,9 @@ public sealed class ImportFileMatch
         ReasonCode = null;
         State = ImportFileMatchState.Operated;
     }
+
+    /// <summary>Notes when a file landed that has just been written down as landed.</summary>
+    internal void RecordLanding(DateTimeOffset now) => LandedAt ??= now;
 
     /// <summary>
     /// Planned → AlreadyRegistered: the library already holds this very content, at

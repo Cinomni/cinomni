@@ -67,6 +67,37 @@ public sealed class LibraryFileStateTests
     }
 
     [Fact]
+    public void An_imported_file_is_the_titles_that_has_it_and_nobodys_once_it_is_left_out()
+    {
+        var (title, other) = (Guid.NewGuid(), Guid.NewGuid());
+        var file = LibraryFile.Create(Guid.NewGuid(), "film.mkv", LibraryFileState.Matched, Now);
+        file.Accept(takesOver: false, Now);
+        file.Register(title, [Guid.NewGuid()]);
+        Assert.False(file.IsImportOf(title));
+
+        file.RecordOrigin(LibraryFileOrigin.Imported);
+        Assert.Equal((true, false), (file.IsImportOf(title), file.IsImportOf(other)));
+
+        file.MarkIgnored(LibraryReasons.LeftOut, null);
+        Assert.Equal((title, false), (file.WorkId, file.IsImportOf(title)));
+    }
+
+    [Fact]
+    public void An_imported_file_is_still_the_removed_titles_until_something_else_is_known_of_it()
+    {
+        var title = Guid.NewGuid();
+        var file = LibraryFile.Create(Guid.NewGuid(), "film.mkv", LibraryFileState.NeedsReview, Now);
+        file.RecordOrigin(LibraryFileOrigin.Imported);
+        file.LinkWork(title);
+
+        file.LoseWork("The title was removed.");
+        Assert.Equal((null, title, true), (file.WorkId, file.LetGoByWorkId, file.IsImportOf(title)));
+
+        file.MarkNeedsReview(LibraryReasons.NoCandidate, null);
+        Assert.Equal((null, false), (file.LetGoByWorkId, file.IsImportOf(title)));
+    }
+
+    [Fact]
     public void A_file_that_comes_back_is_what_it_was()
     {
         var file = LibraryFile.Create(Guid.NewGuid(), "film.mkv", LibraryFileState.Matched, Now);

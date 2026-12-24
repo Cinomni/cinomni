@@ -149,6 +149,12 @@ public sealed class LibraryFile
     /// <summary>The catalogue work, once there is one (inter-schema reference, no physical FK).</summary>
     public Guid? WorkId { get; private set; }
 
+    /// <summary>
+    /// The title that was removed and left the file behind, for as long as nothing else is known of it. Null
+    /// on a row an earlier version wrote, which says nothing about whose it was.
+    /// </summary>
+    public Guid? LetGoByWorkId { get; private set; }
+
     public Guid[] UnitIds { get; private set; } = [];
 
     /// <summary>Serialized list of <see cref="LibraryCandidate"/> (jsonb): what a person may choose from.</summary>
@@ -223,6 +229,15 @@ public sealed class LibraryFile
         from == to || Transitions[from].Contains(to);
 
     public bool CanBecome(LibraryFileState state) => CanMove(State, state);
+
+    /// <summary>
+    /// Whether this is a file that Cinomni imported and that is the title's: it plays for it, is a copy of it,
+    /// or was left behind when it was removed. One that somebody gave to another title or left out is not,
+    /// whichever title it was imported for.
+    /// </summary>
+    public bool IsImportOf(Guid workId) =>
+        Origin == LibraryFileOrigin.Imported
+        && ((ReturnsTo ?? State) == LibraryFileState.Ignored ? LetGoByWorkId : WorkId) == workId;
 
     // -- recording what a scan saw ----------------------------------------------------------------
 
@@ -490,6 +505,7 @@ public sealed class LibraryFile
     public void LoseWork(string detail)
     {
         Enter(LibraryFileState.Ignored, LibraryReasons.WorkRemoved, detail);
+        LetGoByWorkId = WorkId;
         StartNewAsset();
         UnlinkWork();
     }
@@ -533,6 +549,7 @@ public sealed class LibraryFile
         DuplicateOfId = null;
         TakesOver = false;
         NextAttemptAt = null;
+        LetGoByWorkId = null;
         if (next != LibraryFileState.Missing)
         {
             MissingSince = null;

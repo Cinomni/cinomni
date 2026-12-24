@@ -67,6 +67,7 @@ public sealed class LibraryFileOrigins(LandedFiles landed, LibraryFileInspector 
     {
         if (work is null)
         {
+            file.LinkWork(held.WorkId);
             LetGo(file, AssetStanding.Removed);
             return;
         }
