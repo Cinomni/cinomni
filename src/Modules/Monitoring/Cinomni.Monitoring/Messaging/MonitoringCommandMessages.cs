@@ -12,6 +12,7 @@ public static class MonitoringCommandNames
     public const string MarkUnitsSatisfied = "monitoring.mark-units-satisfied";
     public const string SetUpgradeWanted = "monitoring.set-upgrade-wanted";
     public const string RemoveWorkTargets = "monitoring.remove-work-targets";
+    public const string SearchTargetAgain = "monitoring.search-target-again";
 }
 
 /// <summary>
@@ -32,6 +33,12 @@ public sealed record ApplyMonitoringPolicyCommand(Guid WorkId, MonitoringMode Mo
 /// Parameterless so the scheduler can instantiate it.
 /// </summary>
 public sealed record EvaluateMissingCommand : ICommand;
+
+/// <summary>
+/// Searches one target again without waiting for its cooldown, because the goal that serves it has
+/// waited out its last failure (⇠ Acquisition's <c>AcquisitionSearchDue</c>).
+/// </summary>
+public sealed record SearchTargetAgainCommand(Guid TargetId) : ICommand;
 
 /// <summary>Deletes the targets of a work removed from the catalog (⇠ Catalog's <c>WorkRemoved</c>).</summary>
 public sealed record RemoveWorkTargetsCommand(Guid WorkId, bool DeleteFiles = false) : ICommand;

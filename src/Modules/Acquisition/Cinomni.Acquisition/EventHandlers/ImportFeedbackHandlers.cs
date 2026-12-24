@@ -15,7 +15,7 @@ public sealed class ImportCompletedHandler(ICommandQueue commandQueue) : IEventH
     public async Task HandleAsync(ImportCompleted domainEvent, CancellationToken cancellationToken = default)
     {
         await commandQueue.EnqueueAsync(
-            new MarkImportedCommand(domainEvent.IntentId),
+            new MarkImportedCommand(domainEvent.IntentId, domainEvent.AttemptId, domainEvent.AssetId),
             idempotencyKey: $"mark-imported:{domainEvent.ImportJobId}",
             cancellationToken);
 
@@ -36,7 +36,8 @@ public sealed class ImportFailedHandler(ICommandQueue commandQueue) : IEventHand
 {
     public async Task HandleAsync(ImportFailed domainEvent, CancellationToken cancellationToken = default) =>
         await commandQueue.EnqueueAsync(
-            new MarkImportFailedCommand(domainEvent.IntentId, domainEvent.Reason),
+            new MarkImportFailedCommand(
+                domainEvent.IntentId, domainEvent.Reason, domainEvent.FailureClass, domainEvent.Code, domainEvent.AttemptId),
             idempotencyKey: $"mark-import-failed:{domainEvent.ImportJobId}",
             cancellationToken);
 }

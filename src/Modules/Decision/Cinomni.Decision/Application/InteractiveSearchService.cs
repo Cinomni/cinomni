@@ -156,7 +156,8 @@ public sealed class InteractiveSearchService(
                 new ReleaseSelected(
                     evaluation.Id, targetId, candidate.Guid, candidate.DownloadUrl,
                     UnitIds: unitIds.Count > 0 ? unitIds : null,
-                    Release: ReleaseInfo.Of(candidate)),
+                    Release: ReleaseInfo.Of(candidate),
+                    ChosenByHand: true),
                 token);
         }, cancellationToken);
 

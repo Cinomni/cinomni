@@ -18,7 +18,7 @@ namespace Cinomni.Acquisition.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("acquisition")
-                .HasAnnotation("ProductVersion", "10.0.10")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -43,6 +43,16 @@ namespace Cinomni.Acquisition.Persistence.Migrations
                     b.Property<Guid>("EvaluationId")
                         .HasColumnType("uuid")
                         .HasColumnName("evaluation_id");
+
+                    b.Property<string>("FailureClass")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("failure_class");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("failure_code");
 
                     b.Property<string>("FailureReason")
                         .HasMaxLength(500)
@@ -181,6 +191,20 @@ namespace Cinomni.Acquisition.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<DateTimeOffset?>("LastFailureAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_failure_at");
+
+                    b.Property<string>("LastFailureClass")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("last_failure_class");
+
+                    b.Property<string>("LastFailureCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("last_failure_code");
+
                     b.Property<string>("LastFailureReason")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
@@ -196,6 +220,16 @@ namespace Cinomni.Acquisition.Persistence.Migrations
                         .HasColumnType("character varying(50)")
                         .HasColumnName("mode");
 
+                    b.Property<DateTimeOffset?>("NextActionAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_action_at");
+
+                    b.Property<int>("OutsideFailures")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("outside_failures");
+
                     b.Property<string>("SelectedReleaseGuid")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
@@ -210,6 +244,12 @@ namespace Cinomni.Acquisition.Persistence.Migrations
                     b.Property<Guid>("TargetId")
                         .HasColumnType("uuid")
                         .HasColumnName("target_id");
+
+                    b.Property<int>("UnattendedChecks")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("unattended_checks");
 
                     b.Property<Guid?>("UnitId")
                         .HasColumnType("uuid")
@@ -235,6 +275,9 @@ namespace Cinomni.Acquisition.Persistence.Migrations
 
                     b.HasIndex("WorkId")
                         .HasDatabaseName("ix_acquisition_intents_work_id");
+
+                    b.HasIndex("State", "NextActionAt")
+                        .HasDatabaseName("ix_acquisition_intents_state_next_action");
 
                     b.ToTable("acquisition_intents", "acquisition");
                 });

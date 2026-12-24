@@ -1,5 +1,6 @@
 using Cinomni.Acquisition.Contracts;
 using Cinomni.Acquisition.Persistence;
+using Cinomni.Kernel.Failures;
 using Microsoft.EntityFrameworkCore;
 
 namespace Cinomni.Acquisition.Application;
@@ -51,7 +52,9 @@ public sealed class AcquisitionIntentQuery(AcquisitionDbContext dbContext) : IAc
                 a.FailureReason,
                 a.ReleaseTitle is null
                     ? null
-                    : new AttemptRelease(a.ReleaseTitle, a.IndexerName ?? string.Empty, a.Seeders, a.Leechers)))
+                    : new AttemptRelease(a.ReleaseTitle, a.IndexerName ?? string.Empty, a.Seeders, a.Leechers),
+                a.FailureClass,
+                a.FailureCode))
             .ToList();
 
         var history = intent.History
@@ -70,5 +73,13 @@ public sealed class AcquisitionIntentQuery(AcquisitionDbContext dbContext) : IAc
         intent.AttemptCount,
         intent.MaxAttempts,
         intent.SelectedReleaseGuid,
-        intent.UnitId);
+        intent.UnitId,
+        // A failure recorded before the class was is a release's, as every one was then.
+        intent.LastFailureReason is { } reason
+            ? new GoalFailure(
+                reason, intent.LastFailureClass ?? FailureClass.Release, intent.LastFailureCode, intent.LastFailureAt)
+            : null,
+        intent.NextAction,
+        intent.NextActionAt,
+        intent.OutsideFailures);
 }

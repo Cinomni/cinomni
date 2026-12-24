@@ -1,6 +1,7 @@
 using Cinomni.Downloads.Contracts;
 using Cinomni.Downloads.Engine;
 using Cinomni.Downloads.Persistence;
+using Cinomni.Kernel.Failures;
 using Microsoft.EntityFrameworkCore;
 
 namespace Cinomni.Downloads.Application;
@@ -72,6 +73,64 @@ public sealed class DownloadTaskQuery(DownloadsDbContext dbContext, TunnelOption
         state ??= TunnelStateRecord.Initial(DateTimeOffset.UtcNow);
         return state.ToStatus(tunnel.IsConfigured, tunnel.LossPolicy, held);
     }
+
+    /// <summary>
+    /// Read through the claims, not through the task's own attempt: two goals that picked the same torrent
+    /// share one task, and each of them has to be told what became of it.
+    /// </summary>
+    public async Task<IReadOnlyList<AttemptDownload>> FindByAttemptsAsync(
+        IReadOnlyCollection<Guid> attemptIds, CancellationToken cancellationToken = default)
+    {
+        if (attemptIds.Count == 0)
+        {
+            return [];
+        }
+
+        var tasks = await dbContext.Tasks
+            .AsNoTracking()
+            .Where(t => attemptIds.Contains(t.AttemptId) || t.Claims.Any(c => attemptIds.Contains(c.AttemptId)))
+            .Select(t => new
+            {
+                t.Id,
+                t.State,
+                t.ContentPath,
+                t.LastError,
+                t.AttemptId,
+                t.CreatedAt,
+                Claimed = t.Claims.Select(c => c.AttemptId).ToList(),
+            })
+            .ToListAsync(cancellationToken);
+
+        return tasks
+            .SelectMany(t => t.Claimed.Append(t.AttemptId).Distinct().Select(attemptId => (AttemptId: attemptId, Task: t)))
+            .Where(pair => attemptIds.Contains(pair.AttemptId))
+            .GroupBy(pair => pair.AttemptId)
+            .Select(group => group.OrderByDescending(pair => pair.Task.CreatedAt).First())
+            .Select(pair => new AttemptDownload(
+                pair.AttemptId,
+                StatusOf(pair.Task.State, pair.Task.ContentPath),
+                pair.Task.Id,
+                StatusOf(pair.Task.State, pair.Task.ContentPath) == AttemptDownloadStatus.Failed
+                    ? FailureOf(pair.Task.State, pair.Task.LastError)
+                    : null))
+            .ToList();
+    }
+
+    /// <summary>
+    /// A removed task finished if it had content to hand over: seeding ends in Removed too, and a download
+    /// that was imported and then stopped seeding did not fail.
+    /// </summary>
+    private static AttemptDownloadStatus StatusOf(DownloadState state, string? contentPath) => state switch
+    {
+        DownloadState.Completed or DownloadState.Seeding => AttemptDownloadStatus.Completed,
+        DownloadState.Removed when contentPath is not null => AttemptDownloadStatus.Completed,
+        DownloadState.Removed or DownloadState.Error => AttemptDownloadStatus.Failed,
+        _ => AttemptDownloadStatus.Working,
+    };
+
+    private static Failure FailureOf(DownloadState state, string? error) => state is DownloadState.Removed
+        ? new Failure("The download was removed before it finished.", FailureClass.Manual, DownloadFailureCodes.Removed)
+        : new Failure(error ?? "The download failed.", FailureClass.Release, DownloadFailureCodes.EngineError);
 
     private static DownloadTaskSummary ToSummary(DownloadTask task) => new(
         new DownloadTaskId(task.Id),

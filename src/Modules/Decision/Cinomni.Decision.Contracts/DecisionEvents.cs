@@ -41,13 +41,18 @@ public sealed record ReleaseEvaluated(
 /// What the release was when it was chosen — title, indexer, swarm — so the goal can say what it is
 /// trying without asking Decision again. Trailing optional for the same jsonb reason; null on a 1.x row.
 /// </param>
+/// <param name="ChosenByHand">
+/// Whether an administrator picked it. A goal that is waiting out an outside problem ignores what a
+/// sweep offers it and takes what a person chose.
+/// </param>
 public sealed record ReleaseSelected(
     Guid EvaluationId,
     Guid? TargetId,
     string ReleaseGuid,
     string DownloadUrl,
     IReadOnlyList<Guid>? UnitIds = null,
-    SelectedReleaseInfo? Release = null)
+    SelectedReleaseInfo? Release = null,
+    bool ChosenByHand = false)
     : DomainEvent
 {
     public override string IdempotencyKey => $"release-selected:{EvaluationId}";

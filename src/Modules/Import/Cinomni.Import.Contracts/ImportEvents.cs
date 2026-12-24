@@ -43,15 +43,23 @@ public sealed record ImportCompleted(
 }
 
 /// <summary>
-/// An import failed (specs rejected it, no file matched, or a file operation could not be verified
-/// and was rolled back). Echoes the acquisition correlation so Acquisition returns the goal to
-/// searching or exhausts it (case #6). Keyed by the job.
+/// An import ended without landing anything (specs rejected it, no file matched, no file could be read
+/// as a video, or the conditions it waited for never came). Echoes the acquisition correlation so
+/// Acquisition returns the goal to searching or exhausts it (case #6). An import that is only waiting —
+/// for a disk, a mount, the analyser — does not raise this: the job tries again by itself. Keyed by the job.
 /// </summary>
+/// <param name="FailureClass">
+/// Whose fault it was, as the name of a <c>FailureClass</c>. Trailing optional: a payload stored before
+/// it existed reads null, which means the release, as every failure did then.
+/// </param>
+/// <param name="Code">One of <see cref="ImportReasons"/>, or null on an older payload.</param>
 public sealed record ImportFailed(
     Guid ImportJobId,
     Guid IntentId,
     Guid AttemptId,
-    string Reason) : DomainEvent
+    string Reason,
+    string? FailureClass = null,
+    string? Code = null) : DomainEvent
 {
     public override string IdempotencyKey => $"import-failed:{ImportJobId}";
 }

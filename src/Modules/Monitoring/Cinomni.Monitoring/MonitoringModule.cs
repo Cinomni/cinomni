@@ -1,3 +1,4 @@
+using Cinomni.Acquisition.Contracts;
 using Cinomni.Catalog.Contracts;
 using Cinomni.Decision.Contracts;
 using Cinomni.Import.Contracts;
@@ -48,6 +49,7 @@ public static class MonitoringModule
         services.AddCommand<MarkUnitsSatisfiedCommand>(MonitoringCommandNames.MarkUnitsSatisfied);
         services.AddCommand<SetUpgradeWantedCommand>(MonitoringCommandNames.SetUpgradeWanted);
         services.AddCommand<RemoveWorkTargetsCommand>(MonitoringCommandNames.RemoveWorkTargets);
+        services.AddCommand<SearchTargetAgainCommand>(MonitoringCommandNames.SearchTargetAgain);
 
         services.AddScoped<SeriesTargetMaterializer>();
         // Registered as itself too: the WorkAdded-driven default uses ApplyInitialPolicyAsync, which is
@@ -65,6 +67,7 @@ public static class MonitoringModule
         services.AddScoped<ICommandHandler<MarkUnitsSatisfiedCommand>, MarkUnitsSatisfiedCommandHandler>();
         services.AddScoped<ICommandHandler<SetUpgradeWantedCommand>, SetUpgradeWantedCommandHandler>();
         services.AddScoped<ICommandHandler<RemoveWorkTargetsCommand>, RemoveWorkTargetsCommandHandler>();
+        services.AddScoped<ICommandHandler<SearchTargetAgainCommand>, SearchTargetAgainCommandHandler>();
 
         // A catalogued work becomes a monitored target; its structure becomes season/episode targets.
         services.AddScoped<IEventHandler<WorkAdded>, WorkAddedHandler>();
@@ -74,6 +77,9 @@ public static class MonitoringModule
         // An imported asset stops the targets it satisfies from being searched forever.
         services.AddScoped<IEventHandler<MediaAvailable>, MediaAvailableHandler>();
         services.AddScoped<IEventHandler<LibraryFileAdopted>, LibraryFileAdoptedHandler>();
+
+        // A goal that waited out a failure wants its target searched without waiting for the cooldown.
+        services.AddScoped<IEventHandler<AcquisitionSearchDue>, AcquisitionSearchDueHandler>();
 
         // Consumes Decision's UpgradeAssessed → records on each target whether it is worth bettering.
         services.AddScoped<IEventHandler<UpgradeAssessed>, UpgradeAssessedHandler>();

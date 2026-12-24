@@ -1,3 +1,4 @@
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Results;
 
 namespace Cinomni.Acquisition.Contracts;
@@ -11,8 +12,9 @@ public interface IAcquisitionCommands
 {
     /// <summary>
     /// An administrator asked to try this goal again now. An exhausted goal is reopened with a fresh
-    /// attempt budget; a searching one is left as it is. Either way the caller then asks Monitoring for a
-    /// search of <see cref="AcquisitionIntentSummary.TargetId"/>, which is what actually finds a release.
+    /// attempt budget; a searching one stops waiting. Either way its search is due at once and starts by
+    /// itself within a minute (<c>AcquisitionSearchDue</c>); a caller that also asks Monitoring for a
+    /// search of <see cref="AcquisitionIntentSummary.TargetId"/> only makes it sooner.
     /// </summary>
     /// <returns>
     /// The goal as it now stands; <see cref="AcquisitionErrors.IntentNotFound"/> or
@@ -56,6 +58,9 @@ public interface IAcquisitionCommands
     /// unaffected; when omitted the goal's own work id is used, which is the movie unit.
     /// </param>
     /// <param name="release">What the release is, kept on the attempt so it can be shown; optional.</param>
+    /// <param name="chosenByHand">
+    /// Whether a person picked it. A goal waiting out a problem of the installation takes only that.
+    /// </param>
     Task SelectCandidateAsync(
         Guid evaluationId,
         Guid targetId,
@@ -64,26 +69,42 @@ public interface IAcquisitionCommands
         IReadOnlyList<Guid>? unitIds = null,
         AttemptRelease? release = null,
         string? protocol = null,
+        bool chosenByHand = false,
         CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Confirms the in-flight attempt began transferring (⇠ Downloads' <c>DownloadStarted</c>).
     /// No-op unless the goal is still Downloading (idempotent, tolerant of out-of-order delivery).
     /// </summary>
-    Task MarkDownloadStartedAsync(Guid intentId, CancellationToken cancellationToken = default);
+    /// <param name="attemptId">
+    /// The attempt this is about. Feedback about any but the goal's latest one changes nothing: a late
+    /// report on an earlier download must not move a later one. Null, on a command queued by an earlier
+    /// version, is taken as the latest. The same holds for every report below.
+    /// </param>
+    Task MarkDownloadStartedAsync(Guid intentId, Guid? attemptId = null, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Advances the goal to Importing on a completed download (⇠ Downloads' <c>DownloadCompleted</c>).
     /// No-op unless the goal is still Downloading.
     /// </summary>
-    Task MarkDownloadCompletedAsync(Guid intentId, CancellationToken cancellationToken = default);
+    Task MarkDownloadCompletedAsync(Guid intentId, Guid? attemptId = null, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Returns the goal to searching (or exhausts it) on a failed download (⇠ Downloads'
     /// <c>DownloadFailed</c>), emitting <c>AcquisitionRetrying</c>/<c>AcquisitionFailed</c>. No-op
     /// unless the goal is still Downloading.
     /// </summary>
-    Task MarkDownloadFailedAsync(Guid intentId, string reason, CancellationToken cancellationToken = default);
+    /// <param name="failureClass">
+    /// Whose fault it was. Only <see cref="FailureClass.Release"/> spends the attempt and excludes the
+    /// release; anything else is waited out and tried again.
+    /// </param>
+    Task MarkDownloadFailedAsync(
+        Guid intentId,
+        string reason,
+        FailureClass failureClass = FailureClass.Release,
+        string? code = null,
+        Guid? attemptId = null,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// The same outcome for a release that never became a download at all (⇠ Downloads'
@@ -91,21 +112,36 @@ public interface IAcquisitionCommands
     /// current attempt, so a late report about an earlier attempt cannot fail a later one.
     /// </summary>
     Task MarkDownloadNotStartedAsync(
-        Guid intentId, Guid attemptId, string reason, CancellationToken cancellationToken = default);
+        Guid intentId,
+        Guid attemptId,
+        string reason,
+        FailureClass failureClass = FailureClass.Release,
+        string? code = null,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Meets the goal on a successful import (⇠ Import's <c>ImportCompleted</c>): Importing → Available,
     /// emitting <c>AcquisitionSucceeded</c>. No-op unless the goal is still Importing (idempotent,
-    /// tolerant of out-of-order delivery).
+    /// tolerant of out-of-order delivery). When the attempt is named the content is known to be this
+    /// goal's, so a report that overtook the end of the download, or arrived after the goal had given the
+    /// attempt up, still meets it.
     /// </summary>
-    Task MarkImportedAsync(Guid intentId, CancellationToken cancellationToken = default);
+    /// <param name="assetId">What was registered, for the history; optional.</param>
+    Task MarkImportedAsync(
+        Guid intentId, Guid? attemptId = null, Guid? assetId = null, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Returns the goal to searching (or exhausts it) on a failed import (⇠ Import's
     /// <c>ImportFailed</c>), emitting <c>AcquisitionRetrying</c>/<c>AcquisitionFailed</c>. No-op
     /// unless the goal is still Importing.
     /// </summary>
-    Task MarkImportFailedAsync(Guid intentId, string reason, CancellationToken cancellationToken = default);
+    Task MarkImportFailedAsync(
+        Guid intentId,
+        string reason,
+        FailureClass failureClass = FailureClass.Release,
+        string? code = null,
+        Guid? attemptId = null,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Meets every goal whose unit is in <paramref name="unitIds"/> (⇠ Import's <c>ImportCompleted</c>),

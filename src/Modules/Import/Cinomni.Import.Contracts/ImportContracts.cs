@@ -1,3 +1,4 @@
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Identifiers;
 
 namespace Cinomni.Import.Contracts;
@@ -214,3 +215,21 @@ public sealed record ImportJobDetail(
     IReadOnlyList<FileOperationSummary> Operations,
     IReadOnlyList<ImportHistoryEntry> History,
     IReadOnlyList<ImportFileMatchSummary>? Matches = null);
+
+/// <summary>How far the import of one download got.</summary>
+public enum DownloadImportStatus
+{
+    /// <summary>It is running, or it is waiting and will try again by itself.</summary>
+    Working = 1,
+
+    Completed = 2,
+
+    /// <summary>It ended without landing anything and will not try again by itself.</summary>
+    Failed = 3,
+}
+
+/// <summary>The import behind one download task.</summary>
+/// <param name="AssetId">The asset it registered; null for any status but <see cref="DownloadImportStatus.Completed"/>.</param>
+/// <param name="Failure">Why it failed; null for any other status.</param>
+public sealed record DownloadImport(
+    Guid DownloadTaskId, Guid ImportJobId, DownloadImportStatus Status, Guid? AssetId, Failure? Failure = null);

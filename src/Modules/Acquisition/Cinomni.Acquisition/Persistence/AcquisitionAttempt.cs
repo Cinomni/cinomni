@@ -1,4 +1,5 @@
 using Cinomni.Acquisition.Contracts;
+using Cinomni.Kernel.Failures;
 
 namespace Cinomni.Acquisition.Persistence;
 
@@ -48,6 +49,13 @@ public sealed class AcquisitionAttempt
 
     public string? FailureReason { get; internal set; }
 
+    /// <summary>Whose fault it was. Null while it has not failed, and on one that failed before this was recorded.</summary>
+    public FailureClass? FailureClass { get; internal set; }
+
+    public string? FailureCode { get; internal set; }
+
+    public const int FailureCodeMaxLength = 100;
+
     /// <summary>The catalog units this attempt claims (one for a movie or episode, N for a pack).</summary>
     public List<AcquisitionAttemptUnit> Units { get; } = [];
 
@@ -61,10 +69,15 @@ public sealed class AcquisitionAttempt
 
     internal void MarkDownloading() => State = AttemptState.Downloading;
 
-    internal void Close(AttemptState terminal, string? reason, DateTimeOffset now)
+    /// <summary>True until the attempt ends: only an open one can still be reported on.</summary>
+    internal bool IsOpen => State is AttemptState.Started or AttemptState.Downloading;
+
+    internal void Close(AttemptState terminal, Failure? failure, DateTimeOffset now)
     {
         State = terminal;
-        FailureReason = Text.Truncate(reason, 500);
+        FailureReason = Text.Truncate(failure?.Reason, 500);
+        FailureClass = failure?.Class;
+        FailureCode = Text.Truncate(failure?.Code, FailureCodeMaxLength);
         ClosedAt = now;
     }
 }

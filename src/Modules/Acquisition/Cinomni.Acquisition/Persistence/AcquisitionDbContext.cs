@@ -32,6 +32,16 @@ public sealed class AcquisitionDbContext(DbContextOptions<AcquisitionDbContext> 
         intent.Property(x => x.Mode).HasMaxLength(50);
         intent.Property(x => x.SelectedReleaseGuid).HasMaxLength(500);
         intent.Property(x => x.LastFailureReason).HasMaxLength(500);
+        intent.Property(x => x.LastFailureCode).HasMaxLength(AcquisitionAttempt.FailureCodeMaxLength);
+        intent.Property(x => x.LastFailureClass).HasConversion<string>().HasMaxLength(20);
+        intent.Property(x => x.OutsideFailures).HasDefaultValue(0);
+        intent.Property(x => x.UnattendedChecks).HasDefaultValue(0);
+        // Read off the state or off the attempts, never stored.
+        intent.Ignore(x => x.NextAction);
+        intent.Ignore(x => x.LatestAttempt);
+        intent.Ignore(x => x.NextOrdinal);
+        // The supervisor asks every minute for the goals in progress and the searches that are due.
+        intent.HasIndex(x => new { x.State, x.NextActionAt }).HasDatabaseName("ix_acquisition_intents_state_next_action");
         // One persistent goal per monitored target (get-or-create keys off this).
         intent.HasIndex(x => x.TargetId).IsUnique().HasDatabaseName("ix_acquisition_intents_target_id");
         intent.HasIndex(x => x.WorkId).HasDatabaseName("ix_acquisition_intents_work_id");
@@ -49,6 +59,9 @@ public sealed class AcquisitionDbContext(DbContextOptions<AcquisitionDbContext> 
         attempt.Property(x => x.DownloadUrl).HasMaxLength(2048);
         attempt.Property(x => x.State).HasConversion<string>().HasMaxLength(20);
         attempt.Property(x => x.FailureReason).HasMaxLength(500);
+        attempt.Property(x => x.FailureClass).HasConversion<string>().HasMaxLength(20);
+        attempt.Property(x => x.FailureCode).HasMaxLength(AcquisitionAttempt.FailureCodeMaxLength);
+        attempt.Ignore(x => x.IsOpen);
         attempt.Property(x => x.ReleaseTitle).HasMaxLength(AcquisitionAttempt.ReleaseTitleMaxLength);
         attempt.Property(x => x.IndexerName).HasMaxLength(AcquisitionAttempt.IndexerNameMaxLength);
         attempt.HasIndex(x => x.IntentId).HasDatabaseName("ix_acquisition_attempts_intent_id");

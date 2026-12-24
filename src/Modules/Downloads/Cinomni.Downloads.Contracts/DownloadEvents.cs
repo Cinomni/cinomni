@@ -86,11 +86,18 @@ public sealed record DownloadCompleted(
 /// (case #6) rather than dropping it. Recoverable engine warnings do not raise this — only a fatal
 /// task error does.
 /// </summary>
+/// <param name="FailureClass">
+/// Whose fault it was, as the name of a <c>FailureClass</c>. Trailing optional: a payload stored before
+/// it existed reads null, which means the release, as every failure did then.
+/// </param>
+/// <param name="Code">One of <see cref="DownloadFailureCodes"/>, or null on an older payload.</param>
 public sealed record DownloadFailed(
     Guid DownloadTaskId,
     Guid IntentId,
     Guid AttemptId,
-    string Reason) : DomainEvent
+    string Reason,
+    string? FailureClass = null,
+    string? Code = null) : DomainEvent
 {
     public override string IdempotencyKey => $"download-failed:{DownloadTaskId}:{AttemptId}";
 }
@@ -103,7 +110,14 @@ public sealed record DownloadFailed(
 /// which treats it as a failed download of that attempt.
 /// </summary>
 /// <param name="Reason">A fixed sentence, never the underlying error: that can quote the indexer's link.</param>
-public sealed record DownloadNotStarted(Guid IntentId, Guid AttemptId, string Reason) : DomainEvent
+/// <param name="FailureClass">As on <see cref="DownloadFailed"/>; null means the release.</param>
+/// <param name="Code">One of <see cref="DownloadFailureCodes"/>, or null on an older payload.</param>
+public sealed record DownloadNotStarted(
+    Guid IntentId,
+    Guid AttemptId,
+    string Reason,
+    string? FailureClass = null,
+    string? Code = null) : DomainEvent
 {
     public override string IdempotencyKey => $"download-not-started:{AttemptId}";
 }

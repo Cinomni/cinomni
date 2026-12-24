@@ -1,4 +1,5 @@
 using Cinomni.Acquisition.Messaging;
+using Cinomni.Kernel.Failures;
 using Cinomni.Operations.Messaging;
 
 namespace Cinomni.Acquisition.Tests;
@@ -60,6 +61,32 @@ public sealed class AcquisitionCommandWireCompatibilityTests
         Assert.Equal("guid-1", restored.ReleaseGuid);
         Assert.Equal("magnet:?xt=urn:btih:abc", restored.DownloadUrl);
         Assert.Null(restored.UnitIds);
+    }
+
+    [Fact]
+    public void Feedback_queued_before_failures_had_a_class_still_reads_as_the_release_s_fault()
+    {
+        const string DownloadFailed = $$"""{ "intentId": "{{TargetId}}", "reason": "dead torrent" }""";
+        const string ImportFailed = $$"""{ "intentId": "{{TargetId}}", "reason": "no video" }""";
+        const string NotStarted =
+            $$"""{ "intentId": "{{TargetId}}", "attemptId": "{{EvaluationId}}", "reason": "no link" }""";
+        const string IntentOnly = $$"""{ "intentId": "{{TargetId}}" }""";
+
+        var download = (MarkDownloadFailedCommand)_serializer.Deserialize(DownloadFailed, typeof(MarkDownloadFailedCommand));
+        var import = (MarkImportFailedCommand)_serializer.Deserialize(ImportFailed, typeof(MarkImportFailedCommand));
+        var notStarted =
+            (MarkDownloadNotStartedCommand)_serializer.Deserialize(NotStarted, typeof(MarkDownloadNotStartedCommand));
+
+        Assert.Equal(FailureClass.Release, FailureClasses.Parse(download.FailureClass));
+        Assert.Equal(FailureClass.Release, FailureClasses.Parse(import.FailureClass));
+        Assert.Equal(FailureClass.Release, FailureClasses.Parse(notStarted.FailureClass));
+
+        // No attempt named means the goal's latest, which is the only one an older version could mean.
+        Assert.Null(download.AttemptId);
+        Assert.Null(import.AttemptId);
+        Assert.Null(((MarkDownloadStartedCommand)_serializer.Deserialize(IntentOnly, typeof(MarkDownloadStartedCommand))).AttemptId);
+        Assert.Null(((MarkDownloadCompletedCommand)_serializer.Deserialize(IntentOnly, typeof(MarkDownloadCompletedCommand))).AttemptId);
+        Assert.Null(((MarkImportedCommand)_serializer.Deserialize(IntentOnly, typeof(MarkImportedCommand))).AttemptId);
     }
 
     [Fact]

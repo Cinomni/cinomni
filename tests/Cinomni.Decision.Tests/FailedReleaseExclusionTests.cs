@@ -5,6 +5,7 @@ using Cinomni.Decision.Contracts;
 using Cinomni.Decision.Persistence;
 using Cinomni.Discovery.Contracts;
 using Cinomni.Discovery.Persistence;
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Identifiers;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Monitoring.Contracts;
@@ -88,14 +89,33 @@ public sealed class FailedReleaseExclusionTests : IAsyncLifetime
             .ReleaseExclusions.CountAsync(x => x.TargetId == targetId));
     }
 
-    private async Task AttemptFailedAsync(Guid targetId, string releaseGuid, Guid? attemptId = null)
+    [Theory]
+    [InlineData(FailureClass.Environment)]
+    [InlineData(FailureClass.Provider)]
+    [InlineData(FailureClass.Manual)]
+    public async Task A_failure_that_was_not_the_release_s_fault_leaves_it_on_offer(FailureClass failureClass)
+    {
+        var targetId = Uuid7.New();
+        await AttemptFailedAsync(targetId, "g-1080", failureClass: failureClass);
+
+        var searchId = await SeedResultsAsync(
+            ("g-720", "The.Matrix.1999.720p.BluRay.x264-GRP"),
+            ("g-1080", "The.Matrix.1999.1080p.BluRay.x264-GRP"));
+        await EvaluateAsync(searchId, targetId);
+
+        Assert.Equal(["g-1080"], _sink.Selected);
+    }
+
+    private async Task AttemptFailedAsync(
+        Guid targetId, string releaseGuid, Guid? attemptId = null, FailureClass? failureClass = null)
     {
         await using (var scope = _provider.CreateAsyncScope())
         {
             var eventBus = scope.ServiceProvider.GetRequiredService<IEventBus>();
             await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().ExecuteAsync(async token =>
                 await eventBus.PublishAsync(
-                    new AcquisitionAttemptFailed(Uuid7.New(), targetId, attemptId ?? Uuid7.New(), releaseGuid, "dead torrent"),
+                    new AcquisitionAttemptFailed(
+                        Uuid7.New(), targetId, attemptId ?? Uuid7.New(), releaseGuid, "dead torrent", failureClass?.ToWire()),
                     token));
         }
 

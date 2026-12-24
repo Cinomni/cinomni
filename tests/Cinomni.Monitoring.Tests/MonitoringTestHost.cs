@@ -1,3 +1,4 @@
+using Cinomni.Acquisition.Contracts;
 using Cinomni.Catalog;
 using Cinomni.Catalog.Persistence;
 using Cinomni.Decision.Contracts;
@@ -36,6 +37,7 @@ internal static class MonitoringTestHost
         services.AddIntegrationEvent<MediaAvailable>(ImportEventNames.MediaAvailable);
         services.AddIntegrationEvent<LibraryFileAdopted>(LibraryFolderEventNames.LibraryFileAdopted);
         services.AddIntegrationEvent<UpgradeAssessed>(DecisionEventNames.UpgradeAssessed);
+        services.AddIntegrationEvent<AcquisitionSearchDue>(AcquisitionEventNames.AcquisitionSearchDue);
 
         configure?.Invoke(services);
 

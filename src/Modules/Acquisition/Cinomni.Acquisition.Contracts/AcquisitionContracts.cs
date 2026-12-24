@@ -1,3 +1,4 @@
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Identifiers;
 
 namespace Cinomni.Acquisition.Contracts;
@@ -8,6 +9,19 @@ public static class AcquisitionErrors
     public const string IntentNotFound = "acquisition.intent_not_found";
 
     public const string NotRetryable = "acquisition.not_retryable";
+}
+
+/// <summary>
+/// The stable names of the failures Acquisition itself concludes, beside the ones it is told by
+/// Downloads and Import. They cross HTTP as they are, so one that has shipped is never renamed.
+/// </summary>
+public static class AcquisitionFailureCodes
+{
+    /// <summary>The goal waited for a download that does not exist any more.</summary>
+    public const string DownloadVanished = "acquisition.download_vanished";
+
+    /// <summary>The download finished and no import ever took it.</summary>
+    public const string ImportVanished = "acquisition.import_vanished";
 }
 
 /// <summary>Stable internal identity of an acquisition intent (UUIDv7).</summary>
@@ -56,10 +70,39 @@ public enum AttemptState
     FailedImport = 5,
 }
 
+/// <summary>What a goal does next by itself, so that "nothing is happening" always has an explanation.</summary>
+public enum GoalAction
+{
+    /// <summary>Nothing: it has its content, it gave up, or its title was removed.</summary>
+    None = 0,
+
+    /// <summary>It looks for a release: at the time given, or with the next regular search when there is none.</summary>
+    Search = 1,
+
+    /// <summary>A download is working on it.</summary>
+    WaitForDownload = 2,
+
+    /// <summary>An import is working on it.</summary>
+    WaitForImport = 3,
+}
+
+/// <summary>The last thing that went wrong with a goal. It stays readable after the goal moves on.</summary>
+/// <param name="At">When it failed; null on a goal that failed before this was recorded.</param>
+public sealed record GoalFailure(string Reason, FailureClass Class, string? Code, DateTimeOffset? At);
+
 /// <summary>Projection of an acquisition goal's current state.</summary>
+/// <param name="AttemptCount">
+/// Attempts that count against <paramref name="MaxAttempts"/>: the ones a release spent. An attempt that
+/// ended for a reason outside the release is on record and does not count.
+/// </param>
 /// <param name="UnitId">
 /// The catalog unit the goal is for. Trailing optional; null on a goal created before unit
 /// correlation existed, and on a movie goal whose unit is simply its work id.
+/// </param>
+/// <param name="LastFailure">The last failure, or null when nothing has failed.</param>
+/// <param name="NextActionAt">When <paramref name="NextAction"/> happens, when it has a time of its own.</param>
+/// <param name="OutsideFailures">
+/// How many times in a row it failed for reasons outside the release; it gives up only after many of them.
 /// </param>
 public sealed record AcquisitionIntentSummary(
     AcquisitionIntentId Id,
@@ -69,7 +112,11 @@ public sealed record AcquisitionIntentSummary(
     int AttemptCount,
     int MaxAttempts,
     string? SelectedReleaseGuid,
-    Guid? UnitId = null);
+    Guid? UnitId = null,
+    GoalFailure? LastFailure = null,
+    GoalAction NextAction = GoalAction.None,
+    DateTimeOffset? NextActionAt = null,
+    int OutsideFailures = 0);
 
 /// <summary>What a tried release was, as the indexer described it when it was chosen.</summary>
 /// <param name="Seeders">Seeders the indexer reported, or null when it did not say.</param>
@@ -78,6 +125,7 @@ public sealed record AttemptRelease(string Title, string IndexerName, int? Seede
 
 /// <summary>Projection of one attempt: which release was tried and how it ended.</summary>
 /// <param name="Release">What the release was; null for an attempt opened before this was recorded.</param>
+/// <param name="FailureClass">Whose fault the failure was; null while the attempt has not failed.</param>
 public sealed record AcquisitionAttemptSummary(
     AcquisitionAttemptId Id,
     int Ordinal,
@@ -86,7 +134,9 @@ public sealed record AcquisitionAttemptSummary(
     DateTimeOffset StartedAt,
     DateTimeOffset? ClosedAt,
     string? FailureReason,
-    AttemptRelease? Release = null);
+    AttemptRelease? Release = null,
+    FailureClass? FailureClass = null,
+    string? FailureCode = null);
 
 /// <summary>One immutable line of the intent's transition history (append-only, observability).</summary>
 public sealed record AcquisitionHistoryEntry(

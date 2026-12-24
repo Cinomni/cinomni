@@ -1,3 +1,4 @@
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Identifiers;
 
 namespace Cinomni.Downloads.Contracts;
@@ -207,3 +208,24 @@ public sealed record DownloadTaskDetail(
     DownloadTaskSummary Task,
     IReadOnlyList<DownloadFileSummary> Files,
     IReadOnlyList<DownloadHistoryEntry> History);
+
+/// <summary>How far the download of one acquisition attempt got.</summary>
+public enum AttemptDownloadStatus
+{
+    /// <summary>Accepted, and waiting for the engine, the tunnel or the disk before it can start.</summary>
+    Waiting = 1,
+
+    /// <summary>A task exists and has not finished. A paused one counts: it is somebody's to resume.</summary>
+    Working = 2,
+
+    Completed = 3,
+
+    /// <summary>It failed, or was removed before it finished.</summary>
+    Failed = 4,
+}
+
+/// <summary>The download behind one acquisition attempt.</summary>
+/// <param name="DownloadTaskId">The task, or null while the release is still waiting to be handed over.</param>
+/// <param name="Failure">Why it failed; null for any other status.</param>
+public sealed record AttemptDownload(
+    Guid AttemptId, AttemptDownloadStatus Status, Guid? DownloadTaskId, Failure? Failure = null);

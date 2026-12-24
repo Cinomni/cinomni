@@ -21,6 +21,7 @@
     <ProjectReference Include="..\..\..\Platform\Cinomni.Kernel\Cinomni.Kernel.csproj" />
     <ProjectReference Include="..\..\..\Platform\Cinomni.Operations\Cinomni.Operations.csproj" />
     <ProjectReference Include="..\..\Decision\Cinomni.Decision.Contracts\Cinomni.Decision.Contracts.csproj" />
+    <ProjectReference Include="..\..\Acquisition\Cinomni.Acquisition.Contracts\Cinomni.Acquisition.Contracts.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,5 +1,6 @@
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Persistence;
+using Cinomni.Kernel.Failures;
 using Microsoft.EntityFrameworkCore;
 
 namespace Cinomni.Import.Application;
@@ -58,6 +59,34 @@ public sealed class ImportJobQuery(ImportDbContext dbContext) : IImportQuery
             .ToList();
 
         return new ImportJobDetail(ToSummary(job, matches.Count), job.MediaInfo, operations, history, matches);
+    }
+
+    public async Task<IReadOnlyList<DownloadImport>> FindByDownloadsAsync(
+        IReadOnlyCollection<Guid> downloadTaskIds, CancellationToken cancellationToken = default)
+    {
+        if (downloadTaskIds.Count == 0)
+        {
+            return [];
+        }
+
+        var jobs = await dbContext.Jobs
+            .AsNoTracking()
+            .Where(j => downloadTaskIds.Contains(j.DownloadTaskId))
+            .Select(j => new { j.Id, j.DownloadTaskId, j.State, j.AssetId, j.Reason })
+            .ToListAsync(cancellationToken);
+
+        return jobs
+            .Select(j => j.State switch
+            {
+                ImportJobState.Registered =>
+                    new DownloadImport(j.DownloadTaskId, j.Id, DownloadImportStatus.Completed, j.AssetId),
+                ImportJobState.Rejected or ImportJobState.Unmatched =>
+                    new DownloadImport(
+                        j.DownloadTaskId, j.Id, DownloadImportStatus.Failed, null,
+                        new Failure(j.Reason ?? "The import ended without landing anything.")),
+                _ => new DownloadImport(j.DownloadTaskId, j.Id, DownloadImportStatus.Working, null),
+            })
+            .ToList();
     }
 
     private static ImportJobSummary ToSummary(ImportJob job, int fileCount) => new(

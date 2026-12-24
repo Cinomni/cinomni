@@ -1,5 +1,7 @@
 using Cinomni.Acquisition.Contracts;
 using Cinomni.Acquisition.Persistence;
+using Cinomni.Kernel.Failures;
+using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Results;
 using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Transactions;
@@ -22,6 +24,7 @@ public sealed class AcquisitionService(
     AcquisitionDbContext dbContext,
     IUnitOfWork unitOfWork,
     IEventBus eventBus,
+    TimeProvider clock,
     ILogger<AcquisitionService> logger) : IAcquisitionCommands
 {
     // The goal outlives any single download; a handful of attempts before it gives up (case #6).
@@ -34,7 +37,7 @@ public sealed class AcquisitionService(
             .Where(i => i.WorkId == workId)
             .ToListAsync(cancellationToken);
 
-        var now = DateTimeOffset.UtcNow;
+        var now = clock.GetUtcNow();
         var newHistory = new List<AcquisitionHistoryRecord>();
         var cancelled = new List<AcquisitionIntent>();
         foreach (var intent in intents)
@@ -85,17 +88,10 @@ public sealed class AcquisitionService(
         }
 
         var historyBefore = intent.History.Count;
-        if (intent.RetryNow(DateTimeOffset.UtcNow, DefaultMaxAttempts))
+        var reopened = intent.RetryNow(clock.GetUtcNow(), DefaultMaxAttempts);
+        await SaveAsync(intent, historyBefore, [], cancellationToken);
+        if (reopened)
         {
-            var newHistory = intent.History.Skip(historyBefore).ToList();
-            await unitOfWork.ExecuteAsync(async token =>
-            {
-                // Same explicit-Add as a selection: history rows reached only through the navigation
-                // carry client-assigned keys and would otherwise be tracked as Modified.
-                dbContext.History.AddRange(newHistory);
-                await dbContext.SaveChangesAsync(token);
-            }, cancellationToken);
-
             logger.LogInformation(
                 "Goal {IntentId} reopened by an administrator after {AttemptCount} attempts.", intent.Id, intent.AttemptCount);
         }
@@ -119,7 +115,7 @@ public sealed class AcquisitionService(
             return new AcquisitionIntentId(existing.Id);
         }
 
-        var now = DateTimeOffset.UtcNow;
+        var now = clock.GetUtcNow();
         var intent = AcquisitionIntent.Create(targetId, workId, mode, now, DefaultMaxAttempts, unitId);
         intent.Plan(now); // Requested → Planned → Searching
 
@@ -141,6 +137,7 @@ public sealed class AcquisitionService(
         IReadOnlyList<Guid>? unitIds = null,
         AttemptRelease? release = null,
         string? protocol = null,
+        bool chosenByHand = false,
         CancellationToken cancellationToken = default)
     {
         var intent = await ResolveGoalAsync(targetId, unitIds, cancellationToken);
@@ -183,9 +180,20 @@ public sealed class AcquisitionService(
             return;
         }
 
+        var now = clock.GetUtcNow();
+        if (!chosenByHand && intent.IsWaitingOut(now))
+        {
+            // The disk, the engine or the indexer that failed the last attempt is given its time. The
+            // goal asks for a search of its own when the wait is over, so nothing is lost here.
+            logger.LogInformation(
+                "Skipping selection {EvaluationId} for goal {IntentId}: it waits until {NextActionAt} after {FailureClass} trouble.",
+                evaluationId, intent.Id, intent.NextActionAt, intent.LastFailureClass);
+            return;
+        }
+
         var claimedUnits = UnitsOf(intent, unitIds);
         var historyBefore = intent.History.Count;
-        var attempt = intent.SelectCandidate(evaluationId, releaseGuid, downloadUrl, DateTimeOffset.UtcNow, release);
+        var attempt = intent.SelectCandidate(evaluationId, releaseGuid, downloadUrl, now, release);
         attempt.ClaimUnits(claimedUnits);
         var newHistory = intent.History.Skip(historyBefore).ToList();
 
@@ -227,7 +235,7 @@ public sealed class AcquisitionService(
             .Where(i => i.UnitId != null && unitIds.Contains(i.UnitId!.Value))
             .ToListAsync(cancellationToken);
 
-        var now = DateTimeOffset.UtcNow;
+        var now = clock.GetUtcNow();
         var newHistory = new List<AcquisitionHistoryRecord>();
         var met = new List<AcquisitionIntent>();
 
@@ -319,142 +327,198 @@ public sealed class AcquisitionService(
             .Include(i => i.Attempts)
             .Include(i => i.History);
 
-    public async Task MarkDownloadStartedAsync(Guid intentId, CancellationToken cancellationToken = default)
+    public async Task MarkDownloadStartedAsync(
+        Guid intentId, Guid? attemptId = null, CancellationToken cancellationToken = default)
     {
         var intent = await LoadAsync(intentId, cancellationToken);
-        if (intent is null || intent.State != IntentState.Downloading)
+        if (intent is null || intent.State != IntentState.Downloading || !IsLatest(intent, attemptId))
         {
             return; // out-of-order or already advanced — nothing to confirm
         }
 
-        // Only the current attempt is mutated (no new history), so a plain save suffices.
-        intent.MarkDownloadStarted(DateTimeOffset.UtcNow);
-        await unitOfWork.ExecuteAsync(dbContext.SaveChangesAsync, cancellationToken);
+        var historyBefore = intent.History.Count;
+        intent.MarkDownloadStarted(clock.GetUtcNow());
+        await SaveAsync(intent, historyBefore, [], cancellationToken);
     }
 
-    public async Task MarkDownloadCompletedAsync(Guid intentId, CancellationToken cancellationToken = default)
+    public async Task MarkDownloadCompletedAsync(
+        Guid intentId, Guid? attemptId = null, CancellationToken cancellationToken = default)
     {
         var intent = await LoadAsync(intentId, cancellationToken);
-        if (intent is null || intent.State != IntentState.Downloading)
+        if (intent is null || intent.State != IntentState.Downloading || !IsLatest(intent, attemptId))
         {
             return;
         }
 
         var historyBefore = intent.History.Count;
-        intent.MarkDownloadCompleted(DateTimeOffset.UtcNow); // → Importing (awaiting Import)
-        var newHistory = intent.History.Skip(historyBefore).ToList();
-
-        await unitOfWork.ExecuteAsync(async token =>
-        {
-            dbContext.History.AddRange(newHistory);
-            await dbContext.SaveChangesAsync(token);
-        }, cancellationToken);
+        intent.MarkDownloadCompleted(clock.GetUtcNow()); // → Importing (awaiting Import)
+        await SaveAsync(intent, historyBefore, [], cancellationToken);
     }
 
-    /// <summary>The attempt that just closed, named for Decision so it stops offering that release to this goal.</summary>
-    private static AcquisitionAttemptFailed AttemptFailedOf(AcquisitionIntent intent, string reason)
-    {
-        var attempt = intent.Attempts[^1];
-        return new AcquisitionAttemptFailed(
-            intent.Id, intent.TargetId, attempt.Id, attempt.ReleaseGuid, reason.Length > 200 ? reason[..200] : reason);
-    }
+    public Task MarkDownloadNotStartedAsync(
+        Guid intentId,
+        Guid attemptId,
+        string reason,
+        FailureClass failureClass = FailureClass.Release,
+        string? code = null,
+        CancellationToken cancellationToken = default) =>
+        MarkDownloadFailedAsync(intentId, reason, failureClass, code, attemptId, cancellationToken);
 
-    public async Task MarkDownloadNotStartedAsync(
-        Guid intentId, Guid attemptId, string reason, CancellationToken cancellationToken = default)
+    public async Task MarkDownloadFailedAsync(
+        Guid intentId,
+        string reason,
+        FailureClass failureClass = FailureClass.Release,
+        string? code = null,
+        Guid? attemptId = null,
+        CancellationToken cancellationToken = default)
     {
         var intent = await LoadAsync(intentId, cancellationToken);
-        if (intent is null || intent.State != IntentState.Downloading || intent.Attempts.LastOrDefault()?.Id != attemptId)
+        if (intent is null || intent.State != IntentState.Downloading || !IsLatest(intent, attemptId))
         {
             return; // moved on, or a report about an attempt that is no longer the current one
         }
 
-        await MarkDownloadFailedAsync(intentId, reason, cancellationToken);
+        var historyBefore = intent.History.Count;
+        var failure = new Failure(reason, failureClass, code);
+        intent.MarkDownloadFailed(failure, clock.GetUtcNow()); // closes the attempt, then retry-or-exhaust
+        await SaveAsync(intent, historyBefore, FailureEventsOf(intent, failure), cancellationToken);
     }
 
-    public async Task MarkDownloadFailedAsync(Guid intentId, string reason, CancellationToken cancellationToken = default)
+    public async Task MarkImportedAsync(
+        Guid intentId, Guid? attemptId = null, Guid? assetId = null, CancellationToken cancellationToken = default)
     {
         var intent = await LoadAsync(intentId, cancellationToken);
-        if (intent is null || intent.State != IntentState.Downloading)
+        if (intent is null)
         {
             return;
         }
 
         var historyBefore = intent.History.Count;
-        intent.MarkDownloadFailed(reason, DateTimeOffset.UtcNow); // closes the attempt, then retry-or-exhaust
-        var newHistory = intent.History.Skip(historyBefore).ToList();
-
-        await unitOfWork.ExecuteAsync(async token =>
-        {
-            dbContext.History.AddRange(newHistory);
-            await dbContext.SaveChangesAsync(token);
-
-            await eventBus.PublishAsync(AttemptFailedOf(intent, reason), token);
-
-            // The goal survives a download failure: it either reopened for search or exhausted.
-            if (intent.State == IntentState.Exhausted)
-            {
-                await eventBus.PublishAsync(
-                    new AcquisitionFailed(intent.Id, intent.WorkId, reason, intent.AttemptCount), token);
-            }
-            else if (intent.State == IntentState.Searching)
-            {
-                await eventBus.PublishAsync(
-                    new AcquisitionRetrying(intent.Id, intent.TargetId, reason, intent.AttemptCount + 1), token);
-            }
-        }, cancellationToken);
-    }
-
-    public async Task MarkImportedAsync(Guid intentId, CancellationToken cancellationToken = default)
-    {
-        var intent = await LoadAsync(intentId, cancellationToken);
-        if (intent is null || intent.State != IntentState.Importing)
+        if (!MeetByImport(intent, attemptId, assetId, clock.GetUtcNow()))
         {
             return; // out-of-order or already advanced — nothing to meet
         }
 
-        var historyBefore = intent.History.Count;
-        intent.MarkImported(DateTimeOffset.UtcNow); // → Available (the goal is met)
-        var newHistory = intent.History.Skip(historyBefore).ToList();
-
-        await unitOfWork.ExecuteAsync(async token =>
-        {
-            dbContext.History.AddRange(newHistory);
-            await dbContext.SaveChangesAsync(token);
-            await eventBus.PublishAsync(new AcquisitionSucceeded(intent.Id, intent.WorkId), token);
-        }, cancellationToken);
+        await SaveAsync(
+            intent, historyBefore, [new AcquisitionSucceeded(intent.Id, intent.WorkId)], cancellationToken);
     }
 
-    public async Task MarkImportFailedAsync(Guid intentId, string reason, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Moves a goal to Available because content acquired for it landed. A report that names one of the
+    /// goal's own attempts is trusted in any state the goal can still be in: the import may have overtaken
+    /// the end of the download, or have finished after the goal gave that attempt up.
+    /// </summary>
+    private static bool MeetByImport(AcquisitionIntent intent, Guid? attemptId, Guid? assetId, DateTimeOffset now)
+    {
+        if (intent.State == IntentState.Downloading && attemptId is not null && IsLatest(intent, attemptId))
+        {
+            intent.MarkDownloadCompleted(now);
+        }
+
+        if (intent.State == IntentState.Importing)
+        {
+            // Whichever attempt it came from: the content is there, which is all the goal wanted.
+            intent.MarkImported(now);
+            return true;
+        }
+
+        return assetId is { } asset
+            && intent.Attempts.Any(a => a.Id == attemptId)
+            && intent.MarkSatisfiedExternally(asset, now);
+    }
+
+    public async Task MarkImportFailedAsync(
+        Guid intentId,
+        string reason,
+        FailureClass failureClass = FailureClass.Release,
+        string? code = null,
+        Guid? attemptId = null,
+        CancellationToken cancellationToken = default)
     {
         var intent = await LoadAsync(intentId, cancellationToken);
-        if (intent is null || intent.State != IntentState.Importing)
+        if (intent is null || !IsLatest(intent, attemptId))
         {
             return;
         }
 
+        var now = clock.GetUtcNow();
         var historyBefore = intent.History.Count;
-        intent.MarkImportFailed(reason, DateTimeOffset.UtcNow); // closes the attempt, then retry-or-exhaust
-        var newHistory = intent.History.Skip(historyBefore).ToList();
-
-        await unitOfWork.ExecuteAsync(async token =>
+        if (intent.State == IntentState.Downloading && attemptId is not null)
         {
-            dbContext.History.AddRange(newHistory);
-            await dbContext.SaveChangesAsync(token);
+            // The import's report overtook the download's own. An import only exists for a download that
+            // finished, so the goal catches up here instead of waiting for a report nobody will repeat.
+            intent.MarkDownloadCompleted(now);
+        }
 
-            await eventBus.PublishAsync(AttemptFailedOf(intent, reason), token);
+        if (intent.State != IntentState.Importing)
+        {
+            return;
+        }
 
-            // The goal survives an import failure: it either reopened for search or exhausted.
-            if (intent.State == IntentState.Exhausted)
+        var failure = new Failure(reason, failureClass, code);
+        intent.MarkImportFailed(failure, now); // closes the attempt, then retry-or-exhaust
+        await SaveAsync(intent, historyBefore, FailureEventsOf(intent, failure), cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether a report is about the goal's latest attempt. One that names no attempt was queued by a
+    /// version that did not say, and is taken as such.
+    /// </summary>
+    private static bool IsLatest(AcquisitionIntent intent, Guid? attemptId) =>
+        attemptId is null || intent.LatestAttempt?.Id == attemptId;
+
+    /// <summary>
+    /// What a failed attempt tells the rest: which release it was, for Decision and Import, and whether
+    /// the goal goes on or has given up.
+    /// </summary>
+    private static List<IDomainEvent> FailureEventsOf(AcquisitionIntent intent, Failure failure)
+    {
+        var attempt = intent.LatestAttempt!;
+        var failureClass = failure.Class.ToWire();
+        var reason = failure.Reason;
+        return
+        [
+            new AcquisitionAttemptFailed(
+                intent.Id, intent.TargetId, attempt.Id, attempt.ReleaseGuid,
+                reason.Length > 200 ? reason[..200] : reason, failureClass, failure.Code),
+            intent.State == IntentState.Exhausted
+                ? new AcquisitionFailed(
+                    intent.Id, intent.WorkId, reason, intent.AttemptCount, failureClass, failure.Code, attempt.Id)
+                : new AcquisitionRetrying(
+                    intent.Id, intent.TargetId, reason, intent.NextOrdinal, failureClass, intent.NextActionAt),
+        ];
+    }
+
+    /// <summary>
+    /// Writes one goal and its events together. A goal that could not be written is let go of: commands
+    /// share a scope, and the next one's save would otherwise write this one's change without its events.
+    /// </summary>
+    private async Task SaveAsync(
+        AcquisitionIntent intent,
+        int historyBefore,
+        IReadOnlyList<IDomainEvent> events,
+        CancellationToken cancellationToken)
+    {
+        // History rows reached only through the navigation carry client-assigned keys and would be
+        // tracked as Modified, so they are added to their set explicitly.
+        var newHistory = intent.History.Skip(historyBefore).ToList();
+        try
+        {
+            await unitOfWork.ExecuteAsync(async token =>
             {
-                await eventBus.PublishAsync(
-                    new AcquisitionFailed(intent.Id, intent.WorkId, reason, intent.AttemptCount), token);
-            }
-            else if (intent.State == IntentState.Searching)
-            {
-                await eventBus.PublishAsync(
-                    new AcquisitionRetrying(intent.Id, intent.TargetId, reason, intent.AttemptCount + 1), token);
-            }
-        }, cancellationToken);
+                dbContext.History.AddRange(newHistory);
+                await dbContext.SaveChangesAsync(token);
+                foreach (var domainEvent in events)
+                {
+                    await eventBus.PublishAsync(domainEvent, token);
+                }
+            }, cancellationToken);
+        }
+        catch
+        {
+            dbContext.ChangeTracker.Clear();
+            throw;
+        }
     }
 
     /// <summary>

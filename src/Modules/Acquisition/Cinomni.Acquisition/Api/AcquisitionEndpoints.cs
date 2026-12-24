@@ -55,6 +55,18 @@ public static class AcquisitionEndpoints
         attemptCount = intent.AttemptCount,
         maxAttempts = intent.MaxAttempts,
         selectedReleaseGuid = intent.SelectedReleaseGuid,
+        lastFailure = intent.LastFailure is null
+            ? null
+            : new
+            {
+                reason = intent.LastFailure.Reason,
+                @class = intent.LastFailure.Class.ToString(),
+                code = intent.LastFailure.Code,
+                at = intent.LastFailure.At,
+            },
+        nextAction = intent.NextAction.ToString(),
+        nextActionAt = intent.NextActionAt,
+        outsideFailures = intent.OutsideFailures,
     };
 
     private static object ToDetailDto(AcquisitionIntentDetail detail) => new
@@ -69,6 +81,8 @@ public static class AcquisitionEndpoints
             startedAt = a.StartedAt,
             closedAt = a.ClosedAt,
             failureReason = a.FailureReason,
+            failureClass = a.FailureClass?.ToString(),
+            failureCode = a.FailureCode,
             release = a.Release is null
                 ? null
                 : new
