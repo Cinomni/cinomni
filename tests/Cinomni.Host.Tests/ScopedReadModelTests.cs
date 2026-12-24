@@ -101,6 +101,9 @@ public sealed class ScopedReadModelTests
         ["IPlaybackSessionCommands.RemoveFromHistoryAsync"] = "Deletes the caller's own rows; nothing is read back.",
         ["IPlaybackSessionCommands.SaveSettingsAsync"] = "The caller's own preferences; no title is involved.",
         ["IPlaybackSessionCommands.StopPlaybackAsync"] = "Ends the caller's own session; always allowed, it releases a stream.",
+        ["IPlaybackSessionCommands.EndStreamAsync"] = "Ends the caller's own session; always allowed, it releases a stream.",
+        ["IPlaybackQuery.GetHeldStreamsAsync"] =
+            "The caller's own open streams, by id and without a title: one whose title was hidden since still holds a slot they may free.",
         ["IPlaybackQuery.GetSettingsAsync"] = "The caller's own preferences; no title is involved.",
     };
 
@@ -127,6 +130,9 @@ public sealed class ScopedReadModelTests
         ["IPlaybackSessionCommands.RemoveFromHistoryAsync"] = "Deletes the caller's own rows; nothing is read back.",
         ["IPlaybackSessionCommands.SaveSettingsAsync"] = "The caller's own preferences; no title is involved.",
         ["IPlaybackSessionCommands.StopPlaybackAsync"] = "Ends the caller's own session; always allowed, it releases a stream.",
+        ["IPlaybackSessionCommands.EndStreamAsync"] = "Ends the caller's own session; always allowed, it releases a stream.",
+        ["IPlaybackQuery.GetHeldStreamsAsync"] =
+            "The caller's own open streams, by id and without a title: one whose title was hidden since still holds a slot they may free.",
         ["IPlaybackQuery.GetSettingsAsync"] = "The caller's own preferences; no title is involved.",
         ["ISessionService.IssueAsync"] = "Identity's own sign-ins, keyed by the caller's account.",
         ["ISessionService.ListAsync"] = "Identity's own sign-ins, keyed by the caller's account.",
