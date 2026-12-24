@@ -13,6 +13,7 @@ using Cinomni.Kernel.Diagnostics;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Net;
 using Cinomni.Operations;
+using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Settings;
 using Cinomni.Torrent.Grpc;
 using Microsoft.EntityFrameworkCore;
@@ -96,7 +97,7 @@ public static class DownloadsModule
         services.AddIntegrationEvent<TunnelEgressLost>(DownloadEventNames.TunnelEgressLost);
         services.AddIntegrationEvent<TunnelEgressRestored>(DownloadEventNames.TunnelEgressRestored);
 
-        services.AddCommand<AddDownloadCommand>(DownloadCommandNames.AddDownload);
+        services.AddCommand<AddDownloadCommand>(DownloadCommandNames.AddDownload, CommandRetryPolicy.Patient);
         services.AddCommand<RemoveGoalDownloadsCommand>(DownloadCommandNames.RemoveGoalDownloads);
         services.AddCommand<DiscardFilesCommand>(DownloadCommandNames.DiscardFiles);
         services.AddCommand<SaveCheckpointsCommand>(DownloadCommandNames.SaveCheckpoints);

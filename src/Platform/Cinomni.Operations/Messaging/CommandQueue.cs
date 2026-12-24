@@ -55,8 +55,6 @@ public sealed class CommandQueue(
     ILogger<CommandQueue> logger)
     : ICommandQueue
 {
-    private const int DefaultMaxAttempts = 5;
-
     public Task<bool> EnqueueAsync(ICommand command, string idempotencyKey, CancellationToken cancellationToken = default) =>
         InsertAsync(command, idempotencyKey, runAfter: null, cancellationToken);
 
@@ -91,7 +89,7 @@ public sealed class CommandQueue(
                  (id, command_type, payload, idempotency_key, state, attempts, max_attempts, queued_at,
                   run_after, trace_parent, trace_state)
              VALUES
-                 ({id}, {commandType}, {payload}::jsonb, {idempotencyKey}, 'Queued', 0, {DefaultMaxAttempts}, {now},
+                 ({id}, {commandType}, {payload}::jsonb, {idempotencyKey}, 'Queued', 0, {typeRegistry.RetryPolicyOf(commandType).MaxAttempts}, {now},
                   {runAfter}, {traceParent}, {traceState})
              ON CONFLICT (idempotency_key) DO NOTHING
              """,

@@ -28,6 +28,8 @@ public sealed class CommandQueueTests : IAsyncLifetime
             services.AddCommand<FailThing>("test.fail-thing");
             services.AddScoped<ICommandHandler<FailThing>, FailThingHandler>();
             services.AddScoped<ICommandExhaustedHandler<FailThing>, FailThingExhaustedHandler>();
+            services.AddCommand<PatientThing>("test.patient-thing", CommandRetryPolicy.Patient);
+            services.AddScoped<ICommandHandler<PatientThing>, PatientThingHandler>();
             services.AddCommand<TimeOutThing>("test.time-out-thing");
             services.AddScoped<ICommandHandler<TimeOutThing>, TimeOutThingHandler>();
             services.AddCommand<PeekThing>("test.peek-thing");
@@ -78,6 +80,64 @@ public sealed class CommandQueueTests : IAsyncLifetime
         Assert.Equal(1, command.Attempts);
         Assert.NotNull(command.RunAfter);
         Assert.Equal("boom", command.Error);
+    }
+
+    [Fact]
+    public async Task A_command_that_waits_on_the_outside_world_gets_more_attempts_and_a_longer_wait()
+    {
+        await EnqueueAsync(new PatientThing(), "patient");
+        await EnqueueAsync(new FailThing(), "impatient");
+
+        var rows = await AllCommandsAsync();
+        Assert.Equal(CommandRetryPolicy.Patient.MaxAttempts, rows.Single(c => c.CommandType == "test.patient-thing").MaxAttempts);
+        Assert.Equal(CommandRetryPolicy.Default.MaxAttempts, rows.Single(c => c.CommandType == "test.fail-thing").MaxAttempts);
+
+        Assert.Equal(TimeSpan.FromMinutes(30), CommandRetryPolicy.Patient.Backoff(attempts: 11));
+        Assert.Equal(TimeSpan.FromMinutes(5), CommandRetryPolicy.Default.Backoff(attempts: 11));
+        Assert.Equal(TimeSpan.FromSeconds(4), CommandRetryPolicy.Patient.Backoff(attempts: 2));
+    }
+
+    [Fact]
+    public async Task A_failed_command_is_given_a_fresh_set_of_attempts_by_an_administrator_and_it_is_logged()
+    {
+        await EnqueueAsync(new FailThing(), "to-retry");
+        await SpendAllButOneAttemptAsync();
+        await ProcessBatchAsync();
+        var failed = await SingleCommandAsync();
+        Assert.Equal(CommandState.Failed, failed.State);
+        var admin = Guid.NewGuid();
+
+        var first = await RetryAsync(failed.Id, admin);
+        var second = await RetryAsync(failed.Id, admin);
+
+        Assert.True(first.IsSuccess);
+        var command = await SingleCommandAsync();
+        Assert.Equal(CommandState.Queued, command.State);
+        Assert.Equal(0, command.Attempts);
+        Assert.Null(command.RunAfter);
+        Assert.Equal(FailedCommandErrors.NotFailed, second.Error.Code);
+        await using var scope = _provider.CreateAsyncScope();
+        var entry = await scope.ServiceProvider.GetRequiredService<OperationsDbContext>().AdminAudit
+            .AsNoTracking().SingleAsync(e => e.Action == "operations.command_retried");
+        Assert.Equal(admin, entry.ActorId);
+        Assert.Equal(failed.Id.ToString(), entry.SubjectId);
+    }
+
+    [Fact]
+    public async Task Retrying_a_command_that_is_not_there_or_not_failed_changes_nothing()
+    {
+        await EnqueueAsync(new DoThing(Guid.NewGuid()), "fine");
+        var queued = await SingleCommandAsync();
+
+        Assert.Equal(FailedCommandErrors.NotFound, (await RetryAsync(Guid.NewGuid(), null)).Error.Code);
+        Assert.Equal(FailedCommandErrors.NotFailed, (await RetryAsync(queued.Id, null)).Error.Code);
+        Assert.Equal(CommandState.Queued, (await SingleCommandAsync()).State);
+    }
+
+    private async Task<Result> RetryAsync(Guid id, Guid? actor)
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<FailedCommandRetry>().RetryAsync(id, actor);
     }
 
     [Fact]
@@ -276,6 +336,14 @@ public sealed class CommandQueueTests : IAsyncLifetime
     private sealed record DoThing(Guid ThingId) : ICommand;
 
     private sealed record FailThing : ICommand;
+
+    private sealed record PatientThing : ICommand;
+
+    private sealed class PatientThingHandler : ICommandHandler<PatientThing>
+    {
+        public Task<Result> HandleAsync(PatientThing command, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Result.Failure(new Error("test.patient", "boom")));
+    }
 
     private sealed record TimeOutThing : ICommand;
 

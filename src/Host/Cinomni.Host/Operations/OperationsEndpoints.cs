@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Cinomni.Kernel.Security;
 using Cinomni.Operations.Diagnostics;
+using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Settings;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -9,12 +10,12 @@ using Microsoft.AspNetCore.Routing;
 namespace Cinomni.Host.Operations;
 
 /// <summary>
-/// Read-only HTTP surface of the platform kernel: is the outbox/command backlog stuck, are the
+/// HTTP surface of the platform kernel: is the outbox/command backlog stuck, are the
 /// scheduled jobs due, what is currently failing, and what retention the installation is configured
 /// to keep. Answers "is the platform actually working" for an operator console without shell access.
 /// <para>
 /// The whole group is administrator-only: it exposes queue depth, job schedules and failure detail,
-/// none of which a regular account has a use for. Nothing here writes.
+/// none of which a regular account has a use for. What it writes is a setting or a retry, both audited.
 /// </para>
 /// </summary>
 public static class OperationsEndpoints
@@ -31,6 +32,20 @@ public static class OperationsEndpoints
 
         group.MapGet("/commands/failed", async (int? limit, OperationsQuery query, CancellationToken cancellationToken) =>
             Results.Ok((await query.GetFailedCommandsAsync(limit, cancellationToken)).Select(ToDto)));
+
+        // Gives a failed command a fresh set of attempts, once the cause has been put right.
+        group.MapPost("/commands/{id:guid}/retry", async (
+            Guid id, ClaimsPrincipal principal, FailedCommandRetry retry, CancellationToken cancellationToken) =>
+        {
+            var result = await retry.RetryAsync(id, Viewer.From(principal)?.UserId, cancellationToken);
+            return result.IsSuccess
+                ? Results.Accepted()
+                : Results.Json(
+                    new { error = result.Error.Code, message = result.Error.Message },
+                    statusCode: result.Error.Code == FailedCommandErrors.NotFound
+                        ? StatusCodes.Status404NotFound
+                        : StatusCodes.Status409Conflict);
+        });
 
         group.MapGet("/retention", (OperationsQuery query) => Results.Ok(ToDto(query.GetRetention())));
 

@@ -12,6 +12,7 @@ using Cinomni.Import.Probe;
 using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Operations;
+using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Settings;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -74,15 +75,15 @@ public static class ImportModule
         services.AddIntegrationEvent<LibraryFileMissing>(LibraryFolderEventNames.LibraryFileMissing);
         services.AddIntegrationEvent<LibraryFileForgotten>(LibraryFolderEventNames.LibraryFileForgotten);
 
-        services.AddCommand<ProcessCompletedDownloadCommand>(ImportCommandNames.ProcessCompletedDownload);
-        services.AddCommand<RetryImportJobCommand>(ImportCommandNames.RetryImportJob);
+        services.AddCommand<ProcessCompletedDownloadCommand>(ImportCommandNames.ProcessCompletedDownload, CommandRetryPolicy.Patient);
+        services.AddCommand<RetryImportJobCommand>(ImportCommandNames.RetryImportJob, CommandRetryPolicy.Patient);
         services.AddCommand<RepairLibraryPathsCommand>(ImportCommandNames.RepairLibraryPaths);
         services.AddCommand<DeleteWorkFilesCommand>(ImportCommandNames.DeleteWorkFiles);
         services.AddCommand<RedriveDueImportsCommand>(ImportCommandNames.RedriveDueImports);
         services.AddCommand<StandDownImportsCommand>(ImportCommandNames.StandDownImports);
-        services.AddCommand<RetryImportByHandCommand>(ImportCommandNames.RetryImportByHand);
-        services.AddCommand<RematchImportCommand>(ImportCommandNames.RematchImport);
-        services.AddCommand<DiscardImportCommand>(ImportCommandNames.DiscardImport);
+        services.AddCommand<RetryImportByHandCommand>(ImportCommandNames.RetryImportByHand, CommandRetryPolicy.Patient);
+        services.AddCommand<RematchImportCommand>(ImportCommandNames.RematchImport, CommandRetryPolicy.Patient);
+        services.AddCommand<DiscardImportCommand>(ImportCommandNames.DiscardImport, CommandRetryPolicy.Patient);
 
         // The opt-in retention window of the recycle folder. The job runs daily and does nothing while
         // the window is zero, which is the default: nothing is deleted that nobody chose to delete.
