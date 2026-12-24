@@ -1,5 +1,6 @@
 using Cinomni.Catalog;
 using Cinomni.Catalog.Persistence;
+using Cinomni.Library.Contracts;
 using Cinomni.Metadata.Contracts;
 using Cinomni.Operations;
 using Cinomni.Operations.Persistence;
@@ -34,6 +35,9 @@ internal static class CatalogTestHost
         services.AddCatalogModule();
         services.AddSingleton(metadata ?? new FakeMetadataQuery());
         services.AddScoped<IMetadataQuery>(sp => sp.GetRequiredService<FakeMetadataQuery>());
+        // Nothing plays unless a test says so: a file that went missing is then counted as missing.
+        services.AddSingleton<FakeLibraryQuery>();
+        services.AddScoped<ILibraryQuery>(sp => sp.GetRequiredService<FakeLibraryQuery>());
         configure?.Invoke(services);
 
         var provider = services.BuildServiceProvider();

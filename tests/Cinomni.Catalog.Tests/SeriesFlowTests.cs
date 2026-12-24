@@ -433,6 +433,21 @@ public sealed class SeriesFlowTests : IAsyncLifetime
         Assert.False((await WorkAsync(workId)).HasAsset);
     }
 
+    [Fact]
+    public async Task A_late_missing_command_leaves_a_film_that_an_active_file_plays_available()
+    {
+        var workId = await AddMovieAsync("Harbour");
+        await DeliverAsync(new LibraryFileAdopted(Uuid7.New(), workId, [workId], "/media/a.mkv", 1, MediaInfo.Empty, Revision: 1));
+        await DrainAsync();
+        _provider.GetRequiredService<FakeLibraryQuery>().Serving(MediaAssetState.Active, workId);
+
+        // The command of an earlier disappearance is run after the file is back.
+        await DeliverAsync(new MediaAssetAvailabilityChanged(Uuid7.New(), workId, [workId], Available: false, Revision: 2));
+        await DrainAsync();
+
+        Assert.True((await WorkAsync(workId)).HasAsset);
+    }
+
     // -- fixtures --------------------------------------------------------------------------------
 
     private static MetadataSeason Season(int number, string? title = null) =>

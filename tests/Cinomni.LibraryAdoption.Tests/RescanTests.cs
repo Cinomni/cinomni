@@ -1,4 +1,6 @@
 using Cinomni.Catalog.Contracts;
+using Cinomni.Catalog.Messaging;
+using Cinomni.Kernel.Messaging;
 using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Persistence;
@@ -169,6 +171,26 @@ public sealed class RescanTests : IAsyncLifetime
         Assert.Equal(MediaAssetState.Active, (await _lab.AssetAsync(before.AssetId)).State);
         Assert.Equal((true, 0), await AvailabilityOfAsync("The Quiet Harbour"));
         await _lab.AssertNothingBrokeAsync();
+    }
+
+    [Fact]
+    public async Task A_late_command_saying_a_file_is_gone_does_not_undo_its_return()
+    {
+        await _lab.ScanAsync(_folder);
+        await _lab.AdoptEverythingAsync(_folder);
+        var file = await _lab.FileAsync(Harbour);
+        File.Move(_lab.Media.PathOf(Harbour), _lab.PathOf("elsewhere"));
+        await _lab.ScanAsync(_folder);
+        File.Move(_lab.PathOf("elsewhere"), _lab.Media.PathOf(Harbour));
+        await _lab.ScanAsync(_folder);
+        Assert.Equal((true, 0), await AvailabilityOfAsync("The Quiet Harbour"));
+
+        // The command of the first scan is run again, or only now, after the file is playing once more.
+        var late = new MarkUnitsUnavailableCommand(file.WorkId!.Value, [file.WorkId.Value]);
+        await _lab.WithAsync<ICommandHandler<MarkUnitsUnavailableCommand>>(async handler =>
+            Assert.True((await handler.HandleAsync(late)).IsSuccess));
+
+        Assert.Equal((true, 0), await AvailabilityOfAsync("The Quiet Harbour"));
     }
 
     [Fact]
