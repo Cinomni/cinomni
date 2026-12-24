@@ -22,6 +22,8 @@ public sealed class ImportDbContext(DbContextOptions<ImportDbContext> options)
 
     public DbSet<ImportHistoryRecord> History => Set<ImportHistoryRecord>();
 
+    public DbSet<StoodDownAttempt> StoodDownAttempts => Set<StoodDownAttempt>();
+
     public DbSet<LibraryRoot> LibraryRoots => Set<LibraryRoot>();
 
     public DbSet<LibraryScan> LibraryScans => Set<LibraryScan>();
@@ -43,6 +45,8 @@ public sealed class ImportDbContext(DbContextOptions<ImportDbContext> options)
         job.Property(x => x.MatchedFileHash).HasMaxLength(128);
         job.Property(x => x.TargetPath).HasMaxLength(2048);
         job.Property(x => x.Reason).HasMaxLength(500);
+        job.Property(x => x.ReasonCode).HasMaxLength(ImportJob.ReasonCodeMaxLength);
+        job.Property(x => x.FailureClass).HasConversion<string>().HasMaxLength(20);
         job.Property(x => x.MediaInfoJson).HasColumnType("jsonb");
         job.Property(x => x.RequestedUnitsJson).HasColumnType("jsonb");
         job.Ignore(x => x.RequestedUnitIds);
@@ -52,6 +56,10 @@ public sealed class ImportDbContext(DbContextOptions<ImportDbContext> options)
         job.HasIndex(x => x.IntentId).HasDatabaseName("ix_import_jobs_intent_id");
         // Pending-job lookups skip the terminal states (partial index).
         job.HasIndex(x => x.State).HasDatabaseName("ix_import_jobs_state");
+        // What the every-minute look for due imports reads.
+        job.HasIndex(x => x.NextAttemptAt)
+            .HasFilter("state = 'Pending'")
+            .HasDatabaseName("ix_import_jobs_pending");
         job.HasMany(x => x.Matches).WithOne().HasForeignKey(x => x.ImportJobId).OnDelete(DeleteBehavior.Cascade);
         job.HasMany(x => x.Operations).WithOne().HasForeignKey(x => x.ImportJobId).OnDelete(DeleteBehavior.Cascade);
         job.HasMany(x => x.History).WithOne().HasForeignKey(x => x.ImportJobId).OnDelete(DeleteBehavior.Cascade);
@@ -64,10 +72,13 @@ public sealed class ImportDbContext(DbContextOptions<ImportDbContext> options)
         match.Property(x => x.Hash).HasMaxLength(128);
         match.Property(x => x.TargetPath).HasMaxLength(2048);
         match.Property(x => x.Reason).HasMaxLength(500);
+        match.Property(x => x.ReasonCode).HasMaxLength(ImportJob.ReasonCodeMaxLength);
         match.Property(x => x.MediaInfoJson).HasColumnType("jsonb");
         // The asset id is the join into library.media_assets; unique because a match mints exactly one
         // asset id and reuses it forever — two matches sharing one would break the retry guarantee.
         match.HasIndex(x => x.AssetId).IsUnique().HasDatabaseName("ux_import_file_matches_asset_id");
+        // Finding another import that already landed the same content.
+        match.HasIndex(x => x.Hash).HasDatabaseName("ix_import_file_matches_hash");
 
         var operation = modelBuilder.Entity<FileOperation>();
         operation.ToTable("file_operations");
@@ -84,6 +95,12 @@ public sealed class ImportDbContext(DbContextOptions<ImportDbContext> options)
         history.Property(x => x.ToState).HasConversion<string>().HasMaxLength(20);
         history.Property(x => x.Trigger).HasMaxLength(40);
         history.Property(x => x.Note).HasMaxLength(500);
+
+        var stoodDown = modelBuilder.Entity<StoodDownAttempt>();
+        stoodDown.ToTable("stood_down_attempts");
+        stoodDown.HasKey(x => x.AttemptId);
+        stoodDown.Property(x => x.AttemptId).ValueGeneratedNever();
+        stoodDown.HasIndex(x => x.IntentId).HasDatabaseName("ix_stood_down_attempts_intent_id");
 
         ConfigureLibraryFolders(modelBuilder);
     }

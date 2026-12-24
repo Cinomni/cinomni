@@ -111,6 +111,7 @@ internal sealed class FakeSliceFileSystem : IImportFileSystem
     public Task<FileOperationType> HardlinkOrCopyAsync(
         string fromPath,
         string toPath,
+        Func<long, bool>? hasRoomForCopy = null,
         CancellationToken cancellationToken = default)
     {
         Linked.Add((fromPath, toPath));

@@ -4,6 +4,9 @@ using Cinomni.Kernel.Identifiers;
 
 namespace Cinomni.Import.Persistence;
 
+/// <summary>What an administrator said a file is: the units it serves, and the numbers its name is made of.</summary>
+public sealed record ChosenUnits(IReadOnlyList<Guid> UnitIds, int? SeasonNumber, IReadOnlyList<int> EpisodeNumbers);
+
 /// <summary>
 /// One file matched inside an import job, keyed
 /// <c>(ImportJobId, Seq)</c> exactly like <see cref="FileOperation"/> and
@@ -69,6 +72,18 @@ public sealed class ImportFileMatch
     /// <summary>Why this file failed or resolved to nothing, if it did.</summary>
     public string? Reason { get; private set; }
 
+    /// <summary>The stable name of <see cref="Reason"/>, one of <see cref="ImportReasons"/>, when it has one.</summary>
+    public string? ReasonCode { get; private set; }
+
+    /// <summary>True once an administrator said what this file is; its name is not asked any more.</summary>
+    public bool UnitsChosenByHand { get; private set; }
+
+    /// <summary>
+    /// The asset that already holds this very content, when another import put it in the library first.
+    /// This file is then neither landed nor registered: the same content twice is one asset.
+    /// </summary>
+    public Guid? DuplicateOfAssetId { get; private set; }
+
     /// <summary>The analysed media info, projected from <see cref="MediaInfoJson"/>.</summary>
     [NotMapped]
     public MediaInfo? MediaInfo => MediaInfoSerializer.FromJson(MediaInfoJson);
@@ -78,6 +93,17 @@ public sealed class ImportFileMatch
     public bool IsLanded => State is ImportFileMatchState.Operated
         or ImportFileMatchState.Probed
         or ImportFileMatchState.Registered;
+
+    /// <summary>True once nothing is left to do for the file: it is in the library, by this import or by another.</summary>
+    [NotMapped]
+    public bool IsSettled => IsLanded || State is ImportFileMatchState.AlreadyRegistered;
+
+    /// <summary><see cref="IsSettled"/> for a predicate that has to run as SQL.</summary>
+    internal static readonly ImportFileMatchState[] SettledStates =
+    [
+        ImportFileMatchState.Operated, ImportFileMatchState.Probed, ImportFileMatchState.Registered,
+        ImportFileMatchState.AlreadyRegistered,
+    ];
 
     /// <summary>Records a newly matched file, minting the asset id that every retry will reuse.</summary>
     public static ImportFileMatch Plan(Guid importJobId, int seq, string sourcePath, long size, string? hash) =>
@@ -107,6 +133,19 @@ public sealed class ImportFileMatch
         EpisodeNumbers = [.. episodeNumbers];
     }
 
+    /// <summary>Records what an administrator said this file is, and lets it be tried again.</summary>
+    public void ChooseUnits(ChosenUnits chosen)
+    {
+        if (IsSettled)
+        {
+            throw new InvalidOperationException($"File {Seq} of job {ImportJobId} is already in the library.");
+        }
+
+        ResolveUnits(chosen.UnitIds, chosen.SeasonNumber, chosen.EpisodeNumbers);
+        UnitsChosenByHand = true;
+        Reopen();
+    }
+
     /// <summary>Attaches the recoverable operation planned for this file and the path it targets.</summary>
     public void AttachOperation(int operationSeq, string targetPath)
     {
@@ -114,16 +153,34 @@ public sealed class ImportFileMatch
         TargetPath = Text.Truncate(targetPath, PathMaxLength);
     }
 
+    /// <summary>Forgets an operation that is not kept on record (see <c>ImportJob.ForgetRepeatedAttempt</c>).</summary>
+    internal void DetachOperation() => OperationSeq = null;
+
     /// <summary>Planned → Operated: the hardlink landed and verified at <paramref name="targetPath"/>.</summary>
     public void MarkOperated(string targetPath)
     {
         Require(ImportFileMatchState.Planned, ImportFileMatchState.Operated);
         TargetPath = Text.Truncate(targetPath, PathMaxLength);
         Reason = null;
+        ReasonCode = null;
         State = ImportFileMatchState.Operated;
     }
 
-    /// <summary>Operated → Probed: ffprobe ran (an empty result is still a result — the asset registers).</summary>
+    /// <summary>
+    /// Planned → AlreadyRegistered: the library already holds this very content, at
+    /// <paramref name="targetPath"/>, as <paramref name="assetId"/>. Nothing is landed.
+    /// </summary>
+    public void MarkAlreadyRegistered(Guid assetId, string? targetPath)
+    {
+        Require(ImportFileMatchState.Planned, ImportFileMatchState.AlreadyRegistered);
+        DuplicateOfAssetId = assetId;
+        TargetPath = Text.Truncate(targetPath, PathMaxLength);
+        Reason = null;
+        ReasonCode = null;
+        State = ImportFileMatchState.AlreadyRegistered;
+    }
+
+    /// <summary>Operated → Probed: what the analysis said about the file is on record.</summary>
     public void MarkProbed(MediaInfo mediaInfo)
     {
         Require(ImportFileMatchState.Operated, ImportFileMatchState.Probed);
@@ -138,11 +195,13 @@ public sealed class ImportFileMatch
         State = ImportFileMatchState.Registered;
     }
 
-    /// <summary>Planned → Failed: this file's operation could not be verified. Reopenable.</summary>
-    public void MarkFailed(string reason)
+    /// <summary>Planned → Failed: this file was not landed, for <paramref name="reason"/>. Reopenable.</summary>
+    /// <param name="code">The stable name of the reason, one of <see cref="ImportReasons"/>.</param>
+    public void MarkFailed(string reason, string? code = null)
     {
         Require(ImportFileMatchState.Planned, ImportFileMatchState.Failed);
         Reason = Text.Truncate(reason, ReasonMaxLength);
+        ReasonCode = Text.Truncate(code, ImportJob.ReasonCodeMaxLength);
         State = ImportFileMatchState.Failed;
     }
 
@@ -151,6 +210,7 @@ public sealed class ImportFileMatch
     {
         Require(ImportFileMatchState.Planned, ImportFileMatchState.Unresolved);
         Reason = Text.Truncate(reason, ReasonMaxLength);
+        ReasonCode = ImportReasons.NothingMatched;
         State = ImportFileMatchState.Unresolved;
     }
 

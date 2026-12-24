@@ -26,6 +26,12 @@ public interface IImportFileSystem
     /// </summary>
     bool RootAccessible(string root);
 
+    /// <summary>
+    /// True when a storage root is there with nothing at all in it — which is also how the place a disk is
+    /// mounted on looks while the disk is not. False when that is not known.
+    /// </summary>
+    bool RootIsEmpty(string root) => false;
+
     /// <summary>Size of a file in bytes (used to verify an operation landed intact).</summary>
     long GetSize(string path);
 
@@ -72,12 +78,19 @@ public interface IImportFileSystem
     /// </para>
     /// <para>
     /// It never deletes or overwrites a destination that holds something else: that is an
-    /// <see cref="IOException"/>, and the file stays exactly as it was.
+    /// <see cref="IOException"/>, and the file stays exactly as it was. A copy only appears under its name
+    /// once it is whole: a process that dies half-way through one leaves nothing that looks like a film.
     /// </para>
     /// </summary>
+    /// <param name="hasRoomForCopy">
+    /// Asked with the size of the file, and only once a hardlink turned out to be impossible: a hardlink
+    /// takes no room. An answer of no is a <see cref="LibraryFullException"/>. Null asks nobody.
+    /// </param>
+    /// <exception cref="LibraryFullException">The library disk has no room for a copy.</exception>
     Task<FileOperationType> HardlinkOrCopyAsync(
         string fromPath,
         string toPath,
+        Func<long, bool>? hasRoomForCopy = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>Removes a path (used to roll a partial operation back). Idempotent.</summary>

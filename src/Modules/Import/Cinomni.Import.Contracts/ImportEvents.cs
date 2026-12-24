@@ -10,6 +10,7 @@ public static class ImportEventNames
     public const string ImportFailed = "import.failed";
     public const string MediaAvailable = "import.media-available";
     public const string MediaFileRelocated = "import.media-file-relocated";
+    public const string ImportDiscarded = "import.discarded";
 }
 
 /// <summary>
@@ -62,6 +63,16 @@ public sealed record ImportFailed(
     string? Code = null) : DomainEvent
 {
     public override string IdempotencyKey => $"import-failed:{ImportJobId}";
+}
+
+/// <summary>
+/// An administrator discarded an import together with the files its download left in staging. Consumed by
+/// Downloads, which owns those files and knows whether the torrent still has to be seeded from them.
+/// Not raised when the files are kept: nothing then changes for anybody but Import.
+/// </summary>
+public sealed record ImportDiscarded(Guid ImportJobId, Guid DownloadTaskId) : DomainEvent
+{
+    public override string IdempotencyKey => $"import-discarded:{ImportJobId}";
 }
 
 /// <summary>

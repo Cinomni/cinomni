@@ -72,8 +72,12 @@ public sealed class RestartDuringImportScenarioTests : IAsyncLifetime
         var partial = Assert.Single(await _driver.ImportJobsAsync());
         Assert.Equal(ImportJobState.Pending, partial.State);
         Assert.Equal(3, partial.Matches.Count(m => m.IsLanded));
-        Assert.Single(_fakes.Events.ImportFailed);
         Assert.Empty(_fakes.Events.ImportCompleted);
+
+        // The import waits and tries again by itself, so nobody is told that it failed: the goal would
+        // answer by looking for another release while this one is three quarters in.
+        Assert.Empty(_fakes.Events.ImportFailed);
+        Assert.NotNull(partial.NextAttemptAt);
 
         _fakes.FileSystem.ClearFailures();
         await RestartAsync();

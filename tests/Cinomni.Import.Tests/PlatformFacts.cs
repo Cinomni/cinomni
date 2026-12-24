@@ -53,6 +53,47 @@ internal static class TestMachine
         }
     }
 
+    /// <summary>
+    /// A folder on another filesystem than the temporary directory, or null when there is none to use. It is
+    /// the only way to have the real adapter copy: within one filesystem it links.
+    /// </summary>
+    public static string? AnotherFilesystem => LazyAnotherFilesystem.Value;
+
+    private static readonly Lazy<string?> LazyAnotherFilesystem = new(ProbeAnotherFilesystem);
+
+    private static string? ProbeAnotherFilesystem()
+    {
+        const string memory = "/dev/shm";
+        if (!OperatingSystem.IsLinux() || !Directory.Exists(memory))
+        {
+            return null;
+        }
+
+        var here = Directory.CreateTempSubdirectory("cinomni-filesystem-probe-");
+        var there = Path.Combine(memory, here.Name);
+        try
+        {
+            Directory.CreateDirectory(there);
+            return Hardlinks.Probe(here.FullName, there).CanHardlink ? null : memory;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+        finally
+        {
+            try
+            {
+                here.Delete(recursive: true);
+                Directory.Delete(there, recursive: true);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // A leftover temp directory must never fail a test run.
+            }
+        }
+    }
+
     private static readonly Lazy<bool> LazyCanHardlink = new(ProbeHardlink);
 
     private static bool ProbeHardlink()
@@ -142,6 +183,32 @@ public sealed class SymbolicLinkFactAttribute : FactAttribute
         if (TestMachine.SymbolicLinkRefusal is { } refusal)
         {
             Skip = $"This account cannot create a symbolic link ({refusal}). On Windows it takes developer mode or elevation.";
+        }
+    }
+}
+
+/// <summary>A fact about copying between two filesystems, which needs the machine to have two.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+internal sealed class CrossFilesystemFactAttribute : FactAttribute
+{
+    public CrossFilesystemFactAttribute()
+    {
+        if (TestMachine.AnotherFilesystem is null)
+        {
+            Skip = "This machine has no second filesystem to copy to.";
+        }
+    }
+}
+
+/// <summary>A theory that stands a shell script in for a program, which needs a Unix shell.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+internal sealed class ShellScriptTheoryAttribute : TheoryAttribute
+{
+    public ShellScriptTheoryAttribute()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Skip = "This needs a Unix shell.";
         }
     }
 }

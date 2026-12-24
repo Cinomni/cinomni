@@ -1,3 +1,4 @@
+using Cinomni.Acquisition.Contracts;
 using Cinomni.Catalog.Contracts;
 using Cinomni.Downloads.Contracts;
 using Cinomni.Import.Application;
@@ -29,11 +30,18 @@ namespace Cinomni.Import;
 /// <para>
 /// Two collaborators come from other modules and must be present in the container: Catalog's
 /// <c>ICatalogQuery</c>/<c>ICatalogSeriesQuery</c> (resolving a landed file to its episode) and
-/// ReleaseParsing's <c>IEpisodeNumberParser</c> (the platform's single numbering vocabulary).
+/// ReleaseParsing's <c>IEpisodeNumberParser</c> (the platform's single numbering vocabulary). Downloads'
+/// <c>IDownloadQuery</c> is used when it is there, to know whether a download serves more than one goal.
 /// </para>
 /// </summary>
 public static class ImportModule
 {
+    /// <summary>
+    /// How often waiting imports are looked over. As short as the shortest wait: each job's own time says
+    /// when it is tried.
+    /// </summary>
+    public static readonly TimeSpan RedriveInterval = TimeSpan.FromMinutes(1);
+
     /// <summary>How long startup will spend queueing stranded jobs before serving anyway.</summary>
     private static readonly TimeSpan RecoveryBudget = TimeSpan.FromSeconds(30);
 
@@ -60,6 +68,7 @@ public static class ImportModule
         services.AddIntegrationEvent<ImportFailed>(ImportEventNames.ImportFailed);
         services.AddIntegrationEvent<MediaAvailable>(ImportEventNames.MediaAvailable);
         services.AddIntegrationEvent<MediaFileRelocated>(ImportEventNames.MediaFileRelocated);
+        services.AddIntegrationEvent<ImportDiscarded>(ImportEventNames.ImportDiscarded);
         services.AddIntegrationEvent<LibraryFileAdopted>(LibraryFolderEventNames.LibraryFileAdopted);
         services.AddIntegrationEvent<LibraryFileReplaced>(LibraryFolderEventNames.LibraryFileReplaced);
         services.AddIntegrationEvent<LibraryFileMissing>(LibraryFolderEventNames.LibraryFileMissing);
@@ -69,6 +78,11 @@ public static class ImportModule
         services.AddCommand<RetryImportJobCommand>(ImportCommandNames.RetryImportJob);
         services.AddCommand<RepairLibraryPathsCommand>(ImportCommandNames.RepairLibraryPaths);
         services.AddCommand<DeleteWorkFilesCommand>(ImportCommandNames.DeleteWorkFiles);
+        services.AddCommand<RedriveDueImportsCommand>(ImportCommandNames.RedriveDueImports);
+        services.AddCommand<StandDownImportsCommand>(ImportCommandNames.StandDownImports);
+        services.AddCommand<RetryImportByHandCommand>(ImportCommandNames.RetryImportByHand);
+        services.AddCommand<RematchImportCommand>(ImportCommandNames.RematchImport);
+        services.AddCommand<DiscardImportCommand>(ImportCommandNames.DiscardImport);
 
         // The opt-in retention window of the recycle folder. The job runs daily and does nothing while
         // the window is zero, which is the default: nothing is deleted that nobody chose to delete.
@@ -80,6 +94,10 @@ public static class ImportModule
         services.AddScheduledJob<PurgeRecycleCommand>("import.recycle-retention", ImportCommandNames.PurgeRecycle, TimeSpan.FromDays(1));
 
         services.AddScoped<ImportRecovery>();
+        services.AddScoped<ImportSurroundings>();
+        services.AddScoped<ImportGoals>();
+        services.AddScoped<ImportActions>();
+        services.AddScoped<RegisteredContent>();
         services.AddScoped<ImportPolicy>();
         services.AddScoped<EpisodeFileParser>();
         services.AddScoped<TargetResolution>();
@@ -93,12 +111,27 @@ public static class ImportModule
 
         services.AddScoped<ICommandHandler<ProcessCompletedDownloadCommand>, ProcessCompletedDownloadCommandHandler>();
         services.AddScoped<ICommandHandler<RetryImportJobCommand>, RetryImportJobCommandHandler>();
+        services.AddScoped<ICommandExhaustedHandler<ProcessCompletedDownloadCommand>, ProcessCompletedDownloadCommandHandler>();
+        services.AddScoped<ICommandExhaustedHandler<RetryImportJobCommand>, RetryImportJobCommandHandler>();
         services.AddScoped<ICommandHandler<RepairLibraryPathsCommand>, RepairLibraryPathsCommandHandler>();
         services.AddScoped<ICommandHandler<DeleteWorkFilesCommand>, DeleteWorkFilesCommandHandler>();
+
+        services.AddScoped<ICommandHandler<RedriveDueImportsCommand>, RedriveDueImportsCommandHandler>();
+        services.AddScoped<ICommandHandler<StandDownImportsCommand>, StandDownImportsCommandHandler>();
+        services.AddScoped<ICommandHandler<RetryImportByHandCommand>, ImportActionCommandHandlers>();
+        services.AddScoped<ICommandHandler<RematchImportCommand>, ImportActionCommandHandlers>();
+        services.AddScoped<ICommandHandler<DiscardImportCommand>, ImportActionCommandHandlers>();
+        services.AddScheduledJob<RedriveDueImportsCommand>(
+            "import.redrive-due", ImportCommandNames.RedriveDueImports, RedriveInterval);
 
         // Consumes Downloads' DownloadCompleted → enqueue a ProcessCompletedDownload command.
         services.AddScoped<IEventHandler<DownloadCompleted>, DownloadCompletedHandler>();
         services.AddScoped<IEventHandler<WorkRemoved>, WorkRemovedHandler>();
+
+        // Consumes the ends of an acquisition attempt → stop the imports nobody waits for any more.
+        services.AddScoped<IEventHandler<AcquisitionAttemptFailed>, AcquisitionEndedHandlers>();
+        services.AddScoped<IEventHandler<AcquisitionSucceeded>, AcquisitionEndedHandlers>();
+        services.AddScoped<IEventHandler<AcquisitionCancelled>, AcquisitionEndedHandlers>();
 
         AddLibraryFolders(services);
         return services;

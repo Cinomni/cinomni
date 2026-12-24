@@ -6,12 +6,13 @@ namespace Cinomni.Import.Tests;
 
 /// <summary>
 /// Scripted <see cref="IMediaProbe"/> so import tests assert on stream extraction without a real
-/// ffprobe binary (absent in dev; provided at deploy). Set <see cref="Fail"/> to model a
-/// probe failure — the module must still register the asset, with empty streams.
+/// ffprobe binary (absent in dev; provided at deploy). <see cref="Fail"/> models a file nothing can be
+/// made of, and <see cref="Outcome"/> an analyser that did not run or did not finish.
 /// <para>
 /// Results are scriptable <b>per path</b>: a season pack probes N different files, and a fake that
 /// answered identically for every one of them could not tell "each file was probed and registered
-/// with its own streams" from "one file was probed ten times".
+/// with its own streams" from "one file was probed ten times". The path is the downloaded file's: it is
+/// analysed before it lands.
 /// </para>
 /// </summary>
 internal sealed class FakeMediaProbe : IMediaProbe
@@ -33,13 +34,24 @@ internal sealed class FakeMediaProbe : IMediaProbe
     /// <summary>When true, every probe fails regardless of path.</summary>
     public bool Fail { get; set; }
 
+    /// <summary>What happened to the analyser itself, when it is not that it read the file.</summary>
+    public MediaProbeOutcome? Outcome { get; set; }
+
     public List<string> Probed { get; } = [];
 
-    /// <summary>Scripts the result for one landed path (matched on the file name, case-insensitively).</summary>
+    /// <summary>Scripts the result for one downloaded file (matched on the file name, case-insensitively).</summary>
     public void ScriptForFile(string fileName, MediaInfo mediaInfo) => _byPath[fileName] = mediaInfo;
 
-    /// <summary>Scripts a probe failure for one landed path.</summary>
+    /// <summary>Scripts a probe failure for one downloaded file.</summary>
     public void FailForFile(string fileName) => _failingPaths[fileName] = true;
+
+    public async Task<MediaProbeResult> InspectAsync(string filePath, CancellationToken cancellationToken = default)
+    {
+        var info = await ProbeAsync(filePath, cancellationToken);
+        return Outcome is { } outcome
+            ? new MediaProbeResult(outcome, MediaInfo.Empty)
+            : new MediaProbeResult(info == MediaInfo.Empty ? MediaProbeOutcome.Unreadable : MediaProbeOutcome.Read, info);
+    }
 
     public Task<MediaInfo> ProbeAsync(string filePath, CancellationToken cancellationToken = default)
     {

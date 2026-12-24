@@ -81,6 +81,10 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("asset_id");
 
+                    b.Property<Guid?>("DuplicateOfAssetId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("duplicate_of_asset_id");
+
                     b.PrimitiveCollection<int[]>("EpisodeNumbers")
                         .IsRequired()
                         .HasColumnType("integer[]")
@@ -103,6 +107,11 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
                         .HasColumnName("reason");
+
+                    b.Property<string>("ReasonCode")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("reason_code");
 
                     b.Property<int?>("SeasonNumber")
                         .HasColumnType("integer")
@@ -134,12 +143,19 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasColumnType("uuid[]")
                         .HasColumnName("unit_ids");
 
+                    b.Property<bool>("UnitsChosenByHand")
+                        .HasColumnType("boolean")
+                        .HasColumnName("units_chosen_by_hand");
+
                     b.HasKey("ImportJobId", "Seq")
                         .HasName("pk_import_file_matches");
 
                     b.HasIndex("AssetId")
                         .IsUnique()
                         .HasDatabaseName("ux_import_file_matches_asset_id");
+
+                    b.HasIndex("Hash")
+                        .HasDatabaseName("ix_import_file_matches_hash");
 
                     b.ToTable("import_file_matches", "import");
                 });
@@ -206,9 +222,26 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<int>("Deferrals")
+                        .HasColumnType("integer")
+                        .HasColumnName("deferrals");
+
                     b.Property<Guid>("DownloadTaskId")
                         .HasColumnType("uuid")
                         .HasColumnName("download_task_id");
+
+                    b.Property<bool>("DrivenByHand")
+                        .HasColumnType("boolean")
+                        .HasColumnName("driven_by_hand");
+
+                    b.Property<string>("FailureClass")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("failure_class");
+
+                    b.Property<bool>("FilesDiscarded")
+                        .HasColumnType("boolean")
+                        .HasColumnName("files_discarded");
 
                     b.Property<Guid>("IntentId")
                         .HasColumnType("uuid")
@@ -232,10 +265,19 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasColumnType("jsonb")
                         .HasColumnName("media_info_json");
 
+                    b.Property<DateTimeOffset?>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at");
+
                     b.Property<string>("Reason")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
                         .HasColumnName("reason");
+
+                    b.Property<string>("ReasonCode")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("reason_code");
 
                     b.Property<int>("RecoveryAttempts")
                         .HasColumnType("integer")
@@ -270,6 +312,10 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
 
+                    b.Property<DateTimeOffset?>("WaitingSince")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("waiting_since");
+
                     b.Property<Guid>("WorkId")
                         .HasColumnType("uuid")
                         .HasColumnName("work_id");
@@ -283,6 +329,10 @@ namespace Cinomni.Import.Persistence.Migrations
 
                     b.HasIndex("IntentId")
                         .HasDatabaseName("ix_import_jobs_intent_id");
+
+                    b.HasIndex("NextAttemptAt")
+                        .HasDatabaseName("ix_import_jobs_pending")
+                        .HasFilter("state = 'Pending'");
 
                     b.HasIndex("State")
                         .HasDatabaseName("ix_import_jobs_state");
@@ -827,6 +877,29 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasDatabaseName("ix_library_works_work_id");
 
                     b.ToTable("library_works", "import");
+                });
+
+            modelBuilder.Entity("Cinomni.Import.Persistence.StoodDownAttempt", b =>
+                {
+                    b.Property<Guid>("AttemptId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("attempt_id");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("at");
+
+                    b.Property<Guid>("IntentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("intent_id");
+
+                    b.HasKey("AttemptId")
+                        .HasName("pk_stood_down_attempts");
+
+                    b.HasIndex("IntentId")
+                        .HasDatabaseName("ix_stood_down_attempts_intent_id");
+
+                    b.ToTable("stood_down_attempts", "import");
                 });
 
             modelBuilder.Entity("Cinomni.Import.Persistence.FileOperation", b =>

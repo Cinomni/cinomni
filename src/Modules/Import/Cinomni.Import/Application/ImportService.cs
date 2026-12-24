@@ -6,7 +6,9 @@ using Cinomni.Import.Files;
 using Cinomni.Import.Persistence;
 using Cinomni.Import.Probe;
 using Cinomni.Kernel.Diagnostics;
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Messaging;
+using Cinomni.Kernel.Storage;
 using Cinomni.Library.Contracts;
 using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Settings;
@@ -18,7 +20,7 @@ namespace Cinomni.Import.Application;
 
 /// <summary>
 /// Drives the import job lifecycle for a completed download. Every out-of-process side effect (scan,
-/// fingerprint, hardlink, verify, ffprobe) happens <b>before</b> the unit of work; the aggregate
+/// fingerprint, ffprobe, hardlink, verify) happens <b>before</b> the unit of work; the aggregate
 /// change and its integration events are then written together in one transaction. The
 /// whole run is idempotent and recoverable: keyed by the download task, a redelivery reuses the
 /// existing job, and a file that already verified is skipped rather than re-linked (case #15).
@@ -38,10 +40,15 @@ namespace Cinomni.Import.Application;
 /// </list>
 /// <para>
 /// A batch that loses part of itself is <b>not</b> discarded: every file that landed and verified is
-/// registered and announced, the ones that did not are recorded with their reason, and the job
-/// returns to <c>Pending</c> with an <c>ImportFailed</c> so the acquisition goal keeps moving.
-/// Withholding the nine files a ten-file pack landed leaves them as orphans inside the library tree
-/// that nothing knows about and nothing can announce later.
+/// registered and announced. Withholding the nine files a ten-file pack landed leaves them as orphans
+/// inside the library tree that nothing knows about and nothing can announce later.
+/// </para>
+/// <para>
+/// What stops a file decides what follows. A file that is not a video is the release's fault: it never
+/// reaches the library, and when nothing else of the download does either, <c>ImportFailed</c> sends the
+/// goal looking for another release. A disk that is full or away, or an analyser that does not run, is
+/// nobody's: the job waits, says for what, and tries again by itself without telling the goal anything —
+/// the goal is still being worked on.
 /// </para>
 /// </summary>
 public sealed class ImportService(
@@ -58,6 +65,11 @@ public sealed class ImportService(
     ImportOptions options,
     ILogger<ImportService> logger,
     IAdoptedFiles adopted,
+    ImportSurroundings surroundings,
+    RegisteredContent registeredContent,
+    ImportGoals goals,
+    IStorageGuard storage,
+    TimeProvider clock,
     ILiveOptions<MovieNamingOptions>? naming = null) : IImportProcessor
 {
     /// <summary>Library paths compare the way the host filesystem does.</summary>
@@ -67,6 +79,13 @@ public sealed class ImportService(
 
     /// <summary>The reason recorded, and sent to Acquisition, when a content path is not a folder of its own.</summary>
     internal const string ContentPathNotInStaging = "The download's content path is not a folder inside the staging area.";
+
+    /// <summary>
+    /// How many looks in a row a job gives files that are not in the staging folder before it takes them for
+    /// lost: about an hour. Not at once, because a folder of a share that is coming back can already hold
+    /// other things.
+    /// </summary>
+    internal const int MaxLooksForStagedFiles = 6;
 
     /// <summary>
     /// Runs one import and records how long it took and how it ended.
@@ -93,9 +112,23 @@ public sealed class ImportService(
         // an identifier on a metric would make its cardinality unbounded.
         activity?.SetTag(CinomniTelemetry.Tags.EntityId, downloadTaskId);
 
+        // Commands share a scope: what an earlier one failed to save must not be written with this one.
+        dbContext.ChangeTracker.Clear();
+
         var startedAt = Stopwatch.GetTimestamp();
-        var outcome = await RunAsync(
-            downloadTaskId, intentId, attemptId, workId, targetId, contentPath, unitIds, cancellationToken);
+        string? outcome;
+        try
+        {
+            outcome = await RunAsync(
+                downloadTaskId, intentId, attemptId, workId, targetId, contentPath, unitIds, cancellationToken);
+        }
+        catch
+        {
+            // Commands share a scope. A drive that died half-way leaves its half on the tracked job, and the
+            // next command's save would write it: a job that is Operating for good.
+            dbContext.ChangeTracker.Clear();
+            throw;
+        }
 
         if (outcome is null)
         {
@@ -125,34 +158,22 @@ public sealed class ImportService(
         var existing = await LoadByDownloadAsync(downloadTaskId, cancellationToken);
         if (existing is not null && existing.State is not ImportJobState.Pending)
         {
-            // Registered/Rejected (done) or Unmatched (awaiting a manual import) — a redelivered
+            // Registered/Rejected (done) or Unmatched (waiting for a person) — a redelivered
             // DownloadCompleted must not re-drive it. Only a fresh or rolled-back-to-Pending job runs.
             return null;
         }
 
-        var now = DateTimeOffset.UtcNow;
+        var now = clock.GetUtcNow();
         var job = existing ?? await OpenJobAsync(
             downloadTaskId, intentId, attemptId, workId, targetId, contentPath, unitIds, now, cancellationToken);
+        var drive = new ImportDrive(job);
 
-        // A re-drive of an existing job takes the scope the job recorded when it was opened, not the
-        // one this call happened to carry. Startup recovery has no hand-off to echo, and resolving an
-        // unconstrained scope would land the episodes a season pack ships that nobody asked for.
-        unitIds ??= job.RequestedUnitIds;
-
-        // Mount guard: a caved-in library root must not be written to — leave the job recoverable
-        // (Pending) rather than fail the goal (guard, don't write).
-        if (!fileSystem.RootAccessible(options.LibraryRoot))
+        // Asked before anything else, the disk included: a goal that moved on does not wait for a mount.
+        if (await goals.HaveMovedOnAsync(job, cancellationToken))
         {
-            logger.LogWarning("Library root {Root} is not accessible; deferring import job {JobId}.", options.LibraryRoot, job.Id);
-            return ImportMetrics.Outcomes.Deferred;
+            job.StandDown(ImportGoals.MovedOn, now);
+            return await EndAsync(drive, ImportMetrics.Outcomes.StoodDown, cancellationToken);
         }
-
-        var work = await targetResolution.GetWorkAsync(job.WorkId, cancellationToken);
-        var kind = work?.Kind ?? WorkKind.Movie;
-        var drive = ImportDrive.Open(job);
-        var events = new List<IDomainEvent>();
-
-        job.BeginMatching(now);
 
         // Scanned only from a folder of its own inside the staging area. A content path that is the
         // staging root itself (a download whose name sanitised away to nothing) or lies outside it
@@ -163,112 +184,178 @@ public sealed class ImportService(
             logger.LogWarning(
                 "Import job {JobId} was refused: its content path is not a folder inside the staging root. Nothing was scanned.",
                 job.Id);
-            job.MarkUnmatched(ContentPathNotInStaging, now);
-            events.Add(new ImportFailed(job.Id, job.IntentId, job.AttemptId, ContentPathNotInStaging));
-            await PersistDriveAsync(job, drive, events, cancellationToken);
-            return ImportMetrics.Outcomes.Unmatched;
+            return await LeaveUnmatchedAsync(
+                drive, new Failure(ContentPathNotInStaging, Code: ImportReasons.OutsideStaging), cancellationToken);
         }
+
+        if (await surroundings.FindObstacleAsync(job, contentPath, cancellationToken) is { } obstacle)
+        {
+            if (obstacle.Code == ImportReasons.StagedFilesGone
+                && job.ReasonCode == obstacle.Code
+                && job.Deferrals >= MaxLooksForStagedFiles)
+            {
+                return await LeaveUnmatchedAsync(drive, obstacle, cancellationToken);
+            }
+
+            job.Defer(obstacle, now);
+            return await EndAsync(drive, ImportMetrics.Outcomes.Deferred, cancellationToken);
+        }
+
+        // A re-drive of an existing job takes the scope the job recorded when it was opened, not the
+        // one this call happened to carry. Startup recovery has no hand-off to echo, and resolving an
+        // unconstrained scope would land the episodes a season pack ships that nobody asked for.
+        unitIds ??= job.RequestedUnitIds;
+        var work = await targetResolution.GetWorkAsync(job.WorkId, cancellationToken);
+        var kind = work?.Kind ?? WorkKind.Movie;
+
+        job.BeginMatching(now);
 
         // -- Match (specs pick the files; the fingerprints make matching by content, not name) -----
-        var plan = policy.Plan(fileSystem.EnumerateFiles(contentPath), kind, contentPath);
-        if (!plan.Accepted || plan.Files.Count == 0)
+        ImportPlan plan;
+        var candidates = new List<ImportFileCandidate>();
+        try
         {
-            job.MarkUnmatched(plan.Reason, now);
-            events.Add(new ImportFailed(job.Id, job.IntentId, job.AttemptId, plan.Reason));
-            await PersistDriveAsync(job, drive, events, cancellationToken);
-            return ImportMetrics.Outcomes.Unmatched;
+            plan = policy.Plan(fileSystem.EnumerateFiles(contentPath), kind, contentPath);
+            foreach (var file in plan.Files)
+            {
+                candidates.Add(new ImportFileCandidate(
+                    file.Path, file.Size, await fileSystem.ComputeFingerprintAsync(file.Path, cancellationToken)));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "The downloaded files of import job {JobId} could not be read.", job.Id);
+            job.Defer(StagedFilesUnreadable, now);
+            return await EndAsync(drive, ImportMetrics.Outcomes.Deferred, cancellationToken);
         }
 
-        var candidates = new List<ImportFileCandidate>(plan.Files.Count);
-        foreach (var file in plan.Files)
+        if (!plan.Accepted || candidates.Count == 0)
         {
-            candidates.Add(new ImportFileCandidate(
-                file.Path, file.Size, await fileSystem.ComputeFingerprintAsync(file.Path, cancellationToken)));
+            return await LeaveUnmatchedAsync(drive, new Failure(plan.Reason, Code: plan.Code), cancellationToken);
         }
 
         var matches = job.RecordMatches(candidates, now);
 
-        // -- Decide (resolve each file to its units and to the path it will land at) ---------------
-        var landings = await PlanLandingsAsync(
-            job, work, kind, matches, plan.Files, unitIds, contentPath, cancellationToken);
-        if (landings.Count == 0 && !job.Matches.Any(m => m.IsLanded))
+        // -- Decide (what each file is, whether it is a video at all, and where it will land) ------
+        var landings = await PlanLandingsAsync(drive, work, kind, matches, plan.Files, unitIds, contentPath, cancellationToken);
+        if (landings.Count == 0 && !job.Matches.Any(m => m.IsSettled))
         {
-            var reason = FirstReason(job) ?? "no file resolved to a landable target";
-            job.Reject(reason, now);
-            events.Add(new ImportFailed(job.Id, job.IntentId, job.AttemptId, reason));
-            await PersistDriveAsync(job, drive, events, cancellationToken);
-            return ImportMetrics.Outcomes.Rejected;
+            if (drive.Waits.Count > 0)
+            {
+                job.Defer(drive.Waits[0], clock.GetUtcNow());
+                return await EndAsync(drive, ImportMetrics.Outcomes.Deferred, cancellationToken);
+            }
+
+            var why = WhyNothingLanded(job);
+            job.Reject(why, clock.GetUtcNow());
+            drive.ReportFailure(why);
+            return await EndAsync(drive, ImportMetrics.Outcomes.Rejected, cancellationToken);
         }
 
         // -- Operate (one recoverable operation per file that is not already in place) -------------
         job.Approve(now);
-        var failures = await OperateAsync(job, landings, cancellationToken);
-
-        if (!job.Matches.Any(m => m.IsLanded))
+        await OperateAsync(drive, landings, cancellationToken);
+        if (!job.Matches.Any(m => m.IsSettled))
         {
-            var reason = $"no file could be landed for job {job.Id}";
-            job.MarkOperationFailed(reason, now);
-            events.Add(new ImportFailed(job.Id, job.IntentId, job.AttemptId, reason));
-            await PersistDriveAsync(job, drive, events, cancellationToken);
-            return ImportMetrics.Outcomes.Deferred;
+            job.MarkOperationFailed(drive.Waits[0], clock.GetUtcNow());
+            return await EndAsync(drive, ImportMetrics.Outcomes.Deferred, cancellationToken);
         }
 
-        job.MarkOperated(now);
+        // -- Register ------------------------------------------------------------------------------
+        job.MarkOperated(clock.GetUtcNow());
+        await AnnounceAsync(drive, downloadTaskId, cancellationToken);
 
-        // -- Probe + register ----------------------------------------------------------------------
-        await ProbeAndAnnounceAsync(job, downloadTaskId, failures, landings.Count, now, events, cancellationToken);
-        await PersistDriveAsync(job, drive, events, cancellationToken);
+        // Read from the aggregate rather than assumed: a batch that lost part of itself announces what
+        // landed and returns to Pending for a re-drive, so this is not always a registration.
+        return await EndAsync(
+            drive,
+            job.State is ImportJobState.Registered ? ImportMetrics.Outcomes.Registered : ImportMetrics.Outcomes.Deferred,
+            cancellationToken);
+    }
 
-        // Read from the aggregate rather than assumed: a partially failed batch announces what landed
-        // and returns to Pending for a re-drive, so this is not always a registration.
-        return job.State is ImportJobState.Registered
-            ? ImportMetrics.Outcomes.Registered
-            : ImportMetrics.Outcomes.Deferred;
+    private static readonly Failure StagedFilesUnreadable = new(
+        "The downloaded files could not be read.", FailureClass.Environment, ImportReasons.FileOperationFailed);
+
+    /// <summary>Ends a job that will not land anything by itself, and tells the goal why.</summary>
+    private async Task<string> LeaveUnmatchedAsync(ImportDrive drive, Failure why, CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow();
+        if (drive.Job.State is ImportJobState.Pending)
+        {
+            drive.Job.BeginMatching(now);
+        }
+
+        drive.Job.MarkUnmatched(why, now);
+        drive.ReportFailure(why);
+        return await EndAsync(drive, ImportMetrics.Outcomes.Unmatched, cancellationToken);
     }
 
     /// <summary>
-    /// Probes every file this drive landed and announces it as an asset.
-    /// <para>
-    /// When part of the batch failed the job does <b>not</b> register: it returns to
-    /// <c>Pending</c> with an <c>ImportFailed</c>, so the acquisition goal keeps moving and a
-    /// re-drive replans only the files that failed. The files that did land are announced all the
-    /// same — withholding them leaves real files inside the library tree that no module has ever
-    /// heard of, and no later drive can announce them either, because they are already verified.
-    /// </para>
+    /// Writes what the drive did. A job that has now waited as often as it may stops here instead, and only
+    /// then does its goal hear of the failure: until then somebody was working on it.
     /// </summary>
-    private async Task ProbeAndAnnounceAsync(
-        ImportJob job,
-        Guid downloadTaskId,
-        int failures,
-        int plannedLandings,
-        DateTimeOffset now,
-        List<IDomainEvent> events,
-        CancellationToken cancellationToken)
+    private async Task<string> EndAsync(ImportDrive drive, string outcome, CancellationToken cancellationToken)
     {
-        foreach (var match in job.Matches.Where(m => m.State == ImportFileMatchState.Operated))
+        var job = drive.Job;
+        if (job is { IsWaiting: true, HasWaitedTooLong: true, LastFailure: { } why })
         {
-            match.MarkProbed(await mediaProbe.ProbeAsync(match.TargetPath!, cancellationToken));
+            job.ExhaustRecovery(why, clock.GetUtcNow());
+            drive.ReportFailure(why);
+            outcome = ImportMetrics.Outcomes.Unmatched;
+            logger.LogWarning(
+                "Import job {JobId} waited {Deferrals} times ({Code}) and now needs an administrator.",
+                job.Id, ImportJob.MaxDeferrals, why.Code);
+        }
+        else if (job.IsWaiting && !drive.IsRepeatOfTheLastAttempt)
+        {
+            logger.LogWarning(
+                "Import job {JobId} is waiting ({Code}) and tries again at {NextAttemptAt}.",
+                job.Id, job.ReasonCode, job.NextAttemptAt);
         }
 
-        if (failures == 0)
+        await PersistDriveAsync(drive, cancellationToken);
+        return outcome;
+    }
+
+    /// <summary>
+    /// Announces every file this drive landed as an asset. When something of the batch still has to wait,
+    /// the job does <b>not</b> register: it returns to <c>Pending</c>, and a re-drive replans only the
+    /// files that did not land. The ones that did are announced all the same — withholding them leaves real
+    /// files inside the library tree that no module has ever heard of, and no later drive can announce them
+    /// either, because they are already verified.
+    /// </summary>
+    private async Task AnnounceAsync(ImportDrive drive, Guid downloadTaskId, CancellationToken cancellationToken)
+    {
+        var job = drive.Job;
+        foreach (var match in job.Matches.Where(m => m.State == ImportFileMatchState.Operated))
         {
-            AddRegistrationEvents(job, downloadTaskId, job.Register(now), events);
+            // Analysed before it landed. Only a row an earlier version left behind has to be read here.
+            match.MarkProbed(drive.Analysed.TryGetValue(match.Seq, out var media)
+                ? media
+                : (await mediaProbe.InspectAsync(match.TargetPath!, cancellationToken)).Info);
+        }
+
+        if (drive.Waits.Count == 0)
+        {
+            AddRegistrationEvents(drive, downloadTaskId, job.Register(clock.GetUtcNow()));
             return;
         }
 
-        var reason = $"{failures} of {plannedLandings} files failed to verify";
-        AddMediaAvailableEvents(job, downloadTaskId, job.RegisterProbedFiles(), events);
-        job.MarkPartiallyRegistered(reason, now);
-        events.Add(new ImportFailed(job.Id, job.IntentId, job.AttemptId, reason));
+        AddMediaAvailableEvents(drive, downloadTaskId, job.RegisterProbedFiles());
+        var first = drive.Waits[0];
+        job.MarkPartiallyRegistered(
+            first with { Reason = $"{drive.Waits.Count} of {job.Matches.Count} files are not in the library yet. {first.Reason}" },
+            clock.GetUtcNow());
     }
 
     /// <summary>
-    /// Resolves each newly matched file to its catalog units and to a confined library path. A file
-    /// that already landed on an earlier drive is deliberately skipped: re-planning its operation is
-    /// exactly the bug that re-links a whole season pack on retry.
+    /// Decides what becomes of each file: which catalog units it serves, whether its content is already in
+    /// the library, where it lands, and whether it is a video at all. A file that already landed on an
+    /// earlier drive is deliberately skipped: re-planning its operation is exactly the bug that re-links a
+    /// whole season pack on retry.
     /// </summary>
     private async Task<List<PlannedLanding>> PlanLandingsAsync(
-        ImportJob job,
+        ImportDrive drive,
         WorkSummary? work,
         WorkKind kind,
         IReadOnlyList<ImportFileMatch> matches,
@@ -277,7 +364,7 @@ public sealed class ImportService(
         string contentPath,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<Guid> scope = unitIds ?? [];
+        var job = drive.Job;
         var landings = new List<PlannedLanding>(matches.Count);
 
         // Every library path this job has already spoken for: the ones earlier drives landed, plus
@@ -287,23 +374,21 @@ public sealed class ImportService(
         // both silently replaces the first on disk and then fails Library's whole unit of work on
         // ux_media_versions_full_path.
         var claimed = new HashSet<string>(
-            job.Matches.Where(m => m.IsLanded && m.TargetPath is not null).Select(m => m.TargetPath!),
+            job.Matches.Where(m => m.IsSettled && m.TargetPath is not null).Select(m => m.TargetPath!),
             TargetPathComparer);
 
         for (var index = 0; index < matches.Count; index++)
         {
             var match = matches[index];
             var file = files[index];
-            if (match.IsLanded)
+            if (match.IsSettled)
             {
-                logger.LogDebug("Import job {JobId} file {File} already verified; skipping.", job.Id, file.Path);
+                logger.LogDebug("Import job {JobId} file {File} is already in the library; skipping.", job.Id, file.Path);
                 continue;
             }
 
-            var resolution = kind == WorkKind.Series
-                ? await targetResolution.ResolveFileAsync(job.WorkId, file.Path, scope, contentPath, cancellationToken)
-                : MovieUnits(job, unitIds);
-            if (kind == WorkKind.Series && !resolution.IsResolved)
+            var resolution = await ResolveUnitsAsync(job, kind, match, file, unitIds, contentPath, cancellationToken);
+            if (!resolution.IsResolved && (kind == WorkKind.Series || match.UnitsChosenByHand))
             {
                 match.MarkUnresolved(resolution.Reason!);
                 continue;
@@ -311,27 +396,119 @@ public sealed class ImportService(
 
             match.ResolveUnits(resolution.UnitIds, resolution.SeasonNumber, resolution.EpisodeNumbers);
 
+            if (await registeredContent.FindAsync(job, match, cancellationToken) is { } twin)
+            {
+                // Once per asset: a second copy of the same content in this download adds nothing.
+                if (claimed.Add(twin.Path))
+                {
+                    match.MarkAlreadyRegistered(twin.AssetId, twin.Path);
+                }
+                else
+                {
+                    match.MarkFailed("the same content is in this download twice", ImportReasons.Rejected);
+                }
+
+                continue;
+            }
+
             var (targetPath, refusal) = await TargetPathAsync(job, work, kind, resolution, file, cancellationToken);
             if (targetPath is null)
             {
                 var reason = refusal ?? "resolved target path escapes the library root or exceeds its length limit";
                 logger.LogWarning("Import job {JobId} refused a target path for {File}: {Reason}.", job.Id, file.Path, reason);
-                match.MarkFailed(reason);
+                match.MarkFailed(reason, ImportReasons.Rejected);
                 continue;
             }
 
-            if (!claimed.Add(targetPath))
+            if (claimed.Contains(targetPath))
             {
                 var duplicate = $"another file of this download already lands at {Path.GetFileName(targetPath)}";
                 logger.LogWarning("Import job {JobId} refused {File}: {Reason}.", job.Id, file.Path, duplicate);
-                match.MarkFailed(duplicate);
+                match.MarkFailed(duplicate, ImportReasons.Rejected);
                 continue;
             }
 
-            landings.Add(new PlannedLanding(match, file, targetPath));
+            // Last, and before the path is taken: a damaged file must not keep its good copy out.
+            if (await AnalyseAsync(drive, match, file, cancellationToken))
+            {
+                claimed.Add(targetPath);
+                landings.Add(new PlannedLanding(match, file, targetPath));
+            }
         }
 
         return landings;
+    }
+
+    private Task<ResolvedUnits> ResolveUnitsAsync(
+        ImportJob job,
+        WorkKind kind,
+        ImportFileMatch match,
+        ImportFileEntry file,
+        IReadOnlyList<Guid>? unitIds,
+        string contentPath,
+        CancellationToken cancellationToken)
+    {
+        if (match.UnitsChosenByHand)
+        {
+            return targetResolution.DescribeChosenAsync(job.WorkId, kind, match, cancellationToken);
+        }
+
+        return kind == WorkKind.Series
+            ? targetResolution.ResolveFileAsync(job.WorkId, file.Path, unitIds ?? [], contentPath, cancellationToken)
+            : Task.FromResult(MovieUnits(job, unitIds));
+    }
+
+    /// <summary>
+    /// Reads a downloaded file before it goes anywhere near the library. False when it does not land: either
+    /// it is not a video, which another try would not change, or nobody could tell, which it would.
+    /// </summary>
+    private async Task<bool> AnalyseAsync(
+        ImportDrive drive, ImportFileMatch match, ImportFileEntry file, CancellationToken cancellationToken)
+    {
+        var result = await mediaProbe.InspectAsync(file.Path, cancellationToken);
+        switch (result.Outcome)
+        {
+            case MediaProbeOutcome.Unavailable:
+                drive.Postpone(match, ImportReasons.ProbeUnavailable, "The media analyser (ffprobe) could not be run.");
+                return false;
+            case MediaProbeOutcome.TimedOut:
+                drive.Postpone(match, ImportReasons.ProbeUnavailable, "Analysing the file took too long.");
+                return false;
+        }
+
+        var problem = result.Outcome is not MediaProbeOutcome.Read ? "The file cannot be read as a video. It may be damaged or incomplete."
+            : result.Info.Streams.All(stream => stream.Kind != MediaStreamKind.Video) ? "The file holds no video."
+            : result.Info.DurationSeconds <= 0 ? "The file has no playing time."
+            : null;
+        if (problem is null)
+        {
+            drive.Analysed[match.Seq] = result.Info;
+            return true;
+        }
+
+        if (!IsStillStaged(file))
+        {
+            // The analyser reads from a disk that can go away under it, and what it then says is not about
+            // the release.
+            drive.Postpone(match, ImportReasons.StagingUnavailable, "The downloaded file went away while it was being read.");
+            return false;
+        }
+
+        logger.LogWarning("Import job {JobId} did not import a file: {Reason}", drive.Job.Id, problem);
+        match.MarkFailed(problem, ImportReasons.UnreadableMedia);
+        return false;
+    }
+
+    private bool IsStillStaged(ImportFileEntry file)
+    {
+        try
+        {
+            return fileSystem.FileExists(file.Path) && fileSystem.GetSize(file.Path) == file.Size;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -488,8 +665,8 @@ public sealed class ImportService(
 
     /// <summary>
     /// Moves whatever already sits at a landing's target path into the recycle folder, as a recorded,
-    /// recoverable operation of its own. True when the path is clear afterwards — including the ordinary
-    /// case of there having been nothing there at all.
+    /// recoverable operation of its own. The path is clear afterwards when the answer says so — including
+    /// the ordinary case of there having been nothing there at all, which sets nothing aside.
     /// <para>
     /// A file this very job already landed is left alone: that is a re-drive finding its own work, and
     /// recycling it would file a perfectly good import in the bin — on top of the copy it replaced, which
@@ -498,7 +675,7 @@ public sealed class ImportService(
     /// never recycled either: it is not a copy of this one.
     /// </para>
     /// </summary>
-    private async Task<bool> TryRecycleExistingAsync(
+    private async Task<(bool IsClear, FileOperation? SetAside)> TryRecycleExistingAsync(
         ImportJob job,
         PlannedLanding landing,
         CancellationToken cancellationToken)
@@ -517,7 +694,7 @@ public sealed class ImportService(
             {
                 logger.LogWarning(
                     "Import job {JobId} refused to replace a file that Cinomni did not put in the library.", job.Id);
-                return false;
+                return (false, null);
             }
 
             // This landing's own earlier work — interrupted before its row was written — is the same file
@@ -526,14 +703,14 @@ public sealed class ImportService(
                 || landedByThisJob
                 || await fileSystem.HasSameContentAsync(landing.File.Path, landing.TargetPath, cancellationToken))
             {
-                return true;
+                return (true, null);
             }
 
             if (await FileHeldByAnotherWorkAsync(landing.TargetPath, job, cancellationToken))
             {
                 logger.LogWarning(
                     "Import job {JobId} refused to replace a file that belongs to another title.", job.Id);
-                return false;
+                return (false, null);
             }
 
             // A file nothing on record put there, and that no scan has noticed yet, is still somebody's: it is
@@ -552,7 +729,7 @@ public sealed class ImportService(
             // The file there could not be read: refuse this one landing rather than guess, and let the
             // rest of the download go on.
             logger.LogWarning(ex, "Import job {JobId} could not inspect the file at its library path.", job.Id);
-            return false;
+            return (false, null);
         }
 
         if (recyclePath is null)
@@ -561,7 +738,7 @@ public sealed class ImportService(
                 "Import job {JobId} could not compose a recycle path for {Target}; refusing to overwrite it.",
                 job.Id,
                 landing.TargetPath);
-            return false;
+            return (false, null);
         }
 
         var operation = job.PlanOperation(landing.Match, FileOperationType.Recycle, recyclePath);
@@ -573,11 +750,11 @@ public sealed class ImportService(
             if (fileSystem.FileExists(landing.TargetPath))
             {
                 operation.MarkFailed();
-                return false;
+                return (false, null);
             }
 
             operation.MarkVerified();
-            return true;
+            return (true, operation);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -585,17 +762,20 @@ public sealed class ImportService(
             // to lose because the bin was unwritable.
             logger.LogWarning(ex, "Import job {JobId} could not recycle {Target}.", job.Id, landing.TargetPath);
             operation.MarkFailed();
-            return false;
+            return (false, null);
         }
     }
 
-    /// <summary>Runs every planned operation and returns how many of them failed to verify.</summary>
-    private async Task<int> OperateAsync(
-        ImportJob job,
+    /// <summary>
+    /// Runs every planned operation. One that fails leaves its file waiting: the release is fine, what is
+    /// wrong is a disk or a permission.
+    /// </summary>
+    private async Task OperateAsync(
+        ImportDrive drive,
         IReadOnlyList<PlannedLanding> landings,
         CancellationToken cancellationToken)
     {
-        var failures = 0;
+        var job = drive.Job;
         var copied = false;
         var unidentified = false;
         foreach (var landing in landings)
@@ -604,30 +784,34 @@ public sealed class ImportService(
             // upgrade lands on exactly the path the copy being replaced occupies — and the landing
             // itself would delete it to make room. Setting it aside first is what makes the previous
             // copy recoverable; doing it after would be doing it to a file that no longer exists.
-            if (!await TryRecycleExistingAsync(job, landing, cancellationToken))
+            var (isClear, setAside) = await TryRecycleExistingAsync(job, landing, cancellationToken);
+            if (!isClear)
             {
-                failures++;
-                landing.Match.MarkFailed($"could not set the existing file aside: {landing.TargetPath}");
+                drive.Postpone(landing.Match, ImportReasons.FileOperationFailed, "The file already in its place could not be set aside.");
                 continue;
             }
 
             // Planned as the intent; the adapter reports what it managed to do and the operation is
             // corrected to that before anything is persisted.
             var operation = job.PlanOperation(landing.Match, FileOperationType.Hardlink, landing.TargetPath);
-            var landed = await TryOperateAsync(operation, landing.File, landing.TargetPath, cancellationToken);
+            var failure = await TryOperateAsync(drive, operation, landing.File, landing.TargetPath, cancellationToken);
             copied |= operation.Type is FileOperationType.Copy;
             // Only for a file that stayed: a landing that failed to verify was rolled back, so there is
             // no file in the library whose provenance the report would be about.
-            unidentified |= landed && operation.Type is FileOperationType.Unknown;
+            unidentified |= failure is null && operation.Type is FileOperationType.Unknown;
 
-            if (landed)
+            if (failure is null)
             {
                 landing.Match.MarkOperated(landing.TargetPath);
                 continue;
             }
 
-            failures++;
-            landing.Match.MarkFailed($"file operation failed to verify: {landing.TargetPath}");
+            if (setAside is not null)
+            {
+                await PutBackAsync(job, setAside, landing.TargetPath, cancellationToken);
+            }
+
+            drive.Postpone(landing.Match, failure.Code!, failure.Reason);
         }
 
         if (copied)
@@ -639,8 +823,25 @@ public sealed class ImportService(
         {
             WarnLandingCouldNotBeIdentified(job);
         }
+    }
 
-        return failures;
+    /// <summary>
+    /// Returns a copy that was set aside to its place, because its replacement did not land. The import may
+    /// now wait for days, and the title has to keep playing meanwhile.
+    /// </summary>
+    private async Task PutBackAsync(
+        ImportJob job, FileOperation setAside, string libraryPath, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await fileSystem.MoveAsync(setAside.ToPath, libraryPath, cancellationToken);
+            setAside.MarkRolledBack();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogError(
+                ex, "Import job {JobId} could not put back the copy it had set aside; it is in the recycle folder.", job.Id);
+        }
     }
 
     /// <summary>
@@ -682,28 +883,25 @@ public sealed class ImportService(
 
     /// <summary>
     /// One <c>MediaAvailable</c> per file <paramref name="announced"/> by this drive, then exactly
-    /// one <c>ImportCompleted</c> for the whole job.
+    /// one <c>ImportCompleted</c> for the whole job. A file whose content was already in the library counts
+    /// for the goal and is not announced: whoever registered it did that.
     /// </summary>
     private void AddRegistrationEvents(
-        ImportJob job,
-        Guid downloadTaskId,
-        IReadOnlyList<ImportFileMatch> announced,
-        List<IDomainEvent> events)
+        ImportDrive drive, Guid downloadTaskId, IReadOnlyList<ImportFileMatch> announced)
     {
-        AddMediaAvailableEvents(job, downloadTaskId, announced, events);
+        AddMediaAvailableEvents(drive, downloadTaskId, announced);
 
-        var registered = job.Matches.Where(m => m.State == ImportFileMatchState.Registered).ToList();
-        if (registered.Count == 0)
+        var job = drive.Job;
+        if (job.AssetId is not { } assetId)
         {
-            // Unreachable through the drive above (a job only registers once at least one file
-            // landed), but a silent no-event import is the worst possible failure mode here.
-            logger.LogError("Import job {JobId} registered with no file; no MediaAvailable was published.", job.Id);
+            // Unreachable through the drive above (a job only registers once at least one file is in the
+            // library), but a silent no-event import is the worst possible failure mode here.
+            logger.LogError("Import job {JobId} registered with no file; no ImportCompleted was published.", job.Id);
             return;
         }
 
-        var allUnits = registered.SelectMany(m => m.UnitIds).Distinct().ToList();
-        events.Add(new ImportCompleted(
-            job.Id, job.IntentId, job.AttemptId, registered[0].AssetId, Nullable(allUnits)));
+        var allUnits = job.Matches.Where(m => m.IsSettled).SelectMany(m => m.UnitIds).Distinct().ToList();
+        drive.Events.Add(new ImportCompleted(job.Id, job.IntentId, job.AttemptId, assetId, Nullable(allUnits)));
     }
 
     /// <summary>
@@ -711,15 +909,13 @@ public sealed class ImportService(
     /// already announced, since the outbox is at-least-once and would deliver it twice.
     /// </summary>
     private void AddMediaAvailableEvents(
-        ImportJob job,
-        Guid downloadTaskId,
-        IReadOnlyList<ImportFileMatch> announced,
-        List<IDomainEvent> events)
+        ImportDrive drive, Guid downloadTaskId, IReadOnlyList<ImportFileMatch> announced)
     {
+        var job = drive.Job;
         IReadOnlyList<Guid> targetIds = job.TargetId == Guid.Empty ? [] : [job.TargetId];
         foreach (var match in announced)
         {
-            events.Add(new MediaAvailable(
+            drive.Events.Add(new MediaAvailable(
                 match.AssetId,
                 job.WorkId,
                 targetIds,
@@ -762,8 +958,18 @@ public sealed class ImportService(
     /// <summary>Keeps an empty collection off the wire, so a pre-series consumer sees the shape it knows.</summary>
     private static IReadOnlyList<T>? Nullable<T>(IReadOnlyList<T> values) => values.Count == 0 ? null : values;
 
-    private static string? FirstReason(ImportJob job) =>
-        job.Matches.Select(m => m.Reason).FirstOrDefault(r => !string.IsNullOrEmpty(r));
+    /// <summary>
+    /// The one reason a goal is given when every file was turned down. A file that is no video says more
+    /// about the release than one that is not what was asked for.
+    /// </summary>
+    private static Failure WhyNothingLanded(ImportJob job)
+    {
+        var refused = job.Matches.Where(m => !string.IsNullOrEmpty(m.Reason)).OrderBy(m => m.Seq).ToList();
+        var telling = refused.FirstOrDefault(m => m.ReasonCode == ImportReasons.UnreadableMedia) ?? refused.FirstOrDefault();
+        return new Failure(
+            telling?.Reason ?? "no file resolved to a landable target",
+            Code: telling?.ReasonCode ?? ImportReasons.NothingMatched);
+    }
 
     private async Task<ImportJob> OpenJobAsync(
         Guid downloadTaskId,
@@ -788,11 +994,12 @@ public sealed class ImportService(
     }
 
     /// <summary>
-    /// Runs the planned operation against the filesystem and verifies it landed intact. Returns false
-    /// (and rolls back a partial result) on any recoverable I/O failure, leaving the operation marked
-    /// so the trail explains what happened.
+    /// Runs the planned operation against the filesystem and verifies it landed intact. Null when it did.
+    /// On any recoverable I/O failure a partial result is rolled back, the operation is marked so the trail
+    /// explains what happened, and the answer is what the file now waits for.
     /// </summary>
-    private async Task<bool> TryOperateAsync(
+    private async Task<Failure?> TryOperateAsync(
+        ImportDrive drive,
         FileOperation operation,
         ImportFileEntry source,
         string targetPath,
@@ -811,26 +1018,37 @@ public sealed class ImportService(
             }
 
             // Recorded from the outcome, not from the plan: HardlinkOrCopyAsync falls back to a copy when
-            // the platform refuses the link, and the trail has to say which of the two happened.
-            operation.RecordPerformed(
-                await fileSystem.HardlinkOrCopyAsync(source.Path, targetPath, cancellationToken));
+            // the platform refuses the link, and the trail has to say which of the two happened. The guard
+            // answers from a reading taken a while ago, so it is asked for everything copied since as well.
+            operation.RecordPerformed(await fileSystem.HardlinkOrCopyAsync(
+                source.Path,
+                targetPath,
+                bytes => storage.Check(StorageArea.Library, drive.CopiedBytes + bytes).Allowed,
+                cancellationToken));
+            if (operation.Type is FileOperationType.Copy)
+            {
+                drive.CopiedBytes += source.Size;
+            }
 
             if (!fileSystem.FileExists(targetPath) || fileSystem.GetSize(targetPath) != source.Size)
             {
                 await RollbackAsync(operation, targetPath, existedBefore, cancellationToken);
-                return false;
+                return NotLanded;
             }
 
             operation.MarkVerified();
-            return true;
+            return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             logger.LogWarning(ex, "Import file operation failed for {Target}; rolling back.", targetPath);
             await RollbackAsync(operation, targetPath, existedBefore, cancellationToken);
-            return false;
+            return ex is IOException io && LibraryFullException.IsDiskFull(io) ? ImportSurroundings.StorageLow : NotLanded;
         }
     }
+
+    private static readonly Failure NotLanded = new(
+        "The file could not be linked or copied into the library.", FailureClass.Environment, ImportReasons.FileOperationFailed);
 
     private async Task RollbackAsync(
         FileOperation operation, string targetPath, bool existedBefore, CancellationToken cancellationToken)
@@ -855,12 +1073,14 @@ public sealed class ImportService(
         operation.MarkRolledBack();
     }
 
-    private async Task PersistDriveAsync(
-        ImportJob job,
-        ImportDrive drive,
-        IReadOnlyList<IDomainEvent> events,
-        CancellationToken cancellationToken)
+    private async Task PersistDriveAsync(ImportDrive drive, CancellationToken cancellationToken)
     {
+        var job = drive.Job;
+        if (drive.IsRepeatOfTheLastAttempt)
+        {
+            job.ForgetRepeatedAttempt(drive.HistoryBefore, drive.OperationsBefore);
+        }
+
         var newMatches = job.Matches.Skip(drive.MatchesBefore).ToList();
         var newHistory = job.History.Skip(drive.HistoryBefore).ToList();
         var newOperations = job.Operations.Skip(drive.OperationsBefore).ToList();
@@ -872,7 +1092,7 @@ public sealed class ImportService(
             dbContext.History.AddRange(newHistory);
             dbContext.Operations.AddRange(newOperations);
             await dbContext.SaveChangesAsync(token);
-            foreach (var domainEvent in events)
+            foreach (var domainEvent in drive.Events)
             {
                 await eventBus.PublishAsync(domainEvent, token);
             }
@@ -886,16 +1106,55 @@ public sealed class ImportService(
             .Include(j => j.History)
             .FirstOrDefaultAsync(j => j.DownloadTaskId == downloadTaskId, cancellationToken);
 
-    /// <summary>One file that resolved to a unit and to a confined path, ready to be hardlinked.</summary>
+    /// <summary>One file that is a video, resolved to a unit and to a confined path, ready to be hardlinked.</summary>
     private sealed record PlannedLanding(ImportFileMatch Match, ImportFileEntry File, string TargetPath);
 
     /// <summary>
-    /// How many children the job already held when this drive started, so only the ones this drive
-    /// appends are added to their EF sets (the rest are already tracked as loaded rows).
+    /// One run over one job: what it finds out on the way, and how many children the job already held when it
+    /// started, so only the ones this run appends are added to their EF sets.
     /// </summary>
-    private readonly record struct ImportDrive(int MatchesBefore, int OperationsBefore, int HistoryBefore)
+    private sealed class ImportDrive(ImportJob job)
     {
-        public static ImportDrive Open(ImportJob job) =>
-            new(job.Matches.Count, job.Operations.Count, job.History.Count);
+        private readonly string? _waitedFor = job.IsWaiting ? job.ReasonCode : null;
+
+        public ImportJob Job { get; } = job;
+
+        public int MatchesBefore { get; } = job.Matches.Count;
+
+        public int OperationsBefore { get; } = job.Operations.Count;
+
+        public int HistoryBefore { get; } = job.History.Count;
+
+        public List<IDomainEvent> Events { get; } = [];
+
+        /// <summary>What the analyser said about each file that is about to land, by its number in the job.</summary>
+        public Dictionary<int, MediaInfo> Analysed { get; } = [];
+
+        /// <summary>Why each file that could not be landed yet could not, in the order they were met.</summary>
+        public List<Failure> Waits { get; } = [];
+
+        public long CopiedBytes { get; set; }
+
+        /// <summary>
+        /// True when the job waits for the very thing it was waiting for and this run changed nothing: its
+        /// history already says so.
+        /// </summary>
+        public bool IsRepeatOfTheLastAttempt =>
+            _waitedFor is not null
+            && Job.IsWaiting
+            && Job.ReasonCode == _waitedFor
+            && Events.Count == 0
+            && Job.Matches.Count == MatchesBefore
+            && Job.Operations.Skip(OperationsBefore).All(operation => !operation.Verified);
+
+        /// <summary>Leaves one file for the next attempt.</summary>
+        public void Postpone(ImportFileMatch match, string code, string reason)
+        {
+            match.MarkFailed(reason, code);
+            Waits.Add(new Failure(reason, FailureClass.Environment, code));
+        }
+
+        public void ReportFailure(Failure why) => Events.Add(new ImportFailed(
+            Job.Id, Job.IntentId, Job.AttemptId, why.Reason, why.Class.ToWire(), why.Code));
     }
 }

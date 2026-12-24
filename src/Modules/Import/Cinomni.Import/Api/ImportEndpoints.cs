@@ -4,6 +4,7 @@ using Cinomni.Import.Messaging;
 using System.Security.Claims;
 using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Identifiers;
+using Cinomni.Kernel.Results;
 using Cinomni.Kernel.Security;
 using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Settings;
@@ -15,9 +16,9 @@ using Microsoft.AspNetCore.Routing;
 namespace Cinomni.Import.Api;
 
 /// <summary>
-/// HTTP surface of the Import module: observe the import jobs and their recoverable file operations.
-/// The automatic spine — landing a completed download — is driven by <c>DownloadCompleted</c>, not by
-/// API (manual import is a later addition).
+/// HTTP surface of the Import module: observe the import jobs and their recoverable file operations, and
+/// decide about one that did not finish by itself. The automatic spine — landing a completed download — is
+/// driven by <c>DownloadCompleted</c>, not by API.
 /// </summary>
 public static class ImportEndpoints
 {
@@ -137,8 +138,57 @@ public static class ImportEndpoints
             return detail is null ? Results.NotFound() : Results.Ok(ToDetailDto(detail));
         });
 
+        MapActions(group);
         return endpoints;
     }
+
+    /// <summary>
+    /// What an administrator can do with an import that did not finish by itself. Accepted, not Ok: the
+    /// import runs on the queue, where a restart cannot abandon it half-way, and its progress is read back
+    /// from the job.
+    /// </summary>
+    private static void MapActions(RouteGroupBuilder group)
+    {
+        group.MapPost("/{id:guid}/retry", async (
+            Guid id, ClaimsPrincipal principal, ImportActions actions, CancellationToken cancellationToken) =>
+            Answer(await actions.RequestRetryAsync(id, Viewer.From(principal)?.UserId, cancellationToken)));
+
+        group.MapPost("/{id:guid}/rematch", async (
+            Guid id, RematchRequest request, ClaimsPrincipal principal, ImportActions actions, CancellationToken cancellationToken) =>
+            Answer(await actions.RequestRematchAsync(
+                id,
+                [.. (request.Files ?? []).Select(file => new RematchedFile(file.Seq, file.UnitIds ?? []))],
+                Viewer.From(principal)?.UserId,
+                cancellationToken)));
+
+        group.MapPost("/{id:guid}/discard", async (
+            Guid id, DiscardRequest request, ClaimsPrincipal principal, ImportActions actions, CancellationToken cancellationToken) =>
+            request.DeleteFiles is { } deleteFiles
+                ? Answer(await actions.RequestDiscardAsync(id, deleteFiles, Viewer.From(principal)?.UserId, cancellationToken))
+                : Refused(ChooseAboutFiles, StatusCodes.Status400BadRequest));
+    }
+
+    private static readonly Error ChooseAboutFiles = new(
+        "import.delete_files_required", "Say whether the downloaded files are to be deleted.");
+
+    private static IResult Answer(Result result)
+    {
+        if (result.IsSuccess)
+        {
+            return Results.Accepted();
+        }
+
+        var error = result.Error;
+        return Refused(
+            error,
+            error == ImportErrors.NotFound ? StatusCodes.Status404NotFound
+            : error == ImportErrors.NoFiles || error == ImportErrors.UnknownFile
+                || error == ImportErrors.InvalidUnits || error == ImportErrors.RepeatedUnits ? StatusCodes.Status400BadRequest
+            : StatusCodes.Status409Conflict);
+    }
+
+    private static IResult Refused(Error error, int statusCode) =>
+        Results.Json(new { error = error.Code, message = error.Message }, statusCode: statusCode);
 
     /// <summary>
     /// The preview, as the operator reads it. Paths are included deliberately — this endpoint exists
@@ -174,6 +224,16 @@ public static class ImportEndpoints
         assetId = job.AssetId?.ToString(),
         reason = job.Reason,
         fileCount = job.FileCount,
+        reasonCode = job.Failure?.Code,
+        failureClass = job.Failure?.Class.ToString(),
+        waitingSince = job.WaitingSince,
+        nextAttemptAt = job.NextAttemptAt,
+        deferrals = job.Deferrals,
+        attemptId = job.AttemptId.ToString(),
+        workId = job.WorkId.ToString(),
+        createdAt = job.CreatedAt,
+        updatedAt = job.UpdatedAt,
+        actions = job.Actions.Select(action => action.ToString()),
     };
 
     private static object ToMatchDto(ImportFileMatchSummary match) => new
@@ -188,6 +248,8 @@ public static class ImportEndpoints
         episodeNumbers = match.EpisodeNumbers,
         state = match.State.ToString(),
         reason = match.Reason,
+        reasonCode = match.ReasonCode,
+        duplicateOfAssetId = match.DuplicateOfAssetId?.ToString(),
     };
 
     private static object ToDetailDto(ImportJobDetail detail) => new
@@ -240,3 +302,16 @@ public static class ImportEndpoints
 /// that forgot it must not read as the request to empty everything.
 /// </param>
 public sealed record RecyclePurgeRequest(int? OlderThanDays);
+
+/// <summary>What some files of an import are; the others keep what was made of them.</summary>
+public sealed record RematchRequest(IReadOnlyList<RematchFileRequest>? Files);
+
+/// <param name="Seq">The file, by the number the job's detail gives it.</param>
+/// <param name="UnitIds">The title itself for a film; one or more episodes of one season for a series.</param>
+public sealed record RematchFileRequest(int Seq, IReadOnlyList<Guid>? UnitIds);
+
+/// <param name="DeleteFiles">
+/// Whether the downloaded files go too. Required, because a body that forgot it must not read as either
+/// answer. They are deleted once nothing has to be seeded from them.
+/// </param>
+public sealed record DiscardRequest(bool? DeleteFiles);

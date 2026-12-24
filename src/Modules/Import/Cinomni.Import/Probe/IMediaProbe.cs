@@ -7,8 +7,7 @@ namespace Cinomni.Import.Probe;
 /// (<see cref="FfprobeMediaProbe"/>) runs ffprobe as an isolated child process with an argv list and
 /// a timeout, so a file crafted to exploit the decoder cannot compromise the backend.
 /// Tests substitute a scripted fake. A probe that fails returns
-/// <see cref="MediaInfo.Empty"/> rather than throwing: the asset still registers and can be
-/// re-probed later (the FSM's probe-failure rule).
+/// <see cref="MediaInfo.Empty"/> rather than throwing; <see cref="InspectAsync"/> says why.
 /// </summary>
 public interface IMediaProbe
 {
@@ -16,8 +15,8 @@ public interface IMediaProbe
 
     /// <summary>
     /// The same analysis for a caller that has to tell "this is not a video" from "it could not be
-    /// analysed just now": a library file is judged by the answer, where an import only describes itself
-    /// with it. By default a probe that came back with nothing counts as a file that could not be read.
+    /// analysed just now". By default a probe that came back with nothing counts as a file that could not
+    /// be read.
     /// </summary>
     async Task<MediaProbeResult> InspectAsync(string filePath, CancellationToken cancellationToken = default)
     {

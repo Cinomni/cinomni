@@ -75,6 +75,7 @@ internal sealed class PathRepairFileSystem : IImportFileSystem
     public Task<FileOperationType> HardlinkOrCopyAsync(
         string fromPath,
         string toPath,
+        Func<long, bool>? hasRoomForCopy = null,
         CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("A repair pass moves files; it never links or copies them.");
 

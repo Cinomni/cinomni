@@ -1,4 +1,5 @@
 using Cinomni.Catalog.Contracts;
+using Cinomni.Import.Contracts;
 using Cinomni.Import.Files;
 
 namespace Cinomni.Import.Application;
@@ -7,9 +8,10 @@ namespace Cinomni.Import.Application;
 /// The set of files the import specs accepted out of a download, or the explanation why none
 /// qualified. A movie plans exactly one file; a season pack plans every episode it carries.
 /// </summary>
-public sealed record ImportPlan(bool Accepted, IReadOnlyList<ImportFileEntry> Files, string Reason)
+/// <param name="Code">The stable name of the reason, one of <see cref="ImportReasons"/>. Null on an accepted plan.</param>
+public sealed record ImportPlan(bool Accepted, IReadOnlyList<ImportFileEntry> Files, string Reason, string? Code = null)
 {
-    public static ImportPlan Refused(string reason) => new(false, [], reason);
+    public static ImportPlan Refused(string reason, string code = ImportReasons.NoVideoFile) => new(false, [], reason, code);
 }
 
 /// <summary>
@@ -72,7 +74,7 @@ public sealed class ImportPolicy(ImportOptions options)
 
     private static ImportPlan PlanMovie(ImportFileEntry main, long floor) =>
         main.Size < floor
-            ? ImportPlan.Refused($"main file below minimum size ({main.Size} bytes)")
+            ? ImportPlan.Refused($"main file below minimum size ({main.Size} bytes)", ImportReasons.Rejected)
             : new ImportPlan(true, [main], "accepted");
 
     private static ImportPlan PlanSeries(IReadOnlyList<ImportFileEntry> candidates, long floor)
@@ -83,7 +85,7 @@ public sealed class ImportPolicy(ImportOptions options)
             .ToList();
 
         return accepted.Count == 0
-            ? ImportPlan.Refused($"every episode file is below the minimum size ({floor} bytes)")
+            ? ImportPlan.Refused($"every episode file is below the minimum size ({floor} bytes)", ImportReasons.Rejected)
             : new ImportPlan(true, accepted, "accepted");
     }
 }

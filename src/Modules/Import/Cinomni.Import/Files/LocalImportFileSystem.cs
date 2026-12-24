@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Cinomni.Import.Contracts;
 
 namespace Cinomni.Import.Files;
@@ -20,6 +22,19 @@ public sealed class LocalImportFileSystem : IImportFileSystem
     public bool FileExists(string path) => File.Exists(path);
 
     public bool RootAccessible(string root) => Directory.Exists(root);
+
+    public bool RootIsEmpty(string root)
+    {
+        try
+        {
+            return Directory.Exists(root) && !Directory.EnumerateFileSystemEntries(root).Any();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Not known, so not claimed. What needs the folder next fails with the real reason.
+            return false;
+        }
+    }
 
     public long GetSize(string path) => new FileInfo(path).Length;
 
@@ -109,6 +124,7 @@ public sealed class LocalImportFileSystem : IImportFileSystem
     public Task<FileOperationType> HardlinkOrCopyAsync(
         string fromPath,
         string toPath,
+        Func<long, bool>? hasRoomForCopy = null,
         CancellationToken cancellationToken = default)
     {
         // Idempotent: an intact destination already in place is a no-op (recoverability, case #15). The
@@ -138,10 +154,67 @@ public sealed class LocalImportFileSystem : IImportFileSystem
         }
 
         // Different filesystem, an account that may not link, or no hardlinks at all: copy instead of
-        // failing the import — and say so, because the copy is what is on disk from here on. Never over a
-        // file: one that appeared between the look and the copy is not this copy's to replace.
-        File.Copy(fromPath, toPath, overwrite: false);
+        // failing the import — and say so, because the copy is what is on disk from here on.
+        if (hasRoomForCopy?.Invoke(new FileInfo(fromPath).Length) == false)
+        {
+            throw new LibraryFullException();
+        }
+
+        CopyWhole(fromPath, toPath);
         return Task.FromResult(FileOperationType.Copy);
+    }
+
+    /// <summary>
+    /// Copies under a name of its own beside the destination and gives it its real name once it is whole.
+    /// Written straight to the destination, a copy cut short by a restart is a file of the right name with
+    /// half a film in it, which the next attempt would take for somebody's older version and set aside.
+    /// </summary>
+    private static void CopyWhole(string fromPath, string toPath)
+    {
+        var partial = UnfinishedCopyOf(toPath);
+
+        // What an interrupted attempt left there: nothing else uses the name. Removed rather than written
+        // over, so that this never writes through whatever the name has become since.
+        RemoveUnfinishedCopy(partial);
+        try
+        {
+            File.Copy(fromPath, partial, overwrite: false);
+
+            // Never over a file: one that appeared since the caller looked is not this copy's to replace.
+            File.Move(partial, toPath, overwrite: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            RemoveUnfinishedCopy(partial);
+            if (ex is IOException io && LibraryFullException.IsDiskFull(io))
+            {
+                throw new LibraryFullException("The library disk filled up while a file was being copied to it.", io);
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// The name an unfinished copy has: the same for every attempt at one destination, short whatever the
+    /// film is called, and not a video's, so no scan takes it for one.
+    /// </summary>
+    internal static string UnfinishedCopyOf(string toPath)
+    {
+        var name = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFileName(toPath))))[..16];
+        return Path.Combine(Path.GetDirectoryName(toPath) ?? string.Empty, $".cinomni-{name}.unfinished");
+    }
+
+    private static void RemoveUnfinishedCopy(string partial)
+    {
+        try
+        {
+            File.Delete(partial);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // It stays, and the next attempt tries again. The reason worth telling is why the copy failed.
+        }
     }
 
     public Task DeleteAsync(string path, CancellationToken cancellationToken = default)

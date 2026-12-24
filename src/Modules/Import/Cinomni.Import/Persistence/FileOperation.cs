@@ -62,5 +62,9 @@ public sealed class FileOperation
 
     public void MarkFailed() => State = FileOperationState.Failed;
 
-    public void MarkRolledBack() => State = FileOperationState.RolledBack;
+    public void MarkRolledBack()
+    {
+        State = FileOperationState.RolledBack;
+        Verified = false;
+    }
 }

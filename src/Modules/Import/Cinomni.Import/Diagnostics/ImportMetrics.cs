@@ -28,8 +28,11 @@ public static class ImportMetrics
         /// <summary>Matched, but nothing could be landed.</summary>
         public const string Rejected = "rejected";
 
-        /// <summary>Left recoverable: the library root was unreachable, or a redelivery was ignored.</summary>
+        /// <summary>Left waiting: for a disk, a mount, the analyser, or another try at a file operation.</summary>
         public const string Deferred = "deferred";
+
+        /// <summary>Nothing was landed because the goal it was for no longer waits for it.</summary>
+        public const string StoodDown = "stood_down";
     }
 
     private static readonly Meter Meter = new(CinomniTelemetry.MeterName);

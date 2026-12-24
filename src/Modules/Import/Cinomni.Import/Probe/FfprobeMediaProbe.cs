@@ -10,8 +10,9 @@ namespace Cinomni.Import.Probe;
 /// Production <see cref="IMediaProbe"/>: runs ffprobe as an isolated child process and parses its
 /// JSON. Hardened against hostile input: an <b>argv list</b> (never a concatenated
 /// command), <c>UseShellExecute=false</c> (shell metacharacters are inert), the file passed as a
-/// bare argument, and a timeout that kills a runaway process. Any failure degrades to
-/// <see cref="MediaInfo.Empty"/> so a hostile or unreadable file cannot break the import.
+/// bare argument, and a timeout that kills a runaway process. No failure escapes as an exception, so a
+/// hostile file cannot break an import; what is told apart is whether the failure says anything about the
+/// file, or only that the analyser could not do its work.
 /// </summary>
 public sealed class FfprobeMediaProbe(FfprobeOptions options, ILogger<FfprobeMediaProbe> logger) : IMediaProbe
 {
@@ -26,14 +27,19 @@ public sealed class FfprobeMediaProbe(FfprobeOptions options, ILogger<FfprobeMed
         }
         catch (System.ComponentModel.Win32Exception ex)
         {
-            logger.LogWarning(ex, "ffprobe could not be started; {FilePath} has no media streams.", filePath);
+            logger.LogWarning(ex, "ffprobe could not be started; {FilePath} was not analysed.", filePath);
             return new MediaProbeResult(MediaProbeOutcome.Unavailable, MediaInfo.Empty);
+        }
+        catch (JsonException ex)
+        {
+            logger.LogWarning(ex, "ffprobe answered something unreadable about {FilePath}.", filePath);
+            return new MediaProbeResult(MediaProbeOutcome.Unreadable, MediaInfo.Empty);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // Probe failure is not fatal: register the asset without streams and move on.
-            logger.LogWarning(ex, "ffprobe failed for {FilePath}; registering without media streams.", filePath);
-            return new MediaProbeResult(MediaProbeOutcome.Unreadable, MediaInfo.Empty);
+            // The process or its pipes failed, which says nothing about the file.
+            logger.LogWarning(ex, "ffprobe failed while analysing {FilePath}.", filePath);
+            return new MediaProbeResult(MediaProbeOutcome.Unavailable, MediaInfo.Empty);
         }
     }
 
@@ -80,10 +86,25 @@ public sealed class FfprobeMediaProbe(FfprobeOptions options, ILogger<FfprobeMed
 
         var json = await stdoutTask;
         await stderrTask;
-        return process.ExitCode == 0
-            ? new MediaProbeResult(MediaProbeOutcome.Read, Parse(json))
-            : new MediaProbeResult(MediaProbeOutcome.Unreadable, MediaInfo.Empty);
+        if (process.ExitCode == 0)
+        {
+            return new MediaProbeResult(MediaProbeOutcome.Read, Parse(json));
+        }
+
+        if (DidNotRun(process.ExitCode))
+        {
+            logger.LogWarning("ffprobe could not run ({ExitCode}); {FilePath} was not analysed.", process.ExitCode, filePath);
+            return new MediaProbeResult(MediaProbeOutcome.Unavailable, MediaInfo.Empty);
+        }
+
+        return new MediaProbeResult(MediaProbeOutcome.Unreadable, MediaInfo.Empty);
     }
+
+    /// <summary>
+    /// The exit codes that are about the analyser: it could not be loaded (126 and 127, a missing library
+    /// or permission), or the system killed it (137), usually because memory ran out.
+    /// </summary>
+    private static bool DidNotRun(int exitCode) => exitCode is 126 or 127 or 137;
 
     private static void TryKill(Process process)
     {

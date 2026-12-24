@@ -1,6 +1,8 @@
 using System.ComponentModel.DataAnnotations.Schema;
 using Cinomni.Import.Contracts;
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Identifiers;
+using Fault = Cinomni.Kernel.Failures.FailureClass;
 
 namespace Cinomni.Import.Persistence;
 
@@ -31,6 +33,25 @@ public sealed class ImportJob
     private const int TriggerMaxLength = 40;
     private const int NoteMaxLength = 500;
     private const int HashMaxLength = 128;
+
+    public const int ReasonCodeMaxLength = 60;
+
+    /// <summary>
+    /// How long a job handed to the worker is left alone before it is handed out again. It covers the
+    /// longest copy an import is likely to make, and costs nothing when it is short: a second hand-out
+    /// finds the job finished and does nothing.
+    /// </summary>
+    public static readonly TimeSpan HandOutLease = TimeSpan.FromMinutes(30);
+
+    private static readonly TimeSpan FirstWait = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan LongestWait = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// How many times in a row a job waits for a disk, a mount or the analyser before it is left for a
+    /// person: a little over a week. Long on purpose, since what it waits for is a repair somebody has to
+    /// make, and what it holds is already downloaded.
+    /// </summary>
+    public const int MaxDeferrals = 200;
 
     public Guid Id { get; init; }
 
@@ -72,8 +93,37 @@ public sealed class ImportJob
     /// <summary>First-landed-match shim: the (first) file's serialized <see cref="MediaInfo"/> (jsonb).</summary>
     public string? MediaInfoJson { get; private set; }
 
-    /// <summary>Why the job was rejected/unmatched/failed, if it was.</summary>
+    /// <summary>Why the job was rejected/unmatched/failed, or what it is waiting for, if it is.</summary>
     public string? Reason { get; private set; }
+
+    /// <summary>The stable name of <see cref="Reason"/>, one of <see cref="ImportReasons"/>. Null on a job that failed before it was recorded.</summary>
+    public string? ReasonCode { get; private set; }
+
+    /// <summary>Whose fault <see cref="Reason"/> is.</summary>
+    public Fault? FailureClass { get; private set; }
+
+    /// <summary>Since when the job has been waiting for something outside it. Null while it is not.</summary>
+    public DateTimeOffset? WaitingSince { get; private set; }
+
+    /// <summary>How many times in a row the job has put itself off; it sets how long the next wait is.</summary>
+    public int Deferrals { get; private set; }
+
+    /// <summary>
+    /// When the job is handed to the worker again if nothing has finished it by then. Every Pending job
+    /// has one — including one that is queued or running, whose time is far enough ahead to matter only
+    /// if whoever had it died — so a Pending job is never out of reach. Null on one written before this
+    /// was recorded, which counts as due.
+    /// </summary>
+    public DateTimeOffset? NextAttemptAt { get; private set; }
+
+    /// <summary>
+    /// Whether an administrator asked for this import. It then runs even though its goal has moved on:
+    /// that is what was asked.
+    /// </summary>
+    public bool DrivenByHand { get; private set; }
+
+    /// <summary>Whether an administrator discarded the import together with the files it was made of.</summary>
+    public bool FilesDiscarded { get; private set; }
 
     /// <summary>
     /// The catalog units the acquisition asked this download to satisfy, as the hand-off carried them
@@ -85,10 +135,8 @@ public sealed class ImportJob
     public string? RequestedUnitsJson { get; private set; }
 
     /// <summary>
-    /// How many times startup recovery has handed this job back to the processor. Monotone, and the
-    /// suffix of the retry command's idempotency key: without it the second retry of the same job
-    /// would collide with the first and be dropped, which is the failure this counter exists to
-    /// prevent. It is also the honest answer to "how many times has this import been tried".
+    /// How many times this import was cut short — a restart in the middle of it, or an error nobody
+    /// expected — and handed back to the processor. A person's retry starts it over.
     /// </summary>
     public int RecoveryAttempts { get; private set; }
 
@@ -122,10 +170,33 @@ public sealed class ImportJob
     /// Pending job whose every match already landed has nothing left to retry.
     /// </summary>
     [NotMapped]
-    public bool HasUnfinishedWork => Matches.Count == 0 || Matches.Any(m => !m.IsLanded);
+    public bool HasUnfinishedWork => Matches.Count == 0 || Matches.Any(m => !m.IsSettled);
+
+    /// <summary>True while the job waits for something outside it and will try again by itself.</summary>
+    [NotMapped]
+    public bool IsWaiting => State is ImportJobState.Pending && ReasonCode is not null;
 
     /// <summary>
-    /// How many times startup recovery will re-drive one job before parking it for a person. Five,
+    /// True while what the job waits for was missing before it touched a file. A restart does not count
+    /// against such a job: nothing was cut short.
+    /// </summary>
+    [NotMapped]
+    public bool IsWaitingForStorageOrTools => IsWaiting && ReasonCode is ImportReasons.LibraryUnavailable
+        or ImportReasons.StagingUnavailable or ImportReasons.StagedFilesGone
+        or ImportReasons.StorageLow or ImportReasons.ProbeUnavailable;
+
+    /// <summary>Whether the job has waited as often as it may (see <see cref="MaxDeferrals"/>).</summary>
+    [NotMapped]
+    public bool HasWaitedTooLong => Deferrals >= MaxDeferrals;
+
+    /// <summary>What went wrong, or what the job waits for, as one value. Null when nothing did.</summary>
+    [NotMapped]
+    public Failure? LastFailure => Reason is null
+        ? null
+        : new Failure(Reason, FailureClass ?? Fault.Release, ReasonCode);
+
+    /// <summary>
+    /// How many times an import that was cut short is driven again before it is parked for a person. Five,
     /// which is the command queue's own attempt ceiling: a job that has survived five whole restarts
     /// without landing is not waiting on a transient condition.
     /// </summary>
@@ -167,6 +238,7 @@ public sealed class ImportJob
             RequestedUnitsJson = UnitScopeSerializer.ToJson(requestedUnitIds),
             CreatedAt = now,
             UpdatedAt = now,
+            NextAttemptAt = now + HandOutLease,
         };
 
         job.History.Add(new ImportHistoryRecord
@@ -206,10 +278,14 @@ public sealed class ImportJob
         RecordMatches([new ImportFileCandidate(matchedFilePath, size, hash)], now)[0];
 
     /// <summary>Matching → Unmatched: no acceptable file was found (queued for manual import).</summary>
-    public void MarkUnmatched(string reason, DateTimeOffset now)
+    public void MarkUnmatched(string reason, DateTimeOffset now) =>
+        MarkUnmatched(new Failure(reason, Code: ImportReasons.NothingMatched), now);
+
+    /// <inheritdoc cref="MarkUnmatched(string, DateTimeOffset)"/>
+    public void MarkUnmatched(Failure why, DateTimeOffset now)
     {
-        Reason = Text.Truncate(reason, ReasonMaxLength);
-        Transition(ImportJobState.Matching, ImportJobState.Unmatched, "Unmatched", now, reason);
+        Transition(ImportJobState.Matching, ImportJobState.Unmatched, "Unmatched", now, why.Reason);
+        Explain(why);
     }
 
     /// <summary>Deciding → Operating: the specs approved the batch; the per-file operations are planned next.</summary>
@@ -236,17 +312,21 @@ public sealed class ImportJob
     }
 
     /// <summary>Deciding → Rejected: import specs rejected the batch (explained, reopenable via ManualImport).</summary>
-    public void Reject(string reason, DateTimeOffset now)
+    public void Reject(string reason, DateTimeOffset now) =>
+        Reject(new Failure(reason, Code: ImportReasons.Rejected), now);
+
+    /// <inheritdoc cref="Reject(string, DateTimeOffset)"/>
+    public void Reject(Failure why, DateTimeOffset now)
     {
-        Reason = Text.Truncate(reason, ReasonMaxLength);
-        Transition(ImportJobState.Deciding, ImportJobState.Rejected, "Reject", now, reason);
+        Transition(ImportJobState.Deciding, ImportJobState.Rejected, "Reject", now, why.Reason);
+        Explain(why);
     }
 
     /// <summary>Operating → Probing: at least one file landed and verified. Records where the first one landed.</summary>
     public void MarkOperated(DateTimeOffset now)
     {
         RequireState(ImportJobState.Operating, ImportJobState.Probing);
-        var landed = Matches.FirstOrDefault(m => m.IsLanded);
+        var landed = Matches.FirstOrDefault(m => m.IsLanded) ?? Matches.FirstOrDefault(m => m.IsSettled);
         TargetPath = Text.Truncate(landed?.TargetPath, PathMaxLength);
         RecordTransition(ImportJobState.Probing, "Operated", now, TargetPath);
     }
@@ -256,10 +336,14 @@ public sealed class ImportJob
     /// and the files that already verified keep their state so the retry does not
     /// re-link them.
     /// </summary>
-    public void MarkOperationFailed(string reason, DateTimeOffset now)
+    public void MarkOperationFailed(string reason, DateTimeOffset now) =>
+        MarkOperationFailed(OutsideFailure(reason), now);
+
+    /// <inheritdoc cref="MarkOperationFailed(string, DateTimeOffset)"/>
+    public void MarkOperationFailed(Failure why, DateTimeOffset now)
     {
-        Reason = Text.Truncate(reason, ReasonMaxLength);
-        Transition(ImportJobState.Operating, ImportJobState.Pending, "OperationFailed", now, reason);
+        Transition(ImportJobState.Operating, ImportJobState.Pending, "OperationFailed", now, why.Reason);
+        Wait(why, now);
     }
 
     /// <summary>
@@ -268,23 +352,91 @@ public sealed class ImportJob
     /// either — it returns to Pending, and a re-drive replans only the files that failed because the
     /// registered ones are already <see cref="ImportFileMatch.IsLanded"/>.
     /// </summary>
-    public void MarkPartiallyRegistered(string reason, DateTimeOffset now)
+    public void MarkPartiallyRegistered(string reason, DateTimeOffset now) =>
+        MarkPartiallyRegistered(OutsideFailure(reason), now);
+
+    /// <inheritdoc cref="MarkPartiallyRegistered(string, DateTimeOffset)"/>
+    public void MarkPartiallyRegistered(Failure why, DateTimeOffset now)
     {
-        Reason = Text.Truncate(reason, ReasonMaxLength);
-        Transition(ImportJobState.Probing, ImportJobState.Pending, "PartiallyRegistered", now, reason);
+        Transition(ImportJobState.Probing, ImportJobState.Pending, "PartiallyRegistered", now, why.Reason);
+        Wait(why, now);
     }
 
     /// <summary>
-    /// Probing → Registered: the whole batch is done. A file whose probe failed still registers
-    /// (with empty streams), per the FSM's probe-failure rule — the streams can be re-probed later.
-    /// Returns the files <b>this call</b> announced, so the caller publishes one <c>MediaAvailable</c>
-    /// per newly registered file and never re-announces one an earlier drive already did.
+    /// Pending, Matching or Deciding → Pending: something the import needs is not there — a folder, room on the
+    /// disk, the analyser — so it is put off, for longer each time. The history gets one line per problem
+    /// rather than one per look: a disk that is away for a day is one thing that happened.
+    /// </summary>
+    public void Defer(Failure why, DateTimeOffset now)
+    {
+        if (State is not (ImportJobState.Pending or ImportJobState.Matching or ImportJobState.Deciding))
+        {
+            throw new InvalidOperationException($"Import job {Id} cannot be put off while it is {State}.");
+        }
+
+        if (State is not ImportJobState.Pending || ReasonCode != why.Code)
+        {
+            RecordTransition(ImportJobState.Pending, "Deferred", now, why.Reason);
+        }
+
+        Wait(why, now);
+        UpdatedAt = now;
+    }
+
+    /// <summary>
+    /// The import stopped on an error nobody expected, as often as its command is retried. It is put off
+    /// like any other wait and counted as cut short, so that one that always fails ends.
+    /// </summary>
+    public void FailUnexpectedly(string reason, DateTimeOffset now)
+    {
+        RecoveryAttempts += 1;
+        Defer(new Failure(reason, Fault.Environment, ImportReasons.ProcessingFailed), now);
+    }
+
+    /// <summary>
+    /// Drops the history lines and operations past the given counts: what an attempt wrote that ended
+    /// where the one before it did, landing nothing new. A job that looks at the same problem every hour
+    /// for a week has one thing to tell, not a hundred and seventy. Called before they are ever saved.
+    /// </summary>
+    internal void ForgetRepeatedAttempt(int historyBefore, int operationsBefore)
+    {
+        var dropped = Operations.Skip(operationsBefore).Select(o => o.Seq).ToHashSet();
+        foreach (var match in Matches.Where(m => m.OperationSeq is { } seq && dropped.Contains(seq)))
+        {
+            match.DetachOperation();
+        }
+
+        History.RemoveRange(historyBefore, History.Count - historyBefore);
+        Operations.RemoveRange(operationsBefore, Operations.Count - operationsBefore);
+    }
+
+    /// <summary>Hands the job to the worker: whoever looks for due jobs leaves it alone for a while.</summary>
+    public void HandOut(DateTimeOffset now) => NextAttemptAt = now + HandOutLease;
+
+    /// <summary>
+    /// Ends the wait early: the job is looked at with the next round. Whatever it waits for may well have
+    /// been fixed by whoever restarted the application.
+    /// </summary>
+    public void LookAgainNow(DateTimeOffset now)
+    {
+        if (State is ImportJobState.Pending && NextAttemptAt > now)
+        {
+            NextAttemptAt = now;
+        }
+    }
+
+    /// <summary>
+    /// Probing → Registered: the whole batch is done. Returns the files <b>this call</b> announced, so the
+    /// caller publishes one <c>MediaAvailable</c> per newly registered file and never re-announces one an
+    /// earlier drive already did.
     /// </summary>
     public IReadOnlyList<ImportFileMatch> Register(DateTimeOffset now)
     {
         RequireState(ImportJobState.Probing, ImportJobState.Registered);
         var announced = RegisterProbedFiles();
-        RecordTransition(ImportJobState.Registered, "Register", now, Note(RegisteredMatches()));
+        AssetId ??= Matches.FirstOrDefault(m => m.DuplicateOfAssetId is not null)?.DuplicateOfAssetId;
+        RecordTransition(ImportJobState.Registered, "Register", now, Note([.. Matches.Where(m => m.IsSettled)]));
+        StartOver();
         return announced;
     }
 
@@ -318,11 +470,8 @@ public sealed class ImportJob
     /// drive itself runs — but the trail records that the platform decided to try again, and why the
     /// job was reachable at all.
     /// <para>
-    /// The returned number is what makes the retry command's idempotency key unique per attempt, so
-    /// the increment is claimed <b>before</b> the command is queued and is committed with it. The two
-    /// are not, however, all-or-nothing: a queue that drops the key answers no rather than failing, and
-    /// the attempt number is then already represented by a live command — which costs one number and
-    /// nothing else.
+    /// The history line it writes is what makes the retry command's idempotency key unique per attempt,
+    /// so it is claimed <b>before</b> the command is queued and is committed with it.
     /// </para>
     /// </summary>
     /// <exception cref="InvalidOperationException">
@@ -344,6 +493,7 @@ public sealed class ImportJob
 
         RecoveryAttempts += 1;
         RecordTransition(ImportJobState.Pending, "RecoverPending", now, $"restart re-drive {RecoveryAttempts}");
+        HandOut(now);
         return RecoveryAttempts;
     }
 
@@ -363,10 +513,123 @@ public sealed class ImportJob
     /// operator is shown is why it stopped rather than that it stopped.
     /// </para>
     /// </summary>
-    public void ExhaustRecovery(string reason, DateTimeOffset now)
+    public void ExhaustRecovery(string reason, DateTimeOffset now) =>
+        ExhaustRecovery(new Failure(reason, Fault.Environment, ImportReasons.InterruptedTooOften), now);
+
+    /// <inheritdoc cref="ExhaustRecovery(string, DateTimeOffset)"/>
+    public void ExhaustRecovery(Failure why, DateTimeOffset now)
     {
-        Reason = Text.Truncate(reason, ReasonMaxLength);
-        Transition(ImportJobState.Pending, ImportJobState.Unmatched, "RecoveryExhausted", now, reason);
+        Transition(ImportJobState.Pending, ImportJobState.Unmatched, "RecoveryExhausted", now, why.Reason);
+        Explain(why);
+    }
+
+    /// <summary>
+    /// Pending → Unmatched: the goal this import was for no longer waits for it — it was met another way,
+    /// given up or cancelled — so nothing is landed. What landed before stays, and an administrator can
+    /// still ask for the rest.
+    /// </summary>
+    public void StandDown(string reason, DateTimeOffset now)
+    {
+        Transition(ImportJobState.Pending, ImportJobState.Unmatched, "GoalMovedOn", now, reason);
+        Explain(new Failure(reason, Fault.Manual, ImportReasons.GoalMovedOn));
+    }
+
+    // -- what an administrator can do ------------------------------------------------------------
+
+    /// <summary>The history triggers an administrator's actions write.</summary>
+    internal const string RetriedByHand = "RetriedByHand";
+
+    internal const string RematchedByHand = "RematchedByHand";
+
+    internal const string DiscardedByHand = "DiscardedByHand";
+
+    /// <summary>
+    /// Whether the import can be tried again: it is waiting, or it ended without landing everything. One
+    /// whose files were deleted with it has nothing left to try.
+    /// </summary>
+    [NotMapped]
+    public bool CanRetry =>
+        !FilesDiscarded && State is (ImportJobState.Pending or ImportJobState.Unmatched or ImportJobState.Rejected);
+
+    /// <summary>
+    /// Whether an administrator can say what its files are. Also true of a finished import that left
+    /// files out, which is how the one episode of a pack nobody could name gets in.
+    /// </summary>
+    [NotMapped]
+    public bool CanRematch => TakesRematch && Matches.Any(m => !m.IsSettled);
+
+    /// <summary><see cref="CanRematch"/> as far as the job itself goes, for a caller that did not load its files.</summary>
+    [NotMapped]
+    internal bool TakesRematch =>
+        !FilesDiscarded
+        && State is (ImportJobState.Pending or ImportJobState.Unmatched or ImportJobState.Rejected or ImportJobState.Registered);
+
+    /// <summary>Whether the import can be given up for good. One that landed is in the library, and is removed there.</summary>
+    [NotMapped]
+    public bool CanDiscard =>
+        !FilesDiscarded && State is (ImportJobState.Pending or ImportJobState.Unmatched or ImportJobState.Rejected);
+
+    /// <summary>
+    /// Pending, Unmatched or Rejected → Pending: an administrator asked for another try. Everything the
+    /// job had counted against itself is forgotten, and it no longer matters whether its goal moved on.
+    /// </summary>
+    public void RetryByHand(DateTimeOffset now)
+    {
+        if (!CanRetry)
+        {
+            throw new InvalidOperationException($"Import job {Id} is {State} and cannot be tried again.");
+        }
+
+        ReopenByHand(RetriedByHand, now, null);
+    }
+
+    /// <summary>
+    /// → Pending, with what an administrator said each of the named files is. They are imported as that
+    /// from now on, whatever their names say.
+    /// </summary>
+    public void RematchByHand(IReadOnlyDictionary<int, ChosenUnits> chosen, DateTimeOffset now)
+    {
+        if (!CanRematch || chosen.Count == 0 || chosen.Keys.Any(seq => !Matches.Any(m => m.Seq == seq && !m.IsSettled)))
+        {
+            throw new InvalidOperationException($"Import job {Id} is {State} and has no such files to match again.");
+        }
+
+        foreach (var match in Matches)
+        {
+            if (chosen.TryGetValue(match.Seq, out var units))
+            {
+                match.ChooseUnits(units);
+            }
+        }
+
+        ReopenByHand(RematchedByHand, now, chosen.Count == 1 ? "1 file" : $"{chosen.Count} files");
+    }
+
+    /// <summary>
+    /// Pending, Unmatched or Rejected → Rejected: an administrator does not want this import. It is not
+    /// tried again by itself. One already discarded can be again, to delete the files that were kept.
+    /// </summary>
+    /// <param name="withFiles">Whether the downloaded files go too, which leaves nothing to retry.</param>
+    public void DiscardByHand(bool withFiles, DateTimeOffset now)
+    {
+        if (!CanDiscard)
+        {
+            throw new InvalidOperationException($"Import job {Id} is {State} and cannot be discarded.");
+        }
+
+        const string reason = "An administrator discarded this import.";
+        FilesDiscarded = withFiles;
+        RecordTransition(ImportJobState.Rejected, DiscardedByHand, now, withFiles ? "with its files" : "files kept");
+        Explain(new Failure(reason, Fault.Manual, ImportReasons.Discarded));
+    }
+
+    private void ReopenByHand(string trigger, DateTimeOffset now, string? note)
+    {
+        DrivenByHand = true;
+        RecoveryAttempts = 0;
+        RecordTransition(ImportJobState.Pending, trigger, now, note);
+        StartOver();
+        HandOut(now);
     }
 
     /// <summary>Unmatched → Deciding: a manual import supplied the file to land (reopens the job).</summary>
@@ -416,6 +679,46 @@ public sealed class ImportJob
         MatchedFilePath = Text.Truncate(match.SourcePath, PathMaxLength);
         MatchedFileSize = match.Size;
         MatchedFileHash = Text.Truncate(match.Hash, HashMaxLength);
+    }
+
+    private static Failure OutsideFailure(string reason) =>
+        new(reason, Fault.Environment, ImportReasons.FileOperationFailed);
+
+    /// <summary>Records why the job stopped. It is over, so nothing is waited for any more.</summary>
+    private void Explain(Failure why)
+    {
+        StartOver();
+        Reason = Text.Truncate(why.Reason, ReasonMaxLength);
+        ReasonCode = Text.Truncate(why.Code, ReasonCodeMaxLength);
+        FailureClass = why.Class;
+    }
+
+    /// <summary>Records what the job waits for, and when it looks again: one minute, doubling up to an hour.</summary>
+    private void Wait(Failure why, DateTimeOffset now)
+    {
+        Reason = Text.Truncate(why.Reason, ReasonMaxLength);
+        ReasonCode = Text.Truncate(why.Code, ReasonCodeMaxLength);
+        FailureClass = why.Class;
+        WaitingSince ??= now;
+        NextAttemptAt = now + WaitAfter(Deferrals);
+        Deferrals += 1;
+    }
+
+    private static TimeSpan WaitAfter(int deferrals)
+    {
+        // Capped before the shift: past six doublings the answer is the hour anyway.
+        var wait = FirstWait * (1L << Math.Min(deferrals, 6));
+        return wait < LongestWait ? wait : LongestWait;
+    }
+
+    private void StartOver()
+    {
+        Reason = null;
+        ReasonCode = null;
+        FailureClass = null;
+        WaitingSince = null;
+        Deferrals = 0;
+        NextAttemptAt = null;
     }
 
     private static string Note(IReadOnlyList<ImportFileMatch> matches) => matches.Count switch

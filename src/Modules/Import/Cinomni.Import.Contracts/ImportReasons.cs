@@ -14,6 +14,9 @@ public static class ImportReasons
     /// <summary>The staging folder the downloads finish in cannot be reached.</summary>
     public const string StagingUnavailable = "import.staging_unavailable";
 
+    /// <summary>The files of this download are no longer in the staging folder, although the folder is there.</summary>
+    public const string StagedFilesGone = "import.staged_files_gone";
+
     /// <summary>Landing the files would leave the library disk below its reserve.</summary>
     public const string StorageLow = "import.storage_low";
 

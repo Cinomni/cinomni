@@ -22,6 +22,12 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
 
     public bool RootIsAccessible { get; set; } = true;
 
+    /// <summary>Roots whose disk is not mounted: the folder is not there at all.</summary>
+    public HashSet<string> MissingRoots { get; } = [];
+
+    /// <summary>Roots whose disk is not mounted, where the empty folder it is mounted on shows instead.</summary>
+    public HashSet<string> EmptyRoots { get; } = [];
+
     /// <summary>When true, a hardlink/copy does not produce the destination, so verify fails (rollback path).</summary>
     public bool FailVerify { get; set; }
 
@@ -52,7 +58,7 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
 
     public void SetFingerprint(string path, string fingerprint) => _fingerprints[path] = fingerprint;
 
-    public bool DirectoryExists(string path) => _contents.ContainsKey(path);
+    public bool DirectoryExists(string path) => _contents.ContainsKey(path) && !IsOnAnAbsentRoot(path);
 
     /// <summary>Paths that exist as far as the import can tell, without being files it could move.</summary>
     public Func<string, bool>? AlsoExists { get; set; }
@@ -60,7 +66,20 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
     /// <summary>Paths whose content cannot be read, the way a file on a failing disk cannot.</summary>
     public HashSet<string> Unreadable { get; } = [];
 
-    public bool FileExists(string path) => _files.ContainsKey(path) || AlsoExists?.Invoke(path) == true;
+    public bool FileExists(string path) =>
+        (_files.ContainsKey(path) && !IsOnAnAbsentRoot(path)) || AlsoExists?.Invoke(path) == true;
+
+    private bool IsOnAnAbsentRoot(string path) =>
+        MissingRoots.Concat(EmptyRoots).Any(root => path.StartsWith(root + "/", StringComparison.Ordinal));
+
+    /// <summary>Takes a download's files away for good, as somebody deleting them by hand does.</summary>
+    public void RemoveContent(string contentPath)
+    {
+        if (_contents.TryRemove(contentPath, out var entries))
+        {
+            entries.ForEach(entry => _files.TryRemove(entry.Path, out _));
+        }
+    }
 
     public Task<bool> HasSameContentAsync(string first, string second, CancellationToken cancellationToken = default)
     {
@@ -75,7 +94,9 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
             && Fingerprint(first) == Fingerprint(second));
     }
 
-    public bool RootAccessible(string root) => RootIsAccessible;
+    public bool RootAccessible(string root) => RootIsAccessible && !MissingRoots.Contains(root);
+
+    public bool RootIsEmpty(string root) => EmptyRoots.Contains(root);
 
     public long GetSize(string path) => _files.TryGetValue(path, out var size) ? size : 0;
 
@@ -127,12 +148,18 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
     public Task<FileOperationType> HardlinkOrCopyAsync(
         string fromPath,
         string toPath,
+        Func<long, bool>? hasRoomForCopy = null,
         CancellationToken cancellationToken = default)
     {
         // Like the real adapter: a different file already there is never replaced.
         if (_files.TryGetValue(toPath, out var existing) && _files.TryGetValue(fromPath, out var incoming) && existing != incoming)
         {
             throw new IOException("The library path is already taken by a different file.");
+        }
+
+        if (FallsBackToCopy && hasRoomForCopy?.Invoke(GetSize(fromPath)) == false)
+        {
+            throw new LibraryFullException();
         }
 
         Linked.Add((fromPath, toPath));

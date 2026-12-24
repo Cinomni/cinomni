@@ -1,6 +1,5 @@
 using Cinomni.Import.Application;
 using Cinomni.Import.Contracts;
-using Cinomni.Import.Files;
 using Cinomni.Import.Persistence;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Results;
@@ -10,17 +9,17 @@ using Microsoft.Extensions.Logging;
 namespace Cinomni.Import.Messaging;
 
 /// <summary>
-/// Runs <see cref="RetryImportJobCommand"/> through the import processor (⇠ startup recovery). The
-/// command carries only the job id, because everything the drive needs is already on the job — the
-/// download it imports, the correlation it echoes, the staging path it scans and the unit scope it
-/// resolves against. Reconstructing that from a command payload would let the two disagree.
+/// Runs <see cref="RetryImportJobCommand"/> through the import processor. The command carries only the job
+/// id, because everything the drive needs is already on the job — the download it imports, the correlation
+/// it echoes, the staging path it scans and the unit scope it resolves against. Reconstructing that from a
+/// command payload would let the two disagree.
 /// </summary>
 public sealed class RetryImportJobCommandHandler(
     ImportDbContext dbContext,
     IImportProcessor processor,
-    ImportOptions options,
+    ImportRecovery recovery,
     ILogger<RetryImportJobCommandHandler> logger)
-    : ICommandHandler<RetryImportJobCommand>
+    : ICommandHandler<RetryImportJobCommand>, ICommandExhaustedHandler<RetryImportJobCommand>
 {
     public async Task<Result> HandleAsync(RetryImportJobCommand command, CancellationToken cancellationToken = default)
     {
@@ -45,20 +44,9 @@ public sealed class RetryImportJobCommandHandler(
             return Result.Success();
         }
 
-        // The source path is re-confined on every re-drive, not only on the drive that opened the job.
-        // What is being replayed here is a path composed from a torrent's own name, read back out of
-        // the database at startup — possibly long after the download, and possibly out of a restored
-        // or edited backup. A path that will not confine is refused rather than scanned: the job stays
-        // where it is, and the refusal is on record.
-        if (!IsInsideTheStagingRoot(job.SourcePath))
-        {
-            logger.LogWarning(
-                "Import job {JobId} was not re-driven: its source path is outside the configured staging "
-                + "root. Nothing was scanned and the job was left as it is.",
-                job.Id);
-            return Result.Success();
-        }
-
+        // The path replayed here was composed from a torrent's own name and read back out of the database,
+        // possibly long after the download and possibly out of a restored or edited backup. The drive
+        // confines it again before it reads anything, and says so on the job when it refuses.
         await processor.ProcessCompletedDownloadAsync(
             job.DownloadTaskId,
             job.IntentId,
@@ -71,11 +59,6 @@ public sealed class RetryImportJobCommandHandler(
         return Result.Success();
     }
 
-    /// <summary>
-    /// Whether a persisted source path may be handed to the scanner. An installation with no staging
-    /// root configured is answered yes: the setting is opt-in so that adding it cannot stop an
-    /// existing deployment from importing, and the composition root supplies it by default.
-    /// </summary>
-    private bool IsInsideTheStagingRoot(string sourcePath) =>
-        options.StagingRoot.Length == 0 || PathGuard.IsStrictlyWithin(options.StagingRoot, sourcePath);
+    public Task HandleExhaustedAsync(RetryImportJobCommand command, CancellationToken cancellationToken = default) =>
+        recovery.GiveUpOnAttemptAsync(command.ImportJobId, cancellationToken);
 }
