@@ -24,6 +24,8 @@ namespace Cinomni.E2E.Host;
 /// </summary>
 internal sealed class FixtureTorrentEngine : ITorrentEngine
 {
+    private const string InfoHashPrefix = "e2e-";
+
     private static readonly byte[] CheckpointMarker = [0x0C, 0x1A, 0x0E, 0x05];
 
     private readonly string _fixtures;
@@ -68,6 +70,14 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
     public int AddCount { get; private set; }
 
     public int ResumedAddCount { get; private set; }
+
+    /// <summary>
+    /// How often each release was asked for in this process, by its key in <see cref="World"/>: a second fetch of one
+    /// title shows here, where the total also moves for a transfer another journey left behind.
+    /// </summary>
+    public IReadOnlyDictionary<string, int> AddsByRelease => _addsByRelease;
+
+    private readonly ConcurrentDictionary<string, int> _addsByRelease = new(StringComparer.Ordinal);
 
     /// <summary>Files of the held torrents that are on disk right now.</summary>
     public int PayloadFileCount
@@ -125,6 +135,7 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
             return new TorrentAdded(string.Empty, string.Empty, false);
         }
 
+        _addsByRelease.AddOrUpdate(infoHash[InfoHashPrefix.Length..], 1, (_, times) => times + 1);
         // Counted only when the checkpoint was read back as one this engine wrote.
         ResumedAddCount += resumed ? 1 : 0;
 
@@ -285,7 +296,7 @@ internal sealed class FixtureTorrentEngine : ITorrentEngine
 
     private static string KeyOf(string downloadUrl) => downloadUrl[(downloadUrl.LastIndexOf(':') + 1)..];
 
-    private static string InfoHashOf(string downloadUrl) => $"e2e-{KeyOf(downloadUrl)}";
+    private static string InfoHashOf(string downloadUrl) => InfoHashPrefix + KeyOf(downloadUrl);
 
     private static string IdentityIn(byte[] resumeData) =>
         resumeData.Length > CheckpointMarker.Length && resumeData.Take(CheckpointMarker.Length).SequenceEqual(CheckpointMarker)

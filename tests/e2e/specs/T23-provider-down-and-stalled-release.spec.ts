@@ -8,6 +8,7 @@ import {
   hostState,
   intentOf,
   runSweep,
+  waitForQuietQueue,
 } from '../support/recovery'
 import { addTitle, assetsOf, removeTitle, searchTarget, setIndexer, targetOf, waitForAsset } from '../support/world'
 import type { Api } from '../support/api'
@@ -23,19 +24,6 @@ import type { Api } from '../support/api'
 //      (call the attempt off, choose another release) ends in a file that plays.
 
 const INDEXER = 'E2E Indexer'
-
-/** Waits until the product has nothing queued or running: whatever it was going to retry on its own has been tried. */
-async function waitForQuietQueue(api: Api): Promise<void> {
-  await expect
-    .poll(
-      async () => {
-        const queue = await api.get<{ outboxPending: number; commandsByState: Record<string, number> }>('/api/operations/queue')
-        return queue.outboxPending + (queue.commandsByState.Queued ?? 0) + (queue.commandsByState.Running ?? 0)
-      },
-      { message: 'the background queue to be idle', timeout: 60_000, intervals: [500, 1000] },
-    )
-    .toBe(0)
-}
 
 test.afterEach(async () => {
   // Whatever a journey broke is mended, so the next one starts from a world that answers.

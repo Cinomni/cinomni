@@ -100,6 +100,7 @@ internal static class ControlEndpoints
             {
                 held = engine.HeldCount,
                 adds = engine.AddCount,
+                addsByRelease = engine.AddsByRelease,
                 // Adds that arrived with the checkpoint the platform stored, as opposed to from the release's URL again.
                 resumedAdds = engine.ResumedAddCount,
                 hold = engine.Hold,

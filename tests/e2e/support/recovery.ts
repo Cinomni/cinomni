@@ -4,7 +4,7 @@ import { control } from './api'
 
 /** Everything the test host reports about its fake world and its clock. */
 export interface HostState {
-  engine: { held: number; hold: boolean; adds: number; resumedAdds: number; payloadFiles: number }
+  engine: { held: number; hold: boolean; adds: number; addsByRelease: Record<string, number>; resumedAdds: number; payloadFiles: number }
   providerDown: boolean
   providerCalls: number
   indexerStalled: boolean
@@ -14,6 +14,9 @@ export interface HostState {
 }
 
 export const hostState = () => control<HostState>('GET', '/state')
+
+/** How often the transfer engine has been asked for a release since the host started. */
+export const addsOf = async (release: string) => (await hostState()).engine.addsByRelease[release] ?? 0
 
 /** Lets time pass for every wait the product computes: backoffs, retry times, "not moving since". */
 export async function advanceClock(minutes: number): Promise<void> {
@@ -31,6 +34,19 @@ export async function runSweep(): Promise<void> {
 /** The look at every goal in progress, which asks for the searches that have come due. */
 export async function runSupervision(): Promise<void> {
   await control('POST', '/scheduler/due', { job: 'acquisition.supervise-goals' })
+}
+
+/** Waits until the product has nothing queued or running: whatever it was going to retry on its own has been tried. */
+export async function waitForQuietQueue(api: Api): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const queue = await api.get<{ outboxPending: number; commandsByState: Record<string, number> }>('/api/operations/queue')
+        return queue.outboxPending + (queue.commandsByState.Queued ?? 0) + (queue.commandsByState.Running ?? 0)
+      },
+      { message: 'the background queue to be idle', timeout: 60_000, intervals: [500, 1000] },
+    )
+    .toBe(0)
 }
 
 export interface AttentionItem {
