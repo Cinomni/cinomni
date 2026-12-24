@@ -74,7 +74,8 @@ export function HomePage() {
       <h1 className="sr-only">Home</h1>
       <HomeHero work={featured} assets={assets.data ?? []} continueItems={continueItems} />
 
-      <div className="-mt-4 space-y-12">
+      {/* Positioned, or the hero it overlaps is painted over the first heading. */}
+      <div className="relative -mt-4 space-y-12">
         {progress.isError ? (
           <RailNotice title="Continue watching" onRetry={() => void progress.refetch()}>
             {errorMessage(progress.error, 'Your viewing progress could not be read.')}

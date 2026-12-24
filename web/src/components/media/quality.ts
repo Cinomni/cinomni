@@ -50,7 +50,8 @@ function channelLabel(channels: number | null): string | null {
 }
 
 function languageName(code: string | null): string | null {
-  if (!code) return null
+  // "und" is a file that does not say, and the runtime calls it "root".
+  if (!code || code === 'und') return null
   try {
     return new Intl.DisplayNames(undefined, { type: 'language' }).of(code) ?? code
   } catch {
