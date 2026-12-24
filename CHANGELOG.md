@@ -39,6 +39,8 @@ under the rules in *Versioning* below.
   killed: the live-update stream of each open page now ends when the application is stopping.
 - The title actions menu no longer runs past the right edge of a phone-sized screen.
 - After a member changes their own password, Your account stops listing the sessions that ended with it.
+- A dialog whose first field takes focus as it opens (Add user, the library folder dialogs, and others) now gives
+  focus back to the button that opened it when it closes, instead of dropping it on the page.
 
 **Upgrade notes (household accounts):**
 

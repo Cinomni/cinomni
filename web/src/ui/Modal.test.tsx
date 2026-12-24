@@ -177,4 +177,31 @@ describe('Modal', () => {
     // Assert — closing the inner dialog must not un-hide the app behind the outer dialog still open.
     expect(appRoot).toHaveAttribute('inert')
   })
+
+  it('Modal_restores_focus_to_the_trigger_when_a_field_inside_takes_focus_as_it_mounts', async () => {
+    // Arrange — the shape of every form dialog: the first field is autoFocus, so it has focus before any effect runs.
+    function FormHarness() {
+      const [open, setOpen] = useState(false)
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>Open form</button>
+          <Modal open={open} onClose={() => setOpen(false)} title="Form dialog">
+            <input aria-label="Name" autoFocus />
+          </Modal>
+        </>
+      )
+    }
+    const user = userEvent.setup()
+    render(<FormHarness />)
+    const trigger = screen.getByRole('button', { name: 'Open form' })
+
+    // Act
+    await user.click(trigger)
+    expect(screen.getByLabelText('Name')).toHaveFocus()
+    await user.keyboard('{Escape}')
+
+    // Assert
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+  })
 })

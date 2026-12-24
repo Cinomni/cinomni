@@ -19,6 +19,17 @@ function getTabbable(container: HTMLElement): HTMLElement[] {
   )
 }
 
+// The last element that had focus outside every dialog. A dialog whose first field uses `autoFocus` takes
+// focus while it mounts, before its effects run, so by then `document.activeElement` is already inside
+// the dialog and no longer says what opened it.
+let lastFocusOutsideDialogs: HTMLElement | null = null
+if (typeof document !== 'undefined') {
+  document.addEventListener('focusin', (event) => {
+    const target = event.target
+    if (target instanceof HTMLElement && !target.closest('[role="dialog"]')) lastFocusOutsideDialogs = target
+  })
+}
+
 /** Id of the element `main.tsx` mounts the app into (see `web/index.html`). Never `document.body`: the
  *  dialog itself is portaled onto `document.body`, so inerting the body would hide the dialog from
  *  assistive technology along with everything behind it. */
@@ -109,9 +120,10 @@ export function Modal({
   // (including an unmount while focus is still inside, since this cleanup runs then too).
   useEffect(() => {
     if (!open) return
-    triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-
     const dialog = dialogRef.current
+    const active = document.activeElement
+    triggerRef.current =
+      dialog?.contains(active) || !(active instanceof HTMLElement) ? lastFocusOutsideDialogs : active
     if (dialog && !dialog.contains(document.activeElement)) {
       const [first] = getTabbable(dialog)
       ;(first ?? dialog).focus()

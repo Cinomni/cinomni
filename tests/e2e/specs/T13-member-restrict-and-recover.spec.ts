@@ -11,9 +11,15 @@ test('T13 a member is created and restricted, and recovery leaves only the sessi
   const password = newSecret()
 
   await openSignedIn(page, admin.token!, '/console/users')
-  await page.getByRole('button', { name: 'Add user' }).first().click()
+  const opener = page.getByRole('button', { name: 'Add user' }).first()
+  await opener.click()
   const dialog = page.getByRole('dialog', { name: 'Add user' })
   await expect(dialog.getByLabel('Username')).toBeFocused()
+  // Dismissed with the keyboard, the dialog gives focus back to the button that opened it, even though its first field took focus.
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(opener).toBeFocused()
+  await opener.click()
   await dialog.getByLabel('Username').fill(username)
   await dialog.getByLabel('Password').fill(password)
   await dialog.getByRole('button', { name: 'Add user' }).click()
