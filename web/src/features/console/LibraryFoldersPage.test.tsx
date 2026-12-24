@@ -82,6 +82,37 @@ describe('LibraryFoldersPage', () => {
     expect(screen.getByText(/Cinomni only reads this folder/)).toBeInTheDocument()
   })
 
+  it('says_which_folder_an_extra_copys_original_is_in_when_it_is_not_this_one', async () => {
+    vi.mocked(libraryFoldersApi.files).mockResolvedValue(
+      filesPage([
+        aFile({
+          state: 'Duplicate',
+          duplicate: { kind: 'OtherQuality', ofFileId: 'file-9', ofPath: 'Show/S01E01.mkv', ofRootId: 'root-2', ofFolder: 'Shows' },
+        }),
+      ]),
+    )
+    renderWithProviders(<LibraryFoldersPage />)
+
+    expect(await screen.findByText('Other quality of Show/S01E01.mkv in Shows')).toBeInTheDocument()
+  })
+
+  it('shows_state_and_actions_of_each_file_as_a_card_on_a_narrow_screen', async () => {
+    const matches = vi.fn().mockImplementation((query: string) => ({
+      matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }))
+    vi.stubGlobal('matchMedia', matches)
+    try {
+      renderWithProviders(<LibraryFoldersPage />)
+
+      const list = await screen.findByRole('list', { name: /Files of this folder/ })
+      expect(within(list).getByText('Ready to add')).toBeInTheDocument()
+      expect(within(list).getByRole('button', { name: 'Correct Heat (1995)/Heat (1995).mkv' })).toBeInTheDocument()
+      expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('adds_ready_files_only_after_a_confirmation_that_says_nothing_on_the_disk_changes', async () => {
     // Arrange
     const user = userEvent.setup()

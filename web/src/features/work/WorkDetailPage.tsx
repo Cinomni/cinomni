@@ -66,6 +66,8 @@ export function WorkDetailPage() {
 
   // A file the library lists but the disk lost is not offered to play; the file panel says what to do.
   const playableAsset = assets.data?.find((a) => a.state === 'Active')
+  // The title was in the library and its file is gone: that is not the same as never having been downloaded.
+  const fileLost = !playableAsset && (assets.data?.some((a) => a.state === 'Missing') ?? false)
 
   // Where this viewer stopped, so the hero can offer to resume rather than start over.
   const resume = useQuery({
@@ -181,7 +183,7 @@ export function WorkDetailPage() {
         overview={work.overview}
         status={
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <WorkAvailability work={work} />
+            {fileLost ? <MediaStatus state="missing" label="File missing" /> : <WorkAvailability work={work} />}
             {watched && <Badge tone="success">Watched</Badge>}
             {/* An operator reads this off the Monitor toggle itself. */}
             {!isAdmin && isMonitored && <MediaStatus state="monitored" label="Monitored" />}
@@ -424,7 +426,8 @@ function MissingFileNotice({ isAdmin }: { isAdmin: boolean }) {
           <Link to="/console/library" className="font-medium underline underline-offset-2">
             Library folders
           </Link>
-          . Nothing is downloaded again by itself.
+          . Nothing is downloaded again by itself: finding a release or monitoring the title are choices of
+          yours.
         </>
       ) : (
         "This title's file is not available right now. Ask an administrator to check the library."

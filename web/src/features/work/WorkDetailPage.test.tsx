@@ -102,6 +102,9 @@ describe('WorkDetailPage', () => {
     // Assert
     expect(await screen.findByText('The file is missing')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /^Play/ })).not.toBeInTheDocument()
+    // It was in the library, so the badge does not say it was never downloaded.
+    expect(screen.getByText('File missing')).toBeInTheDocument()
+    expect(screen.queryByText('Not downloaded')).not.toBeInTheDocument()
   })
 })
 

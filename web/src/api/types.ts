@@ -1934,7 +1934,14 @@ export interface LibraryFile {
   edition: string | null
   match: LibraryFileMatch | null
   candidates: LibraryFileCandidate[]
-  duplicate: { kind: LibraryDuplicateKind; ofFileId: string | null; ofPath: string | null } | null
+  duplicate: {
+    kind: LibraryDuplicateKind
+    ofFileId: string | null
+    ofPath: string | null
+    /** The folder `ofPath` is relative to. */
+    ofRootId: string | null
+    ofFolder: string | null
+  } | null
   video: { width: number | null; height: number | null; codec: string | null } | null
   durationSeconds: number | null
   assetId: string | null

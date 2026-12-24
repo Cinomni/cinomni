@@ -4,6 +4,7 @@ import { libraryFoldersApi } from '@/api/endpoints'
 import type { LibraryActionResult, LibraryFile, LibraryFileState, LibraryRoot } from '@/api/types'
 import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
+import { useMediaQuery } from '@/lib/useMediaQuery'
 import { Alert } from '@/ui/Alert'
 import { Badge } from '@/ui/Badge'
 import { Button } from '@/ui/Button'
@@ -46,10 +47,12 @@ function Understood({ file }: { file: LibraryFile }) {
   const code = episodeCodeOf(file)
   const match = file.match
   return (
-    <div className="min-w-0 space-y-0.5">
+    <div className="min-w-0 max-w-[16rem] space-y-0.5 whitespace-normal [overflow-wrap:anywhere]">
       {match ? (
         <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="font-medium text-fg">{match.title}</span>
+          <span className="font-medium text-fg" title={match.title}>
+            {match.title}
+          </span>
           {match.year && <span className="text-faint">{match.year}</span>}
           {code && <span className="font-mono text-xs text-muted">{code}</span>}
           {match.locked && <Badge tone="accent">Chosen by you</Badge>}
@@ -57,7 +60,7 @@ function Understood({ file }: { file: LibraryFile }) {
           {!match.locked && match.confidence === 'Low' && <Badge tone="warning">Not sure</Badge>}
         </p>
       ) : (
-        <p className="text-muted">
+        <p className="text-muted" title={file.parsedTitle ?? undefined}>
           {file.parsedTitle ?? 'Unknown'}
           {file.parsedYear ? ` (${file.parsedYear})` : ''}
           {code && <span className="ml-2 font-mono text-xs">{code}</span>}
@@ -75,8 +78,11 @@ function Understood({ file }: { file: LibraryFile }) {
 }
 
 function Status({ file }: { file: LibraryFile }) {
-  const reason = file.duplicate
-    ? `${duplicateText(file.duplicate.kind)} ${file.duplicate.ofPath ?? 'another file'}`
+  const original = file.duplicate
+  // Another folder's path means nothing here without the folder's name.
+  const elsewhere = original?.ofRootId != null && original.ofRootId !== file.rootId && original.ofFolder
+  const reason = original
+    ? `${duplicateText(original.kind)} ${original.ofPath ?? 'another file'}${elsewhere ? ` in ${original.ofFolder}` : ''}`
     : reasonText(file)
   return (
     <div className="space-y-0.5">
@@ -100,6 +106,8 @@ export function FilesTable({ root }: { root: LibraryRoot }) {
   const [correcting, setCorrecting] = useState<LibraryFile[]>([])
   const [adopting, setAdopting] = useState<AdoptScope | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
+  // A table this wide cannot be read on a phone, and its state and actions would sit out of sight.
+  const narrow = useMediaQuery('(max-width: 639px)')
 
   useEffect(() => {
     const handle = setTimeout(() => {
@@ -303,7 +311,17 @@ export function FilesTable({ root }: { root: LibraryRoot }) {
             />
             Select the {rows.length} files on this page
           </label>
-          <DataTable columns={columns} rows={rows} rowKey={(file) => file.id} caption="Files of this folder and what each was understood as" />
+          {narrow ? (
+            <FileCards
+              rows={rows}
+              selected={selected}
+              onToggle={toggle}
+              onCorrect={(file) => setCorrecting([file])}
+              onRun={run}
+            />
+          ) : (
+            <DataTable columns={columns} rows={rows} rowKey={(file) => file.id} caption="Files of this folder and what each was understood as" />
+          )}
           <div className="flex items-center justify-between text-sm text-muted">
             <span>
               {offset + 1}–{offset + rows.length} of {total}
@@ -334,6 +352,45 @@ export function FilesTable({ root }: { root: LibraryRoot }) {
   )
 }
 
+/** The same rows as the table, one card each, for a screen too narrow for five columns. */
+function FileCards({
+  rows,
+  selected,
+  onToggle,
+  onCorrect,
+  onRun,
+}: {
+  rows: readonly LibraryFile[]
+  selected: ReadonlySet<string>
+  onToggle: (id: string, on: boolean) => void
+  onCorrect: (file: LibraryFile) => void
+  onRun: (verb: string, task: () => Promise<LibraryActionResult>) => void
+}) {
+  return (
+    <ul aria-label="Files of this folder and what each was understood as" className="space-y-2">
+      {rows.map((file) => (
+        <li key={file.id} className="space-y-2 rounded-control border border-line bg-surface p-3">
+          <div className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              aria-label={`Select ${file.path}`}
+              checked={selected.has(file.id)}
+              onChange={(event) => onToggle(file.id, event.target.checked)}
+              className="mt-0.5 size-4 shrink-0 accent-[var(--color-accent)]"
+            />
+            <span className="min-w-0 break-all font-mono text-xs" title={file.path}>
+              {file.path}
+            </span>
+          </div>
+          <Understood file={file} />
+          <Status file={file} />
+          <RowActions file={file} onCorrect={() => onCorrect(file)} onRun={onRun} align="start" />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function FilterChip({ label, count, active, onClick }: { label: string; count?: number; active: boolean; onClick: () => void }) {
   return (
     <button
@@ -355,15 +412,17 @@ function RowActions({
   file,
   onCorrect,
   onRun,
+  align = 'end',
 }: {
   file: LibraryFile
   onCorrect: () => void
   onRun: (verb: string, task: () => Promise<LibraryActionResult>) => void
+  align?: 'start' | 'end'
 }) {
   const label = (action: string) => `${action} ${file.path}`
   const canCorrect = file.state !== 'Missing' && file.state !== 'Failed' && file.state !== 'Ignored'
   return (
-    <div className="flex flex-wrap justify-end gap-1">
+    <div className={align === 'end' ? 'flex flex-wrap justify-end gap-1' : 'flex flex-wrap gap-1'}>
       {canCorrect && (
         <Button size="sm" variant="subtle" aria-label={label('Correct')} onClick={onCorrect}>
           Correct
