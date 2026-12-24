@@ -125,21 +125,25 @@ function parseBody(text: string): unknown {
 /**
  * A POST that outlives the page: `keepalive` lets it finish after the tab closes, which is what
  * `sendBeacon` was used for — but a beacon cannot carry a header, so its token rode in the URL, and a
- * URL ends up in proxy and access logs. Fire-and-forget: nobody is left to read the answer.
+ * URL ends up in proxy and access logs. Its answer is not read, since there may be nobody left to read
+ * it; the promise says only that it has been dealt with, and never fails.
  */
-export function postOnUnload(path: string, body?: unknown): void {
+export function postOnUnload(path: string, body?: unknown): Promise<void> {
   const headers: Record<string, string> = {}
   const token = tokenStore.get()
   if (token) {
     headers.Authorization = `Bearer ${token}`
   }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
-  void fetch(path, {
+  return fetch(path, {
     method: 'POST',
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
     keepalive: true,
-  }).catch(() => undefined)
+  }).then(
+    () => undefined,
+    () => undefined,
+  )
 }
 
 /** Build a media URL that authenticates via the access_token query param (for <video>/HLS requests). */

@@ -26,7 +26,6 @@ vi.mock('@/api/endpoints', () => ({
   playbackApi: {
     start: vi.fn(),
     progress: vi.fn(),
-    stop: vi.fn(),
     stopOnUnload: vi.fn(),
     progressOnUnload: vi.fn(),
     settings: vi.fn(),
@@ -121,7 +120,8 @@ beforeEach(() => {
   })
   vi.mocked(catalogApi.get).mockResolvedValue(aWork({ id: 'work-1', kind: 'Movie', title: 'A Title' }))
   vi.mocked(playbackApi.progress).mockResolvedValue(undefined)
-  vi.mocked(playbackApi.stop).mockResolvedValue(undefined)
+  vi.mocked(playbackApi.stopOnUnload).mockResolvedValue(undefined)
+  vi.mocked(playbackApi.progressOnUnload).mockResolvedValue(undefined)
   vi.mocked(playbackApi.chooseSubtitle).mockResolvedValue(undefined)
 })
 

@@ -85,6 +85,30 @@ function errorsOf(testInfo: object): string[] {
   return sink
 }
 
+/**
+ * Makes every video of the page note the time, on its own clock, at which it first played. `played` cannot
+ * say: Chromium counts it from zero even when the player sought before anything was shown.
+ */
+export async function noteFirstPicture(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    document.addEventListener(
+      'playing',
+      (event) => {
+        const video = event.target as HTMLVideoElement
+        video.dataset.firstPicture ??= String(video.currentTime)
+      },
+      true,
+    )
+  })
+}
+
+/** Where the picture first played, once it has. Needs `noteFirstPicture` before the page is opened. */
+export async function firstPictureAt(page: Page): Promise<number> {
+  const video = page.locator('video')
+  await expect(video).toHaveAttribute('data-first-picture', /./)
+  return Number(await video.getAttribute('data-first-picture'))
+}
+
 /** Signs a page in by handing it a session the API issued, then opens the path. The sign-in screen is T01's and T16's business. */
 export async function openSignedIn(page: Page, token: string, path = '/'): Promise<void> {
   await page.goto('/')

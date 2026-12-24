@@ -37,7 +37,6 @@ vi.mock('@/api/endpoints', () => ({
     start: vi.fn(),
     progress: vi.fn(),
     progressOnUnload: vi.fn(),
-    stop: vi.fn(),
     stopOnUnload: vi.fn(),
     session: vi.fn(),
     settings: vi.fn(),
@@ -140,7 +139,8 @@ beforeEach(() => {
   vi.mocked(libraryApi.asset).mockResolvedValue(anAssetDetail(['work-1']))
   vi.mocked(playbackApi.start).mockResolvedValue(aTicket())
   vi.mocked(playbackApi.progress).mockResolvedValue(undefined)
-  vi.mocked(playbackApi.stop).mockResolvedValue(undefined)
+  vi.mocked(playbackApi.stopOnUnload).mockResolvedValue(undefined)
+  vi.mocked(playbackApi.progressOnUnload).mockResolvedValue(undefined)
   vi.mocked(playbackApi.session).mockRejectedValue(new Error('not found'))
   vi.mocked(playbackApi.settings).mockResolvedValue({
     audioLanguage: null,
@@ -332,6 +332,23 @@ describe('keeping the place', () => {
     expect(playbackApi.progressOnUnload).toHaveBeenCalledWith(
       'session-1',
       expect.objectContaining({ positionTicks: expect.any(Number), sequence: expect.any(Number) }),
+    )
+    expect(playbackApi.stopOnUnload).toHaveBeenCalledWith('session-1')
+  })
+
+  it('leaves the player with requests that outlive the page, in case that is left at once too', async () => {
+    const { unmount } = renderPlayer()
+    const video = await theVideo()
+    Object.defineProperty(video, 'currentTime', { configurable: true, value: 42 })
+    act(() => {
+      video.dispatchEvent(new Event('timeupdate'))
+    })
+
+    unmount()
+
+    expect(playbackApi.progressOnUnload).toHaveBeenLastCalledWith(
+      'session-1',
+      expect.objectContaining({ positionTicks: 42 * TICKS }),
     )
     expect(playbackApi.stopOnUnload).toHaveBeenCalledWith('session-1')
   })

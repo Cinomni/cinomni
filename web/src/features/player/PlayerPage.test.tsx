@@ -51,7 +51,6 @@ vi.mock('@/api/endpoints', () => ({
     start: vi.fn(),
     progress: vi.fn(),
     progressOnUnload: vi.fn(),
-    stop: vi.fn(),
     stopOnUnload: vi.fn(),
     session: vi.fn(),
     settings: vi.fn(),
@@ -111,7 +110,8 @@ beforeEach(() => {
   vi.mocked(libraryApi.asset).mockResolvedValue(anAssetDetail())
   vi.mocked(catalogApi.get).mockResolvedValue(aWork({ id: 'work-1', kind: 'Movie', title: 'A Title' }))
   vi.mocked(playbackApi.progress).mockResolvedValue(undefined)
-  vi.mocked(playbackApi.stop).mockResolvedValue(undefined)
+  vi.mocked(playbackApi.stopOnUnload).mockResolvedValue(undefined)
+  vi.mocked(playbackApi.progressOnUnload).mockResolvedValue(undefined)
   // A failed stream asks the server why; by default it has nothing to add.
   vi.mocked(playbackApi.session).mockRejectedValue(new Error('not found'))
 })
@@ -420,7 +420,7 @@ describe('PlayerPage', () => {
     // Assert — the title lookup is re-read like any other read, and the session is left alone.
     await waitFor(() => expect(libraryApi.asset).toHaveBeenCalledTimes(2))
     expect(playbackApi.start).toHaveBeenCalledTimes(1)
-    expect(playbackApi.stop).not.toHaveBeenCalled()
+    expect(playbackApi.stopOnUnload).not.toHaveBeenCalled()
     expect(screen.getByLabelText('Video player')).toBeInTheDocument()
   })
 

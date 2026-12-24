@@ -1,4 +1,4 @@
-import { expect, openSignedIn, test } from '../support/fixtures'
+import { expect, firstPictureAt, noteFirstPicture, openSignedIn, test } from '../support/fixtures'
 import { Api } from '../support/api'
 import { createMember, ensureMovie } from '../support/world'
 
@@ -57,6 +57,7 @@ test('T10 a pause is saved for that viewer and a second device resumes there, wh
 
   // A second device: a phone-sized client that signs in through the screen as the same viewer.
   const phone = await newClient({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  await noteFirstPicture(phone.page)
   await phone.page.goto('/')
   await phone.page.getByLabel('Username').fill(viewer.username)
   await phone.page.getByLabel('Password').fill(viewer.password)
@@ -65,12 +66,15 @@ test('T10 a pause is saved for that viewer and a second device resumes there, wh
 
   const session = phone.page.waitForResponse((r) => r.url().endsWith('/api/playback/sessions') && r.request().method() === 'POST')
   await phone.page.goto(`/watch/${asset.id}`)
-  const ticket = (await (await session).json()) as { resumePositionTicks: number }
+  const ticket = (await (await session).json()) as { resumePositionTicks: number; media: { streamOffsetTicks: number } }
   expect(ticket.resumePositionTicks / TICKS_PER_SECOND).toBeCloseTo(savedSeconds, 0)
   const phoneVideo = phone.page.locator('video')
   await expect.poll(() => phoneVideo.evaluate((v: HTMLVideoElement) => v.readyState >= 2 && v.currentTime > 0), { timeout: 45_000 }).toBe(true)
-  // It resumed in the middle of the film, not at its start.
-  await expect.poll(() => phoneVideo.evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 15_000 }).toBeGreaterThan(savedSeconds - 3)
+  // The first moment it showed was the saved one: not the start of the film on the way there. The stream
+  // begins part way into the film, so its own clock is counted from there.
+  const streamStart = ticket.media.streamOffsetTicks / TICKS_PER_SECOND
+  const firstShown = streamStart + (await firstPictureAt(phone.page))
+  expect(Math.abs(firstShown - savedSeconds), `first shown at ${firstShown}, saved at ${savedSeconds}`).toBeLessThan(1)
 
   // Another viewer has nothing to resume on the same title.
   const none = await otherApi.request('GET', `/api/playback/progress/${asset.id}`)

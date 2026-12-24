@@ -382,7 +382,6 @@ export const playbackApi = {
   start: (body: RequestPlaybackBody) => api.post<PlaybackTicket>('/api/playback/sessions', body),
   progress: (sessionId: string, body: ProgressBody) =>
     api.post<void>(`/api/playback/sessions/${sessionId}/progress`, body),
-  stop: (sessionId: string) => api.post<void>(`/api/playback/sessions/${sessionId}/stop`),
   /** A subtitle track as WebVTT text, from the URL the ticket gave for it. */
   subtitles: (url: string, signal?: AbortSignal) => api.text(url, signal),
   /** What the last hardware probe found on this host (administrators). */
@@ -396,7 +395,7 @@ export const playbackApi = {
   /** Records the subtitle track the viewer switched to (null: off), so the title remembers it. */
   chooseSubtitle: (sessionId: string, subtitleStreamIndex: number | null) =>
     api.put<void>(`/api/playback/sessions/${sessionId}/subtitle`, { subtitleStreamIndex }),
-  /** The stop sent as the page goes away: it must survive the unload and keep the token out of the URL. */
+  /** The stop sent as the player or the page goes away: it must survive the unload and keep the token out of the URL. */
   stopOnUnload: (sessionId: string) => postOnUnload(`/api/playback/sessions/${sessionId}/stop`),
   session: (id: string) => api.get<PlaybackSessionDetail>(`/api/playback/sessions/${id}`),
   /** Asked again during a session that started before its file's black bars were looked at. */

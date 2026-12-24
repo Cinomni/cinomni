@@ -3,7 +3,8 @@
 # Generates the media the journeys play, at run time, into the given directory. Nothing is committed:
 # the files are a few seconds of synthetic picture and tone, produced by FFmpeg from its own sources.
 #
-#   movie-1080.mkv        1280x720 H.264 + AAC stereo + a soft subtitle track; plays directly
+#   movie-1080.mkv        1280x720 H.264 + AC-3 + a soft subtitle track, as most film files are; the picture is
+#                         copied and the sound, which a browser does not play, is converted
 #   movie-tracks.mkv      H.264 + two AAC tracks (English, Spanish) + two soft subtitle tracks, a different caption in each
 #   movie-2160-hdr.mkv    3840x2160 HEVC main10, BT.2020 / PQ (HDR10); beyond what a default limit allows
 #   episode-1..3.mkv      small H.264 + AAC episodes with distinct pictures
@@ -57,7 +58,7 @@ make movie-1080.mkv \
   -f lavfi -i "testsrc2=size=1280x720:rate=24:duration=$duration" \
   -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=$duration" -i "$srt" \
   -c:v libx264 -preset ultrafast -crf 32 -pix_fmt yuv420p -g 24 \
-  -c:a aac -b:a 64k -ac 2 -c:s srt -metadata:s:s:0 language=eng -t "$duration"
+  -c:a ac3 -b:a 192k -ac 2 -c:s srt -metadata:s:s:0 language=eng -t "$duration"
 
 make movie-2160-hdr.mkv \
   -f lavfi -i "color=c=0x303030:size=3840x2160:rate=12:duration=4" \
