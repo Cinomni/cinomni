@@ -154,6 +154,9 @@ public sealed record TunnelEgressStatus(
 /// another release. Null with <paramref name="StalledSince"/>.
 /// </param>
 /// <param name="Failure">Why it failed; null for any task that has not.</param>
+/// <param name="DeletesFilesAfterSeeding">
+/// Whether its files were discarded and go as soon as its seeding rule is met.
+/// </param>
 public sealed record DownloadTaskSummary(
     DownloadTaskId Id,
     string InfoHash,
@@ -171,7 +174,8 @@ public sealed record DownloadTaskSummary(
     DateTimeOffset? HeldSince = null,
     DateTimeOffset? StalledSince = null,
     DateTimeOffset? GivesUpAt = null,
-    Failure? Failure = null)
+    Failure? Failure = null,
+    bool DeletesFilesAfterSeeding = false)
 {
     public IReadOnlyList<Guid> IntentIds { get; init; } = IntentIds ?? [];
 }
@@ -200,7 +204,8 @@ public sealed record DownloadTaskWire(
     DateTimeOffset? HeldSince = null,
     DateTimeOffset? StalledSince = null,
     DateTimeOffset? GivesUpAt = null,
-    DownloadFailureWire? Failure = null)
+    DownloadFailureWire? Failure = null,
+    bool DeletesFilesAfterSeeding = false)
 {
     public IReadOnlyList<string> IntentIds { get; init; } = IntentIds ?? [];
 
@@ -221,7 +226,8 @@ public sealed record DownloadTaskWire(
         task.HeldSince,
         task.StalledSince,
         task.GivesUpAt,
-        DownloadFailureWire.From(task.Failure));
+        DownloadFailureWire.From(task.Failure),
+        task.DeletesFilesAfterSeeding);
 }
 
 /// <summary>Why a download failed or waits, with its class as a name.</summary>

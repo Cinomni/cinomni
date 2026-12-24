@@ -53,6 +53,7 @@ public sealed class DownloadsDbContext(DbContextOptions<DownloadsDbContext> opti
         task.Property(x => x.LastFailureClass).HasMaxLength(20);
         task.Property(x => x.LastFailureCode).HasMaxLength(100);
         task.Property(x => x.StorageHoldReason).HasMaxLength(100);
+        task.Property(x => x.DeletesFilesAfterSeeding).HasDefaultValue(false);
         task.Ignore(x => x.IsNetworkHeld);
         // Finding what to release when the tunnel comes back, and counting what is held for the
         // operator's view. Partial on the hold itself: outside an outage the index holds no rows at

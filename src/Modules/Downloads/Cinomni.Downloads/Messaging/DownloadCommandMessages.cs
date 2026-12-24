@@ -12,6 +12,7 @@ public static class DownloadCommandNames
     public const string CheckStorage = "downloads.check-storage";
     public const string AdvanceUsenet = "downloads.advance-usenet";
     public const string RemoveGoalDownloads = "downloads.remove-goal-downloads";
+    public const string DiscardFiles = "downloads.discard-files";
 }
 
 /// <summary>
@@ -73,3 +74,9 @@ public sealed record AdvanceUsenetCommand : ICommand;
 /// </summary>
 /// <param name="DeleteFiles">Whether the downloaded files are deleted along with the torrent.</param>
 public sealed record RemoveGoalDownloadsCommand(Guid IntentId, bool DeleteFiles) : ICommand;
+
+/// <summary>
+/// Deletes the files of a finished download whose import an administrator discarded, once nothing has to be
+/// seeded from them. Idempotent: files already deleted, or already due to be, change nothing.
+/// </summary>
+public sealed record DiscardFilesCommand(Guid DownloadTaskId) : ICommand;

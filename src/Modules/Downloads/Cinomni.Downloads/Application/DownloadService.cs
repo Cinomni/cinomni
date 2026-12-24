@@ -666,6 +666,99 @@ public sealed class DownloadService(
         return true;
     }
 
+    /// <summary>
+    /// ⇠ ImportDiscarded: nobody wants the files of a finished download any more. A torrent whose seeding
+    /// rule still asks for them keeps them until it is met — the household promised that much to the swarm —
+    /// and the decision is written on the task meanwhile. A rule without an end cannot be waited for, so the
+    /// torrent and its files go now, exactly as when an operator removes both.
+    /// </summary>
+    public async Task DiscardFilesAsync(DownloadTaskId id, CancellationToken cancellationToken = default)
+    {
+        var task = await LoadWithHistory(id, cancellationToken);
+        if (task is null)
+        {
+            return;
+        }
+
+        if (task.State is DownloadState.Removed or DownloadState.Error)
+        {
+            // The engine let go of it before: whatever is left on disk is nobody else's to delete.
+            await DeleteLeftoversAsync(task, cancellationToken);
+            return;
+        }
+
+        if (task.StillOwesSeeding || await AnotherTaskUsesItsFilesAsync(task, cancellationToken))
+        {
+            var historyBefore = task.History.Count;
+            if (task.DeleteFilesAfterSeeding(clock.GetUtcNow()))
+            {
+                await PersistHistory(task, historyBefore, cancellationToken);
+            }
+
+            return;
+        }
+
+        await RemoveAsync(id, deleteFiles: true, cancellationToken);
+    }
+
+    /// <summary>Whether a task other than <paramref name="task"/> still has the engine working on the same files.</summary>
+    private Task<bool> AnotherTaskUsesItsFilesAsync(DownloadTask task, CancellationToken cancellationToken) =>
+        dbContext.Tasks.AnyAsync(
+            t => t.Id != task.Id
+                && EngineOwnedStates.Contains(t.State)
+                && ((t.ContentPath != null && t.ContentPath == task.ContentPath)
+                    || (t.InfoHash != null && t.InfoHash == task.InfoHash)),
+            cancellationToken);
+
+    /// <summary>
+    /// Deletes what a download left in the staging folder, once the engine no longer holds it. Only ever a
+    /// path strictly inside that folder: the name came from the torrent itself, and the row can have been
+    /// edited or restored. A link is removed, never followed.
+    /// </summary>
+    /// <exception cref="IOException">The files could not be deleted now; the command tries again.</exception>
+    private async Task DeleteLeftoversAsync(DownloadTask task, CancellationToken cancellationToken)
+    {
+        if (task.ContentPath is not { Length: > 0 } content || await AnotherTaskUsesItsFilesAsync(task, cancellationToken))
+        {
+            return;
+        }
+
+        if (!Directory.Exists(options.StagingPath))
+        {
+            throw new IOException("The staging folder cannot be reached, so the discarded files are still there.");
+        }
+
+        if (!IsInsideStaging(content))
+        {
+            logger.LogWarning("The files of download task {TaskId} were not deleted: they are not in a folder inside the staging area.", task.Id);
+            return;
+        }
+
+        if (File.Exists(content))
+        {
+            File.Delete(content);
+        }
+        else if (Directory.Exists(content))
+        {
+            Directory.Delete(content, recursive: true);
+        }
+
+        // The folder the download had to itself, unless something else is in it.
+        if (IsInsideStaging(task.SavePath)
+            && Directory.Exists(task.SavePath)
+            && !Directory.EnumerateFileSystemEntries(task.SavePath).Any())
+        {
+            Directory.Delete(task.SavePath);
+        }
+    }
+
+    private bool IsInsideStaging(string path)
+    {
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.StagingPath)) + Path.DirectorySeparatorChar;
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        return full.Length > root.Length && full.StartsWith(root, StringComparison.Ordinal);
+    }
+
     internal const string RemovedBeforeFinishing = "The download was removed from the download client before it finished.";
 
     public async Task<bool> SetFilePrioritiesAsync(
@@ -1208,7 +1301,8 @@ public sealed class DownloadService(
             return;
         }
 
-        await engine.RemoveAsync(infoHash, deleteFiles: false, cancellationToken);
+        var deleteFiles = task.DeletesFilesAfterSeeding && !await AnotherTaskUsesItsFilesAsync(task, cancellationToken);
+        await engine.RemoveAsync(infoHash, deleteFiles, cancellationToken);
         var historyBefore = task.History.Count;
         task.EndSeeding(clock.GetUtcNow());
         await PersistHistory(task, historyBefore, cancellationToken);
@@ -1389,6 +1483,18 @@ public sealed class DownloadService(
         if (task.EndSeedingLost(clock.GetUtcNow(), reason))
         {
             await PersistHistory(task, historyBefore, cancellationToken);
+            if (task.DeletesFilesAfterSeeding)
+            {
+                // Nothing is seeded from them any more, and somebody already decided they go.
+                try
+                {
+                    await DeleteLeftoversAsync(task, cancellationToken);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    logger.LogWarning(ex, "The discarded files of download task {TaskId} could not be deleted.", task.Id);
+                }
+            }
         }
     }
 

@@ -98,6 +98,12 @@ public sealed class DownloadTask
     /// <summary>Serialized <see cref="SeedingPolicy"/> (jsonb). Read/written through <see cref="Policy"/>.</summary>
     public string SeedingPolicyJson { get; private set; } = SeedingPolicy.Unbounded.ToJson();
 
+    /// <summary>
+    /// Whether the downloaded files go with the torrent once its seeding rule is met. Set when somebody
+    /// discards them while they still have to be seeded: the promise to the swarm is kept first.
+    /// </summary>
+    public bool DeletesFilesAfterSeeding { get; private set; }
+
     /// <summary>When the transfer first started (guards a one-time <c>DownloadStarted</c>).</summary>
     public DateTimeOffset? StartedAt { get; private set; }
 
@@ -661,6 +667,30 @@ public sealed class DownloadTask
         }
 
         RecordTransition(DownloadState.Removed, "Remove", now, null);
+    }
+
+    /// <summary>True while the engine holds this finished task's torrent and its rule still asks for seeding.</summary>
+    [NotMapped]
+    public bool StillOwesSeeding =>
+        !DownloadProtocols.IsUsenet(Protocol)
+        && State is (DownloadState.Completed or DownloadState.Seeding)
+        && Policy.IsBounded
+        && !Policy.IsMet(AllTimeUpload, AllTimeDownload, SeedingSeconds);
+
+    /// <summary>
+    /// Records that a finished task's files are to be deleted when it stops seeding. Returns false when that
+    /// was already decided, or the task is not one that finished and is still held by the engine.
+    /// </summary>
+    public bool DeleteFilesAfterSeeding(DateTimeOffset now)
+    {
+        if (DeletesFilesAfterSeeding || State is not (DownloadState.Completed or DownloadState.Seeding))
+        {
+            return false;
+        }
+
+        DeletesFilesAfterSeeding = true;
+        RecordTransition(State, "FilesDiscarded", now, "the files are deleted once the seeding rule is met");
+        return true;
     }
 
     /// <summary>

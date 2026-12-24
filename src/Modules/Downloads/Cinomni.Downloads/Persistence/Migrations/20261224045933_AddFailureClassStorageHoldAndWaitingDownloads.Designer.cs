@@ -105,6 +105,12 @@ namespace Cinomni.Downloads.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<bool>("DeletesFilesAfterSeeding")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("deletes_files_after_seeding");
+
                     b.Property<long>("DownloadRate")
                         .HasColumnType("bigint")
                         .HasColumnName("download_rate");

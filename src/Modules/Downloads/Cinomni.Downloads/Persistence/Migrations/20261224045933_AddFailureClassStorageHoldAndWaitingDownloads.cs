@@ -11,6 +11,14 @@ namespace Cinomni.Downloads.Persistence.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.AddColumn<bool>(
+                name: "deletes_files_after_seeding",
+                schema: "downloads",
+                table: "download_tasks",
+                type: "boolean",
+                nullable: false,
+                defaultValue: false);
+
             migrationBuilder.AddColumn<string>(
                 name: "last_failure_class",
                 schema: "downloads",
@@ -99,6 +107,11 @@ namespace Cinomni.Downloads.Persistence.Migrations
 
             migrationBuilder.DropIndex(
                 name: "ix_download_tasks_storage_hold",
+                schema: "downloads",
+                table: "download_tasks");
+
+            migrationBuilder.DropColumn(
+                name: "deletes_files_after_seeding",
                 schema: "downloads",
                 table: "download_tasks");
 

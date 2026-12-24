@@ -19,6 +19,10 @@ public sealed record SeedingPolicy(double? RatioLimit, int? SeedTimeLimitSeconds
     /// <summary>Keep seeding until stopped manually (no ratio or time bound).</summary>
     public static SeedingPolicy Unbounded { get; } = new(RatioLimit: null, SeedTimeLimitSeconds: null);
 
+    /// <summary>True when the rule ends some day, so there is something left to seed for until it does.</summary>
+    [JsonIgnore]
+    public bool IsBounded => RatioLimit is not null || SeedTimeLimitSeconds is not null;
+
     /// <summary>True when either active bound is met, given the cumulative transfer figures.</summary>
     public bool IsMet(long allTimeUpload, long allTimeDownload, int seedingSeconds)
     {

@@ -201,7 +201,8 @@ public sealed class DownloadTaskQuery(
             task.StorageHoldSince ?? task.NetworkHoldSince,
             stalledSince,
             stalledSince + task.PatienceFor(inForce.StallTimeout, inForce.MetadataTimeout),
-            task.LastFailure);
+            task.LastFailure,
+            task.DeletesFilesAfterSeeding);
     }
 
     /// <summary>What is holding a task. The disk first when both are: it is the one a person has to do something about.</summary>

@@ -8,6 +8,7 @@ using Cinomni.Downloads.Messaging;
 using Cinomni.Downloads.Persistence;
 using Cinomni.Downloads.Streaming;
 using Cinomni.Downloads.Usenet;
+using Cinomni.Import.Contracts;
 using Cinomni.Kernel.Diagnostics;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Net;
@@ -97,6 +98,7 @@ public static class DownloadsModule
 
         services.AddCommand<AddDownloadCommand>(DownloadCommandNames.AddDownload);
         services.AddCommand<RemoveGoalDownloadsCommand>(DownloadCommandNames.RemoveGoalDownloads);
+        services.AddCommand<DiscardFilesCommand>(DownloadCommandNames.DiscardFiles);
         services.AddCommand<SaveCheckpointsCommand>(DownloadCommandNames.SaveCheckpoints);
         services.AddScheduledJob<SaveCheckpointsCommand>(
             "downloads.checkpoint", DownloadCommandNames.SaveCheckpoints, CheckpointInterval);
@@ -153,6 +155,7 @@ public static class DownloadsModule
 
         services.AddScoped<ICommandHandler<AddDownloadCommand>, AddDownloadCommandHandler>();
         services.AddScoped<ICommandHandler<RemoveGoalDownloadsCommand>, RemoveGoalDownloadsCommandHandler>();
+        services.AddScoped<ICommandHandler<DiscardFilesCommand>, DiscardFilesCommandHandler>();
         services.AddScoped<ICommandExhaustedHandler<AddDownloadCommand>, AddDownloadCommandHandler>();
         services.AddScoped<ICommandHandler<SaveCheckpointsCommand>, SaveCheckpointsCommandHandler>();
         services.AddScoped<ICommandHandler<TrimCheckpointsCommand>, TrimCheckpointsCommandHandler>();
@@ -160,6 +163,7 @@ public static class DownloadsModule
         // Consumes Acquisition's DownloadQueued → enqueue an AddDownload command.
         services.AddScoped<IEventHandler<DownloadQueued>, DownloadQueuedHandler>();
         services.AddScoped<IEventHandler<AcquisitionCancelled>, AcquisitionCancelledHandler>();
+        services.AddScoped<IEventHandler<ImportDiscarded>, ImportDiscardedHandler>();
 
         // Live status pump — the first hosted service outside the platform kernel.
         services.AddHostedService<DownloadStreamPump>();
