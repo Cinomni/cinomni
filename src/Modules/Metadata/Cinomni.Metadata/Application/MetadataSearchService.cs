@@ -46,8 +46,14 @@ public sealed class MetadataSearchService(
                 MetadataErrors.NoProviderAvailable(kind, unavailable.Select(s => s.Name).ToList()));
         }
 
-        var (candidates, _) = await AskAsync(ordered, term, year, kind, cancellationToken);
-        return Result<IReadOnlyList<MetadataCandidate>>.Success(candidates);
+        var (candidates, silent) = await AskAsync(ordered, term, year, kind, cancellationToken);
+
+        // Nothing found by providers that did not all answer is not "no such title": the one that did not
+        // answer may have had it. Said with the names, so the person knows whose answer is missing. A
+        // search that found something is not turned into a failure by a provider that stayed quiet.
+        return candidates.Count == 0 && silent.Count > 0
+            ? Result<IReadOnlyList<MetadataCandidate>>.Failure(MetadataErrors.ProvidersDidNotAnswer(kind, silent))
+            : Result<IReadOnlyList<MetadataCandidate>>.Success(candidates);
     }
 
     async Task<MetadataAnswer> IMetadataIdentification.SearchAsync(
@@ -62,10 +68,10 @@ public sealed class MetadataSearchService(
             return new MetadataAnswer(MetadataAnswerStatus.NoProvider, []);
         }
 
-        var (candidates, everybodyAnswered) = await AskAsync(ordered, term, year, kind, cancellationToken);
+        var (candidates, silent) = await AskAsync(ordered, term, year, kind, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         return new MetadataAnswer(
-            everybodyAnswered ? MetadataAnswerStatus.Answered : MetadataAnswerStatus.Unavailable, candidates);
+            silent.Count == 0 ? MetadataAnswerStatus.Answered : MetadataAnswerStatus.Unavailable, candidates);
     }
 
     public async Task<MetadataAnswer> FindByIdAsync(
@@ -125,7 +131,7 @@ public sealed class MetadataSearchService(
         return (capable.Where(s => s.IsAvailable).ToList(), unavailable);
     }
 
-    private async Task<(IReadOnlyList<MetadataCandidate> Candidates, bool EverybodyAnswered)> AskAsync(
+    private async Task<(IReadOnlyList<MetadataCandidate> Candidates, IReadOnlyList<string> Silent)> AskAsync(
         IReadOnlyList<IMetadataSource> ordered,
         string term,
         int? year,
@@ -134,7 +140,7 @@ public sealed class MetadataSearchService(
     {
         var query = new MetadataProviderQuery(term, year, kind);
         var results = new List<MetadataCandidate>();
-        var everybodyAnswered = true;
+        var silent = new List<string>();
         foreach (var source in ordered)
         {
             try
@@ -150,7 +156,7 @@ public sealed class MetadataSearchService(
                 logger.LogWarning(ex, "Metadata provider {Provider} search failed.", source.Name);
             }
 
-            everybodyAnswered = false;
+            silent.Add(source.Name);
         }
 
         // Sharing an external id proves two rows are the same work, so that merge is safe for any kind.
@@ -159,7 +165,7 @@ public sealed class MetadataSearchService(
         // distinct works is least likely. A movie search keeps the behaviour it ships with today.
         return (
             MetadataCandidateMerge.Merge(results, mergeByTitleAndYear: kind == MetadataMediaKind.Series),
-            everybodyAnswered);
+            silent);
     }
 
     private static MetadataCandidate ToContract(string provider, MetadataMediaKind kind, ProviderMetadataCandidate candidate)

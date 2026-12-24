@@ -245,6 +245,27 @@ describe('Add pages search failure', () => {
     expect(screen.queryByRole('link', { name: 'Settings > Metadata' })).not.toBeInTheDocument()
   })
 
+  it('AddMoviePage_names_the_provider_that_did_not_answer_instead_of_saying_nothing_matched', async () => {
+    // Arrange — the server says who stayed quiet; an empty list would have read as "no such title".
+    const user = userEvent.setup()
+    vi.mocked(metadataApi.search).mockRejectedValue(
+      new ApiError(
+        503,
+        'metadata.provider_unanswered',
+        'TMDB did not answer, so this search for movies cannot say whether the title exists. Nothing was changed; try again in a few minutes.',
+      ),
+    )
+
+    // Act
+    renderWithProviders(<AddMoviePage />)
+    await search(user, 'Matrix')
+
+    // Assert
+    expect(await screen.findByText('A provider did not answer')).toBeInTheDocument()
+    expect(screen.getByText(/TMDB did not answer/)).toBeInTheDocument()
+    expect(screen.queryByText(/No results/i)).not.toBeInTheDocument()
+  })
+
   it('AddMoviePage_reports_an_unreachable_provider_as_a_failed_search_not_a_missing_one', async () => {
     // Arrange — a network failure is not a configuration problem and must not be described as one.
     const user = userEvent.setup()
