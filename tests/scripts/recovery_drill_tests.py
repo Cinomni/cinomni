@@ -43,7 +43,8 @@ STATE = {
         {"key": "requests.defaultOpenRequestLimit", "value": LIMIT, "source": "database"},
         {"key": "library.root", "value": "/data/library", "source": "environment"}],
 }
-PROGRESS, SETTINGS = "/api/playback/in-progress", "/api/operations/settings"
+PROGRESS, SETTINGS, DOWNLOADS = "/api/playback/in-progress", "/api/operations/settings", "/api/downloads/"
+BUILD = "/api/system/info"
 
 
 class Installation:
@@ -52,6 +53,7 @@ class Installation:
     def __init__(self, state=None):
         self.state = copy.deepcopy(STATE if state is None else state)
         self.has_administrator, self.requests, self.answers = True, [], {}
+        self.build = "0.1.0-alpha.5+aaaa"
 
     def call(self, method, path, body=None, token=None):
         self.requests.append((method, path))
@@ -70,6 +72,8 @@ class Installation:
             return 200, {"setupRequired": not self.has_administrator}
         if token != SESSION or not self.has_administrator:
             return 401, {"error": "unauthorized", "message": "sentinel-body"}
+        if route == BUILD:
+            return 200, {"version": "0.1.0", "informationalVersion": self.build}
         return (200, {"id": "u1"}) if route == "/api/identity/me" else (200, copy.deepcopy(self.state[route]))
 
     def write(self, route, body):
@@ -124,14 +128,18 @@ class DrillTests(unittest.TestCase):
                     texts.append(stream.read())
         return "\n".join(texts)
 
-    def after(self, change):
+    def snapshot(self, name, at):
+        with mock.patch.object(drill, "now", return_value=at):
+            self.assertEqual(0, self.run_drill("snapshot", self.path(name))[0])
+
+    def after(self, change, *expected):
         """Baseline, then `change`, then a second snapshot and the comparison. Neither snapshot may write."""
-        self.assertEqual(0, self.run_drill("snapshot", self.path("before.json"))[0])
+        self.snapshot("before.json", "2026-01-01T10:00:00Z")
         change(self.installation.state)
         left = copy.deepcopy(self.installation.state)
-        self.assertEqual(0, self.run_drill("snapshot", self.path("after.json"))[0])
+        self.snapshot("after.json", "2026-01-01T11:00:00Z")
         read = len(self.installation.requests)
-        code, said = self.run_drill("compare", self.path("before.json"), self.path("after.json"))
+        code, said = self.run_drill("compare", self.path("before.json"), self.path("after.json"), *expected)
         self.assertEqual(read, len(self.installation.requests), "comparing contacted the installation")
         self.assertEqual([], self.installation.writes)
         self.assertEqual(left, self.installation.state)
@@ -185,6 +193,39 @@ class ComparisonTests(DrillTests):
     def test_a_transfer_that_went_on_is_not_a_difference(self):
         self.assertEqual((0, []), self.after(lambda state: state["/api/downloads/"][0].update(progress=0.7)))
 
+    def test_a_transfer_that_fell_back_further_than_a_checkpoint_is_caught(self):
+        self.assertEqual((0, []), self.after(lambda state: state[DOWNLOADS][0].update(progress=0.31)))
+        self.setUp()
+        self.assert_caught(lambda state: state[DOWNLOADS][0].update(progress=0.29), "transfer progress")
+
+    def test_a_transfer_that_is_gone_is_caught(self):
+        self.assert_caught(lambda state: state[DOWNLOADS].pop(0), "downloads in flight", "transfer progress")
+
+    def test_a_download_that_nobody_asked_for_is_caught(self):
+        self.assert_caught(lambda state: state[DOWNLOADS].append(
+            {"id": "d3", "infoHash": "h3", "name": "Three", "state": "Queued", "progress": 0}), "downloads in flight")
+        self.setUp()
+        self.assert_caught(lambda state: state[DOWNLOADS].append(
+            {"id": "d3", "infoHash": "h3", "name": "Three", "state": "Seeding", "progress": 1}), "finished downloads")
+
+    def test_two_rows_of_the_same_thing_are_caught(self):
+        self.assert_caught(lambda state: state["/api/identity/users"].append(dict(state["/api/identity/users"][0])), "users")
+
+    def test_one_reading_compared_with_itself_proves_nothing(self):
+        self.snapshot("before.json", "2026-01-01T10:00:00Z")
+        code, said = self.run_drill("compare", self.path("before.json"), self.path("before.json"))
+        self.assertEqual(1, code)
+        self.assertIn("FAIL  these are two different readings", said)
+
+    def test_it_says_which_builds_were_compared_and_refuses_another_than_the_expected(self):
+        for build, passes in (("0.1.0-alpha.6+bbbb", True), ("0.1.0-alpha.6", True), ("0.1.0-alpha.5+aaaa", False), ("0.1.0-alpha.60", False)):
+            with self.subTest(build):
+                self.setUp()
+                change = lambda state: setattr(self.installation, "build", build)  # noqa: E731
+                code, failed = self.after(change, "0.1.0-alpha.6")
+                self.assertEqual(0 if passes else 1, code)
+                self.assertEqual([] if passes else [f"FAIL  the second one is of 0.1.0-alpha.6  ({build})"], failed)
+
     def test_a_baseline_with_nothing_to_compare_fails(self):
         self.installation.state[PROGRESS].clear()
         code, failed = self.after(lambda state: None)
@@ -192,7 +233,8 @@ class ComparisonTests(DrillTests):
 
     def test_a_file_that_is_not_a_snapshot_is_refused(self):
         self.run_drill("snapshot", self.path("before.json"))
-        for text in ("", "[]", '{"format": 1, "categories": {}}', '{"progress": []}'):
+        for text in ("", "[]", '{"format": 2, "categories": {}}', '{"progress": []}',
+                     '{"format": 3, "takenAt": "x", "build": "y", "categories": {}}', '{"format": 3, "categories": {"users": []}}'):
             with self.subTest(text):
                 with open(self.path("after.json"), "w", encoding="utf-8") as stream:
                     stream.write(text)
@@ -202,6 +244,7 @@ class ComparisonTests(DrillTests):
         self.run_drill("snapshot", self.path("before.json"))
         with open(self.path("before.json"), encoding="utf-8") as stream:
             document = json.load(stream)
+        document["takenAt"] = "2026-01-01T11:00:00Z"
         del document["categories"]["settings"]
         with open(self.path("after.json"), "w", encoding="utf-8") as stream:
             json.dump(document, stream)
@@ -234,6 +277,12 @@ class SnapshotTests(DrillTests):
                 with self.subTest(f"{route} {answer}"):
                     self.setUp()
                     self.assert_refused(route, answer)
+
+    def test_a_build_that_does_not_say_what_it_is_ends_the_run(self):
+        for answer in ((500, None), (200, None), (200, []), (200, {"informationalVersion": None}), (200, {"version": "0.1.0"})):
+            with self.subTest(answer):
+                self.setUp()
+                self.assert_refused(BUILD, answer)
 
     def test_a_row_without_its_identity_ends_the_run(self):
         self.assert_refused("/api/identity/users", (200, [{"id": None, "username": "x", "role": "Member", "isDisabled": False}]))
@@ -290,6 +339,78 @@ class SeedTests(DrillTests):
     def test_a_write_that_was_accepted_and_not_kept_fails(self):
         self.installation.answers["PUT", SETTINGS + "/requests.defaultOpenRequestLimit"] = (200, None)
         self.assertEqual(1, self.run_drill("seed")[0])
+
+
+class CarriesOnTests(DrillTests):
+    """The rows an upgrade left are the ones the old version wrote. What counts is that they move again."""
+
+    def setUp(self):
+        super().setUp()
+        self.snapshot("before.json", "2026-01-01T10:00:00Z")
+        # Read as they are, the stored rows look like a transfer under way and a film being seeded.
+        self.tasks = {
+            "d1": [{"state": "Downloading", "progress": 0.45, "downloadRate": 70_000}],
+            "d2": [{"state": "Seeding", "progress": 1.0, "downloadRate": 0}]}
+        self.history = {"d1": [], "d2": [{"trigger": "SeedingResumed", "occurredAt": "2026-01-01T09:00:00.5+00:00"}]}
+
+    def carries_on(self, *only):
+        def call(method, path, body=None, token=None):
+            task = path.removeprefix(DOWNLOADS)
+            if method == "GET" and task in self.tasks:
+                readings = self.tasks[task]
+                self.installation.requests.append((method, path))
+                return 200, {"task": readings.pop(0) if len(readings) > 1 else readings[0], "history": self.history[task]}
+            return Installation.call(self.installation, method, path, body, token)
+
+        def until(probe, seconds, every=3):
+            return next((found for found in (probe() for _ in range(5)) if found), None)
+
+        self.installation.call = call
+        with mock.patch.object(drill, "until", until):
+            code, said = self.run_drill("carries-on", self.path("before.json"), *only)
+        self.assertEqual([], self.installation.writes)
+        return code, [line.split("  (")[0] for line in said.splitlines() if line.startswith("FAIL")]
+
+    def moves_and_seeds(self):
+        self.tasks["d1"].append({"state": "Downloading", "progress": 0.46, "downloadRate": 70_000})
+        self.history["d2"].append({"trigger": "SeedingResumed", "occurredAt": "2026-01-01T11:00:00.5+00:00"})
+
+    def test_rows_that_only_say_so_are_not_enough(self):
+        self.assertEqual((1, ["FAIL  transfer 1 moves", "FAIL  finished download 1 seeds again"]), self.carries_on())
+
+    def test_a_transfer_that_moves_and_a_film_that_seeds_again_pass(self):
+        self.moves_and_seeds()
+        self.assertEqual((0, []), self.carries_on())
+
+    def test_a_transfer_that_finished_meanwhile_passes(self):
+        self.moves_and_seeds()
+        self.tasks["d1"][1] = {"state": "Seeding", "progress": 1.0, "downloadRate": 0}
+        self.assertEqual((0, []), self.carries_on())
+
+    def test_a_film_that_resumed_and_stopped_does_not_pass(self):
+        self.moves_and_seeds()
+        self.tasks["d2"][0]["state"] = "Completed"
+        self.assertEqual((1, ["FAIL  finished download 1 seeds again"]), self.carries_on())
+
+    def test_an_older_version_is_asked_about_its_transfers_only(self):
+        self.tasks["d1"].append({"state": "Downloading", "progress": 0.46, "downloadRate": 70_000})
+        self.assertEqual((0, []), self.carries_on("transfers"))
+
+    def test_a_baseline_without_work_under_way_or_finished_proves_nothing(self):
+        for closed in ("d1", "d2"):
+            with self.subTest(closed):
+                self.setUp()
+                self.moves_and_seeds()
+                self.installation.state[DOWNLOADS] = [row for row in self.installation.state[DOWNLOADS] if row["id"] != closed]
+                self.snapshot("before.json", "2026-01-01T10:00:00Z")
+                self.installation.requests.clear()
+                self.assertEqual((1, ["FAIL  there was work to go on with"]), self.carries_on())
+
+    def test_a_download_that_is_gone_does_not_pass(self):
+        self.moves_and_seeds()
+        del self.tasks["d1"]
+        self.installation.answers["GET", DOWNLOADS + "d1"] = (404, None)
+        self.assertEqual((1, ["FAIL  transfer 1 moves"]), self.carries_on())
 
 
 class InterruptionTests(unittest.TestCase):

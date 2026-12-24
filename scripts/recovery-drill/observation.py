@@ -14,7 +14,8 @@ import hmac
 import json
 import sys
 
-FORMAT = 2
+FORMAT = 3
+BUILD = "/api/system/info"
 # The most the API returns in one answer. A full page may be hiding more, so it is refused, not trusted.
 PROGRESS_LIMIT = 50
 # How far back a transfer may fall when it goes on from its last checkpoint.
@@ -39,12 +40,23 @@ class Observer:
     def fingerprint(self, value):
         return fingerprint(self._key, value)
 
-    def rows(self, path, *fields):
-        """The list at `path`, each row cut down to `fields`. Every field has to be there, even when it is null."""
+    def build(self):
+        """The version and commit that answered, as the installation words them."""
+        status, body = self._answer(BUILD)
+        name = body.get("informationalVersion") if status == 200 and isinstance(body, dict) else None
+        if not isinstance(name, str) or not name:
+            raise Unreadable(f"{BUILD}: it does not say which build it is")
+        return name
+
+    def _answer(self, path):
         try:
-            status, body = self._call("GET", path, token=self._session)
+            return self._call("GET", path, token=self._session)
         except (OSError, ValueError) as error:
             raise Unreadable(f"{path}: no usable answer ({type(error).__name__})") from None
+
+    def rows(self, path, *fields):
+        """The list at `path`, each row cut down to `fields`. Every field has to be there, even when it is null."""
+        status, body = self._answer(path)
         if status != 200:
             raise Unreadable(f"{path}: answered {status}")
         if not isinstance(body, list) or not all(isinstance(row, dict) for row in body):
@@ -87,25 +99,39 @@ def _only(row, *fields):
     return {field: row[field] for field in fields}
 
 
-def save(path, categories, taken_at):
+def save(path, categories, taken_at, build):
+    """`build` is what answered, in its own words: a comparison is worth nothing without knowing what was compared."""
     with open(path, "w", encoding="utf-8") as stream:
-        json.dump({"format": FORMAT, "takenAt": taken_at, "categories": categories}, stream, indent=2)
+        json.dump({"format": FORMAT, "takenAt": taken_at, "build": build, "categories": categories}, stream, indent=2)
 
 
 def load(path):
+    """The whole snapshot: when it was taken, of which build, and its categories."""
     try:
         with open(path, encoding="utf-8") as stream:
             document = json.load(stream)
     except (OSError, ValueError) as error:
         sys.exit(f"{path}: not a snapshot ({type(error).__name__})")
-    if not isinstance(document, dict) or document.get("format") != FORMAT or not isinstance(document.get("categories"), dict):
+    if (not isinstance(document, dict) or document.get("format") != FORMAT
+            or not isinstance(document.get("takenAt"), str) or not isinstance(document.get("build"), str)
+            or not isinstance(document.get("categories"), dict) or not document["categories"]):
         sys.exit(f"{path}: not a snapshot of this version of the drill; take it again")
-    return document["categories"]
+    return document
 
 
-def differences(before, after):
-    """[(category, passed, detail)] for two readings. Only the files are read; no installation is contacted. The
-    detail counts what differs and names the fields, never their values."""
+def differences(first, second, expected=None):
+    """[(category, passed, detail)] for two snapshots. Only the files are read; no installation is contacted. The
+    detail counts what differs and names the fields, never their values. `expected` is how the build of the second
+    one has to begin."""
+    results = [("these are two different readings", first["takenAt"] != second["takenAt"],
+                f"{first['takenAt']} of {first['build']}, {second['takenAt']} of {second['build']}")]
+    if expected:
+        results.append((f"the second one is of {expected}", second["build"].split("+")[0] == expected or second["build"] == expected,
+                        second["build"]))
+    return results + _differences(first["categories"], second["categories"])
+
+
+def _differences(before, after):
     if set(before) != set(after):
         return [("both snapshots hold the same categories", False, ", ".join(sorted(set(before) ^ set(after))))]
     results = []

@@ -73,10 +73,17 @@ directory for the way back. Switch to the new version (same project, environment
 and sidecar together, and:
 
 ```bash
-python3 $drill snapshot after.json  && python3 $drill compare before.json after.json
-$DRILL_COMPOSE restart cinomni        # a second start must change nothing
-python3 $drill snapshot second.json && python3 $drill compare before.json second.json
+python3 $drill carries-on before.json  # the transfer moves again, what was finished seeds again
+python3 $drill snapshot after.json  && python3 $drill compare before.json after.json 0.1.0-alpha.6
+$DRILL_COMPOSE restart cinomni         # a second start must change nothing
+python3 $drill carries-on before.json
+python3 $drill snapshot second.json && python3 $drill compare before.json second.json 0.1.0-alpha.6
 ```
+
+`compare` looks at what is written down, and a row the old version stored is still there when the new one cannot take
+its download back. `carries-on` is what notices: it waits for each transfer to move past the first reading it takes
+here, and for a resumption of each finished download that is newer than the baseline. The version at the end of
+`compare` is the one the second snapshot has to be of; both builds are printed either way.
 
 The way back is a **separate, empty** installation of the older version, never the older image on the upgraded
 database: another project name, the copy of the data directory, the same `CINOMNI_SECRET_KEY`, and the copied set in
@@ -84,7 +91,8 @@ its backup volume. Start only `postgres` and the sidecar, then:
 
 ```bash
 PGPASSWORD=… python3 $drill restore <timestamp>
-python3 $drill snapshot restored.json && python3 $drill compare before.json restored.json
+python3 $drill carries-on before.json transfers
+python3 $drill snapshot restored.json && python3 $drill compare before.json restored.json 0.1.0-alpha.5
 ```
 
 `0.1.0-alpha.5` and earlier close a finished download whenever their sidecar is recreated, so `finished downloads`
@@ -92,7 +100,8 @@ fails here when that is the older version. It is a failure of the comparison and
 the restore, run the control: on an installation of the older version that was never upgraded, recreate only the
 sidecar and compare.
 
-Do the same once more with a backup the new version took of itself, restored with the new version.
+Do the same once more with a backup the new version took of itself, restored with the new version. There `carries-on`
+is run without `transfers`: that version does take its finished downloads back.
 
 Each command writes its results to `$DRILL_EVIDENCE/<command>.json` and exits 1 when a check fails. Neither those files
 nor the snapshots hold a password, a session, an address or the value of a setting: addresses and values are kept

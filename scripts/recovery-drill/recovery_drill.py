@@ -8,7 +8,12 @@
     recovery_drill.py seed               leaves progress on a film and changes a setting, once, before the baseline
     recovery_drill.py sign-in            a new session for the account that exists, when the stored one has expired
     recovery_drill.py snapshot FILE      reads what an upgrade or a restore must preserve; changes nothing
-    recovery_drill.py compare A B        fails when two snapshots differ; reads the two files and nothing else
+    recovery_drill.py compare A B [VERSION]
+                                         fails when two snapshots differ, or when B is not of VERSION; reads the
+                                         two files and nothing else
+    recovery_drill.py carries-on A [transfers]
+                                         waits until what snapshot A had under way moves again and, unless it is
+                                         told `transfers`, until what was finished seeds again; changes nothing
     recovery_drill.py backup             takes and verifies a backup; prints its timestamp
     recovery_drill.py restore STAMP      the documented restore, into the recreated database
 
@@ -260,10 +265,10 @@ def watch(auth, asset):
     return ticket["method"]
 
 
-def reading(session):
+def reading(session, look=observation.read):
     """One reading of the installation, or the end of the run when any part of it cannot be read."""
     try:
-        return observation.read(observation.Observer(api.call, session, api.PASSWORD))
+        return look(observation.Observer(api.call, session, api.PASSWORD))
     except observation.Unreadable as error:
         sys.exit(f"the installation could not be read: {error}")
 
@@ -293,15 +298,48 @@ def seed():
 
 def snapshot(path):
     """Reads the installation once and saves that reading. Nothing here writes to it, the first time included."""
-    categories = reading(api.stored_session())
-    observation.save(path, categories, now())
-    print({category: len(rows) for category, rows in categories.items()})
+    session = api.stored_session()
+    build, categories = reading(session, observation.Observer.build), reading(session)
+    observation.save(path, categories, now(), build)
+    print(build, {category: len(rows) for category, rows in categories.items()})
 
 
-def compare(first, second):
-    for result in observation.differences(observation.load(first), observation.load(second)):
+def compare(first, second, expected=None):
+    for result in observation.differences(observation.load(first), observation.load(second), expected):
         check(*result)
     finish_run("compare-" + os.path.basename(second).removesuffix(".json"))
+
+
+def carries_on(path, only=None):
+    """After a switch or a restore: the work goes on, and is not only still written down. The rows of a comparison
+    are the ones the previous version stored, and they stay as they were when the engine never takes them back."""
+    if only not in (None, "transfers"):
+        sys.exit("carries-on takes a snapshot and, at most, the word `transfers`")
+    before, session = observation.load(path), api.stored_session()
+    under_way = [row["id"] for row in before["categories"]["transfer progress"]]
+    finished = [] if only else [row["id"] for row in before["categories"]["finished downloads"]]
+    check("there was work to go on with", under_way and (only or finished), f"{len(under_way)} under way, {len(finished)} finished")
+
+    def current(task_id):
+        status, body = api.call("GET", f"/api/downloads/{task_id}", token=session)
+        return {**body["task"], "history": body["history"]} if status == 200 else None
+
+    def moves(task_id, start):
+        found = current(task_id)
+        return found and found["progress"] > start and (found["downloadRate"] > 0 or found["state"] in observation.FINISHED)
+
+    def seeds_again(task_id):
+        found = current(task_id)
+        return found and found["state"] == "Seeding" and any(
+            entry["trigger"] == "SeedingResumed" and entry["occurredAt"][:19] >= before["takenAt"][:19] for entry in found["history"])
+
+    for number, task_id in enumerate(under_way, 1):
+        # Against its own first reading here, not the snapshot: the version before went on for a while after it.
+        start = (until(lambda: current(task_id), 300) or {}).get("progress", 1)
+        check(f"transfer {number} moves", until(lambda: moves(task_id, start), 900), f"from {start:.3f}")
+    for number, task_id in enumerate(finished, 1):
+        check(f"finished download {number} seeds again", until(lambda: seeds_again(task_id), 600))
+    finish_run("carries-on-" + os.path.basename(path).removesuffix(".json"))
 
 
 def host_command(*args):
@@ -333,7 +371,7 @@ def restore(stamp):
 
 
 COMMANDS = {"arrange": arrange, "interruptions": interruptions, "finish": finish, "seed": seed, "sign-in": api.sign_in,
-            "snapshot": snapshot, "compare": compare, "backup": backup, "restore": restore}
+            "snapshot": snapshot, "compare": compare, "carries-on": carries_on, "backup": backup, "restore": restore}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
