@@ -365,7 +365,8 @@ public sealed partial class PlaybackService(
     private static Error Refusal(TranscodeAdmission admission) => admission == TranscodeAdmission.AccountFull
         ? new Error(
             PlaybackErrors.TranscodeLimit,
-            "You already have as many streams being converted as your account allows. Stop one and try again.")
+            "You already have as many streams being converted as your account allows. Stop one and try again; "
+            + "one that was left open by a closed device ends by itself within a few minutes.")
         : new Error(
             PlaybackErrors.TranscodeLimit,
             "The server is converting as many streams as it can right now. Try again when one of them ends.");

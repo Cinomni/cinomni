@@ -117,7 +117,7 @@ codec (the *why* panel names it).
 - **"The server is converting as many streams as it can right now"** or **"You already have as many
   streams being converted as your account allows"**: the server limits how many videos it converts at
   once, in total and per account. Direct Play is never limited. Stop another stream, or try again
-  later.
+  later. A stream left open by a device that was switched off ends by itself after about five minutes.
 - **"This title is not available right now"**: the file is not where the library says it is. The
   administrator sees what to check: that the library folder is mounted and the file is still there.
 - **"Playing at 1080p: this 2160p video is converted…"**: a line under the title says the server converts

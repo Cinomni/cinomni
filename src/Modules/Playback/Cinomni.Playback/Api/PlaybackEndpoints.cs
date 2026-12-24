@@ -490,13 +490,15 @@ public static class PlaybackEndpoints
                 return Results.NotFound();
             }
 
-            if (QueryTokenFor(http.Request, file) is { } token)
+            if (IsPlaylist(file))
             {
-                // Native HLS: the segments must carry the token the playlist was fetched with. The
-                // answer now holds a credential, so nothing between here and the player may keep it.
-                var playlist = await File.ReadAllTextAsync(resolved.Path, cancellationToken);
+                // It grows while the video is prepared, and for native HLS it holds a credential: the
+                // segments must carry the token the playlist was fetched with. Nothing may keep it.
+                var playlist = HlsPlaylist.StartAtTheBeginning(await File.ReadAllTextAsync(resolved.Path, cancellationToken));
                 http.Response.Headers.CacheControl = "no-store";
-                return Results.Text(HlsPlaylist.CarryQueryToken(playlist, token), resolved.ContentType);
+                return Results.Text(
+                    QueryTokenFor(http.Request) is { } token ? HlsPlaylist.CarryQueryToken(playlist, token) : playlist,
+                    resolved.ContentType);
             }
 
             return Results.File(resolved.Path, resolved.ContentType, enableRangeProcessing: true);
@@ -510,9 +512,9 @@ public static class PlaybackEndpoints
     /// header the header is what authenticated (it wins over the query), so a query value alongside it
     /// proves nothing and is never copied into the answer.
     /// </summary>
-    private static string? QueryTokenFor(HttpRequest request, string file)
+    private static string? QueryTokenFor(HttpRequest request)
     {
-        if (!file.EndsWith(".m3u8", StringComparison.Ordinal) || request.Headers.Authorization.Count > 0)
+        if (request.Headers.Authorization.Count > 0)
         {
             return null;
         }
@@ -520,6 +522,8 @@ public static class PlaybackEndpoints
         var token = request.Query["access_token"].ToString();
         return string.IsNullOrEmpty(token) ? null : token;
     }
+
+    private static bool IsPlaylist(string file) => file.EndsWith(".m3u8", StringComparison.Ordinal);
 
     private static Guid? CurrentUserId(ClaimsPrincipal principal) =>
         Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;

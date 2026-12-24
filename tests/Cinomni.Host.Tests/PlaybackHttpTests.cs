@@ -283,6 +283,11 @@ public sealed class PlaybackHttpTests
             Assert.DoesNotContain("access_token", served, StringComparison.Ordinal);
             Assert.Contains("seg_000.ts\n", served, StringComparison.Ordinal);
 
+            // Either way the player is told to start at the beginning, not where the encoder has got to.
+            Assert.Contains("#EXT-X-START:TIME-OFFSET=0", served, StringComparison.Ordinal);
+            Assert.Contains("#EXT-X-START:TIME-OFFSET=0", await native.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+            Assert.True(withHeader.Headers.CacheControl?.NoStore);
+
             // A segment is served as the file it is, ranges included.
             var segment = await anonymous.GetAsync($"{segmentUrl}?access_token={Uri.EscapeDataString(token)}");
             Assert.Equal(HttpStatusCode.OK, segment.StatusCode);

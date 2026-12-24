@@ -4,7 +4,8 @@ using System.Text;
 namespace Cinomni.Playback.Application;
 
 /// <summary>
-/// Rewrites an HLS media playlist so every segment it names carries the playlist's own query token.
+/// Rewrites an HLS media playlist as a player needs it: starting at its beginning and, where the player
+/// cannot send a header, with every segment it names carrying the playlist's own query token.
 /// </summary>
 /// <remarks>
 /// A browser that plays HLS natively (Safari) fetches the playlist from the URL it was given, with
@@ -15,6 +16,19 @@ namespace Cinomni.Playback.Application;
 /// </remarks>
 internal static class HlsPlaylist
 {
+    private const string Header = "#EXTM3U";
+    private const string StartTag = "#EXT-X-START:";
+
+    /// <summary>
+    /// Says that the video starts at its beginning. While FFmpeg is still writing it the playlist has no
+    /// end, and to a player that is a live broadcast, joined near its last segment: a film that is only
+    /// remuxed is written far faster than it plays, and began minutes in.
+    /// </summary>
+    public static string StartAtTheBeginning(string playlist) =>
+        playlist.StartsWith(Header, StringComparison.Ordinal) && !playlist.Contains(StartTag, StringComparison.Ordinal)
+            ? $"{Header}\n{StartTag}TIME-OFFSET=0,PRECISE=YES{playlist[Header.Length..]}"
+            : playlist;
+
     public static string CarryQueryToken(string playlist, string token)
     {
         var query = "?access_token=" + Uri.EscapeDataString(token);
