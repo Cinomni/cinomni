@@ -444,6 +444,8 @@ internal sealed class Runner(Options options)
         var postgres = await new Db("postgres").ScalarAsync<string>("SELECT version()");
         var shared = await new Db("postgres").ScalarAsync<string>("SHOW shared_buffers");
         var maxConnections = await new Db("postgres").ScalarAsync<string>("SHOW max_connections");
+        var fsync = await new Db("postgres").ScalarAsync<string>("SHOW fsync");
+        var synchronousCommit = await new Db("postgres").ScalarAsync<string>("SHOW synchronous_commit");
         var revision = (await Shell.RunAsync("git", ["-C", Path.GetDirectoryName(hostDll)!, "rev-parse", "--short", "HEAD"])).Output.Trim();
         return new JsonObject
         {
@@ -456,6 +458,9 @@ internal sealed class Runner(Options options)
             ["postgres"] = postgres,
             ["postgresSharedBuffers"] = shared,
             ["postgresMaxConnections"] = maxConnections,
+            ["postgresPort"] = Defaults.Port,
+            ["postgresFsync"] = fsync,
+            ["postgresSynchronousCommit"] = synchronousCommit,
             ["hostBuild"] = hostDll.Contains("/Release/", StringComparison.Ordinal) ? "Release" : "Debug",
             ["hostDll"] = hostDll,
             ["revision"] = options.Get("revision", revision),
