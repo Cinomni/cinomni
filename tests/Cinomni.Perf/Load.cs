@@ -35,6 +35,7 @@ internal sealed class Load(HostProcess host, Db db, Manifest manifest, Options o
         string name, IReadOnlyList<(Api Api, string Kind)> viewers, TimeSpan window, Func<Task<JsonObject>>? alongside = null)
     {
         Console.WriteLine($"  load {name}: {string.Join(", ", viewers.Select(v => v.Kind))} for {window.TotalSeconds:F0}s{(alongside is null ? string.Empty : " with a library scan")}");
+        var calm = await new MachineMeter(host).WaitForCalmAsync(options.GetInt("calm-cores-tenths", 5) / 10.0, TimeSpan.FromSeconds(options.GetInt("calm-wait-seconds", 90)));
         var outboxBefore = await db.OutboxTotalAsync();
         var dbBefore = await db.SettledCountersAsync();
         await using var watcher = new Watcher(host, db);
@@ -139,6 +140,7 @@ internal sealed class Load(HostProcess host, Db db, Manifest manifest, Options o
             ["name"] = name,
             ["viewers"] = new JsonArray(viewers.Select(v => (JsonNode)v.Kind).ToArray()),
             ["windowSeconds"] = Stats.Round(wall.TotalSeconds),
+            ["waitedForQuietSeconds"] = Stats.Round(calm.WaitedSeconds),
             ["progressBeatSeconds"] = _beat.TotalSeconds,
             ["startRequestMs"] = Stats.Summarise(startMs),
             ["firstMediaMs"] = Stats.Summarise(firstMediaMs),

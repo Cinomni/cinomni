@@ -5,6 +5,15 @@ namespace Cinomni.Perf;
 /// <summary>A counter snapshot of the database under test, from the server's own statistics.</summary>
 internal readonly record struct DbCounters(long Transactions, long TuplesReturned, long TuplesFetched, long TuplesWritten, long BlocksHit, long BlocksRead, DateTimeOffset At)
 {
+    public static DbCounters operator +(DbCounters a, DbCounters b) => new(
+        a.Transactions + b.Transactions,
+        a.TuplesReturned + b.TuplesReturned,
+        a.TuplesFetched + b.TuplesFetched,
+        a.TuplesWritten + b.TuplesWritten,
+        a.BlocksHit + b.BlocksHit,
+        a.BlocksRead + b.BlocksRead,
+        a.At > b.At ? a.At : b.At);
+
     public static DbCounters operator -(DbCounters later, DbCounters earlier) => new(
         later.Transactions - earlier.Transactions,
         later.TuplesReturned - earlier.TuplesReturned,

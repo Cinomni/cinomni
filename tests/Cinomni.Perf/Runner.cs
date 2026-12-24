@@ -97,13 +97,8 @@ internal sealed class Runner(Options options)
         var reads = Scenarios.Build(viewer1, viewer3, admin, inputs);
 
         Console.WriteLine("  reads");
-        foreach (var scenario in reads)
-        {
-            await measurer.RunAsync(scenario.Group, scenario.Name, scenario.Actor, scenario.Samples, scenario.Call);
-        }
-
-        result["reads"] = measurer.Results.DeepClone();
-        measurer.Results.Clear();
+        result["reads"] = await measurer.RunAllAsync(reads);
+        result["readPasses"] = measurer.Calm.DeepClone();
 
         var load = new Load(host, db, manifest, options);
         Console.WriteLine("  playback start");

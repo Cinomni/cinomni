@@ -30,55 +30,71 @@ internal static class Compare
 
         Line($"A: {a["label"]} ({a["startedAt"]})   B: {b["label"]} ({b["startedAt"]})");
         Line();
-        Line("## Reads (median ms, p95 ms; B relative to A)");
+        Line("## Reads (ms; B relative to A)");
         Line();
-        Line("| scenario | actor | n | A median | B median | B/A | A p95 | B p95 | B/A | bytes A | bytes B |");
-        Line("|---|---|---|---|---|---|---|---|---|---|---|");
+        Line("| scenario | actor | n | median A | median B | B/A | min A | min B | B/A | p95 A | p95 B | cpu ms A | cpu ms B | rows A | rows B | others A | others B | bytes same | in-run pass spread A | B |");
+        Line("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
 
-        var ratios = new List<double>();
-        var p95Ratios = new List<double>();
+        var medians = new List<double>();
+        var minimums = new List<double>();
+        var p95s = new List<double>();
+        var cpus = new List<double>();
+        var passSpreadsA = new List<double>();
+        var passSpreadsB = new List<double>();
         var byKey = ((JsonArray)b["reads"]!).ToDictionary(r => Key(r!), r => r!);
         foreach (var read in (JsonArray)a["reads"]!)
         {
-            if (!byKey.TryGetValue(Key(read!), out var other))
+            if (read is null || !byKey.TryGetValue(Key(read), out var other))
             {
                 continue;
             }
 
-            var am = Number(read!["ms"]!["median"]);
+            var am = Number(read["ms"]!["median"]);
             var bm = Number(other["ms"]!["median"]);
-            var ap = Number(read!["ms"]!["p95"]);
+            var an = Number(read["ms"]!["min"]);
+            var bn = Number(other["ms"]!["min"]);
+            var ap = Number(read["ms"]!["p95"]);
             var bp = Number(other["ms"]!["p95"]);
-            var ratio = am > 0 ? bm / am : double.NaN;
-            var p95Ratio = ap > 0 ? bp / ap : double.NaN;
-            if (!double.IsNaN(ratio) && am >= 5)
+            var ac = Number(read["hostCpuMsPerCall"]);
+            var bc = Number(other["hostCpuMsPerCall"]);
+            var spreadA = PassSpread(read);
+            var spreadB = PassSpread(other);
+            if (am >= 5)
             {
-                ratios.Add(ratio);
+                medians.Add(Relative(am, bm));
+                minimums.Add(Relative(an, bn));
+                p95s.Add(Relative(ap, bp));
+                passSpreadsA.Add(spreadA);
+                passSpreadsB.Add(spreadB);
             }
 
-            if (!double.IsNaN(p95Ratio) && ap >= 5)
+            if (ac >= 1)
             {
-                p95Ratios.Add(p95Ratio);
+                cpus.Add(Relative(ac, bc));
             }
 
             Line(
-                $"| {read["name"]} | {read["actor"]} | {read["n"]}/{other["n"]} | {Format(am)} | {Format(bm)} | {Format(ratio)} | {Format(ap)} | {Format(bp)} | {Format(p95Ratio)} "
-                + $"| {Number(read["bytes"]!["median"]):N0} | {Number(other["bytes"]!["median"]):N0} |");
+                $"| {read["name"]} | {read["actor"]} | {read["n"]}/{other["n"]} | {Format(am)} | {Format(bm)} | {Format(Ratio(am, bm))} | {Format(an)} | {Format(bn)} | {Format(Ratio(an, bn))} "
+                + $"| {Format(ap)} | {Format(bp)} | {Format(ac)} | {Format(bc)} | {Number(read["db"]!["rowsReturnedPerCall"]):N0} | {Number(other["db"]!["rowsReturnedPerCall"]):N0} "
+                + $"| {Format(Number(read["otherProcessesCores"]!["median"]))} | {Format(Number(other["otherProcessesCores"]!["median"]))} "
+                + $"| {(Number(read["bytes"]!["median"]) == Number(other["bytes"]!["median"]) ? "yes" : "NO")} | {spreadA:P0} | {spreadB:P0} |");
         }
 
         Line();
-        if (ratios.Count > 0)
-        {
-            var spreads = ratios.Select(r => Math.Abs(r - 1)).ToList();
-            Line(
-                $"Across {ratios.Count} scenarios with a median of at least 5 ms: median difference {Stats.Median(spreads):P1}, "
-                + $"p95 of the difference {Stats.Percentile(spreads, 0.95):P1}, largest {spreads.Max():P1}; "
-                + $"{spreads.Count(s => s > 0.10)} differ by more than 10%, {spreads.Count(s => s > 0.25)} by more than 25%.");
-            var p95Spreads = p95Ratios.Select(r => Math.Abs(r - 1)).ToList();
-            Line(
-                $"The p95 of the same scenarios: median difference {Stats.Median(p95Spreads):P1}, p95 of the difference {Stats.Percentile(p95Spreads, 0.95):P1}, "
-                + $"largest {p95Spreads.Max():P1}.");
-        }
+        Line("How far apart two runs of the same build landed, as |B/A - 1| over the scenarios whose median is at least 5 ms:");
+        Line();
+        Line("| statistic | scenarios | median difference | p95 of the difference | largest | over 10% | over 25% |");
+        Line("|---|---|---|---|---|---|---|");
+        void Spread(string name, List<double> relative) => Line(
+            $"| {name} | {relative.Count} | {Stats.Median(relative):P1} | {Stats.Percentile(relative, 0.95):P1} | {(relative.Count == 0 ? 0 : relative.Max()):P1} "
+            + $"| {relative.Count(r => r > 0.10)} | {relative.Count(r => r > 0.25)} |");
+        Spread("median wall time", medians);
+        Spread("minimum wall time", minimums);
+        Spread("p95 wall time", p95s);
+        Spread("Host CPU per call (at least 1 ms)", cpus);
+        Line();
+        Line(
+            $"Within one run, the three passes' medians of the same scenario differ from their own median by {Stats.Median(passSpreadsA):P0} (A) and {Stats.Median(passSpreadsB):P0} (B) at the median scenario.");
 
         Line();
         Line("## Playback start (median ms from request to first media)");
@@ -105,7 +121,8 @@ internal static class Compare
             Line(
                 $"- {name}: progress report median A {Format(Number(load["progressReportMs"]!["median"]))} / B {Format(Number(other["progressReportMs"]!["median"]))} ms, "
                 + $"cpu A {Format(Number(load["resources"]!["hostCpuPercentOfOneCore"]))} / B {Format(Number(other["resources"]!["hostCpuPercentOfOneCore"]))} % of a core, "
-                + $"peak rss A {Format(Number(load["resources"]!["peakRssMb"]))} / B {Format(Number(other["resources"]!["peakRssMb"]))} MB");
+                + $"peak rss A {Format(Number(load["resources"]!["peakRssMb"]))} / B {Format(Number(other["resources"]!["peakRssMb"]))} MB, "
+                + $"other processes A {Format(Number(load["resources"]!["otherProcessesCores"]))} / B {Format(Number(other["resources"]!["otherProcessesCores"]))} cores");
         }
 
         Line();
@@ -119,6 +136,18 @@ internal static class Compare
         }
 
         return 0;
+    }
+
+    private static double Ratio(double a, double b) => a > 0 ? b / a : double.NaN;
+
+    private static double Relative(double a, double b) => a > 0 ? Math.Abs(b / a - 1) : 0;
+
+    /// <summary>How far the slowest and fastest pass of a scenario lie apart, relative to the middle one: the noise inside a single run.</summary>
+    private static double PassSpread(JsonNode read)
+    {
+        var passes = ((JsonArray)read["passMedianMs"]!).Select(p => p!.GetValue<double>()).ToList();
+        var middle = Stats.Median(passes);
+        return middle > 0 ? (passes.Max() - passes.Min()) / middle : 0;
     }
 
     private static string Key(JsonNode read) => $"{read["name"]}@{read["actor"]}";

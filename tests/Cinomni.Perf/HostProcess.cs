@@ -118,6 +118,8 @@ internal sealed class HostProcess : IAsyncDisposable
         return own with { ChildrenCpuSeconds = FinishedChildrenSeconds(Pid) + live };
     }
 
+    public static double FinishedChildrenSecondsOf(int pid) => FinishedChildrenSeconds(pid);
+
     private static double FinishedChildrenSeconds(int pid)
     {
         var stat = File.ReadAllText($"/proc/{pid}/stat");
