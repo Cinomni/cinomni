@@ -62,9 +62,17 @@ Every other session of the account is signed out; this one stays.
 
 ## Your sessions
 
-**Your account → Sessions** lists where you are signed in, as a browser and system name (for example
+**Your account → Where you are signed in** lists where you are signed in, as a browser and system name (for example
 "Firefox on Linux"), when it was started and when it was last active, with this one marked. You can
 sign one out, or **sign out all others**. No address is stored.
 
-If an administrator reset your password or two-factor sign-in, you are told when you next sign in, and
-you must choose a new password before using anything else.
+If an administrator reset your password or two-factor sign-in, every device is signed out. When you
+sign in again (with the temporary password they gave you, or your old one after a two-factor reset) Cinomni
+says what they did and asks you to **choose a new password** before showing anything else. After that,
+two-factor sign-in can be set up again from **Your account**.
+
+## Sharing a browser
+
+Signing out leaves nothing of you on the screen, and the next person starts from the front page: what
+you were looking at, your requests and your notifications are not kept for them. Your quality choice in
+the player is remembered per account, so each person keeps their own.

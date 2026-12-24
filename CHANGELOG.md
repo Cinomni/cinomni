@@ -25,6 +25,11 @@ under the rules in *Versioning* below.
 - Requests: the open-request limit holds under concurrent submissions, approve and reject have one winner,
   asking twice for the same title is harmless, and a duplicate never says who asked. Members are told in
   their own inbox how their request came out.
+- The web app has the matching screens: Reset password, Reset two-step sign-in and Sign out everywhere
+  on each account in Users (the temporary password is shown once), a screen that asks a recovered
+  account for a new password before anything else, Your account lists where you are signed in, and
+  each request tells its member where it stands. Signing out returns the browser to the front page for
+  the next account.
 
 **Upgrade notes (household accounts):**
 

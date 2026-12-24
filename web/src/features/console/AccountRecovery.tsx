@@ -60,13 +60,13 @@ export function AccountRecovery({ user, disabled }: { user: UserAccount; disable
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
       <span className="text-xs font-medium text-faint">Recovery</span>
-      <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setStep('password')}>
+      <Button size="sm" variant="subtle" disabled={disabled} onClick={() => setStep('password')}>
         Reset password
       </Button>
-      <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setStep('two-factor')}>
+      <Button size="sm" variant="subtle" disabled={disabled} onClick={() => setStep('two-factor')}>
         Reset two-step sign-in
       </Button>
-      <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setStep('sign-out')}>
+      <Button size="sm" variant="subtle" disabled={disabled} onClick={() => setStep('sign-out')}>
         Sign out everywhere
       </Button>
 

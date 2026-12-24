@@ -133,9 +133,9 @@ The account holder can see the limit under **Your account → What you can watch
 
 ## Recovering an account
 
-An administrator can help a member who is locked out (the account page in the Console, or the API):
+An administrator can help a member who is locked out. **Console → Users** shows **Reset password**, **Reset two-step sign-in** and **Sign out everywhere** on every account but your own, each after a confirmation:
 
-- **Set a temporary password.** Shown once. The account's sessions end, and at the next sign-in the
+- **Reset password** sets a temporary password. It is shown once, with a **Copy** button; hand it to the member in person or over a channel you trust. The account's sessions end, and at the next sign-in the
   member must choose a new password before anything else works.
 - **Clear two-factor sign-in.** Removes the factor and its recovery codes, with the same effect on
   sessions and the same forced password change.

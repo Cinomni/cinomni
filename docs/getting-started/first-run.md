@@ -82,3 +82,10 @@ approval. See [Users and access](../administration/users-and-access.md).
 - Past the first week, the **Activity** page under Administration lists who changed what.
 - If people will reach Cinomni from outside the server, read
   [Networking and reverse proxies](../administration/networking.md) first.
+
+## Adding household members
+
+Create each member under **Console → Users → Add user** and give them the password. Anyone can later
+change it under **Your account**. If a member forgets theirs, **Reset password** on the same page gives
+a temporary one; they choose their own at the next sign-in. See
+[Users and access](../administration/users-and-access.md#recovering-an-account).
