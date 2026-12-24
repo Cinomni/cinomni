@@ -101,6 +101,18 @@ public static class NotificationComposer
         };
     }
 
+    /// <summary>
+    /// A notice that something needs a person. The words come from whoever noticed, who knows the cause; this
+    /// only fixes the audience, which is administrators only, because nobody else can do anything about it.
+    /// </summary>
+    public static ComposedNotification ComposeAttention(string? title, string? body, string? severity) =>
+        new(
+            "needs-attention",
+            Enum.TryParse<NotificationSeverity>(severity, out var parsed) ? parsed : NotificationSeverity.Warning,
+            string.IsNullOrWhiteSpace(title) ? "Something needs attention" : title,
+            body ?? string.Empty,
+            AdminOnly: true);
+
     private static string Capitalize(string value) =>
         value.Length == 0 ? value : char.ToUpperInvariant(value[0]) + value[1..];
 }

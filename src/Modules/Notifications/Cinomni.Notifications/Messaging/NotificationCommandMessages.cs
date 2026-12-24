@@ -26,6 +26,9 @@ public enum NotificationKind
     TunnelEgressRestored = 6,
     MediaRequestApproved = 7,
     MediaRequestRejected = 8,
+
+    /// <summary>Something the installation cannot put right by itself; the title and body are given.</summary>
+    NeedsAttention = 9,
 }
 
 /// <summary>
@@ -35,10 +38,16 @@ public enum NotificationKind
 /// is a stable business key (same across redeliveries of the source event) so the persist is idempotent —
 /// a re-executed or recovered command is a no-op, never a duplicate notification or re-fired webhook.
 /// </summary>
+/// <param name="Title">The title of a <see cref="NotificationKind.NeedsAttention"/> notice. Trailing optional: older rows have none.</param>
+/// <param name="Body">Its body.</param>
+/// <param name="Severity">Its severity as the name of a <c>NotificationSeverity</c>; Warning when absent.</param>
 public sealed record RaiseNotificationCommand(
     NotificationKind Kind,
     Guid? WorkId,
     string? Detail,
     string DedupKey,
     Guid? RecipientUserId = null,
-    string? Note = null) : ICommand;
+    string? Note = null,
+    string? Title = null,
+    string? Body = null,
+    string? Severity = null) : ICommand;

@@ -1,0 +1,267 @@
+using System.Globalization;
+using Cinomni.Acquisition.Contracts;
+using Cinomni.Catalog.Contracts;
+using Cinomni.Discovery.Contracts;
+using Cinomni.Downloads.Contracts;
+using Cinomni.Host.Storage;
+using Cinomni.Import.Contracts;
+using Cinomni.Operations.Backup;
+using Cinomni.Operations.Diagnostics;
+using Cinomni.Operations.Messaging;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Cinomni.Host.Operations.Attention;
+
+/// <summary>
+/// Reads, from the modules that know, everything that needs a person right now. It decides nothing and
+/// changes nothing: each module says what its own things are doing, and this only puts the ones that will
+/// not get better alone in one list, most urgent first. A source that cannot be read fails the whole read —
+/// an incomplete list that looks complete is worse than none, and the watch must not clear what it could not see.
+/// </summary>
+internal sealed class AttentionReader(
+    IAcquisitionQuery goals,
+    IImportQuery imports,
+    IDownloadQuery downloads,
+    IIndexerAdministration indexers,
+    ICatalogQuery catalog,
+    BackupAdministration backups,
+    OperationsQuery operations,
+    StorageGuard guard,
+    StorageSimulation simulation,
+    StorageUsageService usage,
+    TimeProvider clock)
+{
+    /// <summary>An import that waits for its disk or mount is its own business for this long; after that a person is told.</summary>
+    internal static readonly TimeSpan ImportPatience = TimeSpan.FromMinutes(30);
+
+    /// <summary>How many works' titles one read looks up. The rest are shown without one.</summary>
+    private const int TitleLookups = 50;
+
+    public async Task<IReadOnlyList<AttentionItem>> ReadAsync(CancellationToken cancellationToken = default)
+    {
+        var now = clock.GetUtcNow();
+        var titles = new TitleCache(catalog);
+        var items = new List<AttentionItem>();
+
+        await AddGoalsAsync(items, titles, cancellationToken);
+        await AddImportsAsync(items, titles, now, cancellationToken);
+        await AddTransfersAsync(items, now, cancellationToken);
+        await AddIndexersAsync(items, now, cancellationToken);
+        AddStorage(items, now);
+        await AddBackupAsync(items, cancellationToken);
+        await AddCommandsAsync(items, cancellationToken);
+
+        return items
+            .OrderBy(i => i.Severity == "Error" ? 0 : 1)
+            .ThenBy(i => i.Since ?? DateTimeOffset.MaxValue)
+            .ThenBy(i => i.Key, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private async Task AddGoalsAsync(List<AttentionItem> items, TitleCache titles, CancellationToken cancellationToken)
+    {
+        foreach (var goal in (await goals.ListAsync(cancellationToken)).Where(g => g.State == IntentState.Exhausted))
+        {
+            var title = await titles.TitleAsync(goal.WorkId, cancellationToken);
+            var last = goal.LastFailure;
+            items.Add(new AttentionItem(
+                $"goal:{goal.Id}:{Ticks(last?.At)}",
+                AttentionKinds.GoalExhausted,
+                "Error",
+                $"Gave up on {title}",
+                last is null
+                    ? $"It tried {goal.AttemptCount} releases and none worked."
+                    : $"{last.Reason} ({ClassWords(last.Class)})",
+                last?.Code,
+                last?.At,
+                "Nothing, until somebody retries it. It is not searched again by itself.",
+                null,
+                new AttentionAction("link", "Open the goal", "/activity")));
+        }
+    }
+
+    private async Task AddImportsAsync(
+        List<AttentionItem> items, TitleCache titles, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        foreach (var job in await imports.ListAsync(cancellationToken))
+        {
+            var needsPerson = job.Actions.Count > 0;
+            var waitedLong = job.WaitingSince is { } since && now - since >= ImportPatience;
+            if (!needsPerson && !waitedLong)
+            {
+                continue;
+            }
+
+            var title = await titles.TitleAsync(job.WorkId, cancellationToken);
+            items.Add(new AttentionItem(
+                $"import:{job.Id}:{Ticks(job.WaitingSince ?? job.UpdatedAt)}",
+                AttentionKinds.ImportNeedsPerson,
+                needsPerson ? "Error" : "Warning",
+                needsPerson ? $"The import of {title} needs a decision" : $"The import of {title} is waiting",
+                job.Failure?.Reason ?? job.Reason ?? "It did not finish.",
+                job.Failure?.Code,
+                job.WaitingSince ?? job.UpdatedAt,
+                needsPerson
+                    ? "Nothing, until somebody retries it, chooses what its files are, or discards it."
+                    : job.NextAttemptAt is { } next
+                        ? $"It tries again by itself at {Stamp(next)}."
+                        : "It tries again by itself.",
+                needsPerson ? null : job.NextAttemptAt,
+                new AttentionAction("link", needsPerson ? "Decide in Imports" : "See in Imports", "/console/imports")));
+        }
+    }
+
+    private async Task AddTransfersAsync(List<AttentionItem> items, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        foreach (var task in await downloads.ListActiveAsync(cancellationToken))
+        {
+            if (task.StalledSince is not { } since)
+            {
+                continue;
+            }
+
+            items.Add(new AttentionItem(
+                $"stalled:{task.Id}:{Ticks(since)}",
+                AttentionKinds.TransferStalled,
+                "Warning",
+                "A download is not moving",
+                $"No progress since {Stamp(since)}, after {Duration(now - since)}.",
+                task.Failure?.Code,
+                since,
+                task.GivesUpAt is { } end
+                    ? $"The goal gives up on this release at {Stamp(end)} and looks for another."
+                    : "It is given up on once the stall timeout passes.",
+                task.GivesUpAt,
+                new AttentionAction("link", "See the download", "/activity")));
+        }
+    }
+
+    private async Task AddIndexersAsync(List<AttentionItem> items, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        foreach (var indexer in await indexers.ListIndexersAsync(cancellationToken))
+        {
+            if (!indexer.Enabled || indexer.Health is not { Degraded: true } health)
+            {
+                continue;
+            }
+
+            items.Add(new AttentionItem(
+                $"indexer:{indexer.Id}:{Ticks(health.LastSuccessAt)}",
+                AttentionKinds.IndexerDown,
+                "Warning",
+                $"{indexer.Name} is not answering",
+                $"{health.ConsecutiveFailures.ToString(CultureInfo.InvariantCulture)} searches in a row failed.",
+                health.LastFailureCode,
+                health.LastFailureAt,
+                health.NextAttemptAt is { } next && next > now
+                    ? $"Searches leave it out until {Stamp(next)}, then try it again."
+                    : "The next search tries it again.",
+                health.NextAttemptAt,
+                new AttentionAction("link", "Test the indexer", "/console/indexers")));
+        }
+    }
+
+    private void AddStorage(List<AttentionItem> items, DateTimeOffset now)
+    {
+        var report = StorageReport.Build(guard, simulation, usage, clock);
+        foreach (var area in report.Areas.Where(a => a.WritesPaused))
+        {
+            items.Add(new AttentionItem(
+                $"storage:{area.Area}:{Ticks(area.PausedSince)}",
+                AttentionKinds.StoragePaused,
+                "Warning",
+                $"{area.Label} is not taking writes",
+                area.State == "missing"
+                    ? "Its folder is not there: a disk or mount is missing."
+                    : "It is below its free-space floor.",
+                area.State == "missing" ? "storage.missing" : "storage.below_floor",
+                area.PausedSince ?? now,
+                "What it holds waits, and carries on by itself once there is room again.",
+                null,
+                new AttentionAction("link", "See storage", "/console")));
+        }
+    }
+
+    private async Task AddBackupAsync(List<AttentionItem> items, CancellationToken cancellationToken)
+    {
+        var status = await backups.StatusAsync(cancellationToken);
+        if (status.LastFailure is { RecoveredSince: false } failure)
+        {
+            items.Add(new AttentionItem(
+                $"backup:{Ticks(failure.At)}",
+                AttentionKinds.BackupFailing,
+                "Error",
+                "The last backup failed",
+                failure.NextAction,
+                failure.ReasonCode,
+                failure.At,
+                status.NextDueAt is { } due ? $"Another is tried at {Stamp(due)}." : "No other is scheduled.",
+                status.NextDueAt,
+                new AttentionAction("link", "See backups", "/console")));
+        }
+    }
+
+    private async Task AddCommandsAsync(List<AttentionItem> items, CancellationToken cancellationToken)
+    {
+        foreach (var command in await operations.GetFailedCommandsAsync(FailedCommandsPaging.MaxLimit, cancellationToken))
+        {
+            items.Add(new AttentionItem(
+                $"command:{command.Id}:{Ticks(command.LastAttemptAt)}",
+                AttentionKinds.CommandFailed,
+                "Error",
+                $"A background task failed: {command.CommandType}",
+                $"It ran {command.Attempts.ToString(CultureInfo.InvariantCulture)} times and stopped.",
+                DiagnosticsCode(command.Error),
+                command.LastAttemptAt,
+                "Nothing, until somebody retries it.",
+                null,
+                new AttentionAction("post", "Retry it", $"/api/operations/commands/{command.Id}/retry")));
+        }
+    }
+
+    /// <summary>A failed command's text is free-form and can quote what it was working on; only a code-shaped prefix is kept.</summary>
+    private static string? DiagnosticsCode(string? error) =>
+        error is { Length: > 0 } && error.Length <= 64 && error.All(c => char.IsLetterOrDigit(c) || c is '.' or '_' or '-')
+            ? error
+            : null;
+
+    private static long Ticks(DateTimeOffset? at) => at?.UtcDateTime.Ticks ?? 0;
+
+    private static string Stamp(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+
+    private static string Duration(TimeSpan span) => span.TotalHours >= 1
+        ? $"{span.TotalHours.ToString("0.#", CultureInfo.InvariantCulture)} hours"
+        : $"{Math.Max(1, (int)span.TotalMinutes).ToString(CultureInfo.InvariantCulture)} minutes";
+
+    private static string ClassWords(Cinomni.Kernel.Failures.FailureClass failureClass) => failureClass switch
+    {
+        Cinomni.Kernel.Failures.FailureClass.Environment => "a problem with this installation, not the release",
+        Cinomni.Kernel.Failures.FailureClass.Provider => "an indexer or provider problem",
+        Cinomni.Kernel.Failures.FailureClass.Manual => "stopped by a person",
+        _ => "the release was bad",
+    };
+
+    /// <summary>Works' titles for one read, each looked up once, and only so many.</summary>
+    private sealed class TitleCache(ICatalogQuery catalog)
+    {
+        private readonly Dictionary<Guid, string> _known = [];
+
+        public async Task<string> TitleAsync(Guid workId, CancellationToken cancellationToken)
+        {
+            if (_known.TryGetValue(workId, out var title))
+            {
+                return title;
+            }
+
+            title = "a title";
+            if (workId != Guid.Empty && _known.Count < TitleLookups
+                && await catalog.GetByIdAsync(new WorkId(workId), cancellationToken) is { } work)
+            {
+                title = work.Title;
+            }
+
+            _known[workId] = title;
+            return title;
+        }
+    }
+}

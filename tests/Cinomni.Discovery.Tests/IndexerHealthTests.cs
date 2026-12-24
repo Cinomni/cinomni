@@ -1,10 +1,7 @@
-using System.Collections.Concurrent;
 using Cinomni.Discovery.Application;
 using Cinomni.Discovery.Contracts;
 using Cinomni.Discovery.Indexers;
 using Cinomni.Discovery.Persistence;
-using Cinomni.Kernel.Messaging;
-using Cinomni.Operations.Messaging;
 using Cinomni.Search.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,7 +16,6 @@ public sealed class IndexerHealthTests : IAsyncLifetime
 {
     private readonly Outage _outage = new();
     private readonly Clock _clock = new(DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
-    private readonly Events _events = new();
     private ServiceProvider _provider = null!;
 
     public async Task InitializeAsync()
@@ -29,9 +25,6 @@ public sealed class IndexerHealthTests : IAsyncLifetime
             services.AddSingleton(_outage);
             services.AddSingleton<TimeProvider>(_clock);
             services.AddSingleton<IIndexerClient, OutageClient>();
-            services.AddSingleton(_events);
-            services.AddScoped<IEventHandler<IndexerDegraded>, EventRecorder>();
-            services.AddScoped<IEventHandler<IndexerRecovered>, EventRecorder>();
         });
         await using var scope = _provider.CreateAsyncScope();
         var admin = scope.ServiceProvider.GetRequiredService<IIndexerAdministration>();
@@ -66,7 +59,7 @@ public sealed class IndexerHealthTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_day_of_outage_costs_a_handful_of_calls_and_is_announced_once()
+    public async Task A_day_of_outage_costs_a_handful_of_calls_and_is_reported_degraded()
     {
         _outage.Down = true;
         for (var minute = 0; minute < 24 * 60; minute++)
@@ -76,15 +69,11 @@ public sealed class IndexerHealthTests : IAsyncLifetime
         }
 
         Assert.InRange(_outage.Calls, 5, 12); // 5 min, 10, 20, 40, 80, 160, 320 then the 6 h ceiling
-        await DrainEventsAsync();
-        var degraded = Assert.Single(_events.Degraded);
-        Assert.Equal("Alpha", degraded.Name);
-        Assert.Equal(IndexerBackoff.DegradedAfter, degraded.ConsecutiveFailures);
         Assert.True((await HealthAsync()).Degraded);
     }
 
     [Fact]
-    public async Task An_answer_ends_the_trouble_and_a_degraded_indexer_is_announced_recovered_once()
+    public async Task An_answer_ends_the_trouble_of_a_degraded_indexer()
     {
         _outage.Down = true;
         for (var i = 0; i < IndexerBackoff.DegradedAfter; i++)
@@ -96,15 +85,13 @@ public sealed class IndexerHealthTests : IAsyncLifetime
         _outage.Down = false;
         var recovered = await SearchAsync();
         await SearchAsync();
-        await DrainEventsAsync();
 
         Assert.False(recovered.NoIndexerAnswered);
         var health = await HealthAsync();
         Assert.Equal(0, health.ConsecutiveFailures);
         Assert.Null(health.NextAttemptAt);
         Assert.NotNull(health.LastSuccessAt);
-        Assert.Single(_events.Recovered);
-        Assert.Single(_events.Degraded);
+        Assert.False(health.Degraded);
     }
 
     [Fact]
@@ -166,15 +153,6 @@ public sealed class IndexerHealthTests : IAsyncLifetime
         return Assert.Single(indexers).Health!;
     }
 
-    private async Task DrainEventsAsync()
-    {
-        await using var scope = _provider.CreateAsyncScope();
-        var relay = scope.ServiceProvider.GetRequiredService<OutboxRelay>();
-        while (await relay.ProcessBatchAsync() > 0)
-        {
-        }
-    }
-
     private sealed class Outage
     {
         private int _calls;
@@ -206,27 +184,5 @@ public sealed class IndexerHealthTests : IAsyncLifetime
         public override DateTimeOffset GetUtcNow() => _now;
 
         public void Advance(TimeSpan by) => _now += by;
-    }
-
-    private sealed class Events
-    {
-        public ConcurrentBag<IndexerDegraded> Degraded { get; } = [];
-
-        public ConcurrentBag<IndexerRecovered> Recovered { get; } = [];
-    }
-
-    private sealed class EventRecorder(Events events) : IEventHandler<IndexerDegraded>, IEventHandler<IndexerRecovered>
-    {
-        public Task HandleAsync(IndexerDegraded domainEvent, CancellationToken cancellationToken = default)
-        {
-            events.Degraded.Add(domainEvent);
-            return Task.CompletedTask;
-        }
-
-        public Task HandleAsync(IndexerRecovered domainEvent, CancellationToken cancellationToken = default)
-        {
-            events.Recovered.Add(domainEvent);
-            return Task.CompletedTask;
-        }
     }
 }

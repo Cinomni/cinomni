@@ -6,8 +6,6 @@ using Cinomni.Discovery.Indexers;
 using Cinomni.Discovery.Persistence;
 using Cinomni.Kernel.Diagnostics;
 using Cinomni.Kernel.Identifiers;
-using Cinomni.Kernel.Messaging;
-using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Transactions;
 using Cinomni.Search.Contracts;
 using Microsoft.EntityFrameworkCore;
@@ -25,7 +23,6 @@ public sealed class ReleaseSearch(
     IUnitOfWork unitOfWork,
     IIndexerClient indexerClient,
     IndexerCredentialProtector credentials,
-    IEventBus eventBus,
     TimeProvider clock,
     ILogger<ReleaseSearch> logger)
     : IReleaseSearch, IReleaseSearchResults
@@ -132,9 +129,9 @@ public sealed class ReleaseSearch(
     }
 
     /// <summary>
-    /// Writes what each indexer just did to it: an answer ends its trouble, a failure lengthens its wait, and
-    /// the third failure in a row is announced once. One short transaction after the searching, never during
-    /// it; a search that cannot record this still returns its results.
+    /// Writes what each indexer just did to it: an answer ends its trouble and a failure lengthens its wait.
+    /// One short transaction after the searching, never during it; a search that cannot record this still
+    /// returns its results. Whoever needs to tell somebody reads the state, rather than being told.
     /// </summary>
     private async Task RecordHealthAsync(
         IReadOnlyList<IndexerSearchOutcome> outcomes, DateTimeOffset now, CancellationToken cancellationToken)
@@ -152,20 +149,12 @@ public sealed class ReleaseSearch(
             {
                 if (answered.Count > 0)
                 {
-                    var wasDegraded = await dbContext.Indexers
-                        .Where(i => answered.Contains(i.Id) && i.ConsecutiveFailures >= IndexerBackoff.DegradedAfter)
-                        .Select(i => new { i.Id, i.Name })
-                        .ToListAsync(token);
                     await dbContext.Indexers.Where(i => answered.Contains(i.Id)).ExecuteUpdateAsync(
                         set => set
                             .SetProperty(i => i.ConsecutiveFailures, 0)
                             .SetProperty(i => i.NextAttemptAt, (DateTimeOffset?)null)
                             .SetProperty(i => i.LastSuccessAt, now),
                         token);
-                    foreach (var recovered in wasDegraded)
-                    {
-                        await eventBus.PublishAsync(new IndexerRecovered(recovered.Id, recovered.Name, now), token);
-                    }
                 }
 
                 foreach (var failure in failed)
@@ -189,10 +178,6 @@ public sealed class ReleaseSearch(
                     var next = now + IndexerBackoff.After(count);
                     await dbContext.Indexers.Where(i => i.Id == id)
                         .ExecuteUpdateAsync(set => set.SetProperty(i => i.NextAttemptAt, next), token);
-                    if (count == IndexerBackoff.DegradedAfter)
-                    {
-                        await eventBus.PublishAsync(new IndexerDegraded(id, failure.Name, count, code, next, now), token);
-                    }
                 }
             }, cancellationToken);
         }

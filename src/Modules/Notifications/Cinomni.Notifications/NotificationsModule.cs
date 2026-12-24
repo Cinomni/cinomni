@@ -70,6 +70,7 @@ public static class NotificationsModule
         services.AddScoped<INotificationQuery>(sp => sp.GetRequiredService<NotificationInboxService>());
         services.AddScoped<INotificationInbox>(sp => sp.GetRequiredService<NotificationInboxService>());
         services.AddScoped<INotificationChannels, ChannelService>();
+        services.AddScoped<IAttentionNotices, AttentionNotices>();
 
         services.AddScoped<ICommandHandler<RaiseNotificationCommand>, RaiseNotificationCommandHandler>();
 

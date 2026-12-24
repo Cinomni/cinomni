@@ -160,8 +160,9 @@ public interface IAcquisitionCommands
     /// Meets every goal whose unit is in <paramref name="unitIds"/> (⇠ Import's <c>ImportCompleted</c>),
     /// emitting one <c>AcquisitionSucceeded</c> per goal met. This is how one season-pack attempt
     /// closes the N episode goals it satisfied — goals that never opened an attempt of their own and
-    /// otherwise had no legal way to reach <c>Available</c>. Goals still downloading are left alone,
-    /// and re-running is a no-op (the import feedback is at-least-once).
+    /// otherwise had no legal way to reach <c>Available</c>. A goal still downloading its own release is met
+    /// too, its attempt stopped and given back, and the transfer is let go of once nothing else needs it.
+    /// Re-running is a no-op (the import feedback is at-least-once).
     /// </summary>
     Task MarkUnitsSatisfiedAsync(
         IReadOnlyList<Guid> unitIds,

@@ -46,8 +46,6 @@ public static class DiscoveryModule
         services.TryAddScoped<IAdminAudit, NullAdminAudit>();
 
         services.AddIntegrationEvent<SearchCompleted>(DiscoveryEventNames.SearchCompleted);
-        services.AddIntegrationEvent<IndexerDegraded>(DiscoveryEventNames.IndexerDegraded);
-        services.AddIntegrationEvent<IndexerRecovered>(DiscoveryEventNames.IndexerRecovered);
         services.AddCommand<ExecuteSearchCommand>(DiscoveryCommandNames.ExecuteSearch);
 
         var retention = new SearchRetentionOptions();

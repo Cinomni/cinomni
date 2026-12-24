@@ -336,22 +336,33 @@ public sealed class AcquisitionIntent
         Transition(IntentState.Available, IntentState.Searching, "UpgradeDesired", now);
 
     /// <summary>
-    /// Searching|CandidateSelected|Exhausted → Available: the goal's content landed through
+    /// Searching|CandidateSelected|Downloading|Exhausted → Available: the goal's content landed through
     /// <em>somebody else's</em> attempt (one season pack meets the season goal and every episode goal
     /// inside it), or through an import an administrator took care of after the goal had given up.
     /// <b>No attempt is consumed</b> — the goal never tried anything, so charging it a retry would
-    /// walk ten untouched episode goals towards <see cref="IntentState.Exhausted"/>.
+    /// walk ten untouched episode goals towards <see cref="IntentState.Exhausted"/>. A goal still
+    /// downloading closes that attempt as stopped, gives it back, and is met: the transfer it had in
+    /// flight is of no use to anybody now, and is let go of by whoever holds it once nothing else needs it.
     /// </summary>
     /// <returns>
-    /// True when the goal moved. False — never an exception — when it is already met, already has a
-    /// download of its own in flight, or was cancelled: the import fan-out is at-least-once and
+    /// True when the goal moved. False — never an exception — when it is already met, is importing (which
+    /// finishes through its own import), or was cancelled: the import fan-out is at-least-once and
     /// arrives at goals in every state.
     /// </returns>
     public bool MarkSatisfiedExternally(Guid assetId, DateTimeOffset now)
     {
-        if (State is not (IntentState.Searching or IntentState.CandidateSelected or IntentState.Exhausted))
+        if (State is not (IntentState.Searching or IntentState.CandidateSelected or IntentState.Downloading or IntentState.Exhausted))
         {
             return false;
+        }
+
+        if (State == IntentState.Downloading && LatestAttempt is { IsOpen: true } open)
+        {
+            open.Close(
+                AttemptState.FailedDownload,
+                new Failure("Its content arrived another way.", FailureClass.Manual, AcquisitionFailureCodes.SatisfiedElsewhere),
+                now);
+            AttemptCount = Math.Max(0, AttemptCount - 1);
         }
 
         OutsideFailures = 0;

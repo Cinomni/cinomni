@@ -31,6 +31,9 @@ public static class AcquisitionFailureCodes
 
     /// <summary>A person called off the attempt in progress, or chose another release over it.</summary>
     public const string CancelledByPerson = "acquisition.cancelled_by_person";
+
+    /// <summary>The goal's content arrived another way while its own attempt was still downloading.</summary>
+    public const string SatisfiedElsewhere = "acquisition.satisfied_elsewhere";
 }
 
 /// <summary>Stable internal identity of an acquisition intent (UUIDv7).</summary>

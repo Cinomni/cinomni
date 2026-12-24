@@ -3,6 +3,7 @@ using Cinomni.Catalog;
 using Cinomni.Decision;
 using Cinomni.Discovery;
 using Cinomni.Downloads;
+using Cinomni.Host.Operations.Attention;
 using Cinomni.Identity;
 using Cinomni.Import;
 using Cinomni.Import.Application.LibraryFolders;
@@ -87,6 +88,9 @@ internal static class CinomniModules
         services.AddNotificationsModule(retention.Notifications);
         services.AddNotificationAdapters();
         services.AddRealTimeModule();
+
+        // What needs a person, read from every module above, and the watch that tells the administrators.
+        services.AddAttention();
 
         return services;
     }

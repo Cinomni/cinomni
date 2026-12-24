@@ -41,3 +41,21 @@ public interface INotificationChannels
 
     Task DeleteAsync(Guid id, CancellationToken cancellationToken = default);
 }
+
+/// <summary>One thing that needs a person right now, as the installation's watch found it.</summary>
+/// <param name="Key">
+/// Names this occurrence of the condition: the same while it lasts, different when it comes back after
+/// having been put right. The inbox raises one notification per key.
+/// </param>
+/// <param name="Severity">The name of a <see cref="NotificationSeverity"/>.</param>
+public sealed record AttentionNotice(string Key, string Severity, string Title, string Body);
+
+/// <summary>
+/// Keeps the administrators' inbox in step with what needs a person. It is given the whole current set:
+/// what is new is raised once, what is still there is left alone, and what is gone — it recovered, or was
+/// put right — is cleared from the inbox, so a notification never outlives its cause.
+/// </summary>
+public interface IAttentionNotices
+{
+    Task SyncAsync(IReadOnlyList<AttentionNotice> current, CancellationToken cancellationToken = default);
+}

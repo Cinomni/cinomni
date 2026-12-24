@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Cinomni.Host.Operations.Attention;
 using Cinomni.Kernel.Security;
 using Cinomni.Operations.Diagnostics;
 using Cinomni.Operations.Messaging;
@@ -82,6 +83,7 @@ public static class OperationsEndpoints
             return summary is null ? Results.NotFound() : Results.Ok(ToDto(summary));
         });
 
+        group.MapAttentionEndpoints();
         group.MapStorageReport();
         group.MapBackupEndpoints();
         group.MapAuditEndpoints();

@@ -160,6 +160,7 @@ public sealed class GoalLifecycleTests
             ("reopen", i => i.Reopen(T0)),
             .. Enum.GetValues<FailureClass>().SelectMany(c => new (string, Action<AcquisitionIntent>)[]
             {
+                ($"called-off-{c}", i => i.AbandonAttempt(new Failure("why", c, AcquisitionFailureCodes.CancelledByPerson), T0)),
                 ($"download-{c}", i => i.MarkDownloadFailed(new Failure("why", c), T0)),
                 ($"import-{c}", i => i.MarkImportFailed(new Failure("why", c), T0)),
             }),

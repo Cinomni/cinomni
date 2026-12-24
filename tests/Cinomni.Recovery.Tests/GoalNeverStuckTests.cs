@@ -3,7 +3,9 @@ using Cinomni.Downloads.Contracts;
 using Cinomni.Downloads.Persistence;
 using Cinomni.Import.Application;
 using Cinomni.Import.Contracts;
+using Cinomni.Kernel.Identifiers;
 using Cinomni.Kernel.Storage;
+using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -48,7 +50,9 @@ public sealed class GoalNeverStuckTests : IAsyncLifetime
                 + $"({goal.Intent.LastFailure?.Code}). {history}");
 
             // Met once: one asset, one file, one announcement, however many times it was tried.
-            var asset = Assert.Single(await _installation.AssetsOfAsync(history.Film));
+            var assets = await _installation.AssetsOfAsync(history.Film);
+            Assert.True(assets.Count == 1, $"Seed {seed}: the library registered {assets.Count} assets for one film. {history}");
+            var asset = assets[0];
             Assert.True(
                 _installation.LibraryFiles.Count(path => path.Contains(history.Film.FileTitle, StringComparison.Ordinal)) == 1,
                 $"Seed {seed}: the library holds the film more than once. {history}");
@@ -112,7 +116,7 @@ public sealed class GoalNeverStuckTests : IAsyncLifetime
         {
             var fakes = installation.Fakes;
             var area = _random.Next(2) == 0 ? StorageArea.Library : StorageArea.Staging;
-            return _random.Next(18) switch
+            return _random.Next(21) switch
             {
                 0 => ("engine away", Now(() => fakes.Engine.Unreachable = true)),
                 1 => ("engine back", Now(() => fakes.Engine.Unreachable = false)),
@@ -130,6 +134,9 @@ public sealed class GoalNeverStuckTests : IAsyncLifetime
                 14 => ("a command is lost", LoseACommandAsync),
                 15 => ("dies while importing", Now(() => fakes.FileSystem.DieAfterNextLink = true)),
                 16 => ("discarded by hand", DiscardAsync),
+                17 => ("attempt called off", CallOffAsync),
+                18 => ("another release chosen", ChooseAnotherAsync),
+                19 => ("failed commands retried", RetryFailedCommandsAsync),
                 _ => ("finishes", FinishWhatRunsAsync),
             };
 
@@ -219,6 +226,59 @@ public sealed class GoalNeverStuckTests : IAsyncLifetime
                     .RequestDiscardAsync(job.Id, deleteFiles: _random.Next(2) == 0, actorId: null));
                 await installation.Driver.DrainAsync();
             }
+        }
+
+        /// <summary>An administrator stops what is going on; the goal is not left waiting on a transfer nobody wants.</summary>
+        private async Task CallOffAsync()
+        {
+            var goal = (await installation.GoalAsync(Film)).Intent;
+            await installation.InScopeAsync(services => services.GetRequiredService<IAcquisitionCommands>()
+                .CancelAttemptAsync(goal.Id.Value, excludeRelease: _random.Next(2) == 0));
+            await installation.Driver.DrainAsync();
+        }
+
+        /// <summary>An administrator picks a release by hand, whatever the goal is doing.</summary>
+        private async Task ChooseAnotherAsync()
+        {
+            // A film that is already there is replaced by choosing, which is an upgrade and its own story.
+            if ((await installation.GoalAsync(Film)).Intent.State is IntentState.Available)
+            {
+                return;
+            }
+
+            var chosen = installation.Offer(Film);
+            var cleared = await installation.InScopeAsync(async services =>
+            {
+                var way = await services.GetRequiredService<IGoalChoice>().ClearTheWayAsync(Film.TargetId);
+                if (way.IsSuccess)
+                {
+                    await services.GetRequiredService<IAcquisitionCommands>().SelectCandidateAsync(
+                        Uuid7.New(), Film.TargetId, chosen.Guid, chosen.DownloadUrl, [Film.WorkId], chosenByHand: true);
+                }
+
+                return way.IsSuccess;
+            });
+            await installation.Driver.DrainAsync();
+            if (cleared)
+            {
+                _current = chosen;
+            }
+        }
+
+        /// <summary>An administrator gives whatever failed another set of attempts.</summary>
+        private async Task RetryFailedCommandsAsync()
+        {
+            await installation.InScopeAsync(async services =>
+            {
+                var retry = services.GetRequiredService<FailedCommandRetry>();
+                var failed = await services.GetRequiredService<OperationsDbContext>().Commands.AsNoTracking()
+                    .Where(c => c.State == CommandState.Failed).Select(c => c.Id).ToListAsync();
+                foreach (var id in failed)
+                {
+                    await retry.RetryAsync(id, actorId: null);
+                }
+            });
+            await installation.Driver.DrainAsync();
         }
 
         private Task<DownloadTask?> FindDownloadAsync() => installation.InScopeAsync(services =>

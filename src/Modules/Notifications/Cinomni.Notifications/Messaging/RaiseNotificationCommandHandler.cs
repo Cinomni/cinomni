@@ -39,7 +39,9 @@ public sealed class RaiseNotificationCommandHandler(
         }
 
         var workTitle = await ResolveTitleAsync(command.WorkId, cancellationToken);
-        var composed = NotificationComposer.Compose(command.Kind, workTitle, command.Detail, command.Note);
+        var composed = command.Kind == NotificationKind.NeedsAttention
+            ? NotificationComposer.ComposeAttention(command.Title, command.Body, command.Severity)
+            : NotificationComposer.Compose(command.Kind, workTitle, command.Detail, command.Note);
 
         var record = NotificationRecord.Create(
             command.DedupKey, composed.Type, composed.Severity, composed.Title, composed.Body, command.WorkId,
