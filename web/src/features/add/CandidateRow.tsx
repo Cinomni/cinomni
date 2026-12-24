@@ -30,11 +30,34 @@ export function invalidateCatalogued(queryClient: QueryClient): Promise<void> {
   ]).then(() => undefined)
 }
 
+/** Where a row's answer is kept: under the first of the candidate's identities. */
+function existingWorkKey(candidate: MetadataCandidate) {
+  const identity = externalIdsOf(candidate)[0]
+  return [...WORK_BY_EXTERNAL_KEY, identity?.provider ?? '', identity?.value ?? '', candidate.kind]
+}
+
+/**
+ * Asks again, right before adding, by every identity the candidate has: the row's answer may be minutes old, and
+ * the title added and set up since from another tab or by someone else. A hit becomes the row's answer, so it
+ * shows where the title is, and the caller must leave the title as it is. A lookup that fails proves nothing,
+ * and does not stand in the way.
+ */
+export async function isCataloguedByNow(queryClient: QueryClient, candidate: MetadataCandidate): Promise<boolean> {
+  for (const { provider, value } of externalIdsOf(candidate)) {
+    const work = await catalogApi.getByExternalId(provider, value, undefined, candidate.kind).catch(() => null)
+    if (work) {
+      queryClient.setQueryData(existingWorkKey(candidate), work)
+      return true
+    }
+  }
+  return false
+}
+
 function useExistingWork(candidate: MetadataCandidate) {
   const identity = externalIdsOf(candidate)[0] ?? null
 
   return useQuery({
-    queryKey: [...WORK_BY_EXTERNAL_KEY, identity?.provider ?? '', identity?.value ?? '', candidate.kind],
+    queryKey: existingWorkKey(candidate),
     queryFn: ({ signal }) =>
       identity
         ? catalogApi.getByExternalId(identity.provider, identity.value, signal, candidate.kind)

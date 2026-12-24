@@ -86,6 +86,29 @@ public sealed class CatalogFlowTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Adding_the_same_external_id_at_the_same_moment_gives_everyone_the_one_work()
+    {
+        // Two tabs, two administrators, or a client that retries: each finds nothing before any has written.
+        for (var title = 0; title < 5; title++)
+        {
+            var id = new ExternalId(MetadataProvider.Tmdb, $"9000{title}");
+            var results = await Task.WhenAll(Enumerable.Range(0, 6).Select(async _ =>
+            {
+                await using var scope = _provider.CreateAsyncScope();
+                return await scope.ServiceProvider.GetRequiredService<ICatalogCommands>().AddMovieAsync("Twice At Once", 2020, [id]);
+            }));
+
+            Assert.All(results, result => Assert.True(result.IsSuccess));
+            Assert.Single(results.Select(result => result.Value).Distinct());
+        }
+
+        await using var after = _provider.CreateAsyncScope();
+        Assert.Equal(5, await after.ServiceProvider.GetRequiredService<CatalogDbContext>().Works.CountAsync());
+        // One announcement each, so each is monitored and searched for once.
+        Assert.Equal(5, await after.ServiceProvider.GetRequiredService<OperationsDbContext>().Outbox.CountAsync());
+    }
+
+    [Fact]
     public async Task A_film_and_a_show_that_share_a_provider_id_are_two_works()
     {
         // TMDB numbers films and shows independently: movie 1399 and tv 1399 are unrelated titles. Keyed

@@ -10,7 +10,7 @@ import { externalIdsOf } from '@/lib/providers'
 import { EmptyState } from '@/ui/EmptyState'
 import { TvIcon } from '@/ui/icons'
 import { Spinner } from '@/ui/Spinner'
-import { CandidateRow, invalidateCatalogued, keyOf } from './CandidateRow'
+import { CandidateRow, invalidateCatalogued, isCataloguedByNow, keyOf } from './CandidateRow'
 import { SearchFailure } from './SearchFailure'
 import { SearchForm } from './SearchForm'
 import { useMetadataSearch } from './useMetadataSearch'
@@ -48,6 +48,7 @@ export function AddSeriesPage() {
 
   const add = useMutation({
     mutationFn: async (candidate: MetadataCandidate) => {
+      if (await isCataloguedByNow(queryClient, candidate)) return null
       // Carry every identity the merge found, or a later refresh from another provider would create
       // a second work for the same show.
       const externalIds = externalIdsOf(candidate)
@@ -67,6 +68,8 @@ export function AddSeriesPage() {
       return workId
     },
     onSuccess: (workId) => {
+      // Already here: nothing was changed, and the row now says so and links to it.
+      if (workId === null) return
       // Not awaited: the page is being left, and waiting for every row's lookup to refetch would keep
       // the button spinning for nothing.
       void invalidateCatalogued(queryClient)

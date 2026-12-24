@@ -163,6 +163,51 @@ describe('AddMoviePage duplicate detection', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['works'] })
   })
 
+  it.each([
+    { page: 'AddMoviePage', Page: AddMoviePage, kind: 'Movie' as const, href: '/works/work-42' },
+    { page: 'AddSeriesPage', Page: AddSeriesPage, kind: 'Series' as const, href: '/series/work-42' },
+  ])('$page leaves a title that arrived since the search as it is, and shows where it is', async ({ Page, kind, href }) => {
+    // Arrange — searched here, then added and set up from another tab: the row still offers Add.
+    const user = userEvent.setup()
+    vi.mocked(metadataApi.search).mockResolvedValue([aCandidate({ kind })])
+    vi.mocked(catalogApi.getByExternalId)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue(aWork({ id: 'work-42', kind, title: 'The Matrix' }))
+    vi.mocked(catalogApi.add).mockResolvedValue({ workId: 'work-42' })
+    vi.mocked(catalogApi.addSeries).mockResolvedValue({ workId: 'work-42' })
+    renderWithProviders(<Page />)
+    await search(user, 'Matrix')
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Add' }))
+
+    // Assert — the row says it is there and links to it, and what was chosen for it is not overwritten.
+    expect(await screen.findByText('In library')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'View' })).toHaveAttribute('href', href)
+    expect(monitoringApi.applyPolicy).not.toHaveBeenCalled()
+  })
+
+  it('AddSeriesPage_leaves_a_show_the_library_knows_by_another_providers_id_as_it_is', async () => {
+    // Arrange — the row asks about the first of the show's ids only; the library has it under the second.
+    const user = userEvent.setup()
+    vi.mocked(metadataApi.search).mockResolvedValue([
+      aCandidate({ kind: 'Series', provider: 'tvdb', externalId: '81189', tvdbId: '81189', tmdbId: '1396' }),
+    ])
+    vi.mocked(catalogApi.getByExternalId).mockImplementation((provider) =>
+      Promise.resolve(provider === 'Tmdb' ? aWork({ id: 'work-42', kind: 'Series', title: 'The Matrix' }) : null),
+    )
+    vi.mocked(catalogApi.addSeries).mockResolvedValue({ workId: 'work-42' })
+    renderWithProviders(<AddSeriesPage />)
+    await search(user, 'Matrix')
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Add' }))
+
+    // Assert
+    expect(await screen.findByRole('link', { name: 'View' })).toHaveAttribute('href', '/series/work-42')
+    expect(monitoringApi.applyPolicy).not.toHaveBeenCalled()
+  })
+
   it('AddMoviePage_still_offers_to_add_when_the_duplicate_lookup_fails', async () => {
     // Arrange — a failed lookup proves nothing about whether the title exists, so it must not block
     // adding and must not be reported as either present or confirmed new.
