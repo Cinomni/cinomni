@@ -29,6 +29,11 @@ internal static class World
     public const string HdrMovieTitle = "Obsidian Tide";
     public const int HdrMovieYear = 2022;
 
+    /// <summary>A film whose one release carries two sounds and two subtitle tracks: the player-choices journey's.</summary>
+    public const string TracksMovieId = "90004";
+    public const string TracksMovieTitle = "Cobalt Fields";
+    public const int TracksMovieYear = 2018;
+
     public const string SeriesId = "80001";
     public const string SeriesTitle = "Lantern Bay";
     public const int SeriesYear = 2020;
@@ -45,6 +50,7 @@ internal static class World
         new(MovieId, MovieTitle, MovieYear, false),
         new(SecondMovieId, SecondMovieTitle, SecondMovieYear, false),
         new(HdrMovieId, HdrMovieTitle, HdrMovieYear, false),
+        new(TracksMovieId, TracksMovieTitle, TracksMovieYear, false),
         new(SeriesId, SeriesTitle, SeriesYear, true),
     ];
 
@@ -64,6 +70,8 @@ internal static class World
 
         // Obsidian Tide exists only as a 4K HDR release: the file that default limits cannot play as it is.
         Movie("obsidian-2160", "Obsidian.Tide.2022.2160p.UHD.BluRay.HDR10.HEVC-PEAK", 20_000_000_000, 35, "movie-2160-hdr"),
+
+        Movie("cobalt-1080", "Cobalt.Fields.2018.1080p.WEB-DL.DDP5.1.H.264-NORTH", 1_900_000_000, 70, "movie-tracks"),
 
         // Lantern Bay season 1, episode by episode.
         Episode("lantern-s01e01", "Lantern.Bay.S01E01.1080p.WEB-DL.DDP5.1.H.264-NORTH", 1, 1, "episode-1"),
