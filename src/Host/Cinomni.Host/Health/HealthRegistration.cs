@@ -1,6 +1,12 @@
-using Cinomni.Import.Application;
+using Cinomni.Downloads.Engine;
 using Cinomni.Host.Observability;
+using Cinomni.Host.Storage;
+using Cinomni.Import.Application;
+using Cinomni.Kernel.Storage;
+using Cinomni.Operations.Backup;
+using Cinomni.Operations.Settings;
 using Cinomni.Playback.Application;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace Cinomni.Host.Health;
@@ -25,6 +31,14 @@ internal static class HealthRegistration
 
     public const string TranscodeStorage = "transcode-storage";
 
+    // Watched for the guard and the storage report, but with no readiness check of their own: whether
+    // these roots are full is a reason to pause a write, not to take the node out of rotation.
+    public const string StagingStorage = "staging-storage";
+
+    public const string PreparedStorage = "prepared-storage";
+
+    public const string BackupStorage = "backup-storage";
+
     /// <param name="services">The composition root's service collection, with every module registered.</param>
     /// <param name="options">Readiness budget and free-space floor, already validated.</param>
     public static IServiceCollection AddCinomniHealthChecks(
@@ -33,10 +47,21 @@ internal static class HealthRegistration
     {
         // The two storage roots are read on a cadence this process owns, never on the request path — a
         // free-space syscall on a stale network mount blocks for ever and no token can interrupt it.
+        //
+        // The floor is a live setting that defaults to the configured readiness floor, so the probe and
+        // the guard below always draw the line in the same place.
+        services.AddSettingDefinition(StorageSettingDefinitions.MinFreeBytes);
+        services.AddLiveOptions(StorageSettingDefinitions.Bind);
         services.AddSingleton(sp => new StorageSpaceSampler(
-            WatchedRoots(sp, options.MinFreeDiskBytes),
+            WatchedRoots(sp, () => sp.GetRequiredService<ILiveOptions<StorageOptions>>().Current.MinFreeBytes),
             DateTimeOffset.UtcNow));
         services.AddHostedService<StorageSpaceSamplerHostedService>();
+
+        // What a module asks before it writes. Replaces the always-allowed default the platform registers
+        // for compositions that have nothing to watch.
+        services.AddSingleton<StorageSimulation>();
+        services.AddSingleton<StorageGuard>();
+        services.Replace(ServiceDescriptor.Singleton<IStorageGuard>(sp => sp.GetRequiredService<StorageGuard>()));
 
         // The probes are anonymous, so the dependency work behind them is bounded rather than repeated
         // per request — see ReadinessSnapshot.
@@ -78,16 +103,26 @@ internal static class HealthRegistration
     /// installation that never imports — has no root to watch and must report nothing rather than a
     /// failure.
     /// </summary>
-    private static IEnumerable<StorageRoot> WatchedRoots(IServiceProvider services, long minimumFreeBytes)
+    private static string? StagingPath(IServiceProvider services) =>
+        services.GetService<ImportOptions>()?.StagingRoot is { Length: > 0 } configured
+            ? configured
+            : services.GetService<SidecarOptions>()?.StagingPath;
+
+    private static IEnumerable<StorageRoot> WatchedRoots(IServiceProvider services, Func<long> floor)
     {
-        var candidates = new (string Name, string? Path)[]
+        // Staging is the directory the download engine writes into and imports read from. Import carries
+        // it whichever engine is in use, so it is the one place to ask.
+        var candidates = new (string Name, StorageArea Area, string? Path)[]
         {
-            (LibraryStorage, services.GetService<ImportOptions>()?.LibraryRoot),
-            (TranscodeStorage, services.GetService<PlaybackOptions>()?.TranscodeRoot),
+            (LibraryStorage, StorageArea.Library, services.GetService<ImportOptions>()?.LibraryRoot),
+            (StagingStorage, StorageArea.Staging, StagingPath(services)),
+            (TranscodeStorage, StorageArea.Transcodes, services.GetService<PlaybackOptions>()?.TranscodeRoot),
+            (PreparedStorage, StorageArea.Prepared, services.GetService<PlaybackOptions>()?.PreparedRoot),
+            (BackupStorage, StorageArea.Backups, services.GetService<BackupOptions>()?.Root),
         };
 
         return candidates
             .Where(candidate => !string.IsNullOrWhiteSpace(candidate.Path))
-            .Select(candidate => new StorageRoot(candidate.Name, candidate.Path!, minimumFreeBytes));
+            .Select(candidate => new StorageRoot(candidate.Name, candidate.Path!, floor, candidate.Area));
     }
 }

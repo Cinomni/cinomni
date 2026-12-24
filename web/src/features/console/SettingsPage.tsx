@@ -46,7 +46,7 @@ const ENUM_VALUE_LABEL: Readonly<Record<string, string>> = {
   bt2390: 'BT.2390 (broadcast)',
 }
 
-type SettingsSection = 'Catalog' | 'Decision' | 'Import' | 'Metadata' | 'Monitoring' | 'Requests' | 'Backup' | 'Operations' | 'Playback' | 'Security' | 'Subtitles'
+type SettingsSection = 'Catalog' | 'Decision' | 'Import' | 'Metadata' | 'Monitoring' | 'Requests' | 'Backup' | 'Storage' | 'Operations' | 'Playback' | 'Security' | 'Subtitles'
 
 interface SettingFieldMeta {
   section: SettingsSection
@@ -117,6 +117,11 @@ const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
   },
   'backup.keepCount': { section: 'Backup', label: 'Backups to keep' },
   'retention.backup.interval': { section: 'Backup', label: 'Backup interval' },
+  'storage.minFreeBytes': {
+    section: 'Storage',
+    label: 'Free space floor (bytes)',
+    hint: 'Below this much free space a volume is reported low and writes to it pause: downloads, imports, conversions and backups. They resume by themselves once it has room again. The default is 5 GiB (5368709120).',
+  },
   'retention.operations.outboxRetention': { section: 'Operations', label: 'Outbox retention' },
   'retention.operations.completedCommandRetention': { section: 'Operations', label: 'Completed command retention' },
   'retention.operations.failedCommandRetention': { section: 'Operations', label: 'Failed command retention' },
@@ -238,6 +243,7 @@ const SECTION_ORDER: readonly SettingsSection[] = [
   'Monitoring',
   'Requests',
   'Backup',
+  'Storage',
   'Operations',
   'Playback',
   'Security',

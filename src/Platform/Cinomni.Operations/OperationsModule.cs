@@ -1,4 +1,5 @@
 using Cinomni.Kernel.Messaging;
+using Cinomni.Kernel.Storage;
 using Cinomni.Operations.Diagnostics;
 using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Persistence;
@@ -57,6 +58,10 @@ public static class OperationsModule
         // The platform clock. Production always gets the system one; a test that has to prove *when*
         // something runs replaces it and drives time itself, instead of sleeping and hoping.
         services.TryAddSingleton(TimeProvider.System);
+
+        // What a module asks before it writes to a disk. Everything is allowed until the Host replaces it
+        // with the guard that reads the real volumes, so a module's own tests need no setup.
+        services.TryAddSingleton<IStorageGuard, AlwaysAllowedStorageGuard>();
 
         services.AddSingleton<IMessageTypeRegistry, MessageTypeRegistry>();
         services.AddSingleton<IMessageSerializer, MessageSerializer>();

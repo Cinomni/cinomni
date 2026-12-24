@@ -1,4 +1,5 @@
 using Cinomni.Kernel.Results;
+using Cinomni.Kernel.Storage;
 using Cinomni.Operations.Persistence;
 using Cinomni.Operations.Settings;
 using Microsoft.EntityFrameworkCore;
@@ -35,6 +36,7 @@ public sealed class BackupService(
     SchemaInventory inventory,
     IDatabaseDumpRunner runner,
     BackupJournal journal,
+    IStorageGuard storageGuard,
     ILogger<BackupService> logger)
 {
     /// <summary>
@@ -47,6 +49,13 @@ public sealed class BackupService(
 
     /// <summary>Reported when another run already holds the lock. Not an error: the other run will produce the backup.</summary>
     public const string InProgressCode = "backup.in_progress";
+
+    /// <summary>
+    /// Reported when the backup volume is below its free-space floor, or the last dump would not fit above
+    /// it. The run is refused before it writes anything, and the retry delay picks it up again once the
+    /// volume has recovered — a dump that fills the disk is worse than no dump.
+    /// </summary>
+    public const string StorageLowCode = "backup.storage_low";
 
     /// <summary>Reported when the dump, its hash or its manifest could not be written to the backup root.</summary>
     public const string WriteFailedCode = "backup.write_failed";
@@ -181,6 +190,24 @@ public sealed class BackupService(
         if (prepared.IsFailure)
         {
             return Result<BackupManifest>.Failure(prepared.Error);
+        }
+
+        // The last dump is the best estimate of the next one. A volume that cannot be read, or whose
+        // directory is not there yet, is not refused here: EnsureRoot above has just made the directory,
+        // and an unreadable volume is not a full one.
+        var verdict = storageGuard.Check(StorageArea.Backups, await journal.ReadLastDumpSizeAsync(cancellationToken) ?? 0);
+        if (!verdict.Allowed
+            && verdict.Reason is StorageReasons.BelowFloor or StorageReasons.WouldNotFit)
+        {
+            logger.LogWarning(
+                "The backup was not started: the backup volume is below its free-space floor ({Reason}).",
+                verdict.Reason);
+
+            return Result<BackupManifest>.Failure(new Error(
+                StorageLowCode,
+                "The backup volume is below its free-space floor, so no backup was started. Free some "
+                + "space or lower the floor in the settings (storage.minFreeBytes); the next attempt "
+                + "follows automatically."));
         }
 
         try

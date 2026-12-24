@@ -169,6 +169,28 @@ public sealed class BackupJournal(OperationsDbContext dbContext, ILogger<BackupJ
         }
     }
 
+    /// <summary>
+    /// The size of the newest dump this installation produced, or <c>null</c> when there is none or the
+    /// journal cannot be read. An estimate of what the next one will take.
+    /// </summary>
+    public async Task<long?> ReadLastDumpSizeAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await dbContext.BackupRuns
+                .AsNoTracking()
+                .Where(run => run.Outcome == BackupRunOutcome.Succeeded && run.DumpSizeBytes != null)
+                .OrderByDescending(run => run.StartedAt)
+                .Select(run => run.DumpSizeBytes)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+        catch (Exception exception) when (IsUnavailable(exception))
+        {
+            Report(exception, "read the last dump size");
+            return null;
+        }
+    }
+
     private static string Reason(Error error)
     {
         var reason = $"[{error.Code}] {error.Message}";

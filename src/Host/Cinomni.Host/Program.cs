@@ -17,6 +17,7 @@ using Cinomni.Notifications;
 using Cinomni.Host;
 using Cinomni.Host.Health;
 using Cinomni.Host.Observability;
+using Cinomni.Host.Storage;
 using Cinomni.Operations;
 using Cinomni.ReleaseParsing;
 using Cinomni.Requests;
@@ -91,6 +92,10 @@ if (StartupChecks.VerifyRuntimeContract(app) is { } contractExitCode)
 BackupStartup.ReportBackupContract(
     app.Services,
     app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(BackupStartup)));
+
+StorageStartup.ReportSimulation(
+    app.Services,
+    app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(StorageStartup)));
 
 // Same reasoning as the backup tool check above: this can only ever produce a log line, so it runs
 // in every environment rather than only Production.
