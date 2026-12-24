@@ -150,6 +150,13 @@ public static class DecisionEndpoints
         term = result.Term,
         label = result.Label,
         candidates = result.Candidates.Select(ToDto),
+        indexers = result.Indexers?.Select(i => new
+        {
+            name = i.Name,
+            status = i.Status,
+            code = i.Code,
+            nextAttemptAt = i.NextAttemptAt,
+        }),
     };
 
     private static object ToDto(EvaluatedCandidate candidate) => new

@@ -6,6 +6,8 @@ using Cinomni.Discovery.Indexers;
 using Cinomni.Discovery.Persistence;
 using Cinomni.Kernel.Diagnostics;
 using Cinomni.Kernel.Identifiers;
+using Cinomni.Kernel.Messaging;
+using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Transactions;
 using Cinomni.Search.Contracts;
 using Microsoft.EntityFrameworkCore;
@@ -23,6 +25,8 @@ public sealed class ReleaseSearch(
     IUnitOfWork unitOfWork,
     IIndexerClient indexerClient,
     IndexerCredentialProtector credentials,
+    IEventBus eventBus,
+    TimeProvider clock,
     ILogger<ReleaseSearch> logger)
     : IReleaseSearch, IReleaseSearchResults
 {
@@ -31,14 +35,24 @@ public sealed class ReleaseSearch(
         SearchOrigin origin = default,
         CancellationToken cancellationToken = default)
     {
-        var startedAt = DateTimeOffset.UtcNow;
+        var startedAt = clock.GetUtcNow();
 
-        var indexers = await dbContext.Indexers
+        var enabled = await dbContext.Indexers
             .AsNoTracking()
             .Where(i => i.Enabled)
             .OrderBy(i => i.Priority)
             .ThenBy(i => i.Id) // stable tie-break so equal-priority dedup winners are deterministic
             .ToListAsync(cancellationToken);
+
+        // One that failed lately is left alone until its wait is over: asking an indexer that is down on
+        // every search only spends its quota and everybody's time. The search says so, which is what tells
+        // an empty answer from one nobody could give.
+        var indexers = enabled.Where(i => i.NextAttemptAt is not { } next || next <= startedAt).ToList();
+        var notes = enabled
+            .Where(i => i.NextAttemptAt is { } next && next > startedAt)
+            .Select(i => new IndexerSearchOutcome(
+                new IndexerId(i.Id), i.Name, IndexerSearchStatus.BackingOff, i.LastFailureCode, i.NextAttemptAt))
+            .ToList();
 
         // Every definition the fan-out will need, read here and not there. The scoped DbContext (and
         // the single connection under it) belongs to one operation at a time, so a definition-backed
@@ -52,7 +66,9 @@ public sealed class ReleaseSearch(
         var perIndexer = await Task.WhenAll(
             indexers.Select(indexer => SearchOneAsync(indexer, definitions, criterion, cancellationToken)));
 
-        var deduplicated = Deduplicate(perIndexer);
+        var deduplicated = Deduplicate(perIndexer.Select(x => (x.Priority, x.IndexerId, x.Candidates)).ToList());
+        notes.AddRange(perIndexer.Select(x => x.Note));
+        await RecordHealthAsync(perIndexer.Select(x => x.Note).ToList(), startedAt, cancellationToken);
 
         var execution = new SearchExecution
         {
@@ -112,7 +128,78 @@ public sealed class ReleaseSearch(
         }, cancellationToken);
 
         return new SearchOutcome(
-            new SearchExecutionId(execution.Id), deduplicated.Select(x => x.Candidate).ToList());
+            new SearchExecutionId(execution.Id), deduplicated.Select(x => x.Candidate).ToList(), notes);
+    }
+
+    /// <summary>
+    /// Writes what each indexer just did to it: an answer ends its trouble, a failure lengthens its wait, and
+    /// the third failure in a row is announced once. One short transaction after the searching, never during
+    /// it; a search that cannot record this still returns its results.
+    /// </summary>
+    private async Task RecordHealthAsync(
+        IReadOnlyList<IndexerSearchOutcome> outcomes, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var answered = outcomes.Where(o => o.Status == IndexerSearchStatus.Answered).Select(o => o.IndexerId.Value).ToList();
+        var failed = outcomes.Where(o => o.Status == IndexerSearchStatus.Failed).ToList();
+        if (answered.Count == 0 && failed.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await unitOfWork.ExecuteAsync(async token =>
+            {
+                if (answered.Count > 0)
+                {
+                    var wasDegraded = await dbContext.Indexers
+                        .Where(i => answered.Contains(i.Id) && i.ConsecutiveFailures >= IndexerBackoff.DegradedAfter)
+                        .Select(i => new { i.Id, i.Name })
+                        .ToListAsync(token);
+                    await dbContext.Indexers.Where(i => answered.Contains(i.Id)).ExecuteUpdateAsync(
+                        set => set
+                            .SetProperty(i => i.ConsecutiveFailures, 0)
+                            .SetProperty(i => i.NextAttemptAt, (DateTimeOffset?)null)
+                            .SetProperty(i => i.LastSuccessAt, now),
+                        token);
+                    foreach (var recovered in wasDegraded)
+                    {
+                        await eventBus.PublishAsync(new IndexerRecovered(recovered.Id, recovered.Name, now), token);
+                    }
+                }
+
+                foreach (var failure in failed)
+                {
+                    var id = failure.IndexerId.Value;
+                    var code = failure.Code ?? IndexerTestFailure.Failed;
+                    await dbContext.Indexers.Where(i => i.Id == id).ExecuteUpdateAsync(
+                        set => set
+                            .SetProperty(i => i.ConsecutiveFailures, i => i.ConsecutiveFailures + 1)
+                            .SetProperty(i => i.LastFailureAt, now)
+                            .SetProperty(i => i.LastFailureCode, code),
+                        token);
+
+                    var failures = await dbContext.Indexers.Where(i => i.Id == id)
+                        .Select(i => (int?)i.ConsecutiveFailures).FirstOrDefaultAsync(token);
+                    if (failures is not { } count)
+                    {
+                        continue; // deleted meanwhile
+                    }
+
+                    var next = now + IndexerBackoff.After(count);
+                    await dbContext.Indexers.Where(i => i.Id == id)
+                        .ExecuteUpdateAsync(set => set.SetProperty(i => i.NextAttemptAt, next), token);
+                    if (count == IndexerBackoff.DegradedAfter)
+                    {
+                        await eventBus.PublishAsync(new IndexerDegraded(id, failure.Name, count, code, next, now), token);
+                    }
+                }
+            }, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Could not record how the indexers answered; the search goes on.");
+        }
     }
 
     public async Task<IReadOnlyList<ReleaseCandidate>> GetResultsAsync(
@@ -187,7 +274,7 @@ public sealed class ReleaseSearch(
         return documents.ToDictionary(d => d.Id, d => d.RawContent);
     }
 
-    private async Task<(int Priority, Guid IndexerId, IReadOnlyList<ReleaseCandidate> Candidates)> SearchOneAsync(
+    private async Task<(int Priority, Guid IndexerId, IReadOnlyList<ReleaseCandidate> Candidates, IndexerSearchOutcome Note)> SearchOneAsync(
         Indexer indexer,
         IReadOnlyDictionary<Guid, string> definitions,
         SearchCriterion criterion,
@@ -224,6 +311,8 @@ public sealed class ReleaseSearch(
         activity?.SetTag(CinomniTelemetry.Tags.IndexerName, indexer.Name);
 
         var startedAt = Stopwatch.GetTimestamp();
+        IndexerSearchOutcome Note(IndexerSearchStatus status, string? code = null) =>
+            new(new IndexerId(indexer.Id), indexer.Name, status, code);
 
         try
         {
@@ -247,7 +336,7 @@ public sealed class ReleaseSearch(
                     || candidate.Seeders >= indexer.MinimumSeeders.GetValueOrDefault())
                 .ToList();
             DiscoveryMetrics.RecordSearch(indexer.Name, Stopwatch.GetElapsedTime(startedAt), candidates.Count);
-            return (indexer.Priority, indexer.Id, candidates);
+            return (indexer.Priority, indexer.Id, candidates, Note(IndexerSearchStatus.Answered));
         }
         catch (IndexerQuotaExceededException exhausted)
         {
@@ -257,7 +346,7 @@ public sealed class ReleaseSearch(
                 "Indexer {Indexer} search skipped because its request quota is exhausted ({FailureCode}).",
                 indexer.Name,
                 exhausted.Code);
-            return (indexer.Priority, indexer.Id, []);
+            return (indexer.Priority, indexer.Id, [], Note(IndexerSearchStatus.QuotaExhausted, exhausted.Code));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -275,7 +364,7 @@ public sealed class ReleaseSearch(
             logger.LogWarning(
                 "Indexer {Indexer} search failed; skipping it. kind={ContentKind} season={Season} episode={Episode} tvdbId={TvdbId}",
                 indexer.Name, criterion.ContentKind, criterion.SeasonNumber, criterion.EpisodeNumber, criterion.TvdbId);
-            return (indexer.Priority, indexer.Id, []);
+            return (indexer.Priority, indexer.Id, [], Note(IndexerSearchStatus.Failed, IndexerTestFailure.Describe(ex).Code));
         }
     }
 

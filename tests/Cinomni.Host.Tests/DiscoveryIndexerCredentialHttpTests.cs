@@ -253,7 +253,7 @@ public sealed class DiscoveryIndexerCredentialHttpTests(IndexerCredentialHttpFix
             "credentialUsername", "credentialState",
             "declaresLogin", "sessionState", "lastLoginAt",
             "settings", "catalogKey", "catalogVersion", "catalogSourceId",
-            "lastTestedAt", "lastTestSucceeded", "lastTestCode", "lastTestMessage",
+            "lastTestedAt", "lastTestSucceeded", "lastTestCode", "lastTestMessage", "health",
         ];
 
         foreach (var body in AllBodies)

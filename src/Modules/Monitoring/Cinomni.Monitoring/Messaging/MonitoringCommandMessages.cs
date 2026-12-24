@@ -13,6 +13,7 @@ public static class MonitoringCommandNames
     public const string SetUpgradeWanted = "monitoring.set-upgrade-wanted";
     public const string RemoveWorkTargets = "monitoring.remove-work-targets";
     public const string SearchTargetAgain = "monitoring.search-target-again";
+    public const string LiftSearchCooldown = "monitoring.lift-search-cooldown";
 }
 
 /// <summary>
@@ -39,6 +40,13 @@ public sealed record EvaluateMissingCommand : ICommand;
 /// waited out its last failure (⇠ Acquisition's <c>AcquisitionSearchDue</c>).
 /// </summary>
 public sealed record SearchTargetAgainCommand(Guid TargetId) : ICommand;
+
+/// <summary>
+/// Gives a target its search back after one that nobody could answer (⇠ Discovery's <c>SearchCompleted</c>
+/// with <c>NoIndexerAnswered</c>). Only the cooldown is lifted: the next ordinary sweep asks again, by
+/// which time the indexers that were backing off have had their wait.
+/// </summary>
+public sealed record LiftSearchCooldownCommand(Guid TargetId) : ICommand;
 
 /// <summary>Deletes the targets of a work removed from the catalog (⇠ Catalog's <c>WorkRemoved</c>).</summary>
 public sealed record RemoveWorkTargetsCommand(Guid WorkId, bool DeleteFiles = false) : ICommand;

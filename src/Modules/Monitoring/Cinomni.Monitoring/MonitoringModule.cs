@@ -1,6 +1,7 @@
 using Cinomni.Acquisition.Contracts;
 using Cinomni.Catalog.Contracts;
 using Cinomni.Decision.Contracts;
+using Cinomni.Discovery.Contracts;
 using Cinomni.Import.Contracts;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Monitoring.Application;
@@ -50,6 +51,7 @@ public static class MonitoringModule
         services.AddCommand<SetUpgradeWantedCommand>(MonitoringCommandNames.SetUpgradeWanted);
         services.AddCommand<RemoveWorkTargetsCommand>(MonitoringCommandNames.RemoveWorkTargets);
         services.AddCommand<SearchTargetAgainCommand>(MonitoringCommandNames.SearchTargetAgain);
+        services.AddCommand<LiftSearchCooldownCommand>(MonitoringCommandNames.LiftSearchCooldown);
 
         services.AddScoped<SeriesTargetMaterializer>();
         // Registered as itself too: the WorkAdded-driven default uses ApplyInitialPolicyAsync, which is
@@ -68,6 +70,7 @@ public static class MonitoringModule
         services.AddScoped<ICommandHandler<SetUpgradeWantedCommand>, SetUpgradeWantedCommandHandler>();
         services.AddScoped<ICommandHandler<RemoveWorkTargetsCommand>, RemoveWorkTargetsCommandHandler>();
         services.AddScoped<ICommandHandler<SearchTargetAgainCommand>, SearchTargetAgainCommandHandler>();
+        services.AddScoped<ICommandHandler<LiftSearchCooldownCommand>, LiftSearchCooldownCommandHandler>();
 
         // A catalogued work becomes a monitored target; its structure becomes season/episode targets.
         services.AddScoped<IEventHandler<WorkAdded>, WorkAddedHandler>();
@@ -80,6 +83,9 @@ public static class MonitoringModule
 
         // A goal that waited out a failure wants its target searched without waiting for the cooldown.
         services.AddScoped<IEventHandler<AcquisitionSearchDue>, AcquisitionSearchDueHandler>();
+
+        // A search no indexer could answer is not a search: the target is given its turn back.
+        services.AddScoped<IEventHandler<SearchCompleted>, UnansweredSearchHandler>();
 
         // Consumes Decision's UpgradeAssessed → records on each target whether it is worth bettering.
         services.AddScoped<IEventHandler<UpgradeAssessed>, UpgradeAssessedHandler>();

@@ -145,13 +145,23 @@ public sealed record ReleaseBlockList(IReadOnlyList<ReleaseBlock> Blocks, bool T
 /// candidate with its verdict and reasons, best first.
 /// </summary>
 /// <param name="Label">What was searched for, as a person reads it ("Season 2", "S02E05", "Movie").</param>
+/// <param name="Indexers">
+/// How each indexer took part, so "nothing found" can be told from "nobody could look". Trailing optional.
+/// </param>
 public sealed record InteractiveSearchResult(
     Guid TargetId,
     Guid WorkId,
     Guid SearchId,
     string Term,
     string Label,
-    IReadOnlyList<EvaluatedCandidate> Candidates);
+    IReadOnlyList<EvaluatedCandidate> Candidates,
+    IReadOnlyList<SearchIndexerNote>? Indexers = null);
+
+/// <summary>How one indexer took part in a search.</summary>
+/// <param name="Status">One of Answered, Failed, BackingOff or QuotaExhausted.</param>
+/// <param name="Code">The stable name of the failure, when there was one; never the indexer's address.</param>
+/// <param name="NextAttemptAt">When a failed or backing-off indexer is tried again.</param>
+public sealed record SearchIndexerNote(string Name, string Status, string? Code, DateTimeOffset? NextAttemptAt);
 
 /// <summary>The release a person chose by hand, echoed back so the UI can say what it just queued.</summary>
 public sealed record ManualSelection(

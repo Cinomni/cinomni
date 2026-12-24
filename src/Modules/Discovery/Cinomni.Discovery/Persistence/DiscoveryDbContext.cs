@@ -54,6 +54,8 @@ public sealed class DiscoveryDbContext(DbContextOptions<DiscoveryDbContext> opti
             .HasDefaultValue(Contracts.IndexerLimitsUnit.Day);
         indexer.Property(x => x.LastTestCode).HasMaxLength(100);
         indexer.Property(x => x.LastTestMessage).HasMaxLength(500);
+        indexer.Property(x => x.LastFailureCode).HasMaxLength(Indexer.FailureCodeMaxLength);
+        indexer.Property(x => x.ConsecutiveFailures).HasDefaultValue(0);
         // Install idempotency: one indexer per (source, key). A null source (installed from the
         // catalog earlier versions shipped, or from a source since removed) is not constrained, which
         // PostgreSQL's distinct NULLs give for free.

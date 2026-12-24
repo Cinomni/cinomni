@@ -350,7 +350,24 @@ public sealed record IndexerSummary(
     bool DeclaresLogin = false,
     IndexerSessionState SessionState = IndexerSessionState.None,
     DateTimeOffset? LastLoginAt = null,
-    IndexerCatalogSourceId? CatalogSourceId = null);
+    IndexerCatalogSourceId? CatalogSourceId = null,
+    IndexerHealth? Health = null);
+
+/// <summary>
+/// How an indexer has been answering real searches, as opposed to the one test an administrator ran.
+/// Never carries the address or the error text: those quote the API key.
+/// </summary>
+/// <param name="ConsecutiveFailures">Searches that failed since it last answered; zero when it is well.</param>
+/// <param name="LastFailureCode">The stable name of the last failure.</param>
+/// <param name="NextAttemptAt">While in the future, searches leave it out.</param>
+/// <param name="Degraded">Whether it has failed often enough in a row to be reported.</param>
+public sealed record IndexerHealth(
+    int ConsecutiveFailures,
+    DateTimeOffset? LastFailureAt,
+    string? LastFailureCode,
+    DateTimeOffset? LastSuccessAt,
+    DateTimeOffset? NextAttemptAt,
+    bool Degraded);
 
 /// <summary>
 /// One declared field rule of one result row that did not produce a value. This is what keeps a rule
@@ -397,10 +414,47 @@ public sealed record IndexerDefinitionSummary(
     string ContentHash,
     DateTimeOffset CreatedAt);
 
+/// <summary>How one indexer took part in a search.</summary>
+public enum IndexerSearchStatus
+{
+    /// <summary>It answered, with or without results.</summary>
+    Answered = 1,
+
+    /// <summary>It was asked and failed.</summary>
+    Failed = 2,
+
+    /// <summary>It was left out because it failed recently and is backing off.</summary>
+    BackingOff = 3,
+
+    /// <summary>It was left out because its request quota is used up.</summary>
+    QuotaExhausted = 4,
+}
+
+/// <summary>What happened with one indexer in one search, so an empty result can be told from a failed one.</summary>
+/// <param name="Code">The stable name of the failure; null unless it failed.</param>
+/// <param name="NextAttemptAt">When it is tried again, for one that failed or is backing off.</param>
+public sealed record IndexerSearchOutcome(
+    IndexerId IndexerId,
+    string Name,
+    IndexerSearchStatus Status,
+    string? Code = null,
+    DateTimeOffset? NextAttemptAt = null);
+
 /// <summary>The result of a federated search: the execution id plus the deduplicated candidates.</summary>
+/// <param name="Indexers">How each enabled indexer took part; empty on an outcome that did not record it.</param>
 public sealed record SearchOutcome(
     SearchExecutionId ExecutionId,
-    IReadOnlyList<ReleaseCandidate> Candidates);
+    IReadOnlyList<ReleaseCandidate> Candidates,
+    IReadOnlyList<IndexerSearchOutcome>? Indexers = null)
+{
+    /// <summary>
+    /// True when there were indexers to ask and none of them answered and none is merely out of quota: the
+    /// search found nothing because nobody could look, which is not the same as nothing being there.
+    /// </summary>
+    public bool NoIndexerAnswered =>
+        Indexers is { Count: > 0 }
+        && Indexers.All(i => i.Status is IndexerSearchStatus.Failed or IndexerSearchStatus.BackingOff);
+}
 
 /// <summary>
 /// Who asked for a search, so Discovery can record the correlation without knowing what a Work or a

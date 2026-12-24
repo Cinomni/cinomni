@@ -68,7 +68,8 @@ public sealed class InteractiveSearchService(
             outcome.ExecutionId.Value,
             plan.Criterion.Term,
             plan.Label,
-            candidates));
+            candidates,
+            outcome.Indexers?.Select(i => new SearchIndexerNote(i.Name, i.Status.ToString(), i.Code, i.NextAttemptAt)).ToList()));
     }
 
     public async Task<Result<ManualSelection>> GrabAsync(

@@ -346,6 +346,17 @@ public static class DiscoveryEndpoints
         lastTestSucceeded = indexer.LastTestSucceeded,
         lastTestCode = indexer.LastTestCode,
         lastTestMessage = indexer.LastTestMessage,
+        health = indexer.Health is null
+            ? null
+            : new
+            {
+                consecutiveFailures = indexer.Health.ConsecutiveFailures,
+                lastFailureAt = indexer.Health.LastFailureAt,
+                lastFailureCode = indexer.Health.LastFailureCode,
+                lastSuccessAt = indexer.Health.LastSuccessAt,
+                nextAttemptAt = indexer.Health.NextAttemptAt,
+                degraded = indexer.Health.Degraded,
+            },
     };
 
     private static object ToDto(IndexerCatalogEntry entry) => new
