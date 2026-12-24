@@ -181,6 +181,7 @@ public static class ImportModule
 
         var folderOptions = new LibraryFolderOptions();
         configureFolders?.Invoke(folderOptions);
+        folderOptions.Validate();
         services.Replace(ServiceDescriptor.Singleton(folderOptions));
 
         services.AddSingleton<IImportFileSystem, LocalImportFileSystem>();

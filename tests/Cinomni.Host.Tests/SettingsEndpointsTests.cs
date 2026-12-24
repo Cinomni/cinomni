@@ -76,7 +76,7 @@ public sealed class SettingsEndpointsTests : IAsyncLifetime
     {
         var settings = await GetSettingsAsync();
 
-        Assert.Equal(36, settings.Count);
+        Assert.Equal(37, settings.Count);
 
         var batchSize = Assert.Single(settings, s => s.Key == "retention.operations.batchSize");
         Assert.Equal("Number", batchSize.Kind);

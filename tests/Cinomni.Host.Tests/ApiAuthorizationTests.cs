@@ -205,6 +205,39 @@ public sealed class ApiAuthorizationTests
     }
 
     [Fact]
+    public void The_library_folders_are_mapped_and_operator_only()
+    {
+        // They show paths of the server and what lies in them, and decide what enters the library.
+        string[] expected =
+        [
+            "DELETE /api/imports/library/roots/{id}",
+            "GET /api/imports/library/files",
+            "GET /api/imports/library/roots",
+            "GET /api/imports/library/roots/{id}",
+            "GET /api/imports/library/roots/{id}/scans",
+            "GET /api/imports/library/scans/{id}",
+            "GET /api/imports/library/suggestions",
+            "PATCH /api/imports/library/roots/{id}",
+            "POST /api/imports/library/files/adopt",
+            "POST /api/imports/library/files/assign",
+            "POST /api/imports/library/files/ignore",
+            "POST /api/imports/library/files/match-again",
+            "POST /api/imports/library/files/restore",
+            "POST /api/imports/library/files/{id}/use-copy",
+            "POST /api/imports/library/roots",
+            "POST /api/imports/library/roots/{id}/scans",
+            "POST /api/imports/library/scans/{id}/cancel",
+            "POST /api/imports/library/scans/{id}/confirm-missing",
+        ];
+
+        var routes = Surface().Where(route => route.Key.Contains("/api/imports/library/", StringComparison.Ordinal)).ToList();
+
+        Assert.Equal(expected, routes.Select(route => route.Key.TrimEnd('/')).Order(StringComparer.Ordinal));
+        Assert.All(routes, route => Assert.True(route.RequiresAdministrator, $"{route.Key} is open to any authenticated account"));
+        Assert.All(routes, route => Assert.DoesNotContain(route.Key, UserFacing));
+    }
+
+    [Fact]
     public void Subtitle_resync_and_revert_are_mapped_and_operator_only()
     {
         // Both change which file every viewer of the title is served, and a re-sync spends minutes of

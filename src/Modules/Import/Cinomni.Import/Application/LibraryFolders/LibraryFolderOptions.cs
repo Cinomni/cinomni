@@ -48,4 +48,24 @@ public sealed class LibraryFolderOptions
     internal int MassLossFloor { get; set; } = 10;
 
     internal double MassLossShare { get; set; } = 0.20;
+
+    /// <summary>
+    /// Refuses values no scan could work with. Stopping at startup says which one it is; a scan that finds
+    /// too many files in every folder would not.
+    /// </summary>
+    public void Validate()
+    {
+        Require(MaxFiles > 0, "Import:LibraryFolders:MaxFiles", "at least 1");
+        Require(MaxDepth > 0, "Import:LibraryFolders:MaxDepth", "at least 1");
+        Require(SettleTime >= TimeSpan.Zero, "Import:LibraryFolders:SettleTime", "zero or longer");
+        Require(Path.IsPathFullyQualified(AdoptionBase), "Import:AdoptionBase", "an absolute path");
+    }
+
+    private static void Require(bool isUsable, string key, string expected)
+    {
+        if (!isUsable)
+        {
+            throw new InvalidOperationException($"{key} has to be {expected}.");
+        }
+    }
 }

@@ -3,6 +3,7 @@ using Cinomni.Downloads.Contracts;
 using Cinomni.Downloads.Engine;
 using Cinomni.Downloads.Usenet;
 using Cinomni.Kernel.Acquisition;
+using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Playback.Application;
 using Cinomni.Playback.Encoding;
 using Cinomni.Subtitles.Application;
@@ -527,6 +528,44 @@ public sealed class ModuleConfigurationTests
         Assert.True(own.Enabled);
         Assert.Equal(SubtitleSyncOptions.MaxConcurrency, own.Concurrency);
         Assert.Equal(1, own.MinMargin);
+    }
+
+    [Fact]
+    public void The_bounds_of_library_folders_come_from_configuration()
+    {
+        var options = Resolve<LibraryFolderOptions>(services => services.AddConfiguredImportAdapters(
+            Configuration(new Dictionary<string, string?>
+            {
+                ["Import:AdoptionBase"] = "/mnt/collections",
+                ["Import:LibraryFolders:MaxFiles"] = "500000",
+                ["Import:LibraryFolders:MaxDepth"] = "12",
+                ["Import:LibraryFolders:SettleTime"] = "00:20:00",
+            })));
+
+        Assert.Equal("/mnt/collections", options.AdoptionBase);
+        Assert.Equal((500_000, 12), (options.MaxFiles, options.MaxDepth));
+        Assert.Equal(TimeSpan.FromMinutes(20), options.SettleTime);
+
+        // Nothing set: folders are suggested from where the packaged installation mounts them.
+        var unset = Resolve<LibraryFolderOptions>(services => services.AddConfiguredImportAdapters(Configuration([])));
+        Assert.Equal("/media", unset.AdoptionBase);
+        Assert.Equal((200_000, 32), (unset.MaxFiles, unset.MaxDepth));
+        Assert.Equal(TimeSpan.FromMinutes(5), unset.SettleTime);
+    }
+
+    [Theory]
+    [InlineData("Import:LibraryFolders:MaxFiles", "0")]
+    [InlineData("Import:LibraryFolders:MaxDepth", "0")]
+    [InlineData("Import:LibraryFolders:SettleTime", "-00:01:00")]
+    [InlineData("Import:AdoptionBase", "media")]
+    public void An_unusable_bound_of_library_folders_stops_startup(string key, string value)
+    {
+        var configuration = Configuration(new Dictionary<string, string?> { [key] = value });
+
+        var failure = Assert.Throws<InvalidOperationException>(
+            () => new ServiceCollection().AddConfiguredImportAdapters(configuration));
+
+        Assert.Contains(key, failure.Message, StringComparison.Ordinal);
     }
 
     private static IConfiguration Configuration(Dictionary<string, string?> values) =>
