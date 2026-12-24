@@ -98,8 +98,9 @@ public sealed class LibraryQuery(LibraryDbContext dbContext) : ILibraryQuery
             .AsNoTracking()
             .Where(a => a.State == MediaAssetState.Active)
             .SelectMany(a => a.Versions)
+            .Where(v => v.RetiredAt == null)
             .OrderBy(v => v.FullPath)
-            .Select(v => new MediaVersionPath(v.AssetId, v.Id, v.FullPath))
+            .Select(v => new MediaVersionPath(v.AssetId, v.Id, v.FullPath, v.Origin))
             .ToListAsync(cancellationToken);
     }
 
@@ -132,6 +133,67 @@ public sealed class LibraryQuery(LibraryDbContext dbContext) : ILibraryQuery
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<TrackedMediaFile>> FindFilesAsync(
+        IReadOnlyCollection<string> fullPaths,
+        CancellationToken cancellationToken = default)
+    {
+        if (fullPaths.Count == 0)
+        {
+            return [];
+        }
+
+        var rows = await dbContext.Versions
+            .AsNoTracking()
+            .Where(v => fullPaths.Contains(v.FullPath))
+            .Join(
+                dbContext.Assets,
+                v => v.AssetId,
+                a => a.Id,
+                (v, a) => new
+                {
+                    a.Id, a.WorkId, a.State, a.FileRevision, a.CreatedAt, v.FullPath, v.Origin, Live = v.RetiredAt == null,
+                    Units = a.UnitLinks.Select(l => l.UnitId).ToList(),
+                })
+            .ToListAsync(cancellationToken);
+
+        return rows
+            .GroupBy(row => row.FullPath, StringComparer.Ordinal)
+            .Select(group => group.OrderByDescending(row => row.Live).ThenByDescending(row => row.CreatedAt).First())
+            .Select(row => new TrackedMediaFile(
+                row.Id, row.WorkId, row.State, row.FullPath, row.Origin, row.Units, row.FileRevision))
+            .ToList();
+    }
+
+    public async Task<IReadOnlyList<TrackedMediaFile>> FindFilesOfAssetsAsync(
+        IReadOnlyCollection<Guid> assetIds,
+        CancellationToken cancellationToken = default)
+    {
+        if (assetIds.Count == 0)
+        {
+            return [];
+        }
+
+        var rows = await dbContext.Assets
+            .AsNoTracking()
+            .Where(a => assetIds.Contains(a.Id))
+            .Select(a => new
+            {
+                a.Id, a.WorkId, a.State, a.FileRevision,
+                Version = a.Versions
+                    .Where(v => v.Id == a.PrimaryVersionId)
+                    .Select(v => new { v.FullPath, v.Origin })
+                    .FirstOrDefault(),
+                Units = a.UnitLinks.Select(l => l.UnitId).ToList(),
+            })
+            .ToListAsync(cancellationToken);
+
+        return rows
+            .Where(row => row.Version is not null)
+            .Select(row => new TrackedMediaFile(
+                row.Id, row.WorkId, row.State, row.Version!.FullPath, row.Version.Origin, row.Units, row.FileRevision))
+            .ToList();
+    }
+
     public async Task<MediaAssetDetail?> GetAsync(MediaAssetId id, CancellationToken cancellationToken = default)
     {
         var asset = await dbContext.Assets
@@ -146,7 +208,11 @@ public sealed class LibraryQuery(LibraryDbContext dbContext) : ILibraryQuery
 
     private static MediaAssetDetail BuildDetail(MediaAsset asset)
     {
+        // The one it plays first. The others stay listed: a playback session that began on a file which has
+        // since been replaced still has to find what it is playing.
         var versions = asset.Versions
+            .OrderByDescending(v => v.Id == asset.PrimaryVersionId)
+            .ThenBy(v => v.RetiredAt != null)
             .Select(v => new MediaVersionSummary(
                 new MediaVersionId(v.Id),
                 v.RelativePath,
@@ -158,7 +224,10 @@ public sealed class LibraryQuery(LibraryDbContext dbContext) : ILibraryQuery
                     .Select(ToStreamSummary)
                     .ToList(),
                 v.DurationSeconds,
-                v.Bitrate))
+                v.Bitrate,
+                v.Origin,
+                v.Edition,
+                v.RetiredAt is not null))
             .ToList();
 
         var targetIds = asset.TargetLinks.Select(l => l.TargetId).ToList();

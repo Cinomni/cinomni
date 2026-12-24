@@ -73,6 +73,7 @@ public static class MonitoringModule
 
         // An imported asset stops the targets it satisfies from being searched forever.
         services.AddScoped<IEventHandler<MediaAvailable>, MediaAvailableHandler>();
+        services.AddScoped<IEventHandler<LibraryFileAdopted>, LibraryFileAdoptedHandler>();
 
         // Consumes Decision's UpgradeAssessed → records on each target whether it is worth bettering.
         services.AddScoped<IEventHandler<UpgradeAssessed>, UpgradeAssessedHandler>();

@@ -25,6 +25,9 @@
          naming rules, so the pass belongs here; Library owns the rows and corrects them by command.
          Contracts-only and acyclic — the same shape as the shipped Subtitles→Library.Contracts pair. -->
     <ProjectReference Include="..\..\Library\Cinomni.Library.Contracts\Cinomni.Library.Contracts.csproj" />
+    <!-- Interface dep (→i): asking the providers what a file found on the disk is, and for the record of
+         the title once it is adopted. Contracts-only and acyclic: Metadata knows nothing about files. -->
+    <ProjectReference Include="..\..\Metadata\Cinomni.Metadata.Contracts\Cinomni.Metadata.Contracts.csproj" />
     <ProjectReference Include="..\..\..\Platform\Cinomni.Kernel\Cinomni.Kernel.csproj" />
     <ProjectReference Include="..\..\..\Platform\Cinomni.Operations\Cinomni.Operations.csproj" />
   </ItemGroup>

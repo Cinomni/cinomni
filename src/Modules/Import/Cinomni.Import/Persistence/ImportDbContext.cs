@@ -22,6 +22,14 @@ public sealed class ImportDbContext(DbContextOptions<ImportDbContext> options)
 
     public DbSet<ImportHistoryRecord> History => Set<ImportHistoryRecord>();
 
+    public DbSet<LibraryRoot> LibraryRoots => Set<LibraryRoot>();
+
+    public DbSet<LibraryScan> LibraryScans => Set<LibraryScan>();
+
+    public DbSet<LibraryFile> LibraryFiles => Set<LibraryFile>();
+
+    public DbSet<LibraryWork> LibraryWorks => Set<LibraryWork>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema(SchemaName);
@@ -76,5 +84,101 @@ public sealed class ImportDbContext(DbContextOptions<ImportDbContext> options)
         history.Property(x => x.ToState).HasConversion<string>().HasMaxLength(20);
         history.Property(x => x.Trigger).HasMaxLength(40);
         history.Property(x => x.Note).HasMaxLength(500);
+
+        ConfigureLibraryFolders(modelBuilder);
+    }
+
+    /// <summary>The folders the library keeps track of, their scans and what is known about each file.</summary>
+    private static void ConfigureLibraryFolders(ModelBuilder modelBuilder)
+    {
+        var root = modelBuilder.Entity<LibraryRoot>();
+        root.ToTable("library_roots");
+        root.HasKey(x => x.Id);
+        root.Property(x => x.Kind).HasConversion<string>().HasMaxLength(20);
+        root.Property(x => x.Name).HasMaxLength(LibraryRoot.NameMaxLength);
+        root.Property(x => x.Path).HasMaxLength(LibraryRoot.PathMaxLength);
+        root.HasIndex(x => x.Path).IsUnique().HasDatabaseName("ux_library_roots_path");
+        // One configured library: two hosts starting on one database must not each add it.
+        root.HasIndex(x => x.Kind)
+            .IsUnique()
+            .HasFilter("kind = 'Managed'")
+            .HasDatabaseName("ux_library_roots_managed");
+
+        var scan = modelBuilder.Entity<LibraryScan>();
+        scan.ToTable("library_scans");
+        scan.HasKey(x => x.Id);
+        scan.Property(x => x.Trigger).HasConversion<string>().HasMaxLength(20);
+        scan.Property(x => x.State).HasConversion<string>().HasMaxLength(20);
+        scan.Property(x => x.Phase).HasConversion<string>().HasMaxLength(20);
+        scan.Property(x => x.Cursor).HasMaxLength(LibraryFile.PathMaxLength);
+        scan.Property(x => x.Reason).HasMaxLength(LibraryScan.ReasonMaxLength);
+        scan.Property(x => x.Detail).HasMaxLength(LibraryScan.DetailMaxLength);
+        scan.Ignore(x => x.IsActive);
+        scan.HasOne<LibraryRoot>().WithMany().HasForeignKey(x => x.RootId).OnDelete(DeleteBehavior.Cascade);
+        // One active scan per folder, whoever asks: two requests that both saw none cannot both insert.
+        scan.HasIndex(x => x.RootId)
+            .IsUnique()
+            .HasFilter("state IN ('Queued', 'Running')")
+            .HasDatabaseName("ux_library_scans_active");
+        scan.HasIndex(x => new { x.RootId, x.CreatedAt }).HasDatabaseName("ix_library_scans_root_created");
+
+        var file = modelBuilder.Entity<LibraryFile>();
+        file.ToTable("library_files");
+        file.HasKey(x => x.Id);
+        file.Property(x => x.RelativePath).HasMaxLength(LibraryFile.PathMaxLength);
+        file.Property(x => x.PathKey).HasMaxLength(64);
+        file.Property(x => x.Fingerprint).HasMaxLength(LibraryFile.FingerprintMaxLength);
+        file.Property(x => x.Identity).HasMaxLength(LibraryFile.IdentityMaxLength);
+        file.Property(x => x.MediaInfoJson).HasColumnType("jsonb");
+        file.Property(x => x.Kind).HasConversion<string>().HasMaxLength(20);
+        file.Property(x => x.ParsedTitle).HasMaxLength(LibraryFile.TitleMaxLength);
+        file.Property(x => x.TitleKey).HasMaxLength(LibraryFile.TitleMaxLength);
+        file.Property(x => x.Edition).HasMaxLength(LibraryFile.EditionMaxLength);
+        file.Property(x => x.QualityJson).HasColumnType("jsonb");
+        file.Property(x => x.MatchSource).HasConversion<string>().HasMaxLength(20);
+        file.Property(x => x.Confidence).HasConversion<string>().HasMaxLength(20);
+        file.Property(x => x.MatchProvider).HasMaxLength(LibraryFile.ProviderMaxLength);
+        file.Property(x => x.MatchExternalId).HasMaxLength(LibraryFile.ExternalIdMaxLength);
+        file.Property(x => x.MatchTitle).HasMaxLength(LibraryFile.TitleMaxLength);
+        file.Property(x => x.CandidatesJson).HasColumnType("jsonb");
+        file.Property(x => x.State).HasConversion<string>().HasMaxLength(20);
+        file.Property(x => x.ReturnsTo).HasConversion<string>().HasMaxLength(20);
+        file.Property(x => x.Reason).HasMaxLength(LibraryFile.ReasonMaxLength);
+        file.Property(x => x.Detail).HasMaxLength(LibraryFile.DetailMaxLength);
+        file.Property(x => x.DuplicateKind).HasConversion<string>().HasMaxLength(20);
+        file.Property(x => x.Origin).HasConversion<string>().HasMaxLength(20);
+        file.Property(x => x.Version).IsConcurrencyToken();
+        file.HasOne<LibraryRoot>().WithMany().HasForeignKey(x => x.RootId).OnDelete(DeleteBehavior.Cascade);
+        file.HasIndex(x => new { x.RootId, x.PathKey }).IsUnique().HasDatabaseName("ux_library_files_root_path");
+        // One file behind an asset: what makes registering the same thing twice impossible.
+        file.HasIndex(x => x.AssetId)
+            .IsUnique()
+            .HasFilter("state = 'Registered'")
+            .HasDatabaseName("ux_library_files_registered_asset");
+        file.HasIndex(x => new { x.RootId, x.State }).HasDatabaseName("ix_library_files_root_state");
+        // Finding a moved file by its content, and a second name of a file by its inode.
+        file.HasIndex(x => x.Fingerprint).HasDatabaseName("ix_library_files_fingerprint");
+        file.HasIndex(x => x.Identity).HasDatabaseName("ix_library_files_identity");
+        // Files of one title, and copies of one work.
+        file.HasIndex(x => x.WorkId).HasDatabaseName("ix_library_files_work_id");
+        file.HasIndex(x => new { x.MatchProvider, x.MatchExternalId }).HasDatabaseName("ix_library_files_match");
+        file.HasIndex(x => x.NextAttemptAt)
+            .HasFilter("state = 'Adopting'")
+            .HasDatabaseName("ix_library_files_adopting");
+
+        var work = modelBuilder.Entity<LibraryWork>();
+        work.ToTable("library_works");
+        work.HasKey(x => x.Id);
+        work.Property(x => x.Key).HasMaxLength(LibraryWork.KeyMaxLength);
+        work.Property(x => x.Kind).HasConversion<string>().HasMaxLength(20);
+        work.Property(x => x.Provider).HasMaxLength(LibraryFile.ProviderMaxLength);
+        work.Property(x => x.ExternalId).HasMaxLength(LibraryFile.ExternalIdMaxLength);
+        work.Property(x => x.Title).HasMaxLength(LibraryFile.TitleMaxLength);
+        work.Property(x => x.Enrichment).HasConversion<string>().HasMaxLength(20);
+        work.HasIndex(x => x.Key).IsUnique().HasDatabaseName("ux_library_works_key");
+        work.HasIndex(x => x.WorkId).HasDatabaseName("ix_library_works_work_id");
+        work.HasIndex(x => x.NextAttemptAt)
+            .HasFilter("enrichment = 'Pending'")
+            .HasDatabaseName("ix_library_works_pending");
     }
 }

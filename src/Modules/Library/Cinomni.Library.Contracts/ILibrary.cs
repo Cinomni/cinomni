@@ -54,6 +54,29 @@ public sealed record RegisterMediaAssetRequest(
     long? Bitrate = null);
 
 /// <summary>
+/// The file behind an asset, as a scan of the disk found it. Unlike <see cref="RegisterMediaAssetRequest"/>
+/// it may arrive for an asset the library already has: the content changed, another copy took over, or a
+/// missing file is back.
+/// </summary>
+/// <param name="Revision">
+/// Counts what has happened to the file behind this asset. A request that is not newer than the last one
+/// applied changes nothing, which makes repeated and late deliveries harmless.
+/// </param>
+public sealed record AttachMediaFileRequest(
+    Guid AssetId,
+    Guid WorkId,
+    IReadOnlyList<Guid> UnitIds,
+    string FullPath,
+    long Size,
+    IReadOnlyList<MediaStreamInput> Streams,
+    int Revision,
+    MediaFileOrigin Origin,
+    ReleaseQuality? Quality = null,
+    string? Edition = null,
+    double? DurationSeconds = null,
+    long? Bitrate = null);
+
+/// <summary>
 /// Write surface of the Library module. Registration is idempotent: keyed by the asset id (minted by
 /// Import), a redelivered <c>MediaAvailable</c> reuses the existing asset rather than duplicating it.
 /// </summary>
@@ -95,6 +118,22 @@ public interface ILibraryCommands
         string fromPath,
         string toPath,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Points an asset at a file found on the disk, creating the asset when there is none and making it
+    /// playable again when there was. Any other live asset serving the same units is retired, exactly as
+    /// an import retires what it replaces. No file is touched.
+    /// </summary>
+    Task AttachMediaFileAsync(AttachMediaFileRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The disk no longer has the asset's file. The asset stays, with its streams, and is active again
+    /// when the file is attached again.
+    /// </summary>
+    Task MarkFileMissingAsync(Guid assetId, int revision, CancellationToken cancellationToken = default);
+
+    /// <summary>The asset's folder is no longer the library's concern: the asset leaves it for good.</summary>
+    Task ForgetFileAsync(Guid assetId, int revision, CancellationToken cancellationToken = default);
 }
 
 /// <summary>Read model of media assets, their versions and streams.</summary>
@@ -157,4 +196,19 @@ public interface ILibraryQuery
     /// before it lands in a title's folder: a folder another title already has files in is not shared.
     /// </summary>
     Task<IReadOnlyList<Guid>> FindActiveWorksUnderAsync(string directory, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// What the library holds at each of <paramref name="fullPaths"/>, whatever state it is in; a path it
+    /// has never held is simply absent. A live version answers before a retired one, and then the newest.
+    /// </summary>
+    Task<IReadOnlyList<TrackedMediaFile>> FindFilesAsync(
+        IReadOnlyCollection<string> fullPaths,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<TrackedMediaFile>>([]);
+
+    /// <summary>The file behind each of <paramref name="assetIds"/>, whatever state it is in.</summary>
+    Task<IReadOnlyList<TrackedMediaFile>> FindFilesOfAssetsAsync(
+        IReadOnlyCollection<Guid> assetIds,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<TrackedMediaFile>>([]);
 }

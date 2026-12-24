@@ -59,6 +59,10 @@ public static class ImportModule
         services.AddIntegrationEvent<ImportFailed>(ImportEventNames.ImportFailed);
         services.AddIntegrationEvent<MediaAvailable>(ImportEventNames.MediaAvailable);
         services.AddIntegrationEvent<MediaFileRelocated>(ImportEventNames.MediaFileRelocated);
+        services.AddIntegrationEvent<LibraryFileAdopted>(LibraryFolderEventNames.LibraryFileAdopted);
+        services.AddIntegrationEvent<LibraryFileReplaced>(LibraryFolderEventNames.LibraryFileReplaced);
+        services.AddIntegrationEvent<LibraryFileMissing>(LibraryFolderEventNames.LibraryFileMissing);
+        services.AddIntegrationEvent<LibraryFileForgotten>(LibraryFolderEventNames.LibraryFileForgotten);
 
         services.AddCommand<ProcessCompletedDownloadCommand>(ImportCommandNames.ProcessCompletedDownload);
         services.AddCommand<RetryImportJobCommand>(ImportCommandNames.RetryImportJob);

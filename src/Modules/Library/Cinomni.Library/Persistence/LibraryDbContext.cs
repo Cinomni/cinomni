@@ -1,3 +1,4 @@
+using Cinomni.Library.Contracts;
 using Microsoft.EntityFrameworkCore;
 
 namespace Cinomni.Library.Persistence;
@@ -32,6 +33,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
         asset.HasKey(x => x.Id);
         asset.Property(x => x.State).HasConversion<string>().HasMaxLength(20);
         asset.Property(x => x.Version).IsConcurrencyToken();
+        asset.Property(x => x.FileRevision).HasDefaultValue(0);
         asset.HasIndex(x => x.WorkId).HasDatabaseName("ix_media_assets_work_id");
         asset.HasMany(x => x.Versions).WithOne().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.Cascade);
         asset.HasMany(x => x.TargetLinks).WithOne().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.Cascade);
@@ -44,6 +46,13 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
         version.Property(x => x.FullPath).HasMaxLength(2048);
         version.Property(x => x.QualityJson).HasColumnType("jsonb");
         version.Property(x => x.ReleaseGroup).HasMaxLength(200);
+        // Every version registered before adopting existed was imported.
+        version.Property(x => x.Origin)
+            .HasConversion<string>()
+            .HasMaxLength(20)
+            .HasDefaultValue(MediaFileOrigin.Imported)
+            .HasSentinel(MediaFileOrigin.Imported);
+        version.Property(x => x.Edition).HasMaxLength(MediaVersion.EditionMaxLength);
         // One live version per file on disk (scan/dedup key). Retired versions are left out: an upgrade
         // lands on the very path the version it replaces names, and both rows have to be kept.
         version.HasIndex(x => x.FullPath)

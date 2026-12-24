@@ -263,6 +263,47 @@ public sealed class CatalogCommands(
         }, cancellationToken);
     }
 
+    /// <inheritdoc />
+    public async Task MarkUnitsUnavailableAsync(
+        Guid workId,
+        IReadOnlyList<Guid> unitIds,
+        CancellationToken cancellationToken = default)
+    {
+        var work = await dbContext.Works.FirstOrDefaultAsync(w => w.Id == workId, cancellationToken);
+        if (work is null || unitIds.Count == 0)
+        {
+            return;
+        }
+
+        var episodes = await dbContext.Episodes
+            .Where(e => e.WorkId == workId && unitIds.Contains(e.Id))
+            .ToListAsync(cancellationToken);
+
+        await unitOfWork.ExecuteAsync(async token =>
+        {
+            foreach (var episode in episodes)
+            {
+                episode.MarkUnavailable();
+            }
+
+            if (episodes.Count > 0)
+            {
+                await dbContext.SaveChangesAsync(token);
+
+                // Counted from the rows, as MarkEpisodeAvailableAsync does, so the rollup cannot drift.
+                work.AvailableEpisodeCount = await dbContext.Episodes
+                    .CountAsync(e => e.WorkId == work.Id && e.HasAsset, token);
+                work.HasAsset = work.AvailableEpisodeCount > 0;
+            }
+            else if (unitIds.Contains(workId))
+            {
+                work.HasAsset = false;
+            }
+
+            await dbContext.SaveChangesAsync(token);
+        }, cancellationToken);
+    }
+
     public async Task AttachMetadataSnapshotAsync(
         Guid workId,
         Guid snapshotId,

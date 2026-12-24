@@ -74,6 +74,17 @@ public interface ICatalogCommands
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Takes availability away from units the library can no longer play (⇠ Library's
+    /// <c>MediaAssetAvailabilityChanged</c>): the work itself for a film, episodes for a series, whose work
+    /// is then counted again. Publishes nothing: a file that went missing is not something to announce, and
+    /// Monitoring must not read it as a wish to have it downloaded. No-op for unknown units.
+    /// </summary>
+    Task MarkUnitsUnavailableAsync(
+        Guid workId,
+        IReadOnlyList<Guid> unitIds,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Enriches a work with a provider's metadata snapshot (⇠ Metadata's <c>MetadataRefreshed</c>): copies
     /// the neutral fields (including selected artwork) onto the work and records the snapshot id. The
     /// internal identity never changes. No-op if the work is unknown or the snapshot is

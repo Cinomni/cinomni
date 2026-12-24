@@ -100,6 +100,9 @@ public sealed class Episode
         return true;
     }
 
+    /// <summary>The library can no longer play it: its file is missing, or its folder was forgotten.</summary>
+    public void MarkUnavailable() => HasAsset = false;
+
     /// <summary>
     /// Copies a provider snapshot's descriptive fields onto this episode (the ACL), following
     /// <c>Work.ApplyMetadata</c>'s rule: a field is overwritten only when the snapshot supplies a value.

@@ -113,7 +113,14 @@ public sealed record MediaAvailable(
 /// </summary>
 /// <param name="FromPath">Where the file was, i.e. the path consumers still have stored.</param>
 /// <param name="ToPath">Where it is now.</param>
-public sealed record MediaFileRelocated(Guid AssetId, string FromPath, string ToPath) : DomainEvent
+/// <param name="Revision">
+/// Zero for a repair, which happens once per asset. A scan that finds a file somebody moved counts the
+/// moves of that asset instead, because a file can be moved again. Trailing optional: a row written
+/// before this existed is a repair.
+/// </param>
+public sealed record MediaFileRelocated(Guid AssetId, string FromPath, string ToPath, int Revision = 0) : DomainEvent
 {
-    public override string IdempotencyKey => $"media-file-relocated:{AssetId}";
+    public override string IdempotencyKey => Revision == 0
+        ? $"media-file-relocated:{AssetId}"
+        : $"media-file-relocated:{AssetId}:{Revision}";
 }
