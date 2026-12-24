@@ -102,6 +102,7 @@ public static class ImportModule
         services.AddScoped<ImportGoals>();
         services.AddScoped<ImportActions>();
         services.AddScoped<RegisteredContent>();
+        services.AddScoped<LibraryPathHolders>();
         services.AddScoped<ImportPolicy>();
         services.AddScoped<EpisodeFileParser>();
         services.AddScoped<TargetResolution>();

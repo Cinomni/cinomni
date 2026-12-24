@@ -9,7 +9,9 @@ using Cinomni.Import.Persistence;
 using Cinomni.Kernel.Identifiers;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Results;
+using Cinomni.Library.Contracts;
 using Cinomni.Library.Persistence;
+using Cinomni.Metadata.Contracts;
 using Cinomni.Monitoring.Contracts;
 using Cinomni.Monitoring.Messaging;
 using Cinomni.Notifications.Persistence;
@@ -115,6 +117,98 @@ internal static class LabActions
         return name;
     }
 
+    /// <summary>
+    /// The same for episodes of a series: what was asked for, and what came. More than one file is a pack,
+    /// a folder called <paramref name="release"/>.
+    /// </summary>
+    public static async Task FinishEpisodesAsync(
+        this LibraryLab lab, Guid workId, IReadOnlyList<Guid> units, string release, params string[] files)
+    {
+        var staging = new MediaTree(lab.PathOf("staging"));
+        foreach (var file in files)
+        {
+            staging.Video($"{release}/{file}");
+        }
+
+        var path = files.Length == 0 ? staging.Video(release) : staging.PathOf(release);
+        await lab.WithAsync<ICommandQueue>(queue => queue.EnqueueAsync(
+            new ProcessCompletedDownloadCommand(Uuid7.New(), Uuid7.New(), Uuid7.New(), workId, units[0], path, units),
+            idempotencyKey: $"process-completed-download:{release}"));
+        await lab.SettleAsync();
+    }
+
+    public static async Task<Guid> AddFilmAsync(this LibraryLab lab, string title, int year, string tmdbId) =>
+        await lab.AddWorkAsync(catalog =>
+            catalog.AddMovieAsync(title, year, [new ExternalId(MetadataProvider.Tmdb, tmdbId)], monitored: false));
+
+    /// <summary>Adds a series with the episodes its provider knows.</summary>
+    public static async Task<Guid> AddShowAsync(this LibraryLab lab, string title, int year, string tvdbId)
+    {
+        var workId = await lab.AddWorkAsync(catalog =>
+            catalog.AddSeriesAsync(title, year, [new ExternalId(MetadataProvider.Tvdb, tvdbId)], monitored: false));
+        await lab.WithAsync<IMetadataRefresh>(refresh => refresh.RefreshAsync(workId, lab.Shows.Name, tvdbId, MetadataMediaKind.Series));
+        await lab.SettleAsync();
+        return workId;
+    }
+
+    private static async Task<Guid> AddWorkAsync(this LibraryLab lab, Func<ICatalogCommands, Task<Result<WorkId>>> add)
+    {
+        var added = await lab.WithAsync(add);
+        Assert.True(added.IsSuccess);
+        await lab.SettleAsync();
+        return added.Value.Value;
+    }
+
+    public static Task<List<Episode>> EpisodesAsync(this LibraryLab lab, Guid workId) =>
+        lab.WithAsync<CatalogDbContext, List<Episode>>(database => database.Episodes.AsNoTracking()
+            .Where(episode => episode.WorkId == workId)
+            .OrderBy(episode => episode.SeasonNumber).ThenBy(episode => episode.Number)
+            .ToListAsync());
+
+    /// <summary>The file the library plays for a film or an episode, relative to Cinomni's own library, or null.</summary>
+    public static async Task<string?> PlayedForAsync(this LibraryLab lab, Guid unitId)
+    {
+        var asset = (await lab.AssetsAsync()).SingleOrDefault(candidate =>
+            candidate.State == MediaAssetState.Active && candidate.UnitLinks.Any(link => link.UnitId == unitId));
+        return asset is null
+            ? null
+            : Path.GetRelativePath(lab.Managed.Root, asset.CurrentVersion!.FullPath).Replace(Path.DirectorySeparatorChar, '/');
+    }
+
+    /// <summary>
+    /// The catalogue and the library say the same of every film and every episode: what is available has a
+    /// file that is there, and what is missing a file is what the library still waits for.
+    /// </summary>
+    public static async Task AssertCatalogueAgreesWithLibraryAsync(this LibraryLab lab)
+    {
+        var assets = await lab.AssetsAsync();
+        var played = UnitsOf(MediaAssetState.Active);
+        var awaited = UnitsOf(MediaAssetState.Missing).Except(played).ToHashSet();
+        Assert.All(
+            assets.Where(asset => asset.State == MediaAssetState.Active),
+            asset => Assert.True(File.Exists(asset.CurrentVersion!.FullPath), $"{asset.CurrentVersion.FullPath} plays and is not there."));
+
+        var works = await lab.WorksAsync();
+        foreach (var film in works.Where(work => work.Kind == WorkKind.Movie))
+        {
+            Assert.Equal(
+                (film.Title, played.Contains(film.Id), awaited.Contains(film.Id)),
+                (film.Title, film.HasAsset, film.MissingFileCount > 0));
+        }
+
+        foreach (var show in works.Where(work => work.Kind == WorkKind.Series))
+        {
+            var episodes = await lab.EpisodesAsync(show.Id);
+            Assert.All(episodes, episode => Assert.Equal(
+                (episode.Number, played.Contains(episode.Id), awaited.Contains(episode.Id)),
+                (episode.Number, episode.HasAsset, episode.FileMissing)));
+            Assert.Equal(episodes.Count(episode => episode.HasAsset), show.AvailableEpisodeCount);
+        }
+
+        HashSet<Guid> UnitsOf(MediaAssetState state) =>
+            [.. assets.Where(asset => asset.State == state).SelectMany(asset => asset.UnitLinks).Select(link => link.UnitId)];
+    }
+
     public static async Task RemoveWorkAsync(this LibraryLab lab, Guid workId, bool deleteFiles)
     {
         await lab.WithAsync<ICatalogCommands>(async catalog =>
@@ -188,6 +282,17 @@ internal static class LabActions
         Assert.Equal(0, await lab.WithAsync<DownloadsDbContext, int>(database => database.Tasks.CountAsync()));
         Assert.Equal(0, await lab.WithAsync<NotificationsDbContext, int>(database => database.Notifications.CountAsync()));
         await lab.AssertNothingBrokeAsync();
+    }
+
+    /// <summary>
+    /// Nobody looked for a release or downloaded one. Unlike <see cref="AssertNothingWasAcquiredAsync"/> it
+    /// allows for subtitles, which every import looks for.
+    /// </summary>
+    public static async Task AssertNothingWasDownloadedAsync(this LibraryLab lab, int goals = 0)
+    {
+        Assert.DoesNotContain(lab.Outside.All, call => !call.StartsWith("ISubtitleProvider.", StringComparison.Ordinal));
+        Assert.Equal(goals, await lab.WithAsync<AcquisitionDbContext, int>(database => database.Intents.CountAsync()));
+        Assert.Equal(0, await lab.WithAsync<DownloadsDbContext, int>(database => database.Tasks.CountAsync()));
     }
 
     /// <summary>No command and no event ended in an error, which a passing state could otherwise hide.</summary>

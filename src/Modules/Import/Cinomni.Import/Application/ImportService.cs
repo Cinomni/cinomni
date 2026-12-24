@@ -68,6 +68,7 @@ public sealed class ImportService(
     IManagedLibrary managedLibrary,
     ImportSurroundings surroundings,
     RegisteredContent registeredContent,
+    LibraryPathHolders holders,
     ImportGoals goals,
     IStorageGuard storage,
     TimeProvider clock,
@@ -521,7 +522,8 @@ public sealed class ImportService(
     /// with its work, the same tag every time, so a re-drive and a later upgrade find it again.
     /// <para>
     /// The same goes for a name taken by a file somebody put there by hand: it is not a copy of Cinomni's
-    /// to set aside, whatever title it is of, so this one lands beside it.
+    /// to set aside, whatever title it is of, so this one lands beside it. And for one taken by a file that
+    /// plays an episode this one does not hold, whatever its name says.
     /// </para>
     /// </summary>
     private async Task<(string? Path, string? Refusal)> TargetPathAsync(
@@ -538,27 +540,29 @@ public sealed class ImportService(
             return (null, null);
         }
 
-        var isTaken = await adopted.IsProtectedAsync(plain, cancellationToken);
-        if (!isTaken && !await FolderHeldByAnotherWorkAsync(plain, job, cancellationToken))
+        if (await WhyTakenAsync(plain) is not { } taken)
         {
             return (plain, null);
         }
 
         var tagged = Compose(LibraryOrganizer.OwnerTag(OwnerOf(job)));
-        if (tagged is not null
-            && !await FolderHeldByAnotherWorkAsync(tagged, job, cancellationToken)
-            && !await adopted.IsProtectedAsync(tagged, cancellationToken))
+        if (tagged is null || await WhyTakenAsync(tagged) is not null)
         {
-            logger.LogInformation(
-                "Import job {JobId} lands a file under a name of its own: its plain library path belongs to {Owner}.",
-                job.Id,
-                isTaken ? "a file that was already there" : "another title");
-            return (tagged, null);
+            return (null, taken);
         }
 
-        return (null, isTaken
-            ? "a file that Cinomni did not put there already has its library path"
-            : "its library folder already belongs to another title");
+        logger.LogInformation(
+            "Import job {JobId} lands a file under a name of its own, because {Reason}.", job.Id, taken);
+        return (tagged, null);
+
+        async Task<string?> WhyTakenAsync(string path) =>
+            await adopted.IsProtectedAsync(path, cancellationToken)
+                ? "a file that Cinomni did not put there already has its library path"
+            : await FolderHeldByAnotherWorkAsync(path, job, cancellationToken)
+                ? "its library folder already belongs to another title"
+            : await holders.IsHeldForSomethingElseAsync(path, job.WorkId, resolution.UnitIds, cancellationToken)
+                ? "a file that plays something else already has its library path"
+            : null;
 
         string? Compose(string? ownerTag) => kind == WorkKind.Series
             ? organizer.BuildEpisodePath(NamingOf(work!, resolution), file.Path, ownerTag)
@@ -672,8 +676,9 @@ public sealed class ImportService(
     /// A file this very job already landed is left alone: that is a re-drive finding its own work, and
     /// recycling it would file a perfectly good import in the bin — on top of the copy it replaced, which
     /// is how a relaunched import used to destroy the household's previous file. That holds whether the
-    /// landing was recorded or was interrupted before its row was written. A file another title owns is
-    /// never recycled either: it is not a copy of this one.
+    /// landing was recorded or was interrupted before its row was written. A file another title owns, or one
+    /// that also plays something this landing does not hold, is never recycled either: it is not a copy of
+    /// this one.
     /// </para>
     /// </summary>
     private async Task<(bool IsClear, FileOperation? SetAside)> TryRecycleExistingAsync(
@@ -695,6 +700,17 @@ public sealed class ImportService(
             {
                 logger.LogWarning(
                     "Import job {JobId} refused to replace a file that Cinomni did not put in the library.", job.Id);
+                return (false, null);
+            }
+
+            // Asked again, because analysing the download took a while and somebody can have said meanwhile
+            // that the file here is another episode.
+            if (!landedByThisJob
+                && fileSystem.FileExists(landing.TargetPath)
+                && await holders.IsHeldForSomethingElseAsync(landing.TargetPath, job.WorkId, landing.Match.UnitIds, cancellationToken))
+            {
+                logger.LogWarning(
+                    "Import job {JobId} refused to replace a file that something else is played from.", job.Id);
                 return (false, null);
             }
 
