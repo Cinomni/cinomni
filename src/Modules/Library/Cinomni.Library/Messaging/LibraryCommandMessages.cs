@@ -21,7 +21,8 @@ public static class LibraryCommandNames
 /// idempotent again in the handler: the update matches on the old path, so a second delivery finds
 /// the row already correct and writes nothing.
 /// </summary>
-public sealed record RelocateAssetFileCommand(Guid AssetId, string FromPath, string ToPath) : ICommand;
+/// <param name="Revision">The event's place among the reports about this asset's file; zero for a repair, which has none.</param>
+public sealed record RelocateAssetFileCommand(Guid AssetId, string FromPath, string ToPath, int Revision = 0) : ICommand;
 
 /// <summary>
 /// Adds an external subtitle track to an asset — enqueued by Subtitles' <c>SubtitleAvailable</c>

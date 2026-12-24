@@ -332,6 +332,7 @@ public sealed class LibraryService(
         Guid assetId,
         string fromPath,
         string toPath,
+        int revision = 0,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(toPath))
@@ -342,12 +343,10 @@ public sealed class LibraryService(
         // Matched on the old path: the asset may carry more than one version, and only the one that
         // named the moved file is the one that moved. A redelivery finds nothing to match — the row
         // already says toPath — and writes nothing, which is what makes the command safe to repeat.
-        var versions = await dbContext.Assets
-            .Where(a => a.Id == assetId)
-            .SelectMany(a => a.Versions)
-            .Where(v => v.FullPath == fromPath)
-            .ToListAsync(cancellationToken);
-        if (versions.Count == 0)
+        var asset = await dbContext.Assets.Include(a => a.Versions).FirstOrDefaultAsync(a => a.Id == assetId, cancellationToken);
+        var versions = asset?.Versions.Where(v => v.FullPath == fromPath).ToList() ?? [];
+        var isNews = asset?.AcceptFileRevision(revision) == true;
+        if (versions.Count == 0 && !isNews)
         {
             return;
         }

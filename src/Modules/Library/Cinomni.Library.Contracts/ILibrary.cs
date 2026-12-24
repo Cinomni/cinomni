@@ -113,10 +113,12 @@ public interface ILibraryCommands
     /// applied blindly, so a redelivery after the row is already correct changes nothing, and a
     /// version pointing somewhere else entirely is left alone.
     /// </summary>
+    /// <param name="revision">Counted like any other report about the asset's file when a scan made it; zero for a repair.</param>
     Task RelocateAssetFileAsync(
         Guid assetId,
         string fromPath,
         string toPath,
+        int revision = 0,
         CancellationToken cancellationToken = default);
 
     /// <summary>

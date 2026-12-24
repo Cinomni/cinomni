@@ -204,6 +204,79 @@ public sealed class ConfiguredLibraryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_library_that_was_moved_with_its_files_is_still_the_same_library()
+    {
+        var job = await DownloadAsync();
+        var managed = await _lab.ManagedFolderAsync();
+        _lab.Clock.Advance(TimeSpan.FromMinutes(10));
+        await _lab.ScanAsync(managed);
+        var file = Assert.Single(await _lab.FilesAsync(managed));
+
+        var library = _lab.PathOf("another disk");
+        Directory.Move(_lab.Managed.Root, library);
+        await _lab.RestartAsync(library);
+        await _lab.ScanAsync(managed);
+
+        var moved = Assert.Single(await _lab.FilesAsync(managed));
+        Assert.Equal((file.Id, file.AssetId, file.RelativePath, LibraryFileState.Registered), (moved.Id, moved.AssetId, moved.RelativePath, moved.State));
+        var asset = await _lab.AssetAsync(job.AssetId!.Value);
+        Assert.Equal(
+            (MediaAssetState.Active, Path.Combine(library, file.RelativePath), MediaFileOrigin.Imported),
+            (asset.State, asset.CurrentVersion!.FullPath, asset.CurrentVersion.Origin));
+        Assert.Equal(_before, Photograph());
+    }
+
+    [Fact]
+    public async Task A_library_that_was_copied_plays_the_old_files_until_they_are_gone_and_can_move_back()
+    {
+        var job = await DownloadAsync();
+        var managed = await _lab.ManagedFolderAsync();
+        _lab.Clock.Advance(TimeSpan.FromMinutes(10));
+        await _lab.ScanAsync(managed);
+        var name = Assert.Single(await _lab.FilesAsync(managed)).RelativePath;
+        var library = _lab.PathOf("another disk");
+        var (before, after) = (Path.Combine(_lab.Managed.Root, name), Path.Combine(library, name));
+
+        // A copy that did not keep the dates, with the old one still there.
+        Directory.CreateDirectory(Path.GetDirectoryName(after)!);
+        File.Copy(before, after);
+        File.SetLastWriteTimeUtc(after, DateTime.UtcNow.AddDays(-3));
+        await _lab.RestartAsync(library);
+        await _lab.ScanAsync(managed);
+        Assert.Equal(before, await PlayedFromAsync(job));
+
+        File.Move(before, _lab.PathOf("kept elsewhere"));
+        await _lab.ScanAsync(managed);
+        Assert.Equal(after, await PlayedFromAsync(job));
+
+        // Once corrected there is nothing more to say about it.
+        var settled = await _lab.AssetAsync(job.AssetId!.Value);
+        await _lab.ScanAsync(managed);
+        Assert.Equal(settled.FileRevision, (await _lab.AssetAsync(job.AssetId!.Value)).FileRevision);
+
+        File.Move(after, before);
+        await _lab.RestartAsync(_lab.Managed.Root);
+        await _lab.ScanAsync(managed);
+        Assert.Equal(before, await PlayedFromAsync(job));
+    }
+
+    [Fact]
+    public async Task What_was_imported_since_the_last_scan_moves_with_the_library_too()
+    {
+        var job = await DownloadAsync();
+        var library = _lab.PathOf("another disk");
+        Directory.Move(_lab.Managed.Root, library);
+        await _lab.RestartAsync(library);
+        var managed = await _lab.ManagedFolderAsync();
+        _lab.Clock.Advance(TimeSpan.FromMinutes(10));
+        await _lab.ScanAsync(managed);
+
+        var file = Assert.Single(await _lab.FilesAsync(managed));
+        Assert.Equal((LibraryFileState.Registered, job.AssetId, LibraryFileOrigin.Imported), (file.State, file.AssetId, file.Origin));
+        Assert.Equal(Path.Combine(library, file.RelativePath), await PlayedFromAsync(job));
+    }
+
+    [Fact]
     public async Task A_folder_adopted_while_another_process_takes_it_for_its_library_ends_as_one_of_the_two()
     {
         for (var round = 0; round < 25; round++)
@@ -270,6 +343,13 @@ public sealed class ConfiguredLibraryTests : IAsyncLifetime
     }
 
     // -- helpers ----------------------------------------------------------------------------------
+
+    private async Task<string> PlayedFromAsync(ImportJob job)
+    {
+        var asset = await _lab.AssetAsync(job.AssetId!.Value);
+        Assert.Equal(MediaAssetState.Active, asset.State);
+        return asset.CurrentVersion!.FullPath;
+    }
 
     /// <summary>The folder that was adopted, its own date included.</summary>
     private IReadOnlyList<string> Photograph() =>

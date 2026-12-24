@@ -43,6 +43,15 @@ public sealed class LibraryFileEvents(IEventBus eventBus)
                 file.Origin),
             cancellationToken);
 
+    /// <summary>
+    /// The file is the same and so is its place in the folder, and it is the folder that moved: everything
+    /// known about the file still holds, and only the path of it, and of the subtitles beside it, is corrected.
+    /// </summary>
+    public Task RelocatedAsync(LibraryRoot root, LibraryFile file, string fromPath, CancellationToken cancellationToken) =>
+        eventBus.PublishAsync(
+            new MediaFileRelocated(file.AssetId, fromPath, root.FullPathOf(file.RelativePath), file.NextAssetRevision()),
+            cancellationToken);
+
     public Task MissingAsync(LibraryRoot root, LibraryFile file, CancellationToken cancellationToken) =>
         eventBus.PublishAsync(
             new LibraryFileMissing(file.AssetId, file.WorkId!.Value, root.FullPathOf(file.RelativePath), file.NextAssetRevision()),

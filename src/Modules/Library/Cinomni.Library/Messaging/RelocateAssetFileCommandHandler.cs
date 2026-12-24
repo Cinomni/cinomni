@@ -12,7 +12,7 @@ public sealed class RelocateAssetFileCommandHandler(ILibraryCommands commands)
         RelocateAssetFileCommand command,
         CancellationToken cancellationToken = default)
     {
-        await commands.RelocateAssetFileAsync(command.AssetId, command.FromPath, command.ToPath, cancellationToken);
+        await commands.RelocateAssetFileAsync(command.AssetId, command.FromPath, command.ToPath, command.Revision, cancellationToken);
         return Result.Success();
     }
 }

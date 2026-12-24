@@ -55,10 +55,16 @@ public sealed class LibraryFinding(LibraryEntry entry, string fullPath, FindingK
     public bool IsMoved { get; set; }
 
     /// <summary>What the library holds at this path.</summary>
-    public TrackedMediaFile? Held { get; init; }
+    public TrackedMediaFile? Held { get; set; }
 
     /// <summary>What the library holds for the row's own asset.</summary>
     public TrackedMediaFile? Asset { get; init; }
+
+    /// <summary>
+    /// The path the library still plays the file from, when nothing is there any more: the folder itself was
+    /// moved, and the file came along. Null when the library has it right.
+    /// </summary>
+    public string? LeftBehindAt { get; set; }
 
     public LibraryPathReading? Name { get; set; }
 

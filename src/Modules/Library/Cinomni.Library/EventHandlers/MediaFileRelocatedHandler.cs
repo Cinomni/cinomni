@@ -22,7 +22,7 @@ public sealed class MediaFileRelocatedHandler(ICommandQueue commandQueue) : IEve
 {
     public async Task HandleAsync(MediaFileRelocated domainEvent, CancellationToken cancellationToken = default) =>
         await commandQueue.EnqueueAsync(
-            new RelocateAssetFileCommand(domainEvent.AssetId, domainEvent.FromPath, domainEvent.ToPath),
+            new RelocateAssetFileCommand(domainEvent.AssetId, domainEvent.FromPath, domainEvent.ToPath, domainEvent.Revision),
             idempotencyKey: domainEvent.Revision == 0
                 ? $"relocate-asset-file:{domainEvent.AssetId}"
                 : $"relocate-asset-file:{domainEvent.AssetId}:{domainEvent.Revision}",

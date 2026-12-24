@@ -176,11 +176,13 @@ public sealed class LibraryScanBatch(
             }
 
             var isMoved = row is not null && row.PathKey != keys[index];
+            var assetOfRow = row is null ? null : assets.GetValueOrDefault(row.AssetId);
             findings.Add(new LibraryFinding(entry, path, KindOf(root, entry, row, asset, landing.Contains(path), now), row)
             {
                 IsMoved = isMoved,
                 Held = asset,
-                Asset = row is null ? null : assets.GetValueOrDefault(row.AssetId),
+                Asset = assetOfRow,
+                LeftBehindAt = isMoved || assetOfRow is null ? null : LeftBehindAt(row!, assetOfRow, path),
             });
         }
 
@@ -260,6 +262,17 @@ public sealed class LibraryScanBatch(
             && sight.Identity == number);
     }
 
+    /// <summary>
+    /// Where the library still looks for a file it plays, when that is not <paramref name="path"/> and
+    /// nothing is there. A folder that was copied, and not moved, still has its files in both places, and the
+    /// library goes on playing the ones it knows until they are gone.
+    /// </summary>
+    private string? LeftBehindAt(LibraryFile row, TrackedMediaFile asset, string path) =>
+        row.State == LibraryFileState.Registered && IsPlaying(asset) && asset.FileRevision >= row.AssetRevision
+        && asset.FullPath != path && reader.LookAtFile(asset.FullPath).Status == LibraryFileStatus.Gone
+            ? asset.FullPath
+            : null;
+
     private bool IsGone(LibraryRoot root, LibraryFile file) =>
         reader.LookAtFile(root.FullPathOf(file.RelativePath)).Status == LibraryFileStatus.Gone;
 
@@ -305,6 +318,7 @@ public sealed class LibraryScanBatch(
         }
 
         await FindMovedByContentAsync(root, findings, cancellationToken);
+        await FindImportedBeforeTheMoveAsync(root, findings, cancellationToken);
         return true;
     }
 
@@ -320,7 +334,10 @@ public sealed class LibraryScanBatch(
         }
 
         var row = finding.Row;
-        var isKnown = row?.MediaInfoJson is not null && !LibraryReasons.NeedsProbe(row.Reason);
+        // One the library plays needs no analysis of its own to be known: Cinomni imported it, and only its
+        // content says whether it is still that file. A copy of the library can have changed every date in it.
+        var isKnown = row is not null && !LibraryReasons.NeedsProbe(row.Reason)
+            && (row.MediaInfoJson is not null || row.State == LibraryFileState.Registered);
         finding.Inspection = await inspector.InspectAsync(finding.FullPath, isKnown ? row!.Fingerprint : null, cancellationToken);
     }
 
@@ -359,6 +376,45 @@ public sealed class LibraryScanBatch(
             finding.Row = row;
             finding.IsMoved = true;
             finding.Kind = row.State == LibraryFileState.Missing ? FindingKind.Returned : FindingKind.Unchanged;
+        }
+    }
+
+    /// <summary>
+    /// A new file of the library that an import put in the same place of the folder the library was in before,
+    /// and that no scan had met there: it is that import's file, and not another copy of its title.
+    /// </summary>
+    private async Task FindImportedBeforeTheMoveAsync(LibraryRoot root, List<LibraryFinding> findings, CancellationToken cancellationToken)
+    {
+        var fresh = root.Kind != LibraryRootKind.Managed
+            ? []
+            : findings.Where(finding => finding is { Kind: FindingKind.New, Inspection.Fingerprint: not null }).ToList();
+        if (fresh.Count == 0)
+        {
+            return;
+        }
+
+        var prints = fresh.Select(finding => finding.Inspection!.Fingerprint).ToList();
+        var imported = await dbContext.Matches.AsNoTracking()
+            .Where(match => match.State == ImportFileMatchState.Registered && prints.Contains(match.Hash))
+            .Select(match => new { match.AssetId, match.Hash })
+            .ToListAsync(cancellationToken);
+        var assets = imported.Count == 0
+            ? []
+            : (await library.FindFilesOfAssetsAsync([.. imported.Select(match => match.AssetId)], cancellationToken)).ToDictionary(asset => asset.AssetId);
+        var byContent = imported.ToLookup(match => match.Hash!, match => assets.GetValueOrDefault(match.AssetId));
+        foreach (var finding in fresh)
+        {
+            var place = finding.FullPath[root.Path.Length..];
+            var asset = byContent[finding.Inspection!.Fingerprint!].FirstOrDefault(asset => asset is not null
+                && IsPlaying(asset)
+                && asset.FullPath.EndsWith(place, StringComparison.Ordinal)
+                && reader.LookAtFile(asset.FullPath).Status == LibraryFileStatus.Gone);
+            if (asset is not null)
+            {
+                finding.Kind = FindingKind.Recognised;
+                finding.Held = asset;
+                finding.LeftBehindAt = asset.FullPath;
+            }
         }
     }
 
@@ -414,6 +470,11 @@ public sealed class LibraryScanBatch(
                 break;
             case FindingKind.Recognised:
                 await RecogniseAsync(session, file, finding, now, cancellationToken);
+                if (finding.LeftBehindAt is { } before)
+                {
+                    await events.RelocatedAsync(root, file, before, cancellationToken);
+                }
+
                 break;
             case FindingKind.New:
                 Observe(file, finding, now);
@@ -514,6 +575,9 @@ public sealed class LibraryScanBatch(
 
         /// <summary>The library believes this file is gone, and here it is.</summary>
         BelievedMissing,
+
+        /// <summary>The library looks for this file where its folder was before.</summary>
+        LeftBehind,
     }
 
     private static AssetStanding StandingOf(LibraryFinding finding) => finding.Asset switch
@@ -524,6 +588,7 @@ public sealed class LibraryScanBatch(
         { State: MediaAssetState.Upgraded } => AssetStanding.Replaced,
         { State: MediaAssetState.Removed } => AssetStanding.Removed,
         { State: MediaAssetState.Missing } => AssetStanding.BelievedMissing,
+        _ when finding.LeftBehindAt is not null => AssetStanding.LeftBehind,
         _ => AssetStanding.InUse,
     };
 
@@ -549,6 +614,9 @@ public sealed class LibraryScanBatch(
                         break;
                     case AssetStanding.BelievedMissing:
                         await events.ReplacedAsync(root, file, cancellationToken);
+                        break;
+                    case AssetStanding.LeftBehind:
+                        await events.RelocatedAsync(root, file, finding.LeftBehindAt!, cancellationToken);
                         break;
                     default:
                         if (finding.IsMoved)
@@ -584,6 +652,10 @@ public sealed class LibraryScanBatch(
             case LibraryFileState.Registered when !inspection.IsSameContent:
                 file.Register(file.WorkId!.Value, file.UnitIds);
                 await events.ReplacedAsync(root, file, cancellationToken);
+                break;
+            case LibraryFileState.Registered when finding.LeftBehindAt is { } before:
+                // Copying it to its new place changed its date and nothing else.
+                await events.RelocatedAsync(root, file, before, cancellationToken);
                 break;
             case LibraryFileState.Failed or LibraryFileState.Duplicate:
                 await identification.SettleAsync(session, file, finding, cancellationToken);
