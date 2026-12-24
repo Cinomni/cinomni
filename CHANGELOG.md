@@ -10,127 +10,87 @@ under the rules in *Versioning* below.
 
 ## Unreleased
 
-**Household accounts and access:**
-
-- A title hidden from an account now reads as missing everywhere: playback progress, sessions, watch
-  states and the rest answer exactly as they do for an id that does not exist. A test fails the build
-  when a route that takes a work does not go through the access service.
-- Administrators can set a temporary password or clear the second factor of another account (including
-  another administrator, never their own). Both end every session, force a password change and tell the
-  member at next sign-in. `identity reset-password` and `identity reset-two-factor` do the same from the
-  command line when the only administrator is locked out; DEPLOYMENT.md replaces the hand-written SQL.
-- Disabling an account ends its sessions and playback at once; enabling it does not revive them.
-- Members can list their own sessions (browser and system family only, no address), sign one out, or
-  sign out all others. Administrators can sign an account out everywhere.
-- Requests: the open-request limit holds under concurrent submissions, approve and reject have one winner,
-  asking twice for the same title is harmless, and a duplicate never says who asked. Members are told in
-  their own inbox how their request came out.
-- The web app has the matching screens: Reset password, Reset two-step sign-in and Sign out everywhere
-  on each account in Users (the temporary password is shown once), a screen that asks a recovered
-  account for a new password before anything else, Your account lists where you are signed in, and
-  each request tells its member where it stands. Signing out returns the browser to the front page for
-  the next account. The temporary password stays on screen until Done, a member whose session an
-  administrator ended is told so on the sign-in screen, and Reset two-step sign-in is only offered for
-  accounts that use it. A password and a two-step reset made before the member signs in are told together.
-
-**Fixes found by the browser journeys:**
-
-- Stopping the server while a browser is open no longer waits out the full shutdown timeout and then gets
-  killed: the live-update stream of each open page now ends when the application is stopping.
-- The title actions menu no longer runs past the right edge of a phone-sized screen.
-- After a member changes their own password, Your account stops listing the sessions that ended with it.
-- A dialog whose first field takes focus as it opens (Add user, the library folder dialogs, and others) now gives
-  focus back to the button that opened it when it closes, instead of dropping it on the page.
-- A search for a title while the metadata provider is down now says which provider did not answer (and that
-  nothing was changed) instead of reading as "no results". A provider that stays quiet while another answers
-  does not turn the answer into a failure.
-- A dialog opened from inside another (discarding an import, calling off an attempt) is the only one that
-  answers Escape and Tab; Escape used to close the one underneath as well.
-- Imports lists its state and what happens next without scrolling the table sideways, Wanted names the
-  series an episode belongs to, and an indexer that failed a search is described in words rather than by its
-  code.
-
-**Upgrade notes (household accounts):**
-
-- New migrations in Identity (recovery and session label columns), Notifications (recipient column) and
-  Requests (version token; no schema change). They run on first start and change no existing row.
-- On first start after the upgrade, resume points written before they recorded their title are stamped with it, so members' older progress shows again.
-- `identity reset-password --password-stdin` now refuses an empty standard input instead of setting a password nobody sees.
-- `relativePath` of a media version is now `null` for members; administrators still receive it.
-- `GET /api/metadata/search` now requires the right to request.
-- Signed-in sessions are not affected, but accounts reset by an administrator must change their password
-  before using anything else.
-
-**Upgrade notes:**
+### Upgrade notes
 
 - **The image moved to Ubuntu 26.04 and FFmpeg 8.0.1.** Every encoder, decoder and filter comes from the
   new FFmpeg, and the GPU drivers in the `-hwaccel` image are 26.04's. After pulling the new image, open
   the Console and press *Run hardware test* (or restart), so the hardware the server uses is the hardware
   the new build actually passed. The GPU results recorded in DEPLOYMENT.md section 9 were measured on the
   24.04 image and have not been repeated on this one.
-- With `docker-compose.nvidia.yml`, the container now also asks the NVIDIA toolkit for the `graphics`
-  capability, which brings the driver's Vulkan implementation; recreate the container so it applies.
-- The runtime image grows from about 1.07 GB to about 1.40 GB: most of it is Mesa's Vulkan drivers.
-
-- Playback adds a column to `playback.picture_areas` (when a viewer first played a file nobody had
-  looked at yet). The migration runs on the first start and changes no existing row.
-
-- Prepared copies are kept under `/data/prepared` (`Playback:PreparedRoot`). With the packaged
-  `docker-compose.yml` that is inside the data mount, next to the library, and the image creates it. A
-  compose file of your own needs `Playback__PreparedRoot` only if you want them somewhere else; start-up
-  refuses a path that overlaps the library, the download staging area, the transcode root or the
-  backups.
-
-- This build adds `operations.admin_audit`, `operations.backup_verification` and `operations.setup_decision`,
-  and a column recording who started a backup. The migration runs on the first start and changes no existing
-  row. The activity log keeps 365 days by default (`retention.operations.auditRetention`); the setting history
-  that was kept for ever now ages out on the same window.
 - Free space is now measured on the volume each folder is really on, and reported low below **Free space
   floor** (default 5 GiB, the same figure readiness used). A backup refuses to start below it, with the
   reason `backup.storage_low`, and **downloads and imports wait** below it. An installation that has been
   running with less than that free on its media disk will find its downloads paused after the upgrade: free
   space, or lower the floor in Settings → Storage. A new conversion is refused below it too.
 
-- Acquisition, Downloads and Import each add columns, and Downloads and Import a small table each. The
-  migrations run on the first start and change no existing row. A failure recorded before the upgrade keeps
-  counting as the release's fault, which is what it meant.
+- With `docker-compose.nvidia.yml`, the container now also asks the NVIDIA toolkit for the `graphics`
+  capability, which brings the driver's Vulkan implementation; recreate the container so it applies.
+- The runtime image grows from about 1.07 GB to about 1.40 GB: most of it is Mesa's Vulkan drivers.
+- Prepared copies are kept under `/data/prepared` (`Playback:PreparedRoot`). With the packaged
+  `docker-compose.yml` that is inside the data mount, next to the library, and the image creates it. A
+  compose file of your own needs `Playback__PreparedRoot` only if you want them somewhere else; start-up
+  refuses a path that overlaps the library, the download staging area, the transcode root or the
+  backups.
+
+- `identity reset-password --password-stdin` now refuses an empty standard input instead of setting a password nobody sees.
+- `relativePath` of a media version is now `null` for members; administrators still receive it.
+- `GET /api/metadata/search` now requires the right to request.
+- Signed-in sessions are not affected, but accounts reset by an administrator must change their password
+  before using anything else.
 - An import that was waiting for an administrator after five restarts stays as it is. One that was still
   pending is tried again with the first round after the start, and from then on by itself.
 
+- On first start after the upgrade, resume points written before they recorded their title are stamped with it, so members' older progress shows again.
+- **The library is compared with the disk once a day.** The first comparison starts within minutes of the
+  upgrade. A file that was deleted by hand is then shown as missing instead of failing when somebody plays
+  it, and a video that was put there by hand is listed for review. Nothing on the disk is moved, renamed or
+  deleted by it. *Library folder scan* (Console → Settings → Import, `Import:LibraryFolders:ScanInterval`)
+  changes how often it runs, and zero turns it off. A scan that could not run because the folder was not
+  there yet (a disk that was not mounted at boot) is tried again within fifteen minutes.
+
+- New migrations in Identity (recovery and session label columns), Notifications (recipient column) and
+  Requests (version token; no schema change). They run on first start and change no existing row.
+- Playback adds a column to `playback.picture_areas` (when a viewer first played a file nobody had
+  looked at yet). The migration runs on the first start and changes no existing row.
+- This build adds `operations.admin_audit`, `operations.backup_verification` and `operations.setup_decision`,
+  and a column recording who started a backup. The migration runs on the first start and changes no existing
+  row. The activity log keeps 365 days by default (`retention.operations.auditRetention`); the setting history
+  that was kept for ever now ages out on the same window.
+- Acquisition, Downloads and Import each add columns, and Downloads and Import a small table each. The
+  migrations run on the first start and change no existing row. A failure recorded before the upgrade keeps
+  counting as the release's fault, which is what it meant.
+- Import adds three tables (`import.library_roots`, `import.library_scans`, `import.library_files`) and
+  Library adds columns to its assets and versions. The migrations run on the first start; every file
+  already in the library is recorded as imported by Cinomni, which is what it was.
+
 ### Added
 
-- **Watched state you can trust, and the next episode.** A finished title watched again and left half
-  way is resumable again and shows in Continue watching, without losing how many times you finished it;
-  a finished title starts from the beginning. You can mark a film, an episode or a season as watched or
-  unwatched, and the server decides what is resumable. The next episode follows what you watched
-  (skipping episodes the same file covers, and specials only follow specials), `GET
-  /api/playback/next-after/{assetId}` answers what comes after a file, and Continue watching names the
-  episode and carries a finished series to its next one. A watch history lists what you watched, with
-  removal. Audio and subtitle choices travel between episodes by language, subtitles off is remembered,
-  and your defaults (audio language, subtitles, autoplay) are saved per account. A late progress report
-  from an older session no longer moves a newer position back, and a file missing from disk is reported
-  as such before any session or conversion starts. Playback adds columns to `playback.playback_progress`
-  and two small tables; the migration runs on the first start and changes no existing row.
+**A library you already have**
 
-- **Everyday viewing in the player and the pages around it.** At the end of an episode a card offers the
-  next one with a ten-second countdown, **Play now** and **Cancel**; cancelling means it never starts by
-  itself for that episode, and starting it afterwards opens it exactly once. A film or the last episode
-  gets an honest end with **Play again**. Series have previous and next episode buttons (**P**, **N**) and a
-  **Next episode** button in the last minute and a half. The position is also sent when a seek settles,
-  when the tab goes to the background and when the page is left, so a closed tab loses nothing; reports are
-  numbered so a late one cannot undo a newer one. A dropped connection, a restarted server or a closed
-  session shows **Reconnecting…** and resumes at the same place with the same tracks, with bounded, spread
-  waits and an immediate try when the network returns; only then does the failure screen with **Retry**
-  appear. The server's `previous-before` answer (`GET /api/playback/previous-before/{assetId}`) feeds the
-  previous button. A 4K video held to a lower height says so in one dismissible line.
-- **Marking, starting over and history in the interface.** Every account can mark a film, an episode or a
-  season watched or unwatched, start a title from the beginning (**Start from the beginning** next to
-  **Resume**), and see **Play again** and a **Watched** tick where it applies; Continue watching tiles
-  show **S02E03 · Resume at 12:10** or **Next: S02E04**. **Your account → Playback** holds the audio
-  language, subtitles and autoplay defaults; **Watch history** lists and removes entries. The quality
-  picked in the player is remembered on that device, per account.
-- **The library keeps its view in the address.** Search, kind, availability, genre, collection and sort
-  are in the URL; Back and reload bring them back with the pages loaded and the scroll position.
+- **A library you already have can be adopted where it is.** An administrator names a folder of films and
+  series; Cinomni reads it, says what it believes each file is, and adds to the library what is accepted.
+  The folder is only ever read: nothing in it is moved, renamed, changed or deleted, not when a title is
+  removed with its files, not by an upgrade and not by a path repair, so it can be mounted read-only.
+  Adopting something never starts a search or a download.
+  - A file is accepted without a question only for a provider id in its name or `.nfo`, or for its exact
+    title and year. Everything else waits for a person, with the reason and what it might be. What a person
+    decides is kept by every later scan. Films can be adopted by their file name when no metadata provider
+    is configured; series need one (TVmaze needs no key).
+  - A second copy or another edition is listed beside the one that plays, and can take its place. Links are
+    not counted as copies.
+  - A later scan only opens what is new or changed, follows files that were renamed or moved, and carries on
+    where it was if it is interrupted.
+  - The page is **Console → Library folders**: add a folder (the ones under `/media` are suggested), watch
+    the scan, correct what a file was taken for with a search, add the files, and confirm a mass
+    disappearance. A title whose file is missing says so and what to do. The optional
+    `docker-compose.media.yml` overlay mounts `CINOMNI_MEDIA_DIR` read-only at `/media` in the application
+    container only; [the guide](docs/administration/adopt-an-existing-library.md) walks through it.
+- **A file that disappears is shown as missing, and comes back by itself with everybody's progress.** It is
+  not downloaded again. When a folder cannot be read, or many files are gone at once, nothing is marked
+  until an administrator says it is true: an unmounted disk does not empty the library.
+
+**Setting up and running the installation**
+
 - **The System page is the operator's summary.** It opens with the first-run checklist while something is left
   (with **I only want to play my own media**, which leaves the acquisition steps out), then readiness with a
   line of cause and next action for anything not healthy, storage with free space and what Cinomni holds (and a
@@ -138,6 +98,61 @@ under the rules in *Versioning* below.
   **Check this set**, what is not covered), pending work, the version with the steps to upgrade by hand, and a
   diagnostic export that shows the whole file before it is saved. A new **Activity** page lists the activity log.
   An administrator who opens Home with an empty library is pointed to the checklist.
+- **Playback-only stack.** `docker-compose.playback-only.yml` starts only PostgreSQL and the application, with no
+  sidecar, indexer egress guard or FlareSolverr; `docker-compose.yml` is unchanged. Compose still needs some text
+  for `CINOMNI_TORRENT_EGRESS` and `CINOMNI_SIDECAR_CONTROL_TOKEN` (it reads every file before merging them), so
+  the overlay is documented with `none` and any text for them.
+- **`scripts/init-env.sh` writes the first `.env`.** It generates the database password, the sidecar token and the
+  secret key, records the account the containers run as, creates the data folders, asks (or takes a flag) for
+  playback only or acquisition and for the egress decision, never overwrites an existing file and writes it
+  readable by its owner only. Tested in CI by `tests/scripts/init-env-tests.sh`.
+- **A storage report, with the numbers that matter before a disk fills.** `GET /api/operations/storage`
+  shows, per area (library, downloads, conversions, prepared copies, backups), free space, the floor, and
+  what Cinomni itself holds there, counted once when a download and its library copy are hard links. The
+  recycle folder and prepared copies are listed on their own. It carries labels, never paths. The sizes come
+  from a walk that runs in the background, so asking is cheap; `POST /api/operations/storage/refresh` asks for
+  a new one.
+- **A full volume is reported, and what writes to it waits.** A volume below the floor reports low;
+  downloads are paused, imports are put off and backups are refused until it has a margin above the floor, so a
+  disk hovering at the limit does not flap, and a new conversion or prepared copy is refused. A volume that cannot be read is reported as unreadable rather than as full.
+  `Storage:SimulatedFreeBytes` lets an operator rehearse this without filling a disk; it is refused unless
+  `Storage:AllowSimulation=true`, and the host says so at start while it is on.
+- **Backups from the console's API.** `GET /api/operations/backup` shows the last success and failure (with a
+  reason code and what to do next), recent runs and each backup set with its verification;
+  `POST /api/operations/backup` starts one (202; 409 while one is running) and
+  `POST /api/operations/backup/{name}/verify` checks one. A verification is stored with who ran it. No path,
+  connection detail or download is exposed.
+- **An activity log.** Account changes, first-run setup, indexers, notification channels, credentials (never
+  their value), collection access, backups, setup decisions and recycle clean-ups are recorded with who did
+  them, together with setting changes, in one list: `GET /api/operations/audit` (administrators, paged). A line
+  is written in the same transaction as the change it describes, so a change whose line cannot be written is not kept.
+- **A diagnostic report to attach to a request for help.** `GET /api/operations/diagnostics` is built from an
+  allow-list: version, uptime, readiness, storage states, backup status, queue depth, failed commands by type
+  with error codes only, jobs, setting keys with where they come from and whether they are set, hardware
+  flags, egress mode and counts. It contains no secret, path, address, name, e-mail or title.
+- **A first-run checklist computed from what is true.** `GET /api/operations/setup` lists the steps (storage,
+  secret storage, metadata, backups, second factor, library, sources, download engine, quality profile,
+  subtitles) as done, to do, skipped or unavailable, with a reason and where to go. `PUT /api/operations/setup/{step}`
+  skips or restores one; `playback_only` skips the whole acquisition side at once and can be undone. A step is
+  never done because of a stored flag. An installation started with `Downloads:Engine=None` already counts as
+  playback only: its acquisition steps are left out without anyone pressing the button.
+- **Playback-only installations.** With `Downloads:Engine=None` no download engine or sidecar is configured,
+  readiness is healthy, nothing polls an engine, and anything that would find or download media answers
+  `downloads.not_configured` (`GET /api/system/acquisition` says so too). Without the key nothing changes.
+- **The recycle folder can be seen and emptied.** `GET /api/imports/recycle` shows what is set aside, with
+  names relative to the folder, and what a purge older than N days would remove;
+  `POST /api/imports/recycle/purge` removes it. Only files inside the folder are touched, links are skipped,
+  and the purge is in the activity log. `storage.recycleRetentionDays` (default 0, keep everything) opts in to
+  a daily clean-up.
+- **`scripts/init-env.sh --media <folder>`** reads a folder of films and series you already have, where it is,
+  in both modes and in the questions the script asks. It refuses a folder that does not exist, is not a full
+  path, or is, holds or sits inside the data or backup folder, and writes `CINOMNI_MEDIA_DIR` and
+  `docker-compose.media.yml` into `COMPOSE_FILE`. The script now writes every overlay it knows (playback
+  only, VPN, media) to `COMPOSE_FILE`, and the guides recommend that way everywhere: a `-f` on the command
+  line replaces it.
+
+**When something fails**
+
 - **A failure says whose fault it was, and only a bad release is held against the release.** Every download
   or import that fails now carries a reason with a stable code and a class: the release, this installation
   (disk, mount, engine, network), the indexer, or a person. A full disk or an engine that was restarting no
@@ -186,91 +201,89 @@ under the rules in *Versioning* below.
 - **A stalled download says since when, and when it is given up.** The stall timeout can be changed while
   Cinomni runs (`downloads.stallTimeout`). A magnet link that never says what it contains is given up after
   two hours instead of a day (`downloads.metadataTimeout`, `Downloads__Transfers__MetadataTimeout`).
-- **Playback-only stack.** `docker-compose.playback-only.yml` starts only PostgreSQL and the application, with no
-  sidecar, indexer egress guard or FlareSolverr; `docker-compose.yml` is unchanged. Compose still needs some text
-  for `CINOMNI_TORRENT_EGRESS` and `CINOMNI_SIDECAR_CONTROL_TOKEN` (it reads every file before merging them), so
-  the overlay is documented with `none` and any text for them.
-- **`scripts/init-env.sh` writes the first `.env`.** It generates the database password, the sidecar token and the
-  secret key, records the account the containers run as, creates the data folders, asks (or takes a flag) for
-  playback only or acquisition and for the egress decision, never overwrites an existing file and writes it
-  readable by its owner only. Tested in CI by `tests/scripts/init-env-tests.sh`.
-- **A storage report, with the numbers that matter before a disk fills.** `GET /api/operations/storage`
-  shows, per area (library, downloads, conversions, prepared copies, backups), free space, the floor, and
-  what Cinomni itself holds there, counted once when a download and its library copy are hard links. The
-  recycle folder and prepared copies are listed on their own. It carries labels, never paths. The sizes come
-  from a walk that runs in the background, so asking is cheap; `POST /api/operations/storage/refresh` asks for
-  a new one.
-- **A full volume is reported, and what writes to it waits.** A volume below the floor reports low;
-  downloads are paused, imports are put off and backups are refused until it has a margin above the floor, so a
-  disk hovering at the limit does not flap, and a new conversion or prepared copy is refused. A volume that cannot be read is reported as unreadable rather than as full.
-  `Storage:SimulatedFreeBytes` lets an operator rehearse this without filling a disk; it is refused unless
-  `Storage:AllowSimulation=true`, and the host says so at start while it is on.
-- **Backups from the console's API.** `GET /api/operations/backup` shows the last success and failure (with a
-  reason code and what to do next), recent runs and each backup set with its verification;
-  `POST /api/operations/backup` starts one (202; 409 while one is running) and
-  `POST /api/operations/backup/{name}/verify` checks one. A verification is stored with who ran it. No path,
-  connection detail or download is exposed.
-- **An activity log.** Account changes, first-run setup, indexers, notification channels, credentials (never
-  their value), collection access, backups, setup decisions and recycle clean-ups are recorded with who did
-  them, together with setting changes, in one list: `GET /api/operations/audit` (administrators, paged). A line
-  is written in the same transaction as the change it describes, so a change whose line cannot be written is not kept.
-- **A diagnostic report to attach to a request for help.** `GET /api/operations/diagnostics` is built from an
-  allow-list: version, uptime, readiness, storage states, backup status, queue depth, failed commands by type
-  with error codes only, jobs, setting keys with where they come from and whether they are set, hardware
-  flags, egress mode and counts. It contains no secret, path, address, name, e-mail or title.
-- **A first-run checklist computed from what is true.** `GET /api/operations/setup` lists the steps (storage,
-  secret storage, metadata, backups, second factor, library, sources, download engine, quality profile,
-  subtitles) as done, to do, skipped or unavailable, with a reason and where to go. `PUT /api/operations/setup/{step}`
-  skips or restores one; `playback_only` skips the whole acquisition side at once and can be undone. A step is
-  never done because of a stored flag. An installation started with `Downloads:Engine=None` already counts as
-  playback only: its acquisition steps are left out without anyone pressing the button.
-- **Playback-only installations.** With `Downloads:Engine=None` no download engine or sidecar is configured,
-  readiness is healthy, nothing polls an engine, and anything that would find or download media answers
-  `downloads.not_configured` (`GET /api/system/acquisition` says so too). Without the key nothing changes.
-- **The recycle folder can be seen and emptied.** `GET /api/imports/recycle` shows what is set aside, with
-  names relative to the folder, and what a purge older than N days would remove;
-  `POST /api/imports/recycle/purge` removes it. Only files inside the folder are touched, links are skipped,
-  and the purge is in the activity log. `storage.recycleRetentionDays` (default 0, keep everything) opts in to
-  a daily clean-up.
-- **The library is compared with the disk once a day.** The first comparison starts within minutes of the
-  upgrade. A file that was deleted by hand is then shown as missing instead of failing when somebody plays
-  it, and a video that was put there by hand is listed for review. Nothing on the disk is moved, renamed or
-  deleted by it. *Library folder scan* (Console → Settings → Import, `Import:LibraryFolders:ScanInterval`)
-  changes how often it runs, and zero turns it off. A scan that could not run because the folder was not
-  there yet (a disk that was not mounted at boot) is tried again within fifteen minutes.
-- Import adds three tables (`import.library_roots`, `import.library_scans`, `import.library_files`) and
-  Library adds columns to its assets and versions. The migrations run on the first start; every file
-  already in the library is recorded as imported by Cinomni, which is what it was.
 
-### Added
+**Watching**
 
-- **`scripts/init-env.sh --media <folder>`** reads a folder of films and series you already have, where it is,
-  in both modes and in the questions the script asks. It refuses a folder that does not exist, is not a full
-  path, or is, holds or sits inside the data or backup folder, and writes `CINOMNI_MEDIA_DIR` and
-  `docker-compose.media.yml` into `COMPOSE_FILE`. The script now writes every overlay it knows (playback
-  only, VPN, media) to `COMPOSE_FILE`, and the guides recommend that way everywhere: a `-f` on the command
-  line replaces it.
-- **A library you already have can be adopted where it is.** An administrator names a folder of films and
-  series; Cinomni reads it, says what it believes each file is, and adds to the library what is accepted.
-  The folder is only ever read: nothing in it is moved, renamed, changed or deleted, not when a title is
-  removed with its files, not by an upgrade and not by a path repair, so it can be mounted read-only.
-  Adopting something never starts a search or a download.
-  - A file is accepted without a question only for a provider id in its name or `.nfo`, or for its exact
-    title and year. Everything else waits for a person, with the reason and what it might be. What a person
-    decides is kept by every later scan. Films can be adopted by their file name when no metadata provider
-    is configured; series need one (TVmaze needs no key).
-  - A second copy or another edition is listed beside the one that plays, and can take its place. Links are
-    not counted as copies.
-  - A later scan only opens what is new or changed, follows files that were renamed or moved, and carries on
-    where it was if it is interrupted.
-  - The page is **Console → Library folders**: add a folder (the ones under `/media` are suggested), watch
-    the scan, correct what a file was taken for with a search, add the files, and confirm a mass
-    disappearance. A title whose file is missing says so and what to do. The optional
-    `docker-compose.media.yml` overlay mounts `CINOMNI_MEDIA_DIR` read-only at `/media` in the application
-    container only; [the guide](docs/administration/adopt-an-existing-library.md) walks through it.
-- **A file that disappears is shown as missing, and comes back by itself with everybody's progress.** It is
-  not downloaded again. When a folder cannot be read, or many files are gone at once, nothing is marked
-  until an administrator says it is true: an unmounted disk does not empty the library.
+- **Watched state you can trust, and the next episode.** A finished title watched again and left half
+  way is resumable again and shows in Continue watching, without losing how many times you finished it;
+  a finished title starts from the beginning. You can mark a film, an episode or a season as watched or
+  unwatched, and the server decides what is resumable. The next episode follows what you watched
+  (skipping episodes the same file covers, and specials only follow specials), `GET
+  /api/playback/next-after/{assetId}` answers what comes after a file, and Continue watching names the
+  episode and carries a finished series to its next one. A watch history lists what you watched, with
+  removal. Audio and subtitle choices travel between episodes by language, subtitles off is remembered,
+  and your defaults (audio language, subtitles, autoplay) are saved per account. A late progress report
+  from an older session no longer moves a newer position back, and a file missing from disk is reported
+  as such before any session or conversion starts. Playback adds columns to `playback.playback_progress`
+  and two small tables; the migration runs on the first start and changes no existing row.
+- **Everyday viewing in the player and the pages around it.** At the end of an episode a card offers the
+  next one with a ten-second countdown, **Play now** and **Cancel**; cancelling means it never starts by
+  itself for that episode, and starting it afterwards opens it exactly once. A film or the last episode
+  gets an honest end with **Play again**. Series have previous and next episode buttons (**P**, **N**) and a
+  **Next episode** button in the last minute and a half. The position is also sent when a seek settles,
+  when the tab goes to the background and when the page is left, so a closed tab loses nothing; reports are
+  numbered so a late one cannot undo a newer one. A dropped connection, a restarted server or a closed
+  session shows **Reconnecting…** and resumes at the same place with the same tracks, with bounded, spread
+  waits and an immediate try when the network returns; only then does the failure screen with **Retry**
+  appear. The server's `previous-before` answer (`GET /api/playback/previous-before/{assetId}`) feeds the
+  previous button. A 4K video held to a lower height says so in one dismissible line.
+- **Marking, starting over and history in the interface.** Every account can mark a film, an episode or a
+  season watched or unwatched, start a title from the beginning (**Start from the beginning** next to
+  **Resume**), and see **Play again** and a **Watched** tick where it applies; Continue watching tiles
+  show **S02E03 · Resume at 12:10** or **Next: S02E04**. **Your account → Playback** holds the audio
+  language, subtitles and autoplay defaults; **Watch history** lists and removes entries. The quality
+  picked in the player is remembered on that device, per account.
+- **The library keeps its view in the address.** Search, kind, availability, genre, collection and sort
+  are in the URL; Back and reload bring them back with the pages loaded and the scroll position.
+- **Dolby Vision colour is read from the file's own metadata.** Profile 5 no longer converts with the
+  wrong colours. The hardware test now looks for FFmpeg's `libplacebo` filter and a Vulkan device,
+  tries a GPU before the CPU, and converts a generated HDR picture on it. When that passes, every Dolby
+  Vision source in a conversion, whatever its profile, has its colour read from its metadata and brought
+  to SDR in one pass, and the plan names the device. A file whose profile could not be read is no longer
+  guessed at. Beside a VAAPI encoder that shape is tested separately; where it fails, the conversion runs
+  on the CPU encoder and the plan says why. A picture subtitle is drawn on the converted picture, not on
+  the base layer. `Playback:HardwareAcceleration:VulkanDevice` can name the device, and the Console's
+  *Transcoding hardware* panel shows *Dolby Vision colour*, the device, and the reason when it is not
+  available. On a GPU the conversion keeps up easily; a CPU-only host converts it well below real time.
+- **A 4K HDR film plays on the CPU at the default limits.** A stream the server cannot convert as fast
+  as it plays still stops after a minute, but now it also asks for a *prepared copy*: the film is
+  converted again in the background, at the lowest CPU priority and one film at a time, into an MP4
+  that every browser plays as it is (H.264, AAC, SDR, 1080 lines by default). The viewer is told when it
+  should be ready, and so is anyone who presses play in the meantime, instead of a conversion that
+  would fail the same way. Once it is ready the film starts at once, and the plan says it is playing the
+  copy and why the copy exists. The picture is converted in six-second pieces that a restart or a stop
+  for memory does not lose, and the sound is added in one pass at the end. Copies live under
+  `/data/prepared`, within *Prepared copy space* (Console → Settings → Playback, 100 GB by default):
+  the copy played longest ago makes room first, never one played in the last 12 hours, and a copy whose
+  film leaves the library goes with it. Turning *Prepared copies* off stops new ones from being made;
+  the ones already made still play. Console → Settings → Playback lists every copy, how far along it is
+  and the space it takes, and can remove one. A viewer who picks a picture subtitle still gets a live
+  conversion, which a copy cannot replace. A new `playback.prepared_copies` table holds the copies.
+
+**Household accounts**
+
+- A title hidden from an account now reads as missing everywhere: playback progress, sessions, watch
+  states and the rest answer exactly as they do for an id that does not exist. A test fails the build
+  when a route that takes a work does not go through the access service.
+- Administrators can set a temporary password or clear the second factor of another account (including
+  another administrator, never their own). Both end every session, force a password change and tell the
+  member at next sign-in. `identity reset-password` and `identity reset-two-factor` do the same from the
+  command line when the only administrator is locked out; DEPLOYMENT.md replaces the hand-written SQL.
+- Disabling an account ends its sessions and playback at once; enabling it does not revive them.
+- Members can list their own sessions (browser and system family only, no address), sign one out, or
+  sign out all others. Administrators can sign an account out everywhere.
+- Requests: the open-request limit holds under concurrent submissions, approve and reject have one winner,
+  asking twice for the same title is harmless, and a duplicate never says who asked. Members are told in
+  their own inbox how their request came out.
+- The web app has the matching screens: Reset password, Reset two-step sign-in and Sign out everywhere
+  on each account in Users (the temporary password is shown once), a screen that asks a recovered
+  account for a new password before anything else, Your account lists where you are signed in, and
+  each request tells its member where it stands. Signing out returns the browser to the front page for
+  the next account. The temporary password stays on screen until Done, a member whose session an
+  administrator ended is told so on the sign-in screen, and Reset two-step sign-in is only offered for
+  accounts that use it. A password and a two-step reset made before the member signs in are told together.
+
+**For whoever checks the claims**
 
 - **The VPN drop drill can be run without a VPN subscription, and it has passed.**
   `scripts/vpn-drill/` builds, next to the stack from your checkout, a WireGuard peer hosted on the same
@@ -288,32 +301,6 @@ under the rules in *Versioning* below.
   The runs also read the tunnel image's ruleset on a live stack. The control port is open on the local
   side only. gluetun restarts its own tunnel about 20 seconds after the interface goes down.
 
-- **Dolby Vision colour is read from the file's own metadata.** Profile 5 no longer converts with the
-  wrong colours. The hardware test now looks for FFmpeg's `libplacebo` filter and a Vulkan device,
-  tries a GPU before the CPU, and converts a generated HDR picture on it. When that passes, every Dolby
-  Vision source in a conversion, whatever its profile, has its colour read from its metadata and brought
-  to SDR in one pass, and the plan names the device. A file whose profile could not be read is no longer
-  guessed at. Beside a VAAPI encoder that shape is tested separately; where it fails, the conversion runs
-  on the CPU encoder and the plan says why. A picture subtitle is drawn on the converted picture, not on
-  the base layer. `Playback:HardwareAcceleration:VulkanDevice` can name the device, and the Console's
-  *Transcoding hardware* panel shows *Dolby Vision colour*, the device, and the reason when it is not
-  available. On a GPU the conversion keeps up easily; a CPU-only host converts it well below real time.
-
-- **A 4K HDR film plays on the CPU at the default limits.** A stream the server cannot convert as fast
-  as it plays still stops after a minute, but now it also asks for a *prepared copy*: the film is
-  converted again in the background, at the lowest CPU priority and one film at a time, into an MP4
-  that every browser plays as it is (H.264, AAC, SDR, 1080 lines by default). The viewer is told when it
-  should be ready, and so is anyone who presses play in the meantime, instead of a conversion that
-  would fail the same way. Once it is ready the film starts at once, and the plan says it is playing the
-  copy and why the copy exists. The picture is converted in six-second pieces that a restart or a stop
-  for memory does not lose, and the sound is added in one pass at the end. Copies live under
-  `/data/prepared`, within *Prepared copy space* (Console → Settings → Playback, 100 GB by default):
-  the copy played longest ago makes room first, never one played in the last 12 hours, and a copy whose
-  film leaves the library goes with it. Turning *Prepared copies* off stops new ones from being made;
-  the ones already made still play. Console → Settings → Playback lists every copy, how far along it is
-  and the space it takes, and can remove one. A viewer who picks a picture subtitle still gets a live
-  conversion, which a copy cannot replace. A new `playback.prepared_copies` table holds the copies.
-
 ### Changed
 
 - **Pages and data travel compressed.** Home with a library of a thousand films sent over two megabytes each
@@ -326,7 +313,6 @@ under the rules in *Versioning* below.
 - **`pg_dump`, `pg_restore` and `psql` 16 come from PostgreSQL's own apt repository**, since Ubuntu 26.04
   packages only PostgreSQL 18's client and a restore needs the server's major version. The repository's
   key is checked against its full fingerprint during the build and trusted for that repository alone.
-
 - **A film's black bars stay cropped in more places.** The browser's own picture-in-picture window and
   Safari's video full screen on an iPhone draw the bare video, bars included, whatever the page does.
   - A stream that is converted anyway now has the bars cropped out of it as it is encoded, so it holds
@@ -348,14 +334,22 @@ under the rules in *Versioning* below.
   whole for that session: its own conversion keeps the search waiting, so the player is not told to
   wait. The next time it plays, the crop is in the stream.
 
-**Known gaps:**
-
-- In Safari and Firefox, picture-in-picture of a film played as it is, or repackaged, still shows the
-  bars the file carries: neither browser lets a page put anything but the bare video in its window. A
-  converted stream is cropped in the stream itself and shows no bars there.
-
 ### Fixed
 
+- Stopping the server while a browser is open no longer waits out the full shutdown timeout and then gets
+  killed: the live-update stream of each open page now ends when the application is stopping.
+- The title actions menu no longer runs past the right edge of a phone-sized screen.
+- After a member changes their own password, Your account stops listing the sessions that ended with it.
+- A dialog whose first field takes focus as it opens (Add user, the library folder dialogs, and others) now gives
+  focus back to the button that opened it when it closes, instead of dropping it on the page.
+- A search for a title while the metadata provider is down now says which provider did not answer (and that
+  nothing was changed) instead of reading as "no results". A provider that stays quiet while another answers
+  does not turn the answer into a failure.
+- A dialog opened from inside another (discarding an import, calling off an attempt) is the only one that
+  answers Escape and Tab; Escape used to close the one underneath as well.
+- Imports lists its state and what happens next without scrolling the table sideways, Wanted names the
+  series an episode belongs to, and an indexer that failed a search is described in words rather than by its
+  code.
 - **A release attaches what the installation guide uses.** `init-env.sh` and
   `docker-compose.playback-only.yml` are now release files, and the script runs beside the compose files
   of a folder that is not a clone, reading `env.example` as the release names it. Several guides were also
@@ -408,6 +402,11 @@ under the rules in *Versioning* below.
   acquisition and an import number their history the same way and had the same weakness, so a change
   to either could fail the same way and not be saved. They are fixed too.
 
+### Known gaps
+
+- In Safari and Firefox, picture-in-picture of a film played as it is, or repackaged, still shows the
+  bars the file carries: neither browser lets a page put anything but the bare video in its window. A
+  converted stream is cropped in the stream itself and shows no bars there.
 
 ## [0.1.0-alpha.5] - 2026-12-10
 
