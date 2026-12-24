@@ -45,9 +45,13 @@ const ENUM_VALUE_LABEL: Readonly<Record<string, string>> = {
   reinhard: 'Reinhard',
   mobius: 'Möbius',
   bt2390: 'BT.2390 (broadcast)',
+  off: 'Off: ask nobody',
+  stable: 'Stable: finished releases only',
+  beta: 'Beta: stable, beta and rc',
+  alpha: 'Alpha: every release',
 }
 
-type SettingsSection = 'Catalog' | 'Decision' | 'Downloads' | 'Import' | 'Metadata' | 'Monitoring' | 'Requests' | 'Backup' | 'Storage' | 'Operations' | 'Playback' | 'Security' | 'Subtitles'
+type SettingsSection = 'Catalog' | 'Decision' | 'Downloads' | 'Import' | 'Metadata' | 'Monitoring' | 'Requests' | 'Backup' | 'Storage' | 'Operations' | 'Playback' | 'Security' | 'Subtitles' | 'Updates'
 
 interface SettingFieldMeta {
   section: SettingsSection
@@ -250,6 +254,11 @@ const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
     label: 'Forced only',
     hint: 'When on, only a forced subtitle (foreign dialogue) satisfies a language. When off, a forced track does not.',
   },
+  'updates.channel': {
+    section: 'Updates',
+    label: 'Check for new releases',
+    hint: 'A channel turns the check on: once a day Cinomni asks GitHub which of its releases exist and shows the newest in System. It sends nothing about this installation and never installs anything.',
+  },
   'security.anonymousRateLimitWindow': {
     section: 'Security',
     label: 'Sign-in attempt window',
@@ -271,6 +280,7 @@ const SECTION_ORDER: readonly SettingsSection[] = [
   'Playback',
   'Security',
   'Subtitles',
+  'Updates',
 ]
 
 const SOURCE_LABEL: Record<SettingSource, string> = {
@@ -328,7 +338,7 @@ export function SettingsPage() {
       <div>
         <h2 className="text-section text-fg">Settings</h2>
         <p className="mt-1 text-meta text-muted">
-          Metadata provider keys, retention, backup, playback, the search delay, the classification region, and the anonymous sign-in throttle.
+          Metadata provider keys, retention, backup, playback, the search delay, the classification region, the anonymous sign-in throttle, and the check for new releases.
           Everything else still comes from configuration files and environment variables.
         </p>
       </div>

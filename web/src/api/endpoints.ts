@@ -9,6 +9,7 @@ import type {
   BackupVerifyResult,
   DiagnosticsReport,
   RecyclePurgeResult,
+  ReleaseCheckStatus,
   RecycleSummary,
   SetupChecklist,
   StorageReport,
@@ -586,6 +587,10 @@ export const administrationApi = {
     return api.get<AuditPage>(`/api/operations/audit?${query.toString()}`)
   },
   diagnostics: () => api.get<DiagnosticsReport>('/api/operations/diagnostics'),
+  /** What is known about new releases. Reading it asks nobody outside. */
+  releases: () => api.get<ReleaseCheckStatus>('/api/operations/updates'),
+  /** Asks GitHub now. 409 while the check is off, 429 when it was asked a moment ago. */
+  checkForReleases: () => api.post<ReleaseCheckStatus>('/api/operations/updates/check'),
 }
 
 // --- Decision -----------------------------------------------------------------------------------

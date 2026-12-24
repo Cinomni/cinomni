@@ -17,6 +17,7 @@ import { AttentionPanel } from './AttentionPanel'
 import { BackupCard } from './BackupCard'
 import { DiagnosticsCard } from './DiagnosticsCard'
 import { PendingWorkCard } from './PendingWorkCard'
+import { ReleaseCheckCard } from './ReleaseCheckCard'
 import { SetupChecklistCard, setupQueryKey } from './SetupChecklistCard'
 import { StorageCard } from './StorageCard'
 
@@ -280,6 +281,8 @@ export function SystemPage() {
       <PendingWorkCard />
 
       <BuildPanel />
+
+      <ReleaseCheckCard />
 
       {notWatched ? (
         <Card as="section" className="space-y-2">

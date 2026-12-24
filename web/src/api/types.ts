@@ -1992,6 +1992,33 @@ export interface AuditPage {
   nextCursor: string | null
 }
 
+export type ReleaseCheckState =
+  | 'Off'
+  | 'NotChecked'
+  | 'NothingInChannel'
+  | 'UpToDate'
+  | 'UpdateAvailable'
+  | 'InstalledIsNewer'
+  | 'InstalledIsUnknown'
+export interface ReleaseCheckFailure {
+  /** A code the console has words for, never shown raw. */
+  reason: string
+  status: number | null
+}
+/** What is known about new releases. The server compares the versions and keeps the last answer it got. */
+export interface ReleaseCheckStatus {
+  channel: 'Off' | 'Stable' | 'Beta' | 'Alpha'
+  state: ReleaseCheckState
+  installed: string
+  /** The newest release of the channel, from the last check that worked. */
+  newest: { version: string; publishedAt: string; notesUrl: string } | null
+  lastAttemptAt: string | null
+  lastSuccessAt: string | null
+  /** Why the last attempt did not work; null once one has. */
+  failure: ReleaseCheckFailure | null
+  nextCheckAt: string | null
+}
+
 /**
  * The diagnostic report. Typed only where the console reads it; the export shows and saves the whole
  * document exactly as the server built it.

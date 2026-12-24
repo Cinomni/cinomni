@@ -16,6 +16,7 @@ vi.mock('@/api/endpoints', () => ({
     storage: vi.fn(),
     backup: vi.fn(),
     refreshStorage: vi.fn(),
+    releases: vi.fn(),
   },
 }))
 
@@ -85,6 +86,16 @@ beforeEach(() => {
     setsAvailable: true,
     historyAvailable: true,
   })
+  vi.mocked(administrationApi.releases).mockResolvedValue({
+    channel: 'Off',
+    state: 'Off',
+    installed: '0.9.0',
+    newest: null,
+    lastAttemptAt: null,
+    lastSuccessAt: null,
+    failure: null,
+    nextCheckAt: null,
+  })
 })
 
 describe('SystemPage build panel', () => {
@@ -148,6 +159,13 @@ describe('SystemPage build panel', () => {
 })
 
 describe('SystemPage', () => {
+  it('SystemPage_says_whether_new_releases_are_looked_for', async () => {
+    renderWithProviders(<SystemPage />)
+
+    expect(await screen.findByText('Choose a channel in Settings')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'New releases' })).toBeInTheDocument()
+  })
+
   it('SystemPage_names_the_dependency_behind_a_degraded_readiness', async () => {
     // Arrange — readiness answers 200 when degraded, so the status alone would not tell an operator
     // which dependency slipped.

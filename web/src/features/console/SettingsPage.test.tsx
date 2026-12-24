@@ -506,6 +506,23 @@ describe('SettingsPage', () => {
     expect(screen.getByText('Fixed by the environment or command line; not editable here.')).toBeInTheDocument()
   })
 
+  it('SettingsPage_offers_the_release_channels_by_name_and_starts_with_none', async () => {
+    vi.mocked(operationsApi.settings).mockResolvedValue([
+      aSetting({ key: 'updates.channel', kind: 'Enum', value: 'off', defaultValue: 'off', allowedValues: ['off', 'stable', 'beta', 'alpha'] }),
+    ])
+
+    renderWithProviders(<SettingsPage />)
+
+    const channel = await screen.findByLabelText('Check for new releases')
+    expect(channel).toHaveValue('off')
+    expect(within(channel).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Off: ask nobody',
+      'Stable: finished releases only',
+      'Beta: stable, beta and rc',
+      'Alpha: every release',
+    ])
+  })
+
   it('SettingsPage_brings_the_section_a_link_named_into_view_once_it_is_there', async () => {
     // Arrange — another page links to one section. It does not exist until the settings have loaded, so
     // the browser finds nothing to scroll to by itself. jsdom has no layout, hence the stand-in.
