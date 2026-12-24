@@ -30,11 +30,18 @@ public static class NextEpisodes
             return null;
         }
 
-        var anchor = slots
+        var touched = slots
             .Select(s => progressByAsset.TryGetValue(s.AssetId, out var p) ? (Slot: s, Progress: p) : default)
             .Where(x => x.Progress is { } p && (p.Played || p.Resumable))
             .OrderByDescending(x => x.Progress!.UpdatedAt)
-            .FirstOrDefault();
+            .ToList();
+        // The unfinished episode last watched comes first, even when a later one was finished since.
+        var anchor = touched.FirstOrDefault(x => x.Progress!.Resumable);
+        if (anchor.Progress is null)
+        {
+            anchor = touched.FirstOrDefault();
+        }
+
         if (anchor.Progress is null)
         {
             var first = slots.FirstOrDefault(s => !IsPlayed(s, progressByAsset)) ?? slots[0];
@@ -43,7 +50,7 @@ public static class NextEpisodes
 
         if (anchor.Progress.Resumable)
         {
-            return Offer(anchor.Slot, progressByAsset, isNextUp: false, anchored: true, anchor.Progress.UpdatedAt);
+            return Offer(anchor.Slot, progressByAsset, isNextUp: false, anchored: true, touched[0].Progress!.UpdatedAt);
         }
 
         var after = slots.FirstOrDefault(s =>

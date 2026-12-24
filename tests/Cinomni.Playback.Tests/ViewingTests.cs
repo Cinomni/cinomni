@@ -683,6 +683,116 @@ public sealed class ViewingTests : IAsyncLifetime
         Assert.Equal(2, (await OpenAsync(viewer, asset)).Selection.AudioStreamIndex);
     }
 
+    [Fact]
+    public async Task A_reopen_that_carries_the_current_tracks_over_remembers_nothing()
+    {
+        var viewer = Member();
+        var asset = await EpisodeAsync(0, audio: ["eng", "fre"], subtitles: []);
+        await OpenAsync(viewer, asset);
+
+        // A reconnect, a quality change or a far seek: what plays now goes along, but nobody picked it.
+        await OpenAsync(viewer, asset, new PlaybackPreferences(
+            AudioStreamIndex: 1, SubtitlesOff: true, StartPositionTicks: 400, KeepAudio: true, KeepSubtitles: true));
+
+        await using var scope = _provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlaybackDbContext>();
+        Assert.False(await db.WorkChoices.AnyAsync(c => c.UserId == viewer.UserId));
+        Assert.False(await db.Progress.AnyAsync(p => p.UserId == viewer.UserId && p.SubtitleChoiceMade));
+    }
+
+    [Fact]
+    public async Task A_reopen_keeps_what_was_carried_over_apart_from_the_one_thing_the_viewer_picked()
+    {
+        var viewer = Member();
+        var asset = await EpisodeAsync(0, audio: ["eng", "fre"], subtitles: []);
+
+        await OpenAsync(viewer, asset, new PlaybackPreferences(
+            AudioStreamIndex: 2, SubtitlesOff: true, KeepAudio: false, KeepSubtitles: true));
+
+        await using var scope = _provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlaybackDbContext>();
+        var choice = await db.WorkChoices.SingleAsync(c => c.UserId == viewer.UserId);
+        Assert.Equal("fr", choice.AudioLanguage);
+        Assert.Null(choice.SubtitlesOn); // the "off" that came along is not a choice
+        Assert.False(await db.Progress.AnyAsync(p => p.UserId == viewer.UserId && p.SubtitleChoiceMade));
+    }
+
+    [Fact]
+    public async Task Marking_an_unstarted_title_unwatched_answers_with_a_neutral_state_every_time()
+    {
+        var viewer = Member();
+        var asset = await EpisodeAsync(0);
+
+        var first = await SetPlayedAsync(viewer, [asset], false);
+        var second = await SetPlayedAsync(viewer, [asset], false);
+
+        foreach (var view in new[] { first.Single(), second.Single() })
+        {
+            Assert.Equal(asset, view.AssetId);
+            Assert.False(view.Played);
+            Assert.Equal(0, view.PositionTicks);
+        }
+
+        Assert.Null(await ProgressAsync(viewer, asset)); // nothing was written for it
+        Assert.Empty(await SetPlayedAsync(viewer, [Uuid7.New()], false)); // a missing file is still not found
+    }
+
+    [Fact]
+    public async Task Two_first_marks_of_the_same_title_at_once_both_succeed_and_count_once()
+    {
+        var viewer = Member();
+        var asset = await EpisodeAsync(0);
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => SetPlayedAsync(viewer, [asset], true)));
+
+        Assert.All(results, r => Assert.True(r.Single().Played));
+        Assert.Equal(1, (await ProgressAsync(viewer, asset))!.PlayCount);
+    }
+
+    [Fact]
+    public async Task A_half_watched_special_appears_in_continue_watching()
+    {
+        var viewer = Member();
+        var special = await RegisterAsync(_workId.Value, [_specials[0].Id.Value], $"special-{_pathCounter++}");
+        await WatchAsync(viewer, special, 400);
+
+        var tile = Assert.Single(await Query(q => q.GetContinueWatchingAsync(viewer, 10)));
+
+        Assert.Equal(special, tile.AssetId);
+        Assert.False(tile.IsNextUp);
+        Assert.Equal(400, tile.PositionTicks);
+        Assert.Equal(0, tile.SeasonNumber);
+    }
+
+    [Fact]
+    public async Task A_special_does_not_hide_the_numbered_episode_the_viewer_was_in_more_recently()
+    {
+        var viewer = Member();
+        var special = await RegisterAsync(_workId.Value, [_specials[0].Id.Value], $"special-{_pathCounter++}");
+        var episode = await EpisodeAsync(0);
+        await WatchAsync(viewer, special, 400);
+        await WatchAsync(viewer, episode, 300);
+
+        var tile = Assert.Single(await Query(q => q.GetContinueWatchingAsync(viewer, 10)));
+
+        Assert.Equal(episode, tile.AssetId);
+    }
+
+    [Fact]
+    public async Task An_older_unfinished_episode_comes_before_the_next_one_after_a_later_finished_episode()
+    {
+        var viewer = Member();
+        var assets = await AllEpisodesAsync();
+        await WatchAsync(viewer, assets[1], 400); // left at 40 %
+        await WatchAsync(viewer, assets[3], 960); // then a later one finished
+
+        var tile = Assert.Single(await Query(q => q.GetContinueWatchingAsync(viewer, 10)));
+
+        Assert.Equal(assets[1], tile.AssetId);
+        Assert.False(tile.IsNextUp);
+        Assert.Equal(400, tile.PositionTicks);
+    }
+
     // -- helpers ---------------------------------------------------------------------------------
 
     private static Viewer Member() => new(Uuid7.New(), IsAdministrator: false);

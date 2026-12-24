@@ -72,8 +72,10 @@ public sealed partial class PlaybackService
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        var audioChosen = preferences?.AudioStreamIndex is not null;
-        var subtitleChosen = preferences is { SubtitlesOff: true } || preferences?.SubtitleStreamIndex is not null;
+        // What a reopen carries over to keep playing the same way is not a choice: only a viewer's pick is.
+        var audioChosen = preferences?.AudioStreamIndex is not null && preferences.KeepAudio == false;
+        var subtitleChosen = (preferences is { SubtitlesOff: true } || preferences?.SubtitleStreamIndex is not null)
+            && preferences.KeepSubtitles == false;
         if (!audioChosen && !subtitleChosen)
         {
             return;
@@ -171,39 +173,52 @@ public sealed partial class PlaybackService
         }
 
         var now = DateTimeOffset.UtcNow;
-        dbContext.ChangeTracker.Clear();
         var ids = allowed.Select(a => a.Key).ToList();
-        var rows = await dbContext.Progress.Where(p => p.UserId == viewer.UserId && ids.Contains(p.AssetId))
-            .ToDictionaryAsync(p => p.AssetId, cancellationToken);
-        foreach (var (assetId, asset) in allowed)
-        {
-            if (!rows.TryGetValue(assetId, out var row))
-            {
-                if (!played)
-                {
-                    continue; // nothing to forget
-                }
-
-                row = PlaybackProgress.Create(viewer.UserId, assetId, now);
-                row.Correlate(asset.Asset.WorkId, (asset.UnitIds ?? asset.Asset.UnitIds)?.FirstOrDefault());
-                dbContext.Progress.Add(row);
-                rows[assetId] = row;
-            }
-
-            await CorrelateAsync(row, assetId, cancellationToken);
-            row.SetPlayed(played, now);
-        }
-
-        try
-        {
-            await unitOfWork.ExecuteAsync(token => dbContext.SaveChangesAsync(token), cancellationToken);
-        }
-        finally
+        for (var attempt = 1; ; attempt++)
         {
             dbContext.ChangeTracker.Clear();
-        }
+            var rows = await dbContext.Progress.Where(p => p.UserId == viewer.UserId && ids.Contains(p.AssetId))
+                .ToDictionaryAsync(p => p.AssetId, cancellationToken);
+            var views = new List<PlaybackProgressView>();
+            foreach (var (assetId, asset) in allowed)
+            {
+                if (!rows.TryGetValue(assetId, out var row))
+                {
+                    if (!played)
+                    {
+                        // Nothing to forget, and still an answer: saying "unwatched" twice, or of a title never
+                        // started, is the same as saying it once.
+                        views.Add(new PlaybackProgressView(
+                            assetId, 0, false, 0, (asset.UnitIds ?? asset.Asset.UnitIds)?.FirstOrDefault(),
+                            WorkId: asset.Asset.WorkId));
+                        continue;
+                    }
 
-        return rows.Values.Select(PlaybackQuery.ToView).ToList();
+                    row = PlaybackProgress.Create(viewer.UserId, assetId, now);
+                    row.Correlate(asset.Asset.WorkId, (asset.UnitIds ?? asset.Asset.UnitIds)?.FirstOrDefault());
+                    dbContext.Progress.Add(row);
+                    rows[assetId] = row;
+                }
+
+                await CorrelateAsync(row, assetId, cancellationToken);
+                row.SetPlayed(played, now);
+            }
+
+            try
+            {
+                await unitOfWork.ExecuteAsync(token => dbContext.SaveChangesAsync(token), cancellationToken);
+                views.AddRange(rows.Values.Select(PlaybackQuery.ToView));
+                return views;
+            }
+            catch (DbUpdateException) when (attempt < 2)
+            {
+                // A first mark of the same title raced this one for the row: read it again and apply on top.
+            }
+            finally
+            {
+                dbContext.ChangeTracker.Clear();
+            }
+        }
     }
 
     public async Task RemoveFromHistoryAsync(Guid userId, IReadOnlyList<Guid> assetIds, CancellationToken cancellationToken = default)

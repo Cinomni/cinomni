@@ -724,6 +724,10 @@ export interface PlaybackPreferences {
   subtitlesOff?: boolean
   quality?: string
   startPositionTicks?: number
+  /** The audio track is only what was playing: used, not remembered as the viewer's pick. */
+  keepAudio?: boolean
+  /** The same for the subtitle choice, "off" included. */
+  keepSubtitles?: boolean
 }
 /** One test the hardware probe ran against the real device. */
 export interface HardwareProbeTest {

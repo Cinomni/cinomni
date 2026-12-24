@@ -149,6 +149,9 @@ describe('PlayerPage choices', () => {
       quality: 'original',
       subtitlesOff: true,
       startPositionTicks: 0,
+      // The audio is the viewer's pick; the subtitles only come along.
+      keepAudio: false,
+      keepSubtitles: true,
     })
   })
 

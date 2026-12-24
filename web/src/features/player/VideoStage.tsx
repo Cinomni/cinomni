@@ -312,9 +312,14 @@ export function VideoStage({
       if (document.visibilityState === 'hidden') reportOnLeave()
     }
     // Not sendBeacon: a beacon cannot carry the Authorization header, so the token went in the URL.
-    const onPageHide = () => {
+    const onPageHide = (event: PageTransitionEvent) => {
       reportOnLeave()
-      playbackApi.stopOnUnload(ticket.sessionId)
+      // A page the browser keeps for Back keeps its player too: closing the session now would leave it
+      // showing a stream the server has ended. Coming back is handled as a drop below.
+      if (!event.persisted) playbackApi.stopOnUnload(ticket.sessionId)
+    }
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) failRef.current(resumePreferencesRef.current())
     }
 
     const timer = window.setInterval(reportNow, PROGRESS_INTERVAL_MS)
@@ -325,6 +330,7 @@ export function VideoStage({
     element.addEventListener('playing', onPlayingOnce)
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pageshow', onPageShow)
 
     return () => {
       window.clearInterval(timer)
@@ -336,6 +342,7 @@ export function VideoStage({
       element.removeEventListener('playing', onPlayingOnce)
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('pageshow', onPageShow)
       const lastReport = report()
       void playbackApi.stop(ticket.sessionId).catch(() => undefined)
       // Where the viewer lands next (Home, the title's page) reads resume positions: once the final
@@ -368,7 +375,11 @@ export function VideoStage({
   }, [video.paused, revealControls])
   const controlsVisible = controlsShown || video.paused || settingsOpen
 
+  // What is playing now, carried over to the next stream. It is continuity, not a choice: the server must
+  // not remember it, so the caller that does mean a pick overrides the matching keep flag.
   const currentPreferences = (): PlaybackPreferences => ({
+    keepAudio: true,
+    keepSubtitles: true,
     audioStreamIndex: ticket.selection.audio ?? undefined,
     quality: media?.quality,
     ...(subtitle === null ? { subtitlesOff: true } : { subtitleStreamIndex: subtitle }),
@@ -433,8 +444,8 @@ export function VideoStage({
       onRestart({
         ...currentPreferences(),
         ...(index === null
-          ? { subtitlesOff: true, subtitleStreamIndex: undefined }
-          : { subtitlesOff: undefined, subtitleStreamIndex: index }),
+          ? { subtitlesOff: true, subtitleStreamIndex: undefined, keepSubtitles: false }
+          : { subtitlesOff: undefined, subtitleStreamIndex: index, keepSubtitles: false }),
       })
       return
     }
@@ -650,6 +661,7 @@ export function VideoStage({
                   onRestart({
                     ...currentPreferences(),
                     audioStreamIndex: index,
+                    keepAudio: false,
                   })
                 }
                 onSubtitle={chooseSubtitle}

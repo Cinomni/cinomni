@@ -181,12 +181,14 @@ public sealed partial class PlaybackService(
             new PlaybackSessionId(session.Id), plan.Method, plan.ToView(),
             new StreamSelectionView(audioIndex, subtitleIndex), resumePosition, media);
 
-        await RememberExplicitChoicesAsync(
+        // Only a session that really started remembers what the viewer asked for: a refusal did not play it.
+        Task RememberChoicesAsync() => RememberExplicitChoicesAsync(
             userId, asset, version, isSeries, preferences, audioIndex, subtitleIndex, now, cancellationToken);
 
         if (!PlaybackMetrics.IsEncoded(plan.Method))
         {
             await PersistAsync(session, events, cancellationToken);
+            await RememberChoicesAsync();
             await WantPictureAreaAsync(pictureArea, assetId, version.Id.Value, now, cancellationToken);
             if (copy is not null)
             {
@@ -220,6 +222,7 @@ public sealed partial class PlaybackService(
                 return Result<PlaybackTicket>.Failure(error);
             }
 
+            await RememberChoicesAsync();
             await WantPictureAreaAsync(pictureArea, assetId, version.Id.Value, now, cancellationToken);
             return Result<PlaybackTicket>.Success(ticket);
         }

@@ -65,7 +65,7 @@ interface StartRequest {
 function PlayerSession({ assetId }: { assetId: string }) {
   const title = useTitleInfo(assetId)
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const account = useContext(AuthContext)?.user
   const accountId = account?.id
   const isAdministrator = account?.isAdministrator ?? false
@@ -95,6 +95,21 @@ function PlayerSession({ assetId }: { assetId: string }) {
       nonce: 0,
     }
   })
+
+  // "Start from the beginning" is a one-time request: kept in the address, a reload part way in would
+  // start over again although the server holds the position reached.
+  const askedToStart = searchParams.has('start')
+  useEffect(() => {
+    if (!askedToStart) return
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current)
+        next.delete('start')
+        return next
+      },
+      { replace: true },
+    )
+  }, [askedToStart, setSearchParams])
 
   const settings = useQuery({
     queryKey: ['playback', 'settings'],

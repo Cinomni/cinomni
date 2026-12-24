@@ -199,12 +199,21 @@ public sealed record StreamSelectionView(int? AudioStreamIndex, int? SubtitleStr
 /// Where to start instead of the stored resume position — a viewer changing track or quality part way
 /// through keeps their place.
 /// </param>
+/// <param name="KeepAudio">
+/// The audio stream is only what was already playing (a reconnect, a quality change, a seek): it is used,
+/// but not remembered as something the viewer picked.
+/// </param>
+/// <param name="KeepSubtitles">
+/// The same for the subtitle choice, "off" included: carried over for continuity, not remembered.
+/// </param>
 public sealed record PlaybackPreferences(
     int? AudioStreamIndex = null,
     int? SubtitleStreamIndex = null,
     bool SubtitlesOff = false,
     string? Quality = null,
-    long? StartPositionTicks = null);
+    long? StartPositionTicks = null,
+    bool KeepAudio = false,
+    bool KeepSubtitles = false);
 
 /// <summary>One audio stream of the file, as a player offers it.</summary>
 public sealed record AudioTrackView(int StreamIndex, string? Language, string? Codec, int? Channels, bool IsDefault);

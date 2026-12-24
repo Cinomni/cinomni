@@ -309,6 +309,18 @@ describe('previous and next episode', () => {
 })
 
 describe('keeping the place', () => {
+  it('keeps the session when the page goes into the back/forward cache', async () => {
+    renderPlayer()
+    await theVideo()
+
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+    })
+
+    expect(playbackApi.progressOnUnload).toHaveBeenCalled()
+    expect(playbackApi.stopOnUnload).not.toHaveBeenCalled()
+  })
+
   it('sends a report on pagehide that outlives the page, then the stop', async () => {
     renderPlayer()
     await theVideo()
@@ -375,6 +387,14 @@ describe('Start from the beginning, and the quality of this device', () => {
     await theVideo()
 
     expect(vi.mocked(playbackApi.start).mock.calls[0]?.[0].preferences).toEqual({ startPositionTicks: 0 })
+  })
+
+  it('drops start=0 from the address once it has been asked for, so a reload does not start over', async () => {
+    const { visited } = renderPlayer('/watch/asset-1?start=0')
+    await theVideo()
+
+    await waitFor(() => expect(visited.at(-1)).not.toContain('start='))
+    expect(vi.mocked(playbackApi.start)).toHaveBeenCalledTimes(1)
   })
 
   it('opens with the quality this account picked on this device', async () => {

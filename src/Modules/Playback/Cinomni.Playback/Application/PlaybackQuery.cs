@@ -281,13 +281,16 @@ public sealed class PlaybackQuery(
         Guid userId, IReadOnlyList<Guid> seriesIds, CancellationToken cancellationToken)
     {
         var orderedBySeries = new Dictionary<Guid, IReadOnlyList<EpisodeSummary>>();
+        var specialsBySeries = new Dictionary<Guid, IReadOnlyList<EpisodeSummary>>();
         foreach (var id in seriesIds)
         {
             var episodes = await series.GetAllEpisodesAsync(new WorkId(id), cancellationToken);
             orderedBySeries[id] = Ordered(episodes.Where(e => e.SeasonNumber != SpecialsSeasonNumber));
+            specialsBySeries[id] = Ordered(episodes.Where(e => e.SeasonNumber == SpecialsSeasonNumber));
         }
 
-        var assetByUnit = await AssetByUnitAsync([.. orderedBySeries.Values.SelectMany(e => e)], cancellationToken);
+        var assetByUnit = await AssetByUnitAsync(
+            [.. orderedBySeries.Values.Concat(specialsBySeries.Values).SelectMany(e => e)], cancellationToken);
         var progress = (await dbContext.Progress.AsNoTracking()
                 .Where(p => p.UserId == userId && p.WorkId != null && seriesIds.Contains(p.WorkId.Value))
                 .ToListAsync(cancellationToken))
@@ -298,15 +301,27 @@ public sealed class PlaybackQuery(
         foreach (var (id, ordered) in orderedBySeries)
         {
             var choice = NextEpisodes.NextUp(ordered, assetByUnit, progress);
-            if (choice is not { Anchored: true, AnchorAt: { } at })
+            DateTimeOffset? at = choice is { Anchored: true } ? choice.AnchorAt : null;
+
+            // A special left half-watched is offered to resume — never as "next", which specials do not feed —
+            // when it is the viewer's latest place in the series.
+            var special = NextEpisodes.NextUp(specialsBySeries[id], assetByUnit, progress);
+            if (special is { Anchored: true, IsNextUp: false, ResumePositionTicks: > 0, AnchorAt: { } specialAt }
+                && (at is null || specialAt > at))
             {
-                continue; // only specials watched, or nothing left to watch
+                choice = special;
+                at = specialAt;
+            }
+
+            if (choice is null || at is not { } lastAt)
+            {
+                continue; // only specials finished, or nothing left to watch
             }
 
             progress.TryGetValue(choice.AssetId, out var row);
             items.Add(new ContinueWatchingView(
                 id, choice.AssetId, choice.Episode.Id.Value, choice.Episode.SeasonNumber, choice.Episode.Number,
-                choice.Episode.Title, choice.ResumePositionTicks, row?.DurationTicks ?? 0, choice.IsNextUp, at));
+                choice.Episode.Title, choice.ResumePositionTicks, row?.DurationTicks ?? 0, choice.IsNextUp, lastAt));
         }
 
         return items;
