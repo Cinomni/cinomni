@@ -24,7 +24,7 @@ function anItem(overrides: Partial<AttentionItem> = {}): AttentionItem {
     since: new Date(Date.now() - 2 * 3600_000).toISOString(),
     next: 'Nothing, until somebody retries it.',
     nextAt: null,
-    action: { kind: 'link', label: 'Open the goal', target: '/activity' },
+    action: { kind: 'link', label: 'Open Activity', target: '/activity' },
     ...overrides,
   }
 }
@@ -71,7 +71,7 @@ describe('AttentionPanel', () => {
     expect(screen.getByText('Nothing, until somebody retries it.')).toBeInTheDocument()
     expect(screen.getByText(/The library folder is not there\./)).toBeInTheDocument()
     expect(screen.getByText(/in 10 min/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Open the goal/ })).toHaveAttribute('href', '/activity')
+    expect(screen.getByRole('link', { name: /Open Activity/ })).toHaveAttribute('href', '/activity')
     expect(screen.getByRole('link', { name: /See in Imports/ })).toHaveAttribute('href', '/console/imports')
     expect(screen.getByText('2')).toBeInTheDocument()
   })

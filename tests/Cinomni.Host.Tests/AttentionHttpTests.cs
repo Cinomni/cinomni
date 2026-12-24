@@ -119,6 +119,30 @@ public sealed class AttentionHttpTests : IAsyncLifetime
         Assert.Empty(await InboxAsync());
     }
 
+    [Fact]
+    public async Task A_condition_that_clears_and_comes_back_under_the_same_key_is_raised_again()
+    {
+        await ExhaustedGoalAsync();
+        await WatchAsync();
+        Assert.Single(await InboxAsync());
+
+        await SetGoalStateAsync("Available");
+        await WatchAsync();
+        Assert.Empty(await InboxAsync());
+
+        // Nothing about the failure changed, so the key is the one it had before.
+        await SetGoalStateAsync("Exhausted");
+        await WatchAsync();
+        Assert.Single(await InboxAsync());
+    }
+
+    private async Task SetGoalStateAsync(string state)
+    {
+        await using var scope = _host.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<Cinomni.Acquisition.Persistence.AcquisitionDbContext>().Database
+            .ExecuteSqlInterpolatedAsync($"UPDATE acquisition.acquisition_intents SET state = {state}");
+    }
+
     // -- arranging -------------------------------------------------------------------------------
 
     private async Task ExhaustedGoalAsync()

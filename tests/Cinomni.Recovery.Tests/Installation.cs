@@ -38,9 +38,18 @@ internal sealed class RecoveryDisks(RecoveryFileSystem files) : IStorageGuard
 
     private readonly ConcurrentDictionary<StorageArea, string> _refusals = [];
 
-    public void Fill(StorageArea area) => _refusals[area] = StorageReasons.BelowFloor;
+    // A full library is one a file can only reach by being copied: a hard link would take no room.
+    public void Fill(StorageArea area)
+    {
+        _refusals[area] = StorageReasons.BelowFloor;
+        files.LinksFallBackToCopy |= area == StorageArea.Library;
+    }
 
-    public void MakeRoom(StorageArea area) => _refusals.TryRemove(area, out _);
+    public void MakeRoom(StorageArea area)
+    {
+        _refusals.TryRemove(area, out _);
+        files.LinksFallBackToCopy &= area != StorageArea.Library;
+    }
 
     public void Unmount(StorageArea area)
     {

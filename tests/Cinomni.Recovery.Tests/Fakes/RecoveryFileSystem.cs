@@ -196,12 +196,21 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
     public Task EnsureDirectoryAsync(string directory, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 
+    /// <summary>Whether a file can only reach the library by being copied, which takes room a link does not.</summary>
+    public bool LinksFallBackToCopy { get; set; }
+
     public Task<FileOperationType> HardlinkOrCopyAsync(
         string fromPath,
         string toPath,
         Func<long, bool>? hasRoomForCopy = null,
         CancellationToken cancellationToken = default)
     {
+        // A library on another filesystem than the staging folder: only a copy can land there, and it needs room.
+        if (LinksFallBackToCopy && hasRoomForCopy?.Invoke(_files.TryGetValue(fromPath, out var needed) ? needed : 0) == false)
+        {
+            throw new LibraryFullException();
+        }
+
         var ordinal = Interlocked.Increment(ref _links);
         Linked.Enqueue((fromPath, toPath));
 

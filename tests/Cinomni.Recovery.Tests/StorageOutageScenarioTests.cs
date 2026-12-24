@@ -74,7 +74,8 @@ public sealed class StorageOutageScenarioTests : IAsyncLifetime
         // Assert — nothing written, moved or deleted, and the wait says why and until when.
         Assert.Equal(before, _installation.LibraryFiles);
         Assert.Empty(_installation.Fakes.FileSystem.Moved);
-        Assert.Empty(_installation.Fakes.FileSystem.Deleted);
+        // Only the places the import itself would have written to are cleaned; the film already there is not.
+        Assert.DoesNotContain(_installation.Fakes.FileSystem.Deleted, path => !path.Contains("Arriving", StringComparison.Ordinal));
         Assert.Single(await _installation.AssetsOfAsync(kept));
         var waiting = await _installation.ImportOfAsync(release);
         Assert.Equal(ImportJobState.Pending, waiting.State);
@@ -84,7 +85,7 @@ public sealed class StorageOutageScenarioTests : IAsyncLifetime
         Assert.Equal(0, waiting.RecoveryAttempts);
 
         // One line about it, not one per look.
-        Assert.Single(waiting.History, line => line.Trigger == "Deferred");
+        Assert.Single(waiting.History, line => line.Note == "The library disk does not have enough free space.");
         Assert.Equal(IntentState.Importing, (await _installation.GoalAsync(film)).Intent.State);
 
         // Act and assert — room again.

@@ -16,7 +16,8 @@ namespace Cinomni.Notifications.Application;
 public sealed class AttentionNotices(
     NotificationsDbContext dbContext,
     IUnitOfWork unitOfWork,
-    ICommandQueue commandQueue) : IAttentionNotices
+    ICommandQueue commandQueue,
+    TimeProvider clock) : IAttentionNotices
 {
     /// <summary>What every dedup key of this kind starts with; nothing else in the inbox does.</summary>
     internal const string KeyPrefix = "attention:";
@@ -53,7 +54,9 @@ public sealed class AttentionNotices(
                 new RaiseNotificationCommand(
                     NotificationKind.NeedsAttention, WorkId: null, Detail: null, dedupKey,
                     notice.Title, notice.Body, notice.Severity),
-                idempotencyKey: $"notify:{dedupKey}",
+                // A condition that clears and comes back under the same key is a new notice, so the queue must not
+                // remember the last one: the command that raises it ignores a notice that is still there.
+                idempotencyKey: $"notify:{dedupKey}:{clock.GetUtcNow().UtcTicks}",
                 cancellationToken);
         }
     }

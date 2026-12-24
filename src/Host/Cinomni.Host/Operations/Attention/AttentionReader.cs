@@ -76,39 +76,82 @@ internal sealed class AttentionReader(
                 last?.At,
                 "Nothing, until somebody retries it. It is not searched again by itself.",
                 null,
-                new AttentionAction("link", "Open the goal", "/activity")));
+                new AttentionAction("link", "Open Activity", "/activity")));
         }
     }
 
     private async Task AddImportsAsync(
         List<AttentionItem> items, TitleCache titles, DateTimeOffset now, CancellationToken cancellationToken)
     {
+        var goalStates = (await goals.ListAsync(cancellationToken)).ToDictionary(g => g.Id.Value, g => g.State);
         foreach (var job in await imports.ListAsync(cancellationToken))
         {
-            var needsPerson = job.Actions.Count > 0;
-            var waitedLong = job.WaitingSince is { } since && now - since >= ImportPatience;
-            if (!needsPerson && !waitedLong)
+            var goal = goalStates.TryGetValue(job.IntentId, out var state) ? state : (IntentState?)null;
+            if (ImportItem(job, goal, now, await TitleIfNeededAsync(job, goal, now, titles, cancellationToken)) is { } item)
             {
-                continue;
+                items.Add(item);
+            }
+        }
+    }
+
+    /// <summary>Only an import that is listed is worth looking its title up for.</summary>
+    private static async Task<string> TitleIfNeededAsync(
+        ImportJobSummary job, IntentState? goal, DateTimeOffset now, TitleCache titles, CancellationToken cancellationToken) =>
+        ImportItem(job, goal, now, string.Empty) is null ? string.Empty : await titles.TitleAsync(job.WorkId, cancellationToken);
+
+    /// <summary>
+    /// What an import needs from a person, judged by its situation and not by what could be done with it:
+    /// almost every import that is not finished can be retried or discarded. One that is moving, or waiting
+    /// for a disk it will look at again by itself, is not listed until it has waited past
+    /// <see cref="ImportPatience"/>, and then only as a warning. One that ended is listed only when nothing else
+    /// will deal with it: a person did not discard it, its goal did not move on, and either the goal still
+    /// waits for it or the cause was this installation and not the release, which the goal would simply replace.
+    /// </summary>
+    internal static AttentionItem? ImportItem(ImportJobSummary job, IntentState? goal, DateTimeOffset now, string title)
+    {
+        if (job.State == ImportJobState.Pending)
+        {
+            if (job.WaitingSince is not { } since || now - since < ImportPatience)
+            {
+                return null;
             }
 
-            var title = await titles.TitleAsync(job.WorkId, cancellationToken);
-            items.Add(new AttentionItem(
-                $"import:{job.Id}:{Ticks(job.WaitingSince ?? job.UpdatedAt)}",
+            return new AttentionItem(
+                $"import:{job.Id}:{Ticks(since)}",
                 AttentionKinds.ImportNeedsPerson,
-                needsPerson ? "Error" : "Warning",
-                needsPerson ? $"The import of {title} needs a decision" : $"The import of {title} is waiting",
+                "Warning",
+                $"The import of {title} is waiting",
                 job.Failure?.Reason ?? job.Reason ?? "It did not finish.",
                 job.Failure?.Code,
-                job.WaitingSince ?? job.UpdatedAt,
-                needsPerson
-                    ? "Nothing, until somebody retries it, chooses what its files are, or discards it."
-                    : job.NextAttemptAt is { } next
-                        ? $"It tries again by itself at {Stamp(next)}."
-                        : "It tries again by itself.",
-                needsPerson ? null : job.NextAttemptAt,
-                new AttentionAction("link", needsPerson ? "Decide in Imports" : "See in Imports", "/console/imports")));
+                since,
+                job.NextAttemptAt is { } next
+                    ? $"It tries again by itself at {Stamp(next)}."
+                    : "It tries again by itself.",
+                job.NextAttemptAt,
+                new AttentionAction("link", "See in Imports", "/console/imports"));
         }
+
+        var ended = job.State is ImportJobState.Unmatched or ImportJobState.Rejected
+            && job.Actions.Contains(ImportAction.Retry)
+            && job.Failure?.Code is not (ImportReasons.Discarded or ImportReasons.GoalMovedOn)
+            && goal is { } and not (IntentState.Available or IntentState.Exhausted or IntentState.Cancelled)
+            && (goal == IntentState.Importing || job.Failure?.Class == Cinomni.Kernel.Failures.FailureClass.Environment);
+        if (!ended)
+        {
+            return null;
+        }
+
+        return new AttentionItem(
+            $"import:{job.Id}:{Ticks(job.UpdatedAt)}",
+            AttentionKinds.ImportNeedsPerson,
+            "Error",
+            $"The import of {title} needs a decision",
+            job.Failure?.Reason ?? job.Reason ?? "It did not finish.",
+            job.Failure?.Code,
+            job.UpdatedAt,
+            "Nothing, until somebody retries it, chooses what its files are, or discards it.",
+            null,
+            new AttentionAction("link", "Decide in Imports", "/console/imports"));
     }
 
     private async Task AddTransfersAsync(List<AttentionItem> items, DateTimeOffset now, CancellationToken cancellationToken)
@@ -132,7 +175,7 @@ internal sealed class AttentionReader(
                     ? $"The goal gives up on this release at {Stamp(end)} and looks for another."
                     : "It is given up on once the stall timeout passes.",
                 task.GivesUpAt,
-                new AttentionAction("link", "See the download", "/activity")));
+                new AttentionAction("link", "Open Activity", "/activity")));
         }
     }
 
