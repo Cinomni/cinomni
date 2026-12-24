@@ -17,6 +17,19 @@ function renderMenu(onRefresh = vi.fn(), onArtwork = vi.fn()) {
 }
 
 describe('Menu', () => {
+  it('Menu_anchors_to_the_trigger_end_when_a_start_aligned_popup_would_leave_the_viewport', async () => {
+    const user = userEvent.setup()
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      left: 300, right: 500, top: 0, bottom: 10, width: 200, height: 10, x: 300, y: 0, toJSON: () => ({}),
+    })
+    render(<Menu label="More" align="start" items={[{ label: 'Go', onSelect: vi.fn() }]} />)
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    const menu = screen.getByRole('menu')
+    rect.mockRestore()
+    expect(menu).toHaveClass('right-0')
+    expect(menu).not.toHaveClass('left-0')
+  })
+
   it('Menu_stays_closed_until_asked_and_announces_its_state', async () => {
     const user = userEvent.setup()
     renderMenu()

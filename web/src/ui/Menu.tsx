@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 import { buttonClass } from './Button'
 import { MoreIcon } from './icons'
@@ -36,12 +36,23 @@ export function Menu({
 }) {
   const menuId = useId()
   const [open, setOpen] = useState(false)
+  // Set when the popup, opened from the start edge, would run past the right edge of the viewport.
+  const [flipped, setFlipped] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
 
   const itemButtons = () =>
     Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? [])
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setFlipped(false)
+      return
+    }
+    const rect = listRef.current?.getBoundingClientRect()
+    if (align === 'start' && rect && rect.right > document.documentElement.clientWidth) setFlipped(true)
+  }, [open, align])
 
   useEffect(() => {
     if (!open) return
@@ -122,7 +133,7 @@ export function Menu({
           className={cn(
             'absolute top-full z-40 mt-2 min-w-52 rounded-control bg-elevated p-1 shadow-[var(--shadow-lift)] ring-1 ring-line',
             'origin-top animate-menu-in',
-            align === 'end' ? 'right-0' : 'left-0',
+            align === 'end' || flipped ? 'right-0' : 'left-0',
           )}
         >
           {items.map((item) => (
