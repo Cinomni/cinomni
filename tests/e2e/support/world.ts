@@ -194,7 +194,8 @@ interface LibraryFileView {
 export async function adoptOwnMovie(api: Api, folder: string, fixture: string, title: string): Promise<Asset> {
   const directory = join(e2eDir, 'media', folder)
   await mkdir(directory, { recursive: true })
-  await copyFile(join(e2eDir, 'fixtures', fixture), join(directory, `${title}${extname(fixture)}`))
+  const name = `${title}${extname(fixture)}`
+  await copyFile(join(e2eDir, 'fixtures', fixture), join(directory, name))
 
   // One folder of own media per installation: a journey that comes after another that added it uses it.
   const mediaPath = join(e2eDir, 'media')
@@ -211,7 +212,8 @@ export async function adoptOwnMovie(api: Api, folder: string, fixture: string, t
         const page = await api.get<{ items: LibraryFileView[] }>(
           `/api/imports/library/files?rootId=${root.id}&limit=50`,
         )
-        file = page.items.find((f) => f.path.includes(folder))
+        // By its own name: another journey may have left a file of this title there, which nothing deletes.
+        file = page.items.find((f) => f.path.includes(folder) && f.path.endsWith(name))
         return file?.state
       },
       { message: 'the scan to propose the file', timeout: 60_000 },
