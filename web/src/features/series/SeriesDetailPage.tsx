@@ -256,6 +256,11 @@ function SeriesHero({
                 {action.label}
               </ButtonLink>
             )}
+            {action.startOverHref && (
+              <ButtonLink to={action.startOverHref} variant="overlay" size="lg">
+                Start from the beginning
+              </ButtonLink>
+            )}
             {menuItems.length > 0 && (
               <Menu
                 label={`More actions for ${work.title}`}

@@ -4,9 +4,10 @@ import { errorMessage } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { MediaStatus } from '@/components/media/MediaStatus'
 import { InteractiveSearchDialog } from '@/features/search/InteractiveSearchDialog'
+import { useSetWatched } from '@/features/viewing/useWatched'
 import { Button } from '@/ui/Button'
-import { ChevronRightIcon, SearchIcon } from '@/ui/icons'
-import { Menu } from '@/ui/Menu'
+import { ChevronRightIcon, EyeIcon, EyeOffIcon, SearchIcon } from '@/ui/icons'
+import { Menu, type MenuItem } from '@/ui/Menu'
 import { Skeleton } from '@/ui/Skeleton'
 import { Switch } from '@/ui/Switch'
 import { EpisodeRow } from './EpisodeRow'
@@ -48,9 +49,43 @@ export function SeasonAccordion({
     .map((episode) => assetByUnit?.get(episode.id)?.id)
     .filter((assetId): assetId is string => !!assetId)
   const progress = useSeasonProgress(workId, season.number, assetIds)
+  const setWatched = useSetWatched()
+  const watchedCount = assetIds.filter((id) => progress.data?.get(id)?.played).length
 
   const heading = season.number === 0 ? 'Specials' : `Season ${season.number}`
   const inLibrary = target ? target.totalCount - target.missingCount : 0
+
+  // Everyone with files in the season can mark it; searching for releases is the administrator's.
+  const seasonMenu: MenuItem[] = [
+    ...(assetIds.length > 0
+      ? [
+          {
+            label: `Mark ${heading} as watched`,
+            icon: <EyeIcon />,
+            disabled: setWatched.isPending || watchedCount === assetIds.length,
+            onSelect: () => setWatched.mutate({ assetIds, played: true }),
+          },
+          {
+            label: `Mark ${heading} as unwatched`,
+            icon: <EyeOffIcon />,
+            disabled: setWatched.isPending || watchedCount === 0,
+            onSelect: () => setWatched.mutate({ assetIds, played: false }),
+          },
+        ]
+      : []),
+    ...(canManage && target
+      ? [
+          {
+            label: `Search ${heading} automatically`,
+            icon: <SearchIcon />,
+            disabled: search.isPending,
+            onSelect: () => search.mutate(season.number),
+          },
+          // The other half of searching: see what is out there and choose it yourself.
+          { label: 'Choose a release…', onSelect: () => setSearching(true) },
+        ]
+      : []),
+  ]
 
   const fraction = target && target.totalCount > 0 ? inLibrary / target.totalCount : 0
 
@@ -67,7 +102,9 @@ export function SeasonAccordion({
             className={cn('size-4 shrink-0 text-muted transition-transform duration-150', expanded && 'rotate-90')}
           />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-body font-semibold text-fg group-hover:text-accent-strong">{heading}</span>
+            <span className="block truncate text-body font-semibold text-fg group-hover:text-accent-strong">
+              {heading}
+            </span>
             <span className="mt-1 flex items-center gap-3 text-meta tabular-nums text-faint">
               <span>
                 {target
@@ -93,29 +130,14 @@ export function SeasonAccordion({
         {/* Both controls need a target: there is nothing to search for or toggle until the policy has
             opened one for this season, and the API answers 404 either way. */}
         {canManage && target && (
-          <>
-            <Switch
-              checked={target.monitored}
-              disabled={setSubtree.isPending}
-              label={`Monitor ${heading} and its episodes`}
-              onChange={(monitored) => setSubtree.mutate({ targetId: target.id, monitored })}
-            />
-            <Menu
-              label={`Actions for ${heading}`}
-              size="icon-sm"
-              items={[
-                {
-                  label: `Search ${heading} automatically`,
-                  icon: <SearchIcon />,
-                  disabled: search.isPending,
-                  onSelect: () => search.mutate(season.number),
-                },
-                // The other half of searching: see what is out there and choose it yourself.
-                { label: 'Choose a release…', onSelect: () => setSearching(true) },
-              ]}
-            />
-          </>
+          <Switch
+            checked={target.monitored}
+            disabled={setSubtree.isPending}
+            label={`Monitor ${heading} and its episodes`}
+            onChange={(monitored) => setSubtree.mutate({ targetId: target.id, monitored })}
+          />
         )}
+        {seasonMenu.length > 0 && <Menu label={`Actions for ${heading}`} size="icon-sm" items={seasonMenu} />}
       </div>
 
       {/* Both header actions are one click with no page of their own to report back on. A search that
@@ -124,6 +146,11 @@ export function SeasonAccordion({
       {search.isError && (
         <p role="alert" className="pb-3 pl-8 text-meta text-danger">
           {errorMessage(search.error, `${heading} could not be searched.`)}
+        </p>
+      )}
+      {setWatched.isError && (
+        <p role="alert" className="pb-3 pl-8 text-meta text-danger">
+          {errorMessage(setWatched.error, `${heading} could not be marked.`)}
         </p>
       )}
       {setSubtree.isError && (
@@ -161,9 +188,7 @@ export function SeasonAccordion({
             </Button>
           </div>
         ) : episodes.data.length === 0 ? (
-          <p className="pb-5 pl-8 text-meta text-muted">
-            No episodes have been synced for this season yet.
-          </p>
+          <p className="pb-5 pl-8 text-meta text-muted">No episodes have been synced for this season yet.</p>
         ) : (
           <ul className="pb-4">
             {episodes.data.map((episode) => {
@@ -175,7 +200,7 @@ export function SeasonAccordion({
                   episode={episode}
                   target={targetByEpisodeId.get(episode.id) ?? null}
                   asset={asset}
-                  watched={asset ? (progress.data?.get(asset.id)?.played ?? false) : false}
+                  progress={asset ? (progress.data?.get(asset.id) ?? null) : null}
                   canManage={canManage}
                 />
               )

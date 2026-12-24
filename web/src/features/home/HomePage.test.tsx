@@ -12,7 +12,7 @@ vi.mock('@/api/endpoints', () => ({
   catalogApi: { list: vi.fn(), get: vi.fn(), importList: vi.fn() },
   libraryApi: { assets: vi.fn() },
   monitoringApi: { calendar: vi.fn() },
-  playbackApi: { inProgress: vi.fn(), nextUp: vi.fn() },
+  playbackApi: { continueWatching: vi.fn(), nextUp: vi.fn(), setWatched: vi.fn() },
 }))
 vi.mock('@/auth/useAuth', () => ({ useAuth: vi.fn() }))
 
@@ -32,7 +32,7 @@ beforeEach(() => {
   signedInAsMember()
   vi.mocked(libraryApi.assets).mockResolvedValue([])
   vi.mocked(monitoringApi.calendar).mockResolvedValue([])
-  vi.mocked(playbackApi.inProgress).mockResolvedValue([])
+  vi.mocked(playbackApi.continueWatching).mockResolvedValue([])
   vi.mocked(catalogApi.get).mockImplementation((id) => Promise.resolve(aWork({ id })))
 })
 
@@ -45,13 +45,15 @@ describe('HomePage', () => {
     vi.mocked(libraryApi.assets).mockResolvedValue([
       { id: 'a1', workId: 'w1', state: 'Active', primaryVersionId: null, createdAt: '2026-09-01T00:00:00Z', unitIds: ['w1'] },
     ])
-    vi.mocked(playbackApi.inProgress).mockResolvedValue([
+    vi.mocked(playbackApi.continueWatching).mockResolvedValue([
       {
         assetId: 'a1',
         positionTicks: secondsToTicks(42 * 60 + 10),
-        played: false,
-        playCount: 0,
         unitId: 'w1',
+        seasonNumber: null,
+        episodeNumber: null,
+        episodeTitle: null,
+        isNextUp: false,
         durationTicks: secondsToTicks(84 * 60 + 20),
         workId: 'w1',
         updatedAt: '2026-09-20T21:00:00Z',
@@ -67,6 +69,50 @@ describe('HomePage', () => {
     expect(screen.getByRole('heading', { name: 'Arrival', level: 2 })).toBeInTheDocument()
     // With the runtime known, the tile says how far through the viewer is.
     expect(screen.getByRole('progressbar', { name: 'Arrival progress' })).toHaveAttribute('aria-valuenow', '50')
+  })
+
+  it('HomePage_names_the_episode_on_a_series_tile_and_offers_the_next_one_of_a_series_just_finished', async () => {
+    // Arrange — one show part way through an episode, another whose last episode was finished.
+    vi.mocked(catalogApi.list).mockResolvedValue([
+      aWork({ id: 's1', kind: 'Series', title: 'Dark', hasAsset: true }),
+      aWork({ id: 's2', kind: 'Series', title: 'Severance', hasAsset: true }),
+    ])
+    vi.mocked(playbackApi.continueWatching).mockResolvedValue([
+      {
+        workId: 's1',
+        assetId: 'a1',
+        unitId: 'u1',
+        seasonNumber: 2,
+        episodeNumber: 3,
+        episodeTitle: 'Lies',
+        positionTicks: secondsToTicks(12 * 60 + 10),
+        durationTicks: secondsToTicks(50 * 60),
+        isNextUp: false,
+        updatedAt: '2026-09-20T21:00:00Z',
+      },
+      {
+        workId: 's2',
+        assetId: 'a2',
+        unitId: 'u2',
+        seasonNumber: 1,
+        episodeNumber: 4,
+        episodeTitle: 'The You You Are',
+        positionTicks: 0,
+        durationTicks: 0,
+        isNextUp: true,
+        updatedAt: '2026-09-19T21:00:00Z',
+      },
+    ])
+
+    // Act
+    renderWithProviders(<HomePage />)
+
+    // Assert
+    expect(await screen.findByRole('link', { name: 'Resume Dark S02E03 from 12:10' })).toHaveAttribute('href', '/watch/a1')
+    expect(screen.getByText('S02E03 · Resume at 12:10')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Play Severance S01E04' })).toHaveAttribute('href', '/watch/a2')
+    expect(screen.getByText('Next: S01E04')).toBeInTheDocument()
+    expect(screen.getByText('The You You Are')).toBeInTheDocument()
   })
 
   it('HomePage_gives_a_member_the_synopsis_from_the_detail_route', async () => {
@@ -98,7 +144,7 @@ describe('HomePage', () => {
     vi.mocked(libraryApi.assets).mockResolvedValue([
       { id: 'a1', workId: 'w1', state: 'Active', primaryVersionId: null, createdAt: '2026-09-01T00:00:00Z', unitIds: ['w1'] },
     ])
-    vi.mocked(playbackApi.inProgress).mockRejectedValue(new ApiError(503, 'playback.unavailable', 'Playback is restarting.'))
+    vi.mocked(playbackApi.continueWatching).mockRejectedValue(new ApiError(503, 'playback.unavailable', 'Playback is restarting.'))
 
     renderWithProviders(<HomePage />)
 

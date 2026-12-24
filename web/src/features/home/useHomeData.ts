@@ -1,10 +1,10 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { catalogApi, libraryApi, monitoringApi, playbackApi } from '@/api/endpoints'
-import type { PlaybackProgressView, Work } from '@/api/types'
+import type { ContinueWatchingItem, Work } from '@/api/types'
 
-/** How many unfinished rows to ask for; titles repeat across episodes, so more than the rail shows. */
-export const IN_PROGRESS_LIMIT = 40
+/** How many tiles the rail asks for; the server answers one per title and caps it at 24. */
+export const CONTINUE_LIMIT = 24
 
 export interface ContinueItem {
   work: Work
@@ -12,6 +12,12 @@ export interface ContinueItem {
   positionTicks: number
   /** 0 when the player never reported a runtime; then only the position can be shown. */
   durationTicks: number
+  /** A series whose last episode was finished, offered with its next one; nothing of it is started. */
+  isNextUp: boolean
+  /** Set for a series: the episode this tile plays. */
+  seasonNumber: number | null
+  episodeNumber: number | null
+  episodeTitle: string | null
 }
 
 /** Newest first. Work ids are UUIDv7, so their string order is creation order. */
@@ -20,29 +26,30 @@ export function newestFirst(works: readonly Work[]): Work[] {
 }
 
 /**
- * What the viewer has started and not finished, one entry per title. The server's in-progress query
- * already chose the rows (unfinished, visible to this viewer, most recent first); this only pairs each
- * with its work and keeps the most recent row of a series whose episodes appear more than once.
+ * What the viewer can carry on with, one tile per title. The server already chose and ordered the rows (a
+ * title part way through, or the next episode of a series just finished, visible to this viewer, most
+ * recent first); this only pairs each with its work.
  */
-export function continueWatching(
-  works: readonly Work[],
-  progress: readonly PlaybackProgressView[],
-): ContinueItem[] {
+export function continueWatching(works: readonly Work[], items: readonly ContinueWatchingItem[]): ContinueItem[] {
   const workById = new Map(works.map((work) => [work.id, work]))
   const seen = new Set<string>()
-  const items: ContinueItem[] = []
-  for (const row of progress) {
-    const work = row.workId ? workById.get(row.workId) : undefined
+  const tiles: ContinueItem[] = []
+  for (const row of items) {
+    const work = workById.get(row.workId)
     if (!work || seen.has(work.id)) continue
     seen.add(work.id)
-    items.push({
+    tiles.push({
       work,
       assetId: row.assetId,
       positionTicks: row.positionTicks,
       durationTicks: row.durationTicks,
+      isNextUp: row.isNextUp,
+      seasonNumber: row.seasonNumber,
+      episodeNumber: row.episodeNumber,
+      episodeTitle: row.episodeTitle,
     })
   }
-  return items
+  return tiles
 }
 
 /** How far through the item the viewer is, 0..1, or null when the runtime is unknown. */
@@ -72,8 +79,8 @@ export function useHomeData(isAdmin: boolean) {
   const assets = useQuery({ queryKey: ['assets', 'all'], queryFn: () => libraryApi.assets() })
 
   const progress = useQuery({
-    queryKey: ['playback', 'in-progress'],
-    queryFn: ({ signal }) => playbackApi.inProgress(IN_PROGRESS_LIMIT, signal),
+    queryKey: ['playback', 'continue'],
+    queryFn: ({ signal }) => playbackApi.continueWatching(CONTINUE_LIMIT, signal),
   })
 
   // Same key as the calendar page.

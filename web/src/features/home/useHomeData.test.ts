@@ -1,44 +1,42 @@
 import { describe, expect, it } from 'vitest'
-import type { PlaybackProgressView } from '@/api/types'
+import type { ContinueWatchingItem } from '@/api/types'
 import { aWork } from '@/test/factories'
 import { continueWatching, pickFeatured, progressFraction } from './useHomeData'
 
-function aProgress(
-  assetId: string,
-  workId: string | null,
-  positionTicks: number,
-  durationTicks = 0,
-): PlaybackProgressView {
+function aTile(overrides: Partial<ContinueWatchingItem> & Pick<ContinueWatchingItem, 'assetId' | 'workId'>): ContinueWatchingItem {
   return {
-    assetId,
-    positionTicks,
-    played: false,
-    playCount: 0,
-    unitId: null,
-    durationTicks,
-    workId,
-    updatedAt: null,
+    unitId: 'unit',
+    seasonNumber: null,
+    episodeNumber: null,
+    episodeTitle: null,
+    positionTicks: 0,
+    durationTicks: 0,
+    isNextUp: false,
+    updatedAt: '2026-09-20T21:00:00Z',
+    ...overrides,
   }
 }
 
 describe('continueWatching', () => {
-  it('continueWatching_keeps_one_entry_per_title_in_the_servers_order', () => {
+  it('continueWatching_keeps_the_servers_tiles_and_their_order_and_names_each_work', () => {
     const works = [aWork({ id: 'w1', title: 'Arrival' }), aWork({ id: 'w2', kind: 'Series', title: 'Dark' })]
-    // Most recent first, as the server answers: two episodes of the same show, then a film.
-    const progress = [aProgress('a2', 'w2', 9_000), aProgress('a3', 'w2', 7_000), aProgress('a1', 'w1', 5_000, 10_000)]
+    const tiles = [
+      aTile({ assetId: 'a2', workId: 'w2', seasonNumber: 2, episodeNumber: 4, isNextUp: true }),
+      aTile({ assetId: 'a1', workId: 'w1', positionTicks: 5_000, durationTicks: 10_000 }),
+    ]
 
-    const items = continueWatching(works, progress)
+    const items = continueWatching(works, tiles)
 
-    // The most recent episode stands for the show; the others keep their place.
-    expect(items.map((item) => [item.work.title, item.assetId])).toEqual([
-      ['Dark', 'a2'],
-      ['Arrival', 'a1'],
+    expect(items.map((item) => [item.work.title, item.assetId, item.isNextUp])).toEqual([
+      ['Dark', 'a2', true],
+      ['Arrival', 'a1', false],
     ])
+    expect(items[0]).toMatchObject({ seasonNumber: 2, episodeNumber: 4 })
     expect(items[1]).toMatchObject({ positionTicks: 5_000, durationTicks: 10_000 })
   })
 
-  it('skips rows it cannot name: an unknown work, or none recorded', () => {
-    const items = continueWatching([aWork({ id: 'w1' })], [aProgress('a1', 'hidden', 5_000), aProgress('a2', null, 5_000)])
+  it('skips a tile whose work it cannot name', () => {
+    const items = continueWatching([aWork({ id: 'w1' })], [aTile({ assetId: 'a1', workId: 'hidden' })])
 
     expect(items).toEqual([])
   })

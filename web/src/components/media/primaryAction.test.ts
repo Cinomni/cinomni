@@ -24,16 +24,45 @@ describe('primaryActionFor', () => {
     const action = primaryActionFor({
       work: movie,
       playableAssetId: 'asset-1',
-      resumePositionTicks: secondsToTicks(42 * 60 + 10),
+      progress: { played: false, resumable: true, positionTicks: secondsToTicks(42 * 60 + 10) },
     })
 
-    expect(action).toEqual({ kind: 'resume', label: 'Resume · 42:10', href: '/watch/asset-1' })
+    expect(action).toEqual({
+      kind: 'resume',
+      label: 'Resume · 42:10',
+      href: '/watch/asset-1',
+      startOverHref: '/watch/asset-1?start=0',
+    })
   })
 
-  it('plays from the start when the stored position is only a false start', () => {
-    const action = primaryActionFor({ work: movie, playableAssetId: 'asset-1', resumePositionTicks: secondsToTicks(5) })
+  it('plays from the start when the server says the stored position is not worth resuming', () => {
+    const action = primaryActionFor({
+      work: movie,
+      playableAssetId: 'asset-1',
+      progress: { played: false, resumable: false, positionTicks: secondsToTicks(5) },
+    })
 
     expect(action).toEqual({ kind: 'play', label: 'Play', href: '/watch/asset-1' })
+  })
+
+  it('says Play again, never Resume, for a film the viewer has finished', () => {
+    const action = primaryActionFor({
+      work: movie,
+      playableAssetId: 'asset-1',
+      progress: { played: true, resumable: false, positionTicks: 0 },
+    })
+
+    expect(action).toEqual({ kind: 'play', label: 'Play again', href: '/watch/asset-1' })
+  })
+
+  it('resumes by the server word alone, however short the position is', () => {
+    const action = primaryActionFor({
+      work: movie,
+      playableAssetId: 'asset-1',
+      progress: { played: false, resumable: true, positionTicks: secondsToTicks(20) },
+    })
+
+    expect(action.kind).toBe('resume')
   })
 
   it('offers the details page, not a play button, when there is no file', () => {
@@ -48,9 +77,9 @@ describe('primaryActionFor', () => {
       label: 'Play S02E03',
       href: '/watch/asset-9',
     })
-    expect(
-      primaryActionFor({ work: series, nextUp: aNextUp({ resumePositionTicks: secondsToTicks(600) }) }).label,
-    ).toBe('Resume S02E03')
+    const resumed = primaryActionFor({ work: series, nextUp: aNextUp({ resumePositionTicks: secondsToTicks(600) }) })
+    expect(resumed.label).toBe('Resume S02E03')
+    expect(resumed.startOverHref).toBe('/watch/asset-9?start=0')
   })
 
   it('never plays a series from a movie-shaped asset id', () => {

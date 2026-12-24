@@ -15,8 +15,10 @@ import { cn } from '@/lib/cn'
 import { formatBytes } from '@/lib/format'
 import { refreshSourceFor } from '@/lib/providers'
 import { InteractiveSearchDialog } from '@/features/search/InteractiveSearchDialog'
+import { useSetWatched, watchedMenuItem } from '@/features/viewing/useWatched'
 import { SubtitlePanel } from '@/features/subtitles/SubtitlePanel'
 import { Alert } from '@/ui/Alert'
+import { Badge } from '@/ui/Badge'
 import { Button, ButtonLink } from '@/ui/Button'
 import { Disclosure } from '@/ui/Disclosure'
 import { EmptyState } from '@/ui/EmptyState'
@@ -71,6 +73,8 @@ export function WorkDetailPage() {
     enabled: playableAsset != null,
   })
 
+
+  const setWatched = useSetWatched()
 
   const monitor = useMutation({
     mutationFn: async () => {
@@ -132,25 +136,39 @@ export function WorkDetailPage() {
   const action = primaryActionFor({
     work,
     playableAssetId: playableAsset?.id,
-    resumePositionTicks: resume.data?.positionTicks,
+    progress: resume.data,
   })
   const canPlay = action.kind !== 'details'
 
-  const menuItems: MenuItem[] = isAdmin
-    ? [
-        // Searching needs a target: it is what carries the criterion and the goal.
-        ...(target.data && canPlay
-          ? [{ label: 'Find a better release', icon: <SearchIcon />, onSelect: () => setSearching(true) }]
-          : []),
-        ...(refreshTarget
-          ? [{ label: 'Refresh metadata', icon: <RefreshIcon />, onSelect: () => refresh.mutate(refreshTarget), disabled: refresh.isPending }]
-          : []),
-        ...(work.metadataSnapshotId
-          ? [{ label: 'Change artwork', icon: <ImageIcon />, onSelect: () => setPickingArtwork(true) }]
-          : []),
-        { label: 'Remove movie', icon: <TrashIcon />, onSelect: () => setRemoving(true), danger: true },
-      ]
-    : []
+  const watched = resume.data?.played ?? false
+  const menuItems: MenuItem[] = [
+    // Every viewer may mark what they have a file for; the rest of the menu is the administrator's.
+    ...(playableAsset
+      ? [
+          watchedMenuItem({
+            played: watched,
+            icon: watched ? <EyeOffIcon /> : <EyeIcon />,
+            disabled: setWatched.isPending,
+            onSelect: (played) => setWatched.mutate({ assetIds: [playableAsset.id], played }),
+          }),
+        ]
+      : []),
+    ...(isAdmin
+      ? [
+          // Searching needs a target: it is what carries the criterion and the goal.
+          ...(target.data && canPlay
+            ? [{ label: 'Find a better release', icon: <SearchIcon />, onSelect: () => setSearching(true) }]
+            : []),
+          ...(refreshTarget
+            ? [{ label: 'Refresh metadata', icon: <RefreshIcon />, onSelect: () => refresh.mutate(refreshTarget), disabled: refresh.isPending }]
+            : []),
+          ...(work.metadataSnapshotId
+            ? [{ label: 'Change artwork', icon: <ImageIcon />, onSelect: () => setPickingArtwork(true) }]
+            : []),
+          { label: 'Remove movie', icon: <TrashIcon />, onSelect: () => setRemoving(true), danger: true },
+        ]
+      : []),
+  ]
 
   return (
     <>
@@ -163,6 +181,7 @@ export function WorkDetailPage() {
         status={
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             <WorkAvailability work={work} />
+            {watched && <Badge tone="success">Watched</Badge>}
             {/* An operator reads this off the Monitor toggle itself. */}
             {!isAdmin && isMonitored && <MediaStatus state="monitored" label="Monitored" />}
           </div>
@@ -172,6 +191,11 @@ export function WorkDetailPage() {
             {canPlay && (
               <ButtonLink to={action.href} size="lg" icon={<PlayIcon className="size-5" />}>
                 {action.label}
+              </ButtonLink>
+            )}
+            {action.startOverHref && (
+              <ButtonLink to={action.startOverHref} variant="overlay" size="lg">
+                Start from the beginning
               </ButtonLink>
             )}
             {/* Nothing on disk yet: finding a release is the most useful thing an operator can do here. */}
@@ -199,6 +223,11 @@ export function WorkDetailPage() {
         }
       >
         <AwaitingMetadataNotice work={work} />
+        {setWatched.isError && (
+          <Alert tone="danger" className="mt-4">
+            {errorMessage(setWatched.error, 'This title could not be marked.')}
+          </Alert>
+        )}
         {monitor.isError && (
           <Alert tone="danger" className="mt-4">
             {errorMessage(monitor.error, 'Could not update monitoring for this title.')}

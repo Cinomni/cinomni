@@ -46,7 +46,11 @@ export function HomeHero({
   const action = primaryActionFor({
     work,
     playableAssetId,
-    resumePositionTicks: resume?.assetId === playableAssetId ? resume?.positionTicks : null,
+    // A film appears in Continue watching only while it can be resumed, so its tile is the proof.
+    progress:
+      resume && resume.assetId === playableAssetId && !resume.isNextUp
+        ? { played: false, resumable: true, positionTicks: resume.positionTicks }
+        : null,
     nextUp: nextUp.data,
   })
 
