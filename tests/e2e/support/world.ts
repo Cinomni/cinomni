@@ -2,7 +2,7 @@ import { expect } from '@playwright/test'
 import { copyFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Api } from './api'
-import { e2eDir } from './env'
+import { e2eDir, newSecret, sql } from './env'
 
 /** The name the indexer fake of the test host answers to (see World.cs). */
 const INDEXER_NAME = 'E2E Indexer'
@@ -69,6 +69,13 @@ export async function addTitle(api: Api, kind: 'Movie' | 'Series', title: string
     externalIds: [{ provider: kind === 'Movie' ? 'Tmdb' : 'Tvdb', value: externalId }],
   }
   const created = await api.post<{ workId: string }>(kind === 'Movie' ? '/api/catalog/works' : '/api/catalog/series', body)
+  // The Add page also asks for the provider's description right after adding; the units of a series come from it.
+  await api.post('/api/metadata/refresh', {
+    workId: created.workId,
+    provider: kind === 'Movie' ? 'tmdb' : 'tvdb',
+    externalId,
+    kind,
+  })
   return { id: created.workId, kind, title }
 }
 
@@ -98,23 +105,51 @@ export async function searchTarget(api: Api, targetId: string): Promise<Candidat
   return result.candidates
 }
 
-/**
- * Makes sure the title has a file in the library by taking the named release, and waits for the real
- * pipeline (grab, transfer, import, probe) to finish. A title that already has one is left alone, so
- * every journey that needs a file can ask for it without caring who got there first.
- */
-export async function ensureAsset(api: Api, work: Work, releaseGuid: string, targetId?: string): Promise<Asset> {
-  const existing = (await assetsOf(api, work.id)).filter((a) => a.state === 'Active')
-  if (existing.length > 0 && targetId === undefined) return existing[0]!
-
+/** Takes the named release for a target and waits for the real pipeline (grab, transfer, import, probe) to give the unit a file. */
+async function acquire(api: Api, work: Work, targetId: string, releaseGuid: string, unitId?: string): Promise<Asset> {
   await setIndexer(api, true)
-  const target = targetId ?? (await targetOf(api, work.id)).id
-  const candidates = await searchTarget(api, target)
+  const candidates = await searchTarget(api, targetId)
   const wanted = candidates.find((c) => c.releaseGuid === releaseGuid)
   if (!wanted) throw new Error(`The indexer fake did not offer '${releaseGuid}' for ${work.title}.`)
   await api.post(`/api/decision/evaluations/${wanted.evaluationId}/grab`)
+  return waitForAsset(api, work.id, unitId)
+}
 
-  return waitForAsset(api, work.id, targetId)
+/**
+ * Makes sure a movie is in the library with a file, by adding it and taking the named release. A movie
+ * that already has a file is left alone, so every journey that needs one can ask without caring who got
+ * there first. The indexer stays off while the title is added: nothing may search on its own.
+ */
+export async function ensureMovie(api: Api, title: string, year: number, externalId: string, releaseGuid: string): Promise<{ work: Work; asset: Asset }> {
+  await setIndexer(api, false)
+  const work = await addTitle(api, 'Movie', title, year, externalId)
+  const existing = (await assetsOf(api, work.id)).find((a) => a.state === 'Active')
+  if (existing) return { work, asset: existing }
+  const target = await targetOf(api, work.id)
+  return { work, asset: await acquire(api, work, target.id, releaseGuid) }
+}
+
+/** The same for one episode: the series is added with the Pilot policy so only S01E01 is wanted, then its release is taken. */
+export async function ensurePilotEpisode(api: Api, title: string, year: number, externalId: string, releaseGuid: string): Promise<{ work: Work; asset: Asset }> {
+  await setIndexer(api, false)
+  const work = await addTitle(api, 'Series', title, year, externalId)
+  const existing = (await assetsOf(api, work.id)).find((a) => a.state === 'Active')
+  if (existing) return { work, asset: existing }
+  await targetOf(api, work.id)
+  await api.put(`/api/monitoring/works/${work.id}/policy`, { mode: 'Pilot' })
+  let episode: string[] | undefined
+  await expect
+    .poll(
+      () => {
+        episode = sql(
+          `select id, target_ref from monitoring.monitored_targets where work_id = '${work.id}' and season_number = 1 and episode_number = 1`,
+        )[0]
+        return episode !== undefined
+      },
+      { message: 'the target of S01E01', timeout: 30_000 },
+    )
+    .toBe(true)
+  return { work, asset: await acquire(api, work, episode![0]!, releaseGuid, episode![1]!) }
 }
 
 /** Waits until the work (or, for an episode, its unit) has an active file. */
@@ -196,4 +231,12 @@ export async function adoptOwnMovie(api: Api, folder: string, fixture: string, t
 export async function removeTitle(api: Api, title: string): Promise<void> {
   const works = (await api.get<Work[]>('/api/catalog/works')).filter((w) => w.title === title)
   for (const work of works) await api.request('DELETE', `/api/catalog/works/${work.id}?deleteFiles=true`)
+}
+
+/** An account of the household, made through the administrator's own API, with a name no other run or journey shares. */
+export async function createMember(api: Api, prefix: string): Promise<{ id: string; username: string; password: string }> {
+  const username = `${prefix}-${newSecret().slice(0, 8)}`.toLowerCase()
+  const password = newSecret()
+  const created = await api.post<{ userId: string }>('/api/identity/users', { username, password, role: 'Member' })
+  return { id: created.userId, username, password }
 }
