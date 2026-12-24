@@ -5,6 +5,7 @@ using Cinomni.Identity.Events;
 using Cinomni.Identity.Messaging;
 using Cinomni.Identity.Persistence;
 using Cinomni.Identity.Security;
+using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Security;
 using Cinomni.Metadata.Contracts;
@@ -35,6 +36,8 @@ public static class IdentityModule
     {
         // Shares the kernel's scoped connection so writes and outbox events are atomic.
         services.AddModuleDbContext<IdentityDbContext>();
+        // Where the operations module is composed it replaces this with the real writer.
+        services.TryAddScoped<IAdminAudit, NullAdminAudit>();
         // Metadata replaces this when it is composed. Without it, a ceiling cannot be set and none applies.
         services.TryAddSingleton<IContentRatingRegion, UnsetContentRatingRegion>();
 

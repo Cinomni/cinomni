@@ -1,3 +1,4 @@
+using Cinomni.Kernel.Audit;
 using System.Security.Claims;
 using Cinomni.Catalog.Application;
 using Cinomni.Catalog.Contracts;
@@ -378,9 +379,18 @@ public static class CatalogEndpoints
             Guid id,
             SetAccessModeRequest request,
             ICollectionAdministration admin,
+            ClaimsPrincipal principal,
+            IAdminAudit audit,
             CancellationToken cancellationToken) =>
         {
             var result = await admin.SetAccessModeAsync(new CollectionId(id), request.AccessMode, cancellationToken);
+            if (result.IsSuccess)
+            {
+                await audit.RecordAsync(
+                    new AdminAuditEntry(Viewer.From(principal)?.UserId, "collection.access_mode_changed", "collection", id.ToString(),
+                        Detail: $"mode={request.AccessMode}"), cancellationToken);
+            }
+
             return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
         })
             .RequireAuthorization(AuthorizationPolicies.Administrator);
@@ -398,6 +408,7 @@ public static class CatalogEndpoints
             Guid userId,
             ClaimsPrincipal principal,
             ICollectionAdministration admin,
+            IAdminAudit audit,
             CancellationToken cancellationToken) =>
         {
             if (Viewer.From(principal) is not { } viewer)
@@ -406,6 +417,13 @@ public static class CatalogEndpoints
             }
 
             var result = await admin.GrantAsync(new CollectionId(id), userId, viewer.UserId, cancellationToken);
+            if (result.IsSuccess)
+            {
+                await audit.RecordAsync(
+                    new AdminAuditEntry(viewer.UserId, "collection.access_granted", "collection", id.ToString(),
+                        Detail: $"user={userId}"), cancellationToken);
+            }
+
             return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
         })
             .RequireAuthorization(AuthorizationPolicies.Administrator);
@@ -414,9 +432,18 @@ public static class CatalogEndpoints
             Guid id,
             Guid userId,
             ICollectionAdministration admin,
+            ClaimsPrincipal principal,
+            IAdminAudit audit,
             CancellationToken cancellationToken) =>
         {
             var result = await admin.RevokeAsync(new CollectionId(id), userId, cancellationToken);
+            if (result.IsSuccess)
+            {
+                await audit.RecordAsync(
+                    new AdminAuditEntry(Viewer.From(principal)?.UserId, "collection.access_revoked", "collection", id.ToString(),
+                        Detail: $"user={userId}"), cancellationToken);
+            }
+
             return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
         })
             .RequireAuthorization(AuthorizationPolicies.Administrator);

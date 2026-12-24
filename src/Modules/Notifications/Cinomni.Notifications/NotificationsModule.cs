@@ -2,6 +2,7 @@ using Cinomni.Acquisition.Contracts;
 using Cinomni.Downloads.Contracts;
 using Cinomni.Import.Contracts;
 using Cinomni.Kernel.Diagnostics;
+using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Net;
 using Cinomni.Metadata.Contracts;
@@ -15,6 +16,7 @@ using Cinomni.Operations;
 using Cinomni.Requests.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Cinomni.Notifications;
 
@@ -46,6 +48,8 @@ public static class NotificationsModule
         Action<NotificationRetentionOptions>? configureRetention = null)
     {
         services.AddModuleDbContext<NotificationsDbContext>();
+        // Where the operations module is composed it replaces this with the real writer.
+        services.TryAddScoped<IAdminAudit, NullAdminAudit>();
 
         services.AddIntegrationEvent<NotificationRaised>(NotificationEventNames.NotificationRaised);
 

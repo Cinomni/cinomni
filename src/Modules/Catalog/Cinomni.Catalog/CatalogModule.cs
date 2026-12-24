@@ -4,6 +4,7 @@ using Cinomni.Catalog.EventHandlers;
 using Cinomni.Catalog.Messaging;
 using Cinomni.Catalog.Persistence;
 using Cinomni.Import.Contracts;
+using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Metadata.Contracts;
 using Cinomni.Operations;
@@ -24,6 +25,8 @@ public static class CatalogModule
     public static IServiceCollection AddCatalogModule(this IServiceCollection services)
     {
         services.AddModuleDbContext<CatalogDbContext>();
+        // Where the operations module is composed it replaces this with the real writer.
+        services.TryAddScoped<IAdminAudit, NullAdminAudit>();
 
         TrendingListOptions BindTrending(SettingsView view) => new()
         {

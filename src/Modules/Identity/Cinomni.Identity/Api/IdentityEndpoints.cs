@@ -4,6 +4,7 @@ using Cinomni.Catalog.Contracts;
 using Cinomni.Identity.Application;
 using Cinomni.Identity.Contracts;
 using Cinomni.Identity.Persistence;
+using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Results;
 using Cinomni.Kernel.Security;
 using Cinomni.Metadata.Contracts;
@@ -29,9 +30,16 @@ public static class IdentityEndpoints
         group.MapPost("/setup", async (
             SetupRequest request,
             IUserProvisioning provisioning,
+            IAdminAudit audit,
             CancellationToken cancellationToken) =>
         {
             var result = await provisioning.CreateAdminAsync(request.Username, request.Password, cancellationToken);
+            if (result.IsSuccess)
+            {
+                await audit.RecordAsync(
+                    new AdminAuditEntry(result.Value.Value, "setup.completed", "user", result.Value.ToString()), cancellationToken);
+            }
+
             return result.IsSuccess
                 ? Results.Ok(new { userId = result.Value.ToString() })
                 : FailureResult(result.Error);
@@ -115,6 +123,7 @@ public static class IdentityEndpoints
             TwoFactorEnrollRequest request,
             ClaimsPrincipal principal,
             ITwoFactorService twoFactor,
+            IAdminAudit audit,
             CancellationToken cancellationToken) =>
         {
             if (Viewer.From(principal) is not { } viewer)
@@ -124,6 +133,10 @@ public static class IdentityEndpoints
 
             var enrollment = await twoFactor.BeginEnrollmentAsync(
                 new UserId(viewer.UserId), request.Password, cancellationToken);
+            if (enrollment.IsSuccess)
+            {
+                await audit.RecordAsync(Own(viewer, "account.two_factor_enrollment_started"), cancellationToken);
+            }
 
             return enrollment.IsSuccess
                 ? Results.Ok(new { secret = enrollment.Value.Secret, enrollmentUri = enrollment.Value.EnrollmentUri })
@@ -138,6 +151,7 @@ public static class IdentityEndpoints
             TwoFactorCodeRequest request,
             ClaimsPrincipal principal,
             ITwoFactorService twoFactor,
+            IAdminAudit audit,
             CancellationToken cancellationToken) =>
         {
             if (Viewer.From(principal) is not { } viewer)
@@ -147,6 +161,10 @@ public static class IdentityEndpoints
 
             var confirmed = await twoFactor.ConfirmEnrollmentAsync(
                 new UserId(viewer.UserId), request.Code, cancellationToken);
+            if (confirmed.IsSuccess)
+            {
+                await audit.RecordAsync(Own(viewer, "account.two_factor_enabled"), cancellationToken);
+            }
 
             return confirmed.IsSuccess
                 ? Results.Ok(new { recoveryCodes = confirmed.Value })
@@ -164,6 +182,7 @@ public static class IdentityEndpoints
             HttpContext context,
             ClaimsPrincipal principal,
             ITwoFactorService twoFactor,
+            IAdminAudit audit,
             CancellationToken cancellationToken) =>
         {
             if (Viewer.From(principal) is not { } viewer)
@@ -174,6 +193,10 @@ public static class IdentityEndpoints
             var token = BearerTokens.Extract(context.Request.Headers.Authorization.ToString());
             var disabled = await twoFactor.DisableAsync(
                 new UserId(viewer.UserId), request.Password, request.Code, token ?? string.Empty, cancellationToken);
+            if (disabled.IsSuccess)
+            {
+                await audit.RecordAsync(Own(viewer, "account.two_factor_disabled"), cancellationToken);
+            }
 
             return disabled.IsSuccess ? Results.NoContent() : FailureResult(disabled.Error);
         })
@@ -188,6 +211,7 @@ public static class IdentityEndpoints
             HttpContext context,
             ClaimsPrincipal principal,
             IPasswordChangeService passwords,
+            IAdminAudit audit,
             CancellationToken cancellationToken) =>
         {
             if (Viewer.From(principal) is not { } viewer)
@@ -198,6 +222,10 @@ public static class IdentityEndpoints
             var token = BearerTokens.Extract(context.Request.Headers.Authorization.ToString());
             var changed = await passwords.ChangeAsync(
                 new UserId(viewer.UserId), request.CurrentPassword, request.NewPassword, token ?? string.Empty, cancellationToken);
+            if (changed.IsSuccess)
+            {
+                await audit.RecordAsync(Own(viewer, "account.password_changed"), cancellationToken);
+            }
 
             return changed.IsSuccess ? Results.NoContent() : FailureResult(changed.Error);
         })
@@ -262,7 +290,9 @@ public static class IdentityEndpoints
 
         group.MapPost("/users", async (
             CreateUserRequest request,
+            ClaimsPrincipal principal,
             IUserProvisioning provisioning,
+            IAdminAudit audit,
             CancellationToken cancellationToken) =>
         {
             var permissions = request.Permissions is { } p
@@ -271,6 +301,11 @@ public static class IdentityEndpoints
 
             var result = await provisioning.CreateUserAsync(
                 request.Username, request.Password, request.Role, permissions, cancellationToken);
+            if (result.IsSuccess)
+            {
+                await audit.RecordAsync(
+                    Admin(principal, "account.created", result.Value.ToString(), $"role={request.Role}"), cancellationToken);
+            }
 
             return result.IsSuccess
                 ? Results.Created($"/api/identity/users/{result.Value}", new { userId = result.Value.ToString() })
@@ -283,10 +318,17 @@ public static class IdentityEndpoints
         group.MapPut("/users/{id:guid}/role", async (
             Guid id,
             SetRoleRequest request,
+            ClaimsPrincipal principal,
             IUserProvisioning provisioning,
+            IAdminAudit audit,
             CancellationToken cancellationToken) =>
         {
             var result = await provisioning.SetRoleAsync(new UserId(id), request.Role, cancellationToken);
+            if (result.IsSuccess)
+            {
+                await audit.RecordAsync(Admin(principal, "account.role_changed", id.ToString(), $"role={request.Role}"), cancellationToken);
+            }
+
             return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
         })
             .RequireAuthorization(AuthorizationPolicies.Administrator);
@@ -294,13 +336,20 @@ public static class IdentityEndpoints
         group.MapPut("/users/{id:guid}/permissions", async (
             Guid id,
             SetPermissionsRequest request,
+            ClaimsPrincipal principal,
             IUserProvisioning provisioning,
+            IAdminAudit audit,
             CancellationToken cancellationToken) =>
         {
             var result = await provisioning.SetPermissionsAsync(
                 new UserId(id),
                 new UserPermissions(request.CanRequest, request.RequestsAutoApproved, request.OpenRequestLimit, request.ContentCeiling),
                 cancellationToken);
+            if (result.IsSuccess)
+            {
+                await audit.RecordAsync(Admin(principal, "account.permissions_changed", id.ToString()), cancellationToken);
+            }
+
             return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
         })
             .RequireAuthorization(AuthorizationPolicies.Administrator);
@@ -308,10 +357,18 @@ public static class IdentityEndpoints
         group.MapPut("/users/{id:guid}/disabled", async (
             Guid id,
             SetDisabledRequest request,
+            ClaimsPrincipal principal,
             IUserProvisioning provisioning,
+            IAdminAudit audit,
             CancellationToken cancellationToken) =>
         {
             var result = await provisioning.SetDisabledAsync(new UserId(id), request.Disabled, cancellationToken);
+            if (result.IsSuccess)
+            {
+                await audit.RecordAsync(
+                    Admin(principal, request.Disabled ? "account.disabled" : "account.enabled", id.ToString()), cancellationToken);
+            }
+
             return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
         })
             .RequireAuthorization(AuthorizationPolicies.Administrator);
@@ -331,6 +388,12 @@ public static class IdentityEndpoints
 
         return endpoints;
     }
+
+    private static AdminAuditEntry Own(Viewer viewer, string action) =>
+        new(viewer.UserId, action, "user", viewer.UserId.ToString());
+
+    private static AdminAuditEntry Admin(ClaimsPrincipal principal, string action, string subjectId, string? detail = null) =>
+        new(Viewer.From(principal)?.UserId, action, "user", subjectId, Detail: detail);
 
     private static IResult FailureResult(Error error)
     {

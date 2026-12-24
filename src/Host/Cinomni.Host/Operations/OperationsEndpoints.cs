@@ -69,6 +69,7 @@ public static class OperationsEndpoints
 
         group.MapStorageReport();
         group.MapBackupEndpoints();
+        group.MapAuditEndpoints();
 
         return endpoints;
     }

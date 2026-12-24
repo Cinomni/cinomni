@@ -1,4 +1,6 @@
-﻿using Cinomni.Discovery.Application;
+﻿using System.Security.Claims;
+using Cinomni.Kernel.Audit;
+using Cinomni.Discovery.Application;
 using Cinomni.Discovery.Contracts;
 using Cinomni.Kernel.Results;
 using Cinomni.Kernel.Security;
@@ -26,10 +28,15 @@ public static class DiscoveryEndpoints
 
         group.MapPost("/indexer-catalog/{sourceId:guid}/{key}/install", async (
             Guid sourceId, string key, CatalogDraftRequest request, IIndexerAdministration admin,
-            CancellationToken cancellationToken) =>
+            ClaimsPrincipal principal, IAdminAudit audit, CancellationToken cancellationToken) =>
         {
             var result = await admin.InstallCatalogIndexerAsync(new IndexerCatalogSourceId(sourceId),
                 key, request.Name, request.BaseUrl, request.Priority, request.Settings, cancellationToken);
+            if (result.IsSuccess)
+            {
+                await audit.RecordAsync(Indexer(principal, "indexer.installed", result.Value.ToString()), cancellationToken);
+            }
+
             return result.IsSuccess
                 ? Results.Ok(new { indexerId = result.Value.ToString() })
                 : Failure(result.Error, StatusCodes.Status400BadRequest);
@@ -61,13 +68,22 @@ public static class DiscoveryEndpoints
         });
 
         group.MapPost("/indexers",
-            async (AddIndexerRequest request, IIndexerAdministration admin, CancellationToken cancellationToken) =>
+            async (AddIndexerRequest request, IIndexerAdministration admin, ClaimsPrincipal principal,
+                IAdminAudit audit, CancellationToken cancellationToken) =>
             {
                 var definitionId = request.DefinitionId is Guid id ? new IndexerDefinitionId(id) : (IndexerDefinitionId?)null;
                 var credential = request.Credential is { } c ? new NewIndexerCredential(c.Secret, c.Username) : null;
                 var result = await admin.AddIndexerAsync(
                     request.Name, request.Protocol, request.BaseUrl, request.Priority, definitionId, credential,
                     cancellationToken);
+                if (result.IsSuccess)
+                {
+                    // Only the fact that a credential came with it, never what it was.
+                    await audit.RecordAsync(
+                        Indexer(principal, "indexer.added", result.Value.ToString(), credential is null ? null : "credential=set"),
+                        cancellationToken);
+                }
+
                 // CredentialFailure: a missing master key is a 503 here too; everything else stays a 400.
                 return result.IsSuccess
                     ? Results.Created($"/api/discovery/indexers/{result.Value}", new { indexerId = result.Value.ToString() })
@@ -91,24 +107,43 @@ public static class DiscoveryEndpoints
         // stored secret is never readable again through this API. A 503 means this installation has
         // no master key to encrypt with, which is a deployment fact rather than a bad request.
         group.MapPut("/indexers/{id:guid}/credential",
-            async (Guid id, SetCredentialRequest request, IIndexerAdministration admin, CancellationToken cancellationToken) =>
+            async (Guid id, SetCredentialRequest request, IIndexerAdministration admin, ClaimsPrincipal principal,
+                IAdminAudit audit, CancellationToken cancellationToken) =>
             {
                 var result = await admin.SetCredentialAsync(
                     new IndexerId(id), request.Username, request.Secret, cancellationToken);
+                if (result.IsSuccess)
+                {
+                    await audit.RecordAsync(Indexer(principal, "indexer.credential_set", id.ToString()), cancellationToken);
+                }
+
                 return result.IsSuccess ? Results.NoContent() : CredentialFailure(result.Error);
             });
 
         group.MapDelete("/indexers/{id:guid}/credential",
-            async (Guid id, IIndexerAdministration admin, CancellationToken cancellationToken) =>
+            async (Guid id, IIndexerAdministration admin, ClaimsPrincipal principal, IAdminAudit audit,
+                CancellationToken cancellationToken) =>
             {
                 var result = await admin.ClearCredentialAsync(new IndexerId(id), cancellationToken);
+                if (result.IsSuccess)
+                {
+                    await audit.RecordAsync(Indexer(principal, "indexer.credential_cleared", id.ToString()), cancellationToken);
+                }
+
                 return result.IsSuccess ? Results.NoContent() : CredentialFailure(result.Error);
             });
 
         group.MapPut("/indexers/{id:guid}/enabled",
-            async (Guid id, SetEnabledRequest request, IIndexerAdministration admin, CancellationToken cancellationToken) =>
+            async (Guid id, SetEnabledRequest request, IIndexerAdministration admin, ClaimsPrincipal principal,
+                IAdminAudit audit, CancellationToken cancellationToken) =>
             {
                 var result = await admin.SetEnabledAsync(new IndexerId(id), request.Enabled, cancellationToken);
+                if (result.IsSuccess)
+                {
+                    await audit.RecordAsync(
+                        Indexer(principal, request.Enabled ? "indexer.enabled" : "indexer.disabled", id.ToString()), cancellationToken);
+                }
+
                 return result.IsSuccess ? Results.NoContent() : NotFoundOr(result.Error);
             });
 
@@ -120,9 +155,15 @@ public static class DiscoveryEndpoints
             });
 
         group.MapDelete("/indexers/{id:guid}",
-            async (Guid id, IIndexerAdministration admin, CancellationToken cancellationToken) =>
+            async (Guid id, IIndexerAdministration admin, ClaimsPrincipal principal, IAdminAudit audit,
+                CancellationToken cancellationToken) =>
             {
                 var result = await admin.DeleteIndexerAsync(new IndexerId(id), cancellationToken);
+                if (result.IsSuccess)
+                {
+                    await audit.RecordAsync(Indexer(principal, "indexer.deleted", id.ToString()), cancellationToken);
+                }
+
                 return result.IsSuccess ? Results.NoContent() : NotFoundOr(result.Error);
             });
 
@@ -318,6 +359,9 @@ public static class DiscoveryEndpoints
 
     private static IResult Failure(Error error, int statusCode) =>
         Results.Json(new { error = error.Code, message = error.Message }, statusCode: statusCode);
+
+    private static AdminAuditEntry Indexer(ClaimsPrincipal principal, string action, string id, string? detail = null) =>
+        new(Viewer.From(principal)?.UserId, action, "indexer", id, Detail: detail);
 
     private static IResult NotFoundOr(Error error) =>
         Failure(error, error.Code == "discovery.indexer_not_found"
