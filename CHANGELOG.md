@@ -30,6 +30,14 @@ under the rules in *Versioning* below.
   refuses a path that overlaps the library, the download staging area, the transcode root or the
   backups.
 
+- This build adds `operations.admin_audit`, `operations.backup_verification` and `operations.setup_decision`,
+  and a column recording who started a backup. The migration runs on the first start and changes no existing
+  row. The activity log keeps 365 days by default (`retention.operations.auditRetention`); the setting history
+  that was kept for ever now ages out on the same window.
+- Free space is now measured on the volume each folder is really on, and downloads, imports, conversions
+  and backups pause below the floor in **Free space floor** (default 5 GiB, the same figure readiness used).
+  A backup refuses to start below it, with the reason `backup.storage_low`.
+
 ### Added
 
 - **Watched state you can trust, and the next episode.** A finished title watched again and left half
@@ -64,6 +72,42 @@ under the rules in *Versioning* below.
   picked in the player is remembered on that device, per account.
 - **The library keeps its view in the address.** Search, kind, availability, genre, collection and sort
   are in the URL; Back and reload bring them back with the pages loaded and the scroll position.
+- **A storage report, with the numbers that matter before a disk fills.** `GET /api/operations/storage`
+  shows, per area (library, downloads, conversions, prepared copies, backups), free space, the floor, and
+  what Cinomni itself holds there, counted once when a download and its library copy are hard links. The
+  recycle folder and prepared copies are listed on their own. It carries labels, never paths. The sizes come
+  from a walk that runs in the background, so asking is cheap; `POST /api/operations/storage/refresh` asks for
+  a new one.
+- **Writes pause on a full volume and resume by themselves.** A volume below the floor reports low and
+  pauses what writes to it; it resumes only once it has a margin above the floor, so a disk hovering at the
+  limit does not flap. A volume that cannot be read is reported as unreadable rather than as full.
+  `Storage:SimulatedFreeBytes` lets an operator rehearse this without filling a disk; it is refused unless
+  `Storage:AllowSimulation=true`, and the host says so at start while it is on.
+- **Backups from the console's API.** `GET /api/operations/backup` shows the last success and failure (with a
+  reason code and what to do next), recent runs and each backup set with its verification;
+  `POST /api/operations/backup` starts one (202; 409 while one is running) and
+  `POST /api/operations/backup/{name}/verify` checks one. A verification is stored with who ran it. No path,
+  connection detail or download is exposed.
+- **An activity log.** Account changes, first-run setup, indexers, notification channels, credentials (never
+  their value), collection access, backups, setup decisions and recycle clean-ups are recorded with who did
+  them, together with setting changes, in one list: `GET /api/operations/audit` (administrators, paged).
+- **A diagnostic report to attach to a request for help.** `GET /api/operations/diagnostics` is built from an
+  allow-list: version, uptime, readiness, storage states, backup status, queue depth, failed commands by type
+  with error codes only, jobs, setting keys with where they come from and whether they are set, hardware
+  flags, egress mode and counts. It contains no secret, path, address, name, e-mail or title.
+- **A first-run checklist computed from what is true.** `GET /api/operations/setup` lists the steps (storage,
+  secret storage, metadata, backups, second factor, library, sources, download engine, quality profile,
+  subtitles) as done, to do, skipped or unavailable, with a reason and where to go. `PUT /api/operations/setup/{step}`
+  skips or restores one; `playback_only` skips the whole acquisition side at once and can be undone. A step is
+  never done because of a stored flag.
+- **Playback-only installations.** With `Downloads:Engine=None` no download engine or sidecar is configured,
+  readiness is healthy, nothing polls an engine, and anything that would find or download media answers
+  `downloads.not_configured` (`GET /api/system/info` says so too). Without the key nothing changes.
+- **The recycle folder can be seen and emptied.** `GET /api/imports/recycle` shows what is set aside, with
+  names relative to the folder, and what a purge older than N days would remove;
+  `POST /api/imports/recycle/purge` removes it. Only files inside the folder are touched, links are skipped,
+  and the purge is in the activity log. `storage.recycleRetentionDays` (default 0, keep everything) opts in to
+  a daily clean-up.
 
 - **The VPN drop drill can be run without a VPN subscription, and it has passed.**
   `scripts/vpn-drill/` builds, next to the stack from your checkout, a WireGuard peer hosted on the same
