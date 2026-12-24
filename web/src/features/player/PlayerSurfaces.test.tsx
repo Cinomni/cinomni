@@ -257,9 +257,12 @@ describe('PlayerPage picture-in-picture', () => {
     expect(await screen.findByText('Playing in picture-in-picture')).toBeInTheDocument()
     expect(video.ownerDocument).toBe(pipDocument)
     expect(requestWindow).toHaveBeenCalledWith({ width: 480, height: 201 })
-    reportStage()
+    // The window measures the picture again with an observer of its own, a moment after it has taken it.
     // Read directly: jest-dom refuses an element whose document belongs to another window.
-    expect(video.parentElement?.classList.contains('overflow-hidden')).toBe(true)
+    await waitFor(() => {
+      reportStage()
+      expect(video.parentElement?.classList.contains('overflow-hidden')).toBe(true)
+    })
     expect(video.parentElement?.style.width).toBe('1920px')
     const controls = within(pipDocument.body)
     // jsdom never starts playing, so the window offers to play; its button plays the film it holds.
