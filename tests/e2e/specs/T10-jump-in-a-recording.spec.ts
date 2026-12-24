@@ -152,7 +152,9 @@ async function expectMovingPicturesFrom(page: Page, info: TestInfo, what: string
 test('T10 a jump in a recording shows moving pictures from that place, repackaged and converted', async ({ page, admin }, info) => {
   test.setTimeout(420_000)
   await removeTitle(admin, 'Glass Meridian')
-  const asset = await adoptOwnMovie(admin, 'Glass Meridian (2021) {tmdb-90002}', 'recording.ts', 'Glass Meridian')
+  // A folder nobody has used: a file whose title was removed is ignored when its folder is scanned again.
+  const folder = `Glass Meridian (2021) {tmdb-90002} recording ${Date.now()}`
+  const asset = await adoptOwnMovie(admin, folder, 'recording.ts', 'Glass Meridian')
   await recordPlayback(page)
   const video = page.locator('video')
   let ticket: Ticket
