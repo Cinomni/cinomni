@@ -37,6 +37,12 @@ public sealed class RetentionOptions
     public TimeSpan FailedCommandRetention { get; set; } = TimeSpan.FromDays(180);
 
     /// <summary>
+    /// How long the activity log (administrative actions and setting changes) is kept. A year by default:
+    /// it is the record of who changed the installation, and it is small.
+    /// </summary>
+    public TimeSpan AuditRetention { get; set; } = TimeSpan.FromDays(365);
+
+    /// <summary>
     /// Rows deleted per statement. Every purge deletes in bounded batches so no single statement
     /// holds a long lock on a table the rest of the installation is writing to.
     /// </summary>
@@ -53,6 +59,7 @@ public sealed class RetentionOptions
     internal const string OutboxRetentionKey = "retention.operations.outboxRetention";
     internal const string CompletedCommandRetentionKey = "retention.operations.completedCommandRetention";
     internal const string FailedCommandRetentionKey = "retention.operations.failedCommandRetention";
+    internal const string AuditRetentionKey = "retention.operations.auditRetention";
     internal const string IntervalKey = "retention.operations.interval";
     internal const string BatchSizeKey = "retention.operations.batchSize";
 
@@ -102,6 +109,11 @@ public sealed class RetentionOptions
         if (candidate.FailedCommandRetention <= TimeSpan.Zero)
         {
             yield return Positive(FailedCommandRetentionKey, nameof(FailedCommandRetention), candidate.FailedCommandRetention);
+        }
+
+        if (candidate.AuditRetention <= TimeSpan.Zero)
+        {
+            yield return Positive(AuditRetentionKey, nameof(AuditRetention), candidate.AuditRetention);
         }
 
         if (candidate.Interval <= TimeSpan.Zero)

@@ -38,12 +38,14 @@ public sealed class BackupJournal(OperationsDbContext dbContext, ILogger<BackupJ
     public async Task<BackupRun?> BeginAsync(
         string triggeredBy,
         DateTimeOffset startedAt,
+        Guid? actorId = null,
         CancellationToken cancellationToken = default)
     {
         var run = new BackupRun
         {
             Id = Uuid7.New(startedAt),
             TriggeredBy = triggeredBy,
+            TriggeredByUserId = actorId,
             Outcome = BackupRunOutcome.Running,
             StartedAt = startedAt,
         };
@@ -105,12 +107,14 @@ public sealed class BackupJournal(OperationsDbContext dbContext, ILogger<BackupJ
         string triggeredBy,
         Error error,
         DateTimeOffset at,
+        Guid? actorId = null,
         CancellationToken cancellationToken = default) =>
         WriteAsync(
             new BackupRun
             {
                 Id = Uuid7.New(at),
                 TriggeredBy = triggeredBy,
+                TriggeredByUserId = actorId,
                 Outcome = BackupRunOutcome.Skipped,
                 StartedAt = at,
                 CompletedAt = at,
@@ -188,6 +192,119 @@ public sealed class BackupJournal(OperationsDbContext dbContext, ILogger<BackupJ
         {
             Report(exception, "read the last dump size");
             return null;
+        }
+    }
+
+    /// <summary>The newest runs, newest first.</summary>
+    public async Task<IReadOnlyList<BackupRun>> ReadRecentRunsAsync(int count, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await dbContext.BackupRuns
+                .AsNoTracking()
+                .OrderByDescending(run => run.StartedAt)
+                .Take(count)
+                .ToListAsync(cancellationToken);
+        }
+        catch (Exception exception) when (IsUnavailable(exception))
+        {
+            Report(exception, "read the recent backup runs");
+            return [];
+        }
+    }
+
+    /// <summary>The newest run that ended with this outcome, or <c>null</c>.</summary>
+    public async Task<BackupRun?> ReadLastRunAsync(string[] outcomes, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await dbContext.BackupRuns
+                .AsNoTracking()
+                .Where(run => outcomes.Contains(run.Outcome))
+                .OrderByDescending(run => run.StartedAt)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+        catch (Exception exception) when (IsUnavailable(exception))
+        {
+            Report(exception, "read the last backup run");
+            return null;
+        }
+    }
+
+    /// <summary>What the last check of each set found, by the set's name.</summary>
+    public async Task<IReadOnlyDictionary<string, BackupVerification>> ReadVerificationsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await dbContext.BackupVerifications
+                .AsNoTracking()
+                .ToDictionaryAsync(row => row.Stamp, StringComparer.Ordinal, cancellationToken);
+        }
+        catch (Exception exception) when (IsUnavailable(exception))
+        {
+            Report(exception, "read the backup verifications");
+            return new Dictionary<string, BackupVerification>();
+        }
+    }
+
+    /// <summary>
+    /// Keeps the result of the latest check of a set, replacing the one before it. Returns whether it was
+    /// written: a check whose result cannot be stored is still reported to the person who asked for it.
+    /// </summary>
+    public async Task<bool> RecordVerificationAsync(
+        string stamp,
+        string outcome,
+        string? reasonCode,
+        Guid? actorId,
+        DateTimeOffset at,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var existing = await dbContext.BackupVerifications.FindAsync([stamp], cancellationToken);
+            if (existing is null)
+            {
+                dbContext.BackupVerifications.Add(new BackupVerification
+                {
+                    Stamp = stamp,
+                    VerifiedAt = at,
+                    VerifiedBy = actorId,
+                    Outcome = outcome,
+                    Reason = reasonCode,
+                });
+            }
+            else
+            {
+                existing.VerifiedAt = at;
+                existing.VerifiedBy = actorId;
+                existing.Outcome = outcome;
+                existing.Reason = reasonCode;
+            }
+
+            await dbContext.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (Exception exception) when (IsUnavailable(exception))
+        {
+            dbContext.ChangeTracker.Clear();
+            Report(exception, "record a backup verification");
+            return false;
+        }
+    }
+
+    /// <summary>Forgets the checks of sets that no longer exist, so the table never outgrows the sets kept.</summary>
+    public async Task PruneVerificationsAsync(IReadOnlyCollection<string> keepStamps, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await dbContext.BackupVerifications
+                .Where(row => !keepStamps.Contains(row.Stamp))
+                .ExecuteDeleteAsync(cancellationToken);
+        }
+        catch (Exception exception) when (IsUnavailable(exception))
+        {
+            Report(exception, "prune the backup verifications");
         }
     }
 

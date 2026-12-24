@@ -85,9 +85,11 @@ internal sealed class InstallationTestHost : IAsyncDisposable
     public static async Task<InstallationTestHost> StartAsync(
         string database,
         Action<IServiceCollection>? configureServices = null,
-        IReadOnlyDictionary<string, string?>? configuration = null)
+        IReadOnlyDictionary<string, string?>? configuration = null,
+        string? root = null,
+        bool keepDatabase = false)
     {
-        var root = Path.Combine(Path.GetTempPath(), $"cinomni-install-{Guid.NewGuid():N}");
+        root ??= Path.Combine(Path.GetTempPath(), $"cinomni-install-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
 
         var settings = new Dictionary<string, string?>
@@ -129,8 +131,9 @@ internal sealed class InstallationTestHost : IAsyncDisposable
 
         var app = builder.Build();
 
-        await using (var scope = app.Services.CreateAsyncScope())
+        if (!keepDatabase)
         {
+            await using var scope = app.Services.CreateAsyncScope();
             var operations = scope.ServiceProvider.GetRequiredService<OperationsDbContext>();
             await operations.Database.EnsureDeletedAsync();
         }
@@ -194,6 +197,17 @@ internal sealed class InstallationTestHost : IAsyncDisposable
         }
 
         return Client.SendAsync(request);
+    }
+
+    /// <summary>
+    /// Stops the application and leaves its database and directories where they are, the way a restart
+    /// does. Start a new host with the same database name, <c>root</c> and <c>keepDatabase: true</c> to
+    /// see what survived.
+    /// </summary>
+    public async Task StopAsync()
+    {
+        Client.Dispose();
+        await App.DisposeAsync();
     }
 
     public async ValueTask DisposeAsync()

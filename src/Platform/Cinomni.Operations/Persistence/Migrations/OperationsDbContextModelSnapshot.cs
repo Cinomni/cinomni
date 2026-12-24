@@ -18,10 +18,71 @@ namespace Cinomni.Operations.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("operations")
-                .HasAnnotation("ProductVersion", "10.0.10")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+
+            modelBuilder.Entity("Cinomni.Operations.Persistence.AdminAuditRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("action");
+
+                    b.Property<Guid?>("ActorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("actor_id");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("at");
+
+                    b.Property<string>("Detail")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("detail");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("outcome");
+
+                    b.Property<string>("SubjectId")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("subject_id");
+
+                    b.Property<string>("SubjectLabel")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("subject_label");
+
+                    b.Property<string>("SubjectType")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("subject_type");
+
+                    b.HasKey("Id")
+                        .HasName("pk_admin_audit");
+
+                    b.HasIndex("At")
+                        .IsDescending()
+                        .HasDatabaseName("ix_admin_audit_at");
+
+                    b.ToTable("admin_audit", "operations", t =>
+                        {
+                            t.HasCheckConstraint("ck_admin_audit_outcome", "outcome IN ('Succeeded','Failed')");
+                        });
+                });
 
             modelBuilder.Entity("Cinomni.Operations.Persistence.BackupRun", b =>
                 {
@@ -69,6 +130,10 @@ namespace Cinomni.Operations.Persistence.Migrations
                         .HasColumnType("character varying(20)")
                         .HasColumnName("triggered_by");
 
+                    b.Property<Guid?>("TriggeredByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("triggered_by_user_id");
+
                     b.HasKey("Id")
                         .HasName("pk_backup_run");
 
@@ -81,6 +146,41 @@ namespace Cinomni.Operations.Persistence.Migrations
                             t.HasCheckConstraint("ck_backup_run_outcome", "outcome IN ('Running','Succeeded','Failed','Skipped','Interrupted')");
 
                             t.HasCheckConstraint("ck_backup_run_trigger", "triggered_by IN ('Scheduled','Manual')");
+                        });
+                });
+
+            modelBuilder.Entity("Cinomni.Operations.Persistence.BackupVerification", b =>
+                {
+                    b.Property<string>("Stamp")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("stamp");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("outcome");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("reason");
+
+                    b.Property<DateTimeOffset>("VerifiedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("verified_at");
+
+                    b.Property<Guid?>("VerifiedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("verified_by");
+
+                    b.HasKey("Stamp")
+                        .HasName("pk_backup_verification");
+
+                    b.ToTable("backup_verification", "operations", t =>
+                        {
+                            t.HasCheckConstraint("ck_backup_verification_outcome", "outcome IN ('Verified','Failed')");
                         });
                 });
 
@@ -387,6 +487,27 @@ namespace Cinomni.Operations.Persistence.Migrations
                         {
                             t.HasCheckConstraint("ck_setting_audit_action", "action IN ('Set','Cleared')");
                         });
+                });
+
+            modelBuilder.Entity("Cinomni.Operations.Persistence.SetupDecision", b =>
+                {
+                    b.Property<string>("Step")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("step");
+
+                    b.Property<DateTimeOffset>("DecidedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("decided_at");
+
+                    b.Property<Guid>("DecidedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("decided_by");
+
+                    b.HasKey("Step")
+                        .HasName("pk_setup_decision");
+
+                    b.ToTable("setup_decision", "operations");
                 });
 #pragma warning restore 612, 618
         }

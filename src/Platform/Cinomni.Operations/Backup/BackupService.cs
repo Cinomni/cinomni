@@ -66,9 +66,11 @@ public sealed class BackupService(
     /// </summary>
     /// <param name="triggeredBy">One of <see cref="BackupTrigger"/>: what asked for this run.</param>
     /// <param name="cancellationToken">Cancels the run; the journal row is then closed by the next one.</param>
+    /// <param name="actorId">The account that asked for a manual run, kept on the journal row.</param>
     public async Task<Result<BackupManifest>> CreateAsync(
         string triggeredBy,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid? actorId = null)
     {
         // The lock is session-scoped, so the connection has to stay open for the whole run. EF closes
         // it after each command unless it was opened explicitly.
@@ -85,7 +87,7 @@ public sealed class BackupService(
                 // A warning, not information: this tick produced no backup, and the row below is what
                 // keeps that distinguishable from one that did.
                 logger.LogWarning("A backup is already running; this run produced nothing.");
-                await journal.RecordSkippedAsync(triggeredBy, busy, startedAt, cancellationToken);
+                await journal.RecordSkippedAsync(triggeredBy, busy, startedAt, actorId, cancellationToken);
 
                 return Result<BackupManifest>.Failure(busy);
             }
@@ -96,7 +98,7 @@ public sealed class BackupService(
                 // a run that died. Closing them here needs no startup hook and cannot touch a live run.
                 await journal.CloseAbandonedAsync(startedAt, cancellationToken);
 
-                var run = await journal.BeginAsync(triggeredBy, startedAt, cancellationToken);
+                var run = await journal.BeginAsync(triggeredBy, startedAt, actorId, cancellationToken);
                 var outcome = await RunAsync(startedAt, cancellationToken);
 
                 if (outcome.IsSuccess)
@@ -321,6 +323,9 @@ public sealed class BackupService(
         // the very next run, not only after a restart.
         store.ApplyRetention(options.Current.KeepCount, DateTimeOffset.UtcNow);
 
+        // The set that retention has just aged out takes its check with it.
+        await journal.PruneVerificationsAsync([.. store.List().Select(set => set.Stamp)], cancellationToken);
+
         return Result<BackupManifest>.Success(manifest);
     }
 
@@ -361,6 +366,24 @@ public sealed class BackupService(
         return digits.Length > 0 && int.TryParse(digits, System.Globalization.CultureInfo.InvariantCulture, out var major)
             ? major
             : null;
+    }
+
+    /// <summary>
+    /// Whether any session — this process's worker, a manual run, the command line — holds the backup
+    /// lock right now. Read from the lock table, so asking never takes the lock and never disturbs a run.
+    /// </summary>
+    public async Task<bool> IsRunningAsync(CancellationToken cancellationToken = default)
+    {
+        var held = await dbContext.Database
+            .SqlQuery<bool>($"""
+                SELECT EXISTS (
+                    SELECT 1 FROM pg_locks
+                    WHERE locktype = 'advisory' AND granted
+                      AND ((classid::bigint << 32) | objid::bigint) = {AdvisoryLockKey}) AS "Value"
+                """)
+            .ToListAsync(cancellationToken);
+
+        return held.Count > 0 && held[0];
     }
 
     private async Task<bool> TryAcquireLockAsync(CancellationToken cancellationToken)

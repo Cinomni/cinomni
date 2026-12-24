@@ -35,6 +35,14 @@ public static class RetentionSettingDefinitions
         "180.00:00:00",
         SettingValidationPresets.Duration);
 
+    public static readonly SettingDefinition AuditRetention = new(
+        RetentionOptions.AuditRetentionKey,
+        SettingKind.Duration,
+        IsSecret: false,
+        "Retention:AuditRetention",
+        "365.00:00:00",
+        SettingValidationPresets.Duration);
+
     public static readonly SettingDefinition BatchSize = new(
         RetentionOptions.BatchSizeKey,
         SettingKind.Number,
@@ -58,6 +66,6 @@ public static class RetentionSettingDefinitions
 
     public static readonly IReadOnlyList<SettingDefinition> All =
     [
-        OutboxRetention, CompletedCommandRetention, FailedCommandRetention, BatchSize, Interval,
+        OutboxRetention, CompletedCommandRetention, FailedCommandRetention, AuditRetention, BatchSize, Interval,
     ];
 }

@@ -125,6 +125,7 @@ const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
   'retention.operations.outboxRetention': { section: 'Operations', label: 'Outbox retention' },
   'retention.operations.completedCommandRetention': { section: 'Operations', label: 'Completed command retention' },
   'retention.operations.failedCommandRetention': { section: 'Operations', label: 'Failed command retention' },
+  'retention.operations.auditRetention': { section: 'Operations', label: 'Activity log retention' },
   'retention.operations.batchSize': { section: 'Operations', label: 'Purge batch size' },
   'retention.operations.interval': { section: 'Operations', label: 'Purge interval', hotReloadWarning: true },
   'playback.hardwareTranscodingEnabled': {

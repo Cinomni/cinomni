@@ -68,6 +68,7 @@ public static class OperationsEndpoints
         });
 
         group.MapStorageReport();
+        group.MapBackupEndpoints();
 
         return endpoints;
     }
@@ -106,6 +107,7 @@ public static class OperationsEndpoints
         failedCommandRetentionSeconds = retention.FailedCommandRetentionSeconds,
         batchSize = retention.BatchSize,
         intervalSeconds = retention.IntervalSeconds,
+        auditRetentionSeconds = retention.AuditRetentionSeconds,
     };
 
     private static object ToDto(SettingSummary setting) => new
