@@ -8,7 +8,7 @@ Cinomni backs up **its database** on its own. It does **not** back up **your med
 |---|---|---|
 | The database | Cinomni, daily | Accounts, the library index, watch progress, requests, monitoring, the reasons behind every decision, download progress. Most of it cannot be recreated. |
 | `data/library` (including `.recycle`) | **You** | Your media files and the subtitles beside them. |
-| `.env` | **You** | Passwords and keys, including `CINOMNI_SECRET_KEY`: without it, stored credentials cannot be decrypted. Keep it as secret as the backups. |
+| `.env` | **You** | Passwords and keys, including `CINOMNI_SECRET_KEY`: without it, the credentials and keys stored in the database, and two-factor secrets, cannot be decrypted, so a dump needs the same `.env`. Keep it as secret as the backups. |
 | `data/downloads`, transcodes | Nobody | Can be downloaded or regenerated again. |
 
 ## Automatic database backups
@@ -83,7 +83,8 @@ A failed run is retried within about fifteen minutes.
 ## Restoring
 
 Restoring replaces the entire database, so it is a deliberate procedure run from the command line,
-not a button. In short:
+not a button. Use the same `CINOMNI_SECRET_KEY` in `.env`. To go back after an upgrade, follow
+[Going back](upgrading.md#going-back) instead: it adds the version change around these steps. In short:
 
 1. `backup check <timestamp>` while Cinomni is still running.
 2. `docker compose stop cinomni`.
