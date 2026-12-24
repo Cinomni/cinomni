@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Cinomni.LibraryAdoption.Tests;
 
 /// <summary>
-/// The household renames what Cinomni imported, moves the library or stops an import half way, and better
+/// The household renames what Cinomni imported, moves the library or puts files of its own in it, and better
 /// versions go on arriving. What is played is still the best of them, what it replaced still goes to the
 /// recycle folder, and what somebody took out of there still stays.
 /// </summary>
@@ -88,6 +88,72 @@ public sealed class RenamedAndReplacedTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("Kept/Northern Line - S01E01.mkv", false)]
+    [InlineData("Northern Line/Season 01/Northern Line - S01E01 - Part 1.mkv", false)]
+    [InlineData("Northern Line/Season 01/Northern Line - S01E01 - Part 1.mkv", true)]
+    public async Task What_came_out_of_the_recycle_folder_stays_also_when_its_folder_had_been_renamed(string kept, bool isLibraryMoved)
+    {
+        await ImportEpisodeAsync("720p.WEB.x264-OLD");
+        await ScanAsync();
+        Directory.Move(_library.PathOf(Folder), _library.PathOf("Northern Line"));
+        await ScanAsync();
+        await ImportEpisodeAsync("1080p.BluRay.x264-GRP");
+        PutBackAs(kept);
+        await ScanAsync();
+        if (isLibraryMoved)
+        {
+            await MoveTheLibraryAsync("another disk");
+            await ScanAsync();
+        }
+
+        await _lab.RemoveWorkAsync(_show, deleteFiles: true);
+
+        Assert.Equal([kept], Videos());
+    }
+
+    [Fact]
+    public async Task A_file_of_the_household_stays_theirs_when_the_same_release_is_imported()
+    {
+        var staged = new MediaTree(_lab.PathOf("staging")).Video($"{NewRelease}.mkv");
+        Directory.CreateDirectory(Path.GetDirectoryName(_library.PathOf(New))!);
+        File.Copy(staged, _library.PathOf(New));
+        await ScanAsync();
+        Assert.Equal(LibraryFileOrigin.Adopted, (await _lab.FileAsync(New)).Origin);
+
+        await _lab.WithAsync<ICommandQueue>(queue => queue.EnqueueAsync(
+            new ProcessCompletedDownloadCommand(Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), _film, _film, staged, [_film]), "same"));
+        await _lab.SettleAsync();
+        _lab.Clock.Advance(TimeSpan.FromMinutes(10));
+        await ImportFilmAsync(BestRelease, height: 2160);
+        await _lab.RemoveWorkAsync(_film, deleteFiles: true);
+
+        Assert.Equal([New], Videos());
+        Assert.DoesNotContain(_lab.SetAside(), file => file.EndsWith($"{NewRelease}.mkv", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_same_content_put_back_by_the_household_is_theirs()
+    {
+        await ImportFilmAsync(NewRelease);
+        await ScanAsync();
+        var copy = _lab.PathOf("a copy of their own.mkv");
+        File.Copy(_library.PathOf(New), copy);
+        File.Delete(_library.PathOf(New));
+        _library.Video(New, height: 720);
+        await ScanAsync();
+        Assert.Equal(LibraryFileOrigin.Adopted, (await _lab.FileAsync(New)).Origin);
+        File.Delete(_library.PathOf(New));
+        File.Copy(copy, _library.PathOf(New));
+        await ScanAsync();
+
+        await ImportFilmAsync(BestRelease, height: 2160);
+        await _lab.RemoveWorkAsync(_film, deleteFiles: true);
+
+        Assert.Equal([New], Videos());
+        Assert.Empty(_lab.SetAside());
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_scan_does_not_undo_an_upgrade_because_the_older_file_has_another_name(bool isOutOfTheRecycleFolder)
@@ -117,47 +183,9 @@ public sealed class RenamedAndReplacedTests : IAsyncLifetime
         Assert.Contains(Renamed, Videos());
         Assert.DoesNotContain(New, Videos());
 
-        // With the title goes what was imported for it, and not what somebody put there.
+        // Nothing says whether it was only renamed or came out of the recycle folder, so it is left alone.
         await _lab.RemoveWorkAsync(_film, deleteFiles: true);
-        Assert.Equal(isOutOfTheRecycleFolder ? [Renamed] : [], Videos());
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task What_a_scan_met_before_the_import_had_written_it_down_is_the_imports(bool isScanned)
-    {
-        var staged = new MediaTree(_lab.PathOf("staging")).Video($"{NewRelease}.mkv");
-        var download = new ProcessCompletedDownloadCommand(
-            Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), _film, _film, staged, [_film]);
-        await _lab.WithAsync<ImportDbContext>(async database =>
-        {
-            database.Jobs.Add(ImportJob.Create(
-                download.DownloadTaskId, download.IntentId, download.AttemptId, _film, _film, staged, _lab.Clock.GetUtcNow(), [_film]));
-            await database.SaveChangesAsync();
-        });
-        Directory.CreateDirectory(Path.GetDirectoryName(_library.PathOf(New))!);
-        File.Copy(staged, _library.PathOf(New));
-        if (isScanned)
-        {
-            // The scan alone: the import waits for something, as it does while the disk of the downloads is away.
-            _lab.Clock.Advance(TimeSpan.FromMinutes(10));
-            await _lab.RequestScanAsync(_managed);
-            while (await _lab.ScanStepAsync())
-            {
-                // One batch after another.
-            }
-        }
-
-        _lab.Clock.Advance(TimeSpan.FromHours(2));
-        await _lab.WithAsync<ImportRecovery>(recovery => recovery.RedriveDueAsync());
-        await _lab.SettleAsync();
-        await ScanAsync();
-
-        Assert.Equal([New], Videos());
-        Assert.Equal(New, await _lab.PlayedForAsync(_film));
-        await _lab.RemoveWorkAsync(_film, deleteFiles: true);
-        Assert.Empty(Videos());
+        Assert.Equal([Renamed], Videos());
     }
 
     [Fact]

@@ -308,7 +308,7 @@ public sealed class WorkFileRemoval(
 
         // What the imports wrote down goes before what a scan read: that may have been another file already.
         var fingerprint = await fileSystem.ComputeFingerprintAsync(candidate.Path, cancellationToken);
-        var isLanded = await landed.IsLandedAsync(candidate.Path, candidate.Assets, candidate.WorkId, fingerprint, cancellationToken)
+        var isLanded = await landed.IsLandedAsync(candidate.Path, candidate.Assets, candidate.WorkId, fingerprint, cancellationToken: cancellationToken)
             ?? (file is { Origin: LibraryFileOrigin.Imported } && file.Fingerprint == fingerprint);
         return isLanded ? null : "it is not the file that was imported";
     }

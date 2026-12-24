@@ -15,12 +15,18 @@ public sealed class AdoptedFiles(
     ImportDbContext dbContext, ILibraryQuery library, IImportFileSystem fileSystem, ILibraryFileReader reader, LandedFiles landed)
     : IAdoptedFiles
 {
-    public async Task<bool> IsProtectedAsync(string fullPath, CancellationToken cancellationToken = default)
+    public Task<bool> IsProtectedAsync(string fullPath, CancellationToken cancellationToken = default) =>
+        IsSomebodysAsync(fullPath, playedUntilNow: null, cancellationToken);
+
+    public Task<bool> IsProtectedAsync(string fullPath, Guid playedUntilNow, CancellationToken cancellationToken = default) =>
+        IsSomebodysAsync(fullPath, playedUntilNow, cancellationToken);
+
+    private async Task<bool> IsSomebodysAsync(string fullPath, Guid? playedUntilNow, CancellationToken cancellationToken)
     {
         var roots = await dbContext.LibraryRoots.AsNoTracking().ToListAsync(cancellationToken);
         foreach (var root in roots.Where(root => FolderOverlap.Contains(root.Path, fullPath)))
         {
-            if (root.Kind == LibraryRootKind.Adopted || await IsHandPlacedAsync(root, fullPath, cancellationToken))
+            if (root.Kind == LibraryRootKind.Adopted || await IsHandPlacedAsync(root, fullPath, playedUntilNow, cancellationToken))
             {
                 return true;
             }
@@ -32,10 +38,10 @@ public sealed class AdoptedFiles(
     /// <summary>
     /// A file of the managed library that no import put there, by its row or by what every import wrote down.
     /// The row of one that is gone protects nothing: somebody took it away, and its place is free again. Nor
-    /// does it speak for what an import has landed there: a scan can have met that before the import had
-    /// written it down, or not have met it yet.
+    /// does it speak for what an import has landed there since and no scan has met yet.
     /// </summary>
-    private async Task<bool> IsHandPlacedAsync(LibraryRoot root, string fullPath, CancellationToken cancellationToken)
+    private async Task<bool> IsHandPlacedAsync(
+        LibraryRoot root, string fullPath, Guid? playedUntilNow, CancellationToken cancellationToken)
     {
         var key = LibraryFile.KeyOf(root.RelativePathOf(fullPath));
         var file = await dbContext.LibraryFiles.AsNoTracking()
@@ -46,12 +52,13 @@ public sealed class AdoptedFiles(
             return false;
         }
 
-        if (await ReadContentAsync(fullPath, cancellationToken) is not { } fingerprint)
+        if (await ReadContentAsync(fullPath, cancellationToken) is not { } fingerprint
+            || (isOnRecordAsTheirs && file!.Fingerprint == fingerprint))
         {
             return isOnRecordAsTheirs;
         }
 
-        var isLanded = await IsLandedAsync(file, fullPath, fingerprint, cancellationToken);
+        var isLanded = await IsLandedAsync(file, fullPath, fingerprint, playedUntilNow, cancellationToken);
         return isOnRecordAsTheirs ? isLanded != true : isLanded == false;
     }
 
@@ -70,12 +77,12 @@ public sealed class AdoptedFiles(
     /// record, which is not this one's to judge.
     /// </summary>
     private async Task<bool?> IsLandedAsync(
-        LibraryFile? file, string fullPath, string fingerprint, CancellationToken cancellationToken)
+        LibraryFile? file, string fullPath, string fingerprint, Guid? playedUntilNow, CancellationToken cancellationToken)
     {
         var held = (await library.FindFilesAsync([fullPath], cancellationToken)).FirstOrDefault();
         Guid[] assets = [.. new[] { held?.AssetId, file?.AssetId }.OfType<Guid>().Distinct()];
         return await landed.IsLandedAsync(
-            fullPath, assets, held?.WorkId ?? file?.WorkId ?? Guid.Empty, fingerprint, cancellationToken);
+            fullPath, assets, held?.WorkId ?? file?.WorkId ?? Guid.Empty, fingerprint, playedUntilNow, cancellationToken);
     }
 
     /// <summary>The fingerprint of what is there; null when nothing is, or it cannot be read.</summary>

@@ -196,4 +196,12 @@ public interface IAdoptedFiles
     /// the managed library by hand, in the place of an imported one included.
     /// </summary>
     Task<bool> IsProtectedAsync(string fullPath, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The same for a file that is about to be set aside. <paramref name="playedUntilNow"/> is the asset that was
+    /// played from there until a better file took over, which says that its file may have been renamed since it
+    /// was imported.
+    /// </summary>
+    Task<bool> IsProtectedAsync(string fullPath, Guid playedUntilNow, CancellationToken cancellationToken = default) =>
+        IsProtectedAsync(fullPath, cancellationToken);
 }

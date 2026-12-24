@@ -219,7 +219,7 @@ public sealed class ReplacedFiles(
             return "it is not in the library folder itself";
         }
 
-        if (await adopted.IsProtectedAsync(file.FullPath, cancellationToken))
+        if (await adopted.IsProtectedAsync(file.FullPath, file.AssetId, cancellationToken))
         {
             return "Cinomni did not put it there";
         }
@@ -231,7 +231,7 @@ public sealed class ReplacedFiles(
 
         // Somebody can have put another file under the same name, and no scan have noticed yet.
         var fingerprint = await fileSystem.ComputeFingerprintAsync(file.FullPath, cancellationToken);
-        if (await landed.IsLandedAsync(file.FullPath, [file.AssetId], file.WorkId, fingerprint, cancellationToken) != true)
+        if (await landed.IsLandedAsync(file.FullPath, [file.AssetId], file.WorkId, fingerprint, file.AssetId, cancellationToken) != true)
         {
             return "it is not the file that was imported any more";
         }

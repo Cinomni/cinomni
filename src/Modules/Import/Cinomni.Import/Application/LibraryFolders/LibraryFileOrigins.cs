@@ -19,7 +19,17 @@ public sealed class LibraryFileOrigins(LandedFiles landed, LibraryFileInspector 
 {
     public async Task DecideAsync(LibraryRoot root, IReadOnlyList<LibraryFinding> findings, CancellationToken cancellationToken)
     {
-        var questions = root.Kind == LibraryRootKind.Managed ? findings.Where(IsInQuestion).ToList() : [];
+        if (root.Kind != LibraryRootKind.Managed)
+        {
+            return;
+        }
+
+        foreach (var finding in findings.Where(finding => IsReplaced(finding) && finding.IsMoved))
+        {
+            finding.Origin = LibraryFileOrigin.Adopted;
+        }
+
+        var questions = findings.Where(IsInQuestion).ToList();
         if (questions.Count == 0)
         {
             return;
@@ -77,16 +87,16 @@ public sealed class LibraryFileOrigins(LandedFiles landed, LibraryFileInspector 
         LetGo(file, AssetStanding.Replaced);
     }
 
-    private static bool IsInQuestion(LibraryFinding finding) => HasOtherContent(finding) || IsReplacedAndRenamed(finding);
+    private static bool IsInQuestion(LibraryFinding finding) =>
+        (IsReplaced(finding) && !finding.IsMoved) || HasOtherContent(finding);
 
     /// <summary>
-    /// A file that another has replaced and that is under a new name since: either somebody renamed it, or
-    /// somebody took it out of the recycle folder.
+    /// A file that is there although another has replaced it: it could not be set aside, or somebody took it out
+    /// of the recycle folder. Under a new name nothing tells the two apart, so it is theirs.
     /// </summary>
-    private static bool IsReplacedAndRenamed(LibraryFinding finding) => finding is
+    private static bool IsReplaced(LibraryFinding finding) => finding is
     {
         Kind: FindingKind.Unchanged,
-        IsMoved: true,
         Row: { State: LibraryFileState.Registered, Origin: LibraryFileOrigin.Imported, Fingerprint: not null },
         Standing: AssetStanding.Replaced,
     };
@@ -123,7 +133,13 @@ public sealed class LibraryFileOrigins(LandedFiles landed, LibraryFileInspector 
                 return;
             }
 
-            isLanded = await landed.IsLandedAsync(finding.FullPath, AssetsOf(finding), workId, fingerprint, cancellationToken);
+            isLanded = await landed.IsLandedAsync(finding.FullPath, AssetsOf(finding), workId, fingerprint, cancellationToken: cancellationToken);
+        }
+
+        if (IsReplaced(finding))
+        {
+            finding.Origin = isLanded == false ? LibraryFileOrigin.Adopted : null;
+            return;
         }
 
         // Nothing on record to compare with: what the library plays from here is still taken for what it was

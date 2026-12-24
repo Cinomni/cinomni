@@ -640,8 +640,8 @@ public sealed class ImportService(
 
     /// <summary>
     /// Whether an import or the library has a record of putting a file at <paramref name="path"/>. The library
-    /// knows where a file is after it was moved, one it has replaced in part included. What it held for a
-    /// title that was removed says nothing about a file that is there now.
+    /// knows where a file is after it was moved, one it has replaced in part included. One it misses, or held for
+    /// a title that was removed, says nothing about a file that is there now.
     /// </summary>
     private async Task<bool> IsRecordedAsync(string path, CancellationToken cancellationToken) =>
         await dbContext.Matches.AsNoTracking().AnyAsync(
@@ -650,7 +650,7 @@ public sealed class ImportService(
                     || m.State == ImportFileMatchState.Probed
                     || m.State == ImportFileMatchState.Registered),
             cancellationToken)
-        || (await library.FindFilesAsync([path], cancellationToken)).Any(file => file.State != MediaAssetState.Removed);
+        || (await library.FindFilesAsync([path], cancellationToken)).Any(file => file.State is MediaAssetState.Active or MediaAssetState.Upgraded);
 
     /// <summary>
     /// Moves whatever already sits at a landing's target path into the recycle folder, as a recorded,
