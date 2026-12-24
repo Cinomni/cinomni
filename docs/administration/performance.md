@@ -27,9 +27,20 @@ on one day, not a promise.
 | Activity | 22 to 38 ms | 76 to 88 ms |
 | **Needs attention** and its count | 5 to 7 ms | 7 to 8 ms |
 
-Home, Upcoming, Activity and the notifications list read the whole catalogue each time, so what they send
-grows with it: 2.2 MB for Home with this library, some 0.6 MB as it travels, because answers are compressed.
-Nothing here is slow on a home network at this size. Away from home, a slow connection is what you will notice.
+Each page asks only for what it shows, so what is sent hardly depends on the size of the library. Before
+0.1.0-alpha.6 most of them read the whole catalogue. The first number of each pair is from before, the second from
+now, and the size in brackets is what travels, because answers are compressed:
+
+| Page | 1,100 titles, 5,000 episodes | 5,400 titles, 20,000 episodes |
+|---|---|---|
+| Home | 2,271 kB (606) → 23 kB (5) | 10,111 kB (2,876) → 23 kB (5) |
+| Opening the search | 852 kB (111) → 17 kB (3) | 4,184 kB (541) → 17 kB (3) |
+| Upcoming | 871 kB (114) → 22 kB (4) | 4,260 kB (557) → 89 kB (18) |
+| Activity | 2,675 kB (523) → 171 kB (37) | 11,661 kB (2,603) → 212 kB (44) |
+| The notifications list | 866 kB (115) → 13 kB (4) | 4,197 kB (545) → 13 kB (4) |
+
+Upcoming grows with what airs in the month on screen. Searching used to happen in the browser, over the
+catalogue it had read. Now the server is asked at each pause in the typing, and sends 6 kB.
 
 ## Starting a video
 

@@ -106,7 +106,7 @@ recycle folder stays there. These files are never deleted, even if they are at a
 
 - a file that you gave to another title since, or that another title was imported to. It stays when that other
   title is removed without its files, too;
-- a file you left out;
+- a file you left out, until you take it back;
 - a file you put there yourself, wrote over an imported one or moved back out of the recycle folder;
 - a file in a folder you [adopted](adopt-an-existing-library.md).
 

@@ -789,7 +789,8 @@ inspect, and a database that does not exist yet is one of those.
 ## 7. Upgrading
 
 Take a backup first (`backup create`, section 6), write down its timestamp and copy it off the machine.
-Then point `CINOMNI_IMAGE_TAG` in `.env` at the new version (it governs every image, the `-hwaccel` one
+Copy `.env` and the compose files you use too: going back needs them. Stay in the folder you already use and
+do not run `init-env.sh` again, because it makes new secrets. Then point `CINOMNI_IMAGE_TAG` in `.env` at the new version (it governs every image, the `-hwaccel` one
 included; if you replace compose files instead, replace every overlay you use too), and:
 
 ```bash
@@ -867,11 +868,11 @@ published image; to stamp one by hand:
 
 ```bash
 docker build \
-  --build-arg CINOMNI_VERSION=0.1.0-alpha.5 \
+  --build-arg CINOMNI_VERSION=0.1.0-alpha.6 \
   --build-arg CINOMNI_COMMIT="$(git rev-parse HEAD)" \
   --build-arg CINOMNI_BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --build-arg CINOMNI_SOURCE_URL="https://github.com/Cinomni/cinomni/tree/$(git rev-parse HEAD)" \
-  -t cinomni:0.1.0-alpha.5 .
+  -t cinomni:0.1.0-alpha.6 .
 ```
 
 `CINOMNI_VERSION` is the version exactly as *Versioning* in [CHANGELOG.md](./CHANGELOG.md) spells it

@@ -27,7 +27,7 @@ adds subtitles, and streams them to your devices, all in one **modular monolith*
 PostgreSQL 16) with a React + TypeScript web client. It also works without downloading anything: install it
 playback only and it plays the films and series you already have, where they are.
 
-> **Status: alpha, current version `0.1.0-alpha.5`.** Movies and series work end to end (catalog,
+> **Status: alpha, current version `0.1.0-alpha.6`.** Movies and series work end to end (catalog,
 > monitoring, discovery, decision, downloads, import, library, subtitles and playback), with
 > requests, notifications, an operator console and two-factor sign-in on top (it needs `CINOMNI_SECRET_KEY` to be set). An alpha has known gaps
 > and no upgrade history yet: read the release notes in **[CHANGELOG.md](./CHANGELOG.md)** before

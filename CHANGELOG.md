@@ -10,58 +10,94 @@ under the rules in *Versioning* below.
 
 ## Unreleased
 
+## [0.1.0-alpha.6] - 2026-12-25
+
+**Your own library where it is, an installation that explains itself, and failures that mend themselves.** A folder
+of films and series you already have can be adopted without moving a file. The System page says what is wrong, why
+and what to do, takes and checks backups, and can tell you when there is a new release. A download or an import that
+fails for a reason of the installation waits and goes on by itself. The player offers the next episode, reconnects,
+and starts where you left it. Still an alpha: read *Versioning* for what that promises.
+
+**Known gaps in this alpha:**
+
+- It was tested with generated films. Nobody has yet sat through a real film, a real series and a real 4K HDR
+  source with it.
+- In a browser it is tested in full with Chromium, on a computer and at the size of a phone, and the same journeys
+  were run in Firefox and in the Linux build of WebKit, the engine behind Safari. No physical phone, television or
+  Safari has been tried.
+- The upgrade from 0.1.0-alpha.5, and the way back, were rehearsed on isolated installations, not yet on one in use.
+- The results on real GPUs were measured on the previous image and have not been repeated on this one.
+- The VPN drill passed against a tunnel built for it on the same machine, not against a commercial provider.
+- Usenet downloads only an NZB that is already a video file. Nothing is repaired or unpacked.
+- In Safari and Firefox, picture-in-picture of a film played as it is, or repackaged, still shows the bars the file
+  carries: neither lets a page put anything but the bare video in its window. A converted stream shows none.
+- Changing the transfer, conversion, prepared copies or backup folder by hand to one inside a folder you adopted is
+  not refused. Keep them apart, as the packaged compose files do.
+
 ### Upgrade notes
 
-- **The image moved to Ubuntu 26.04 and FFmpeg 8.0.1.** Every encoder, decoder and filter comes from the
-  new FFmpeg, and the GPU drivers in the `-hwaccel` image are 26.04's. After pulling the new image, open
-  the Console and press *Run hardware test* (or restart), so the hardware the server uses is the hardware
-  the new build actually passed. The GPU results recorded in DEPLOYMENT.md section 9 were measured on the
-  24.04 image and have not been repeated on this one.
-- Free space is now measured on the volume each folder is really on, and reported low below **Free space
-  floor** (default 5 GiB, the same figure readiness used). A backup refuses to start below it, with the
-  reason `backup.storage_low`, and **downloads and imports wait** below it. An installation that has been
-  running with less than that free on its media disk will find its downloads paused after the upgrade: free
-  space, or lower the floor in Settings → Storage. A new conversion is refused below it too.
+**Before you start**
 
-- With `docker-compose.nvidia.yml`, the container now also asks the NVIDIA toolkit for the `graphics`
-  capability, which brings the driver's Vulkan implementation; recreate the container so it applies.
+- Take a backup, check it and copy it off the machine. An older version is never started on an upgraded
+  database: going back means restoring that backup with the version it came from. The steps are in
+  [upgrading](docs/administration/upgrading.md).
+- Upgrade the application and the sidecar together. Seeding only survives when both are this version.
 - The runtime image grows from about 1.07 GB to about 1.40 GB: most of it is Mesa's Vulkan drivers.
-- Prepared copies are kept under `/data/prepared` (`Playback:PreparedRoot`). With the packaged
-  `docker-compose.yml` that is inside the data mount, next to the library, and the image creates it. A
-  compose file of your own needs `Playback__PreparedRoot` only if you want them somewhere else; start-up
-  refuses a path that overlaps the library, the download staging area, the transcode root or the
-  backups.
 
-- `identity reset-password --password-stdin` now refuses an empty standard input instead of setting a password nobody sees.
+**What behaves differently afterwards**
+
+- **Downloads, imports and new conversions wait when their disk is nearly full.** Free space is now measured on
+  the volume each folder is really on, and reported low below **Free space floor** (default 5 GiB). An
+  installation that has been running with less than that on its media disk will find its downloads paused: free
+  space, or lower the floor in Settings → Storage. A backup refuses to start below it, with the reason
+  `backup.storage_low`.
+- **The library is compared with the disk once a day**, the first time within minutes of the upgrade. A file
+  that was deleted by hand is then shown as missing instead of failing when somebody plays it, and a video that
+  was put there by hand is listed for review. Nothing on the disk is moved, renamed or deleted by it. *Library
+  folder scan* (Console → Settings → Import, `Import:LibraryFolders:ScanInterval`) changes how often it runs, and
+  zero turns it off. A scan that could not run because the folder was not there yet (a disk that was not mounted
+  at boot) is tried again within fifteen minutes.
+- **The recycle folder receives more.** A better version now sends the imported file it replaces there also when the
+  two have different names. It keeps everything by default; if you have set *Recycle folder retention (days)*, those
+  files are deleted after that time too.
+- The first start compares what the catalogue says is available with what the library can play. An episode that an
+  earlier version left without a file stops being shown as available.
+- An import that was waiting for an administrator after five restarts stays as it is. One that was still pending
+  is tried again with the first round after the start, and from then on by itself. A failure recorded before the
+  upgrade keeps counting as the release's fault, which is what it meant.
+- Signed-in sessions are not affected, but accounts reset by an administrator must change their password before
+  using anything else.
+- The activity log keeps 365 days by default (`retention.operations.auditRetention`). The setting history that was
+  kept for ever now ages out on the same window.
+
+**If you convert video on a GPU**
+
+- **The image moved to Ubuntu 26.04 and FFmpeg 8.0.1.** Every encoder, decoder and filter comes from the new
+  FFmpeg, and the GPU drivers in the `-hwaccel` image are 26.04's. After pulling the new image, open the Console
+  and press *Run hardware test* (or restart), so the hardware the server uses is the hardware the new build
+  actually passed. The GPU results recorded in DEPLOYMENT.md section 9 were measured on the 24.04 image and have
+  not been repeated on this one.
+- With `docker-compose.nvidia.yml`, the container now also asks the NVIDIA toolkit for the `graphics` capability,
+  which brings the driver's Vulkan implementation; recreate the container so it applies.
+
+**If you wrote your own compose file or use the API**
+
+- Prepared copies are kept under `/data/prepared` (`Playback:PreparedRoot`). With the packaged
+  `docker-compose.yml` that is inside the data mount, next to the library, and the image creates it. A compose
+  file of your own needs `Playback__PreparedRoot` only if you want them somewhere else; start-up refuses a path
+  that overlaps the library, the download staging area, the transcode root or the backups.
+- `identity reset-password --password-stdin` now refuses an empty standard input instead of setting a password
+  nobody sees.
 - `relativePath` of a media version is now `null` for members; administrators still receive it.
 - `GET /api/metadata/search` now requires the right to request.
-- Signed-in sessions are not affected, but accounts reset by an administrator must change their password
-  before using anything else.
-- An import that was waiting for an administrator after five restarts stays as it is. One that was still
-  pending is tried again with the first round after the start, and from then on by itself.
 
-- On first start after the upgrade, resume points written before they recorded their title are stamped with it, so members' older progress shows again.
-- **The library is compared with the disk once a day.** The first comparison starts within minutes of the
-  upgrade. A file that was deleted by hand is then shown as missing instead of failing when somebody plays
-  it, and a video that was put there by hand is listed for review. Nothing on the disk is moved, renamed or
-  deleted by it. *Library folder scan* (Console → Settings → Import, `Import:LibraryFolders:ScanInterval`)
-  changes how often it runs, and zero turns it off. A scan that could not run because the folder was not
-  there yet (a disk that was not mounted at boot) is tried again within fifteen minutes.
+**The database**
 
-- New migrations in Identity (recovery and session label columns), Notifications (recipient column) and
-  Requests (version token; no schema change). They run on first start and change no existing row.
-- Playback adds a column to `playback.picture_areas` (when a viewer first played a file nobody had
-  looked at yet). The migration runs on the first start and changes no existing row.
-- This build adds `operations.admin_audit`, `operations.backup_verification` and `operations.setup_decision`,
-  and a column recording who started a backup. The migration runs on the first start and changes no existing
-  row. The activity log keeps 365 days by default (`retention.operations.auditRetention`); the setting history
-  that was kept for ever now ages out on the same window.
-- Acquisition, Downloads and Import each add columns, and Downloads and Import a small table each. The
-  migrations run on the first start and change no existing row. A failure recorded before the upgrade keeps
-  counting as the release's fault, which is what it meant.
-- Import adds three tables (`import.library_roots`, `import.library_scans`, `import.library_files`) and
-  Library adds columns to its assets and versions. The migrations run on the first start; every file
-  already in the library is recorded as imported by Cinomni, which is what it was.
+- Eighteen migrations run on the first start, before the application serves anything. They add tables and
+  columns and remove nothing. Two write to rows that were already there: a title you had finished gets the time of
+  its last report as the time it was finished, and a download that is no longer transferring stops showing the last
+  speed it had. After the start, resume points written before they recorded their title are stamped with it, so
+  members' older progress shows again.
 
 ### Added
 
@@ -80,13 +116,19 @@ under the rules in *Versioning* below.
     not counted as copies.
   - A later scan only opens what is new or changed, follows files that were renamed or moved, and carries on
     where it was if it is interrupted.
+  - Each scan lists what it skipped under the reason for it: too small, a sample or a trailer by its name, hidden,
+    still being copied, a link, not a video. That is where to look when a film does not appear.
   - The page is **Console → Library folders**: add a folder (the ones under `/media` are suggested), watch
     the scan, correct what a file was taken for with a search, add the files, and confirm a mass
     disappearance. A title whose file is missing says so and what to do. The optional
     `docker-compose.media.yml` overlay mounts `CINOMNI_MEDIA_DIR` read-only at `/media` in the application
     container only; [the guide](docs/administration/adopt-an-existing-library.md) walks through it.
+  - The library Cinomni writes to and the folders it only reads never overlap, not even when `Import:LibraryRoot`
+    is changed by hand afterwards. Nothing is then written there, not by the start either; imports wait with
+    `import.library_conflict`, *Needs attention* says what to do, and everything goes on once it is corrected.
 - **A file that disappears is shown as missing, and comes back by itself with everybody's progress.** It is
-  not downloaded again. When a folder cannot be read, or many files are gone at once, nothing is marked
+  not downloaded again, and every poster, list and title page says *File missing* rather than *Not downloaded*; the
+  library can be filtered by it. When a folder cannot be read, or many files are gone at once, nothing is marked
   until an administrator says it is true: an unmounted disk does not empty the library.
 
 **Setting up and running the installation**
@@ -94,10 +136,18 @@ under the rules in *Versioning* below.
 - **The System page is the operator's summary.** It opens with the first-run checklist while something is left
   (with **I only want to play my own media**, which leaves the acquisition steps out), then readiness with a
   line of cause and next action for anything not healthy, storage with free space and what Cinomni holds (and a
-  previewed, confirmed way to empty the recycle folder), backups (age, last failure and what to do, **Back up now**,
-  **Check this set**, what is not covered), pending work, the version with the steps to upgrade by hand, and a
+  previewed, confirmed way to empty the recycle folder), backups (age, whether it was checked, last failure and what
+  to do, **Back up now**, **Check this set**, what is not covered), pending work, the version with the steps to upgrade by hand, and a
   diagnostic export that shows the whole file before it is saved. A new **Activity** page lists the activity log.
   An administrator who opens Home with an empty library is pointed to the checklist.
+- **Cinomni can tell you when there is a new release, if you ask it to.** The check is off by default, and while it
+  is off no request is made. Choose a channel in **Settings → Updates**: *Stable* (finished releases), *Beta* (also
+  `beta` and `rc`) or *Alpha* (everything). Once a day Cinomni then asks GitHub which of its releases exist, and
+  **System → New releases** shows the version you run, the newest in the channel, when the last check worked or why
+  it did not, the release notes and the steps to upgrade: a checked backup first, then Compose by hand. **Check now**
+  asks at once. Nothing about your installation is sent and nothing is downloaded or installed.
+  `Updates__Channel` in the environment fixes the choice.
+  [Networking](docs/administration/networking.md#what-cinomni-connects-to) lists everything the application connects to.
 - **Playback-only stack.** `docker-compose.playback-only.yml` starts only PostgreSQL and the application, with no
   sidecar, indexer egress guard or FlareSolverr; `docker-compose.yml` is unchanged. Compose still needs some text
   for `CINOMNI_TORRENT_EGRESS` and `CINOMNI_SIDECAR_CONTROL_TOKEN` (it reads every file before merging them), so
@@ -117,8 +167,10 @@ under the rules in *Versioning* below.
   disk hovering at the limit does not flap, and a new conversion or prepared copy is refused. A volume that cannot be read is reported as unreadable rather than as full.
   `Storage:SimulatedFreeBytes` lets an operator rehearse this without filling a disk; it is refused unless
   `Storage:AllowSimulation=true`, and the host says so at start while it is on.
-- **Backups from the console's API.** `GET /api/operations/backup` shows the last success and failure (with a
-  reason code and what to do next), recent runs and each backup set with its verification;
+- **Backups from the console's API.** `GET /api/operations/backup` shows the state of the newest backup (taken,
+  checked and good, failed its check, or its files gone), the last one that was checked and found good, the last
+  failure (with a reason code and what to do next), recent runs and each backup set with its verification. It says
+  that it cannot know whether a restore was ever done, because one runs with the application stopped;
   `POST /api/operations/backup` starts one (202; 409 while one is running) and
   `POST /api/operations/backup/{name}/verify` checks one. A verification is stored with who ran it. No path,
   connection detail or download is exposed.
@@ -135,7 +187,9 @@ under the rules in *Versioning* below.
   subtitles) as done, to do, skipped or unavailable, with a reason and where to go. `PUT /api/operations/setup/{step}`
   skips or restores one; `playback_only` skips the whole acquisition side at once and can be undone. A step is
   never done because of a stored flag. An installation started with `Downloads:Engine=None` already counts as
-  playback only: its acquisition steps are left out without anyone pressing the button.
+  playback only: its acquisition steps are left out without anyone pressing the button. Choosing it on an
+  installation that has an engine stops an engine nobody uses from being reported as a fault, until something is
+  acquired again.
 - **Playback-only installations.** With `Downloads:Engine=None` no download engine or sidecar is configured,
   readiness is healthy, nothing polls an engine, and anything that would find or download media answers
   `downloads.not_configured` (`GET /api/system/acquisition` says so too). Without the key nothing changes.
@@ -182,8 +236,7 @@ under the rules in *Versioning* below.
 - **An indexer that is down is left alone, and a search says so.** After a failed search an indexer waits five
   minutes, then ten, up to six hours; a search lists which indexers failed or were left out, with a code and
   never the address. Three failures in a row mark it degraded. A search no indexer could answer no longer uses up
-  the title's turn: it is asked again at the next regular search. Discovery adds columns to `discovery.indexers`;
-  the migration changes no existing row.
+  the title's turn: it is asked again at the next regular search.
 - **Background tasks are retried for longer where it pays.** Commands that wait on the engine, a disk or a mount
   get 12 attempts with waits up to half an hour instead of 5 and 5 minutes. `POST
   /api/operations/commands/{id}/retry` gives a failed one a fresh set, recorded in the activity log.
@@ -214,8 +267,7 @@ under the rules in *Versioning* below.
   removal. Audio and subtitle choices travel between episodes by language, subtitles off is remembered,
   and your defaults (audio language, subtitles, autoplay) are saved per account. A late progress report
   from an older session no longer moves a newer position back, and a file missing from disk is reported
-  as such before any session or conversion starts. Playback adds columns to `playback.playback_progress`
-  and two small tables; the migration runs on the first start and changes no existing row.
+  as such before any session or conversion starts.
 - **Everyday viewing in the player and the pages around it.** At the end of an episode a card offers the
   next one with a ten-second countdown, **Play now** and **Cancel**; cancelling means it never starts by
   itself for that episode, and starting it afterwards opens it exactly once. A film or the last episode
@@ -258,7 +310,7 @@ under the rules in *Versioning* below.
   film leaves the library goes with it. Turning *Prepared copies* off stops new ones from being made;
   the ones already made still play. Console → Settings → Playback lists every copy, how far along it is
   and the space it takes, and can remove one. A viewer who picks a picture subtitle still gets a live
-  conversion, which a copy cannot replace. A new `playback.prepared_copies` table holds the copies.
+  conversion, which a copy cannot replace.
 
 **Household accounts**
 
@@ -303,9 +355,17 @@ under the rules in *Versioning* below.
 
 ### Changed
 
-- **Pages and data travel compressed.** Home with a library of a thousand films sent over two megabytes each
-  time; it sends about 0.6 now, and the web application itself a third of what it did. Video and artwork are sent
-  as before. [Performance and limits](docs/administration/performance.md) has what one machine was measured to do.
+- **Pages cost the same whatever the size of the library.** Home, search, Upcoming, Activity and the watch history
+  read the whole catalogue each time and sent megabytes with a thousand films. Each now asks for what it shows:
+  the newest titles, a page of results, the titles a row names. Activity shows the newest fifty of each group with
+  **Show older** and the true total, and search answers from the server with titles that begin with what you typed
+  first. Answers also travel compressed, which cuts the web application itself to a third.
+  [Performance and limits](docs/administration/performance.md) has what one machine was measured to do.
+- **Messages call a setting by its name.** A refused value, a save that somebody else got ahead of and the activity
+  log used its key; they now say what the settings page says. *Purge interval*, which three settings were called,
+  is now a name of its own for each.
+- **An import that waits because the library cannot be written to waits without a limit** and goes on by itself. Other
+  waits still end after about a week, for an administrator to decide.
 - **The runtime image is built on Ubuntu 26.04** (`aspnet:10.0-resolute`), with FFmpeg 8.0.1, libplacebo
   7.360 and Mesa's Vulkan drivers. Ubuntu 24.04's libplacebo (6.338) drew Dolby Vision with blocks and
   stripes that changed from run to run; 26.04's draws it right, so only libplacebo 7.360 or newer is used
@@ -338,6 +398,19 @@ under the rules in *Versioning* below.
 
 - Stopping the server while a browser is open no longer waits out the full shutdown timeout and then gets
   killed: the live-update stream of each open page now ends when the application is stopping.
+- **The torrent sidecar stops when it is asked to.** Every stop, restart and upgrade waited 30 seconds for it and
+  then killed it; it now ends in a few seconds at most.
+- **A library that was moved keeps playing.** Titles were played from the full path they were first registered
+  with, so moving the library together with `Import:LibraryRoot` kept every title and could play none. The scan that
+  follows the change corrects the paths once nothing is left at the old place; versions, subtitles and everybody's
+  progress stay as they were. [Moving the library](docs/administration/import-and-storage.md#move-the-library) has the steps.
+- **A classification region without a list of age ratings is refused.** One such as `ZZ` was stored, and every
+  content ceiling then stopped applying without a word. A value that is stored already still starts and is listed
+  under *Needs attention*.
+- An address that does not exist says so and offers ways on, instead of opening Home without a word. A member who
+  follows a link to an administration page reads that it is for administrators only, whether it exists or not.
+- A link to one section of Settings opens at that section instead of at the top of the page.
+- The title page names languages in English like the rest of the interface, and not in the browser's language.
 - The title actions menu no longer runs past the right edge of a phone-sized screen.
 - After a member changes their own password, Your account stops listing the sessions that ended with it.
 - A dialog whose first field takes focus as it opens (Add user, the library folder dialogs, and others) now gives
@@ -369,12 +442,61 @@ under the rules in *Versioning* below.
   browser which codecs it plays and repackaged the file into a stream that could not carry them: AV1 and
   VP9 had no picture or did not start, and H.264 with FLAC, Opus or Vorbis was silent. The stream is now
   one that carries the picture, and sound it cannot carry is converted.
+- **A recording (`.ts`, `.m2ts`, `.mpg`, `.vob`) starts at the place you left it or jumped to.** Such a file has no
+  index, so a jump showed one still or broken picture for up to ten seconds under a sound that went on, and a film
+  that is only repackaged always began at its beginning.
+- **A film that is repackaged or converted no longer stands still a few seconds after it starts.** It was handed to
+  the player with a single piece of video, and the player asked for more just as that ran out: with keyframes far
+  apart, or a busy server, the picture waited for the answer. It is now handed over with enough to play until then, or
+  two seconds later at most, so a conversion can take a moment longer to start.
+- **Picture subtitles land where they belong whatever the size of the picture.** A disc's are drawn for 1920x1080.
+  Over a 720p film they fell outside the picture and never showed, and over a 4K one they were drawn small in its
+  top left quarter. They are now fitted to the frame.
+- **A player that dies gives its stream back, and you can end one of your own from another device.** A browser that
+  crashed or a device switched off kept its conversion for five minutes, whoever was waiting for it. One that was in
+  sight now gives it up after a minute to whoever needs it, and after two in any case; a player in the background or
+  paused is left alone. *No stream is free right now* lists your own streams, with **End and play here**.
+- Changing the quality, the sound track or the place while all your streams are in use is no longer refused because of
+  the stream it replaces, leaving while one was starting no longer keeps its place taken, and a paused film whose
+  stream ended no longer starts again by itself.
+- **In Firefox, choosing a subtitle, a sound track or a quality no longer opens a floating window instead.** Firefox has
+  a picture-in-picture button of its own over every video, and took clicks meant for the settings that lay over it.
+- **A film wider than 16:9 counts as the quality it was made in.** A 1080p film stored without its black bars
+  (1920x800) was judged by its height and counted as 720p, so each search for something better could take the same
+  release again. Files already in the library count right without being scanned or imported again, and one that turns
+  out to be good enough is no longer searched for every week.
+- **Adding a title that is already there changes nothing.** A search page left open went on offering **Add** for a
+  title added since from elsewhere, and using it set what is monitored back to everything. It now says the title
+  is in the library and links to it. Two people adding the same title at the same moment both get it, instead of
+  a server error for the slower one. A title that was just removed can be added again without reloading the page.
+- **Choosing what to watch of a series just added no longer fails while its seasons arrive.** The two wrote the same
+  rows at once and one of them could be refused, with the choice half made.
+- A search with a character the database has no place for finds nothing, instead of answering with a server error.
 - **Sound the browser cannot play no longer costs a conversion of the picture.** H.264 with Dolby or DTS
   sound, the most common film file there is, was converted whole on the server's processor, with the
   picture losing quality and a 4K one held to 1080 lines. Only the sound is converted now; the player
   says **Remux** and why.
 - **Correcting a file that is already in the library no longer takes it out of it.** The file was taken for
   a copy of itself while the library let go of its old record.
+- **A title removed together with its files takes only what Cinomni imported for it.** A file of your own put in the
+  place of an imported one, under the same name, was deleted as well. Each file is now looked at when it is about to
+  be deleted. It stays when you put it there, wrote it over the imported one, left it out or gave it to another title.
+  Copies that an earlier upgrade left elsewhere in the library go too, also after the library was moved. A file that
+  cannot be deleted at the moment is tried again, and listed under *Needs attention* if it never can.
+- **An episode says so when it is left without a file.** When a file with two episodes was replaced by a better one of
+  only the first, the second went on as available with nothing to play. One left like that by an earlier version is put
+  right at the first start. It is not searched for by itself.
+- **An upgrade moves the imported file it replaces to `library/.recycle` whatever the two are called.** With film files
+  named after their release, which is the default, the old one stayed in the library for ever. Files you adopted or
+  placed by hand stay where they are, and so does one that holds an episode nothing else has, or that you moved back
+  out of the recycle folder.
+- **Renaming files and folders of the library no longer gets in the way of an upgrade.** A scan could play the older
+  version again because it had another name by then; episodes in a series folder you had renamed stayed beside the
+  better ones; a better file of two episodes could not be imported after the library had been moved; and a title
+  upgraded in between could not be played after moving the library once more.
+- **An import never takes the place of a file that plays something else.** Once you had said that a file is another
+  episode than its name says, the next download of the episode in the name moved it to the recycle folder. It now
+  lands beside it.
 - **A title could wait for ever for something that was not going to happen.** A download whose record was
   gone, an import that was left for an administrator, or a queued task that had run out of tries kept its
   title in *Downloading* or *Importing* with nothing left to move it. Cinomni now looks once a minute and
@@ -404,12 +526,6 @@ under the rules in *Versioning* below.
   now one past the highest, so the release lands and the download carries on from where it stopped. An
   acquisition and an import number their history the same way and had the same weakness, so a change
   to either could fail the same way and not be saved. They are fixed too.
-
-### Known gaps
-
-- In Safari and Firefox, picture-in-picture of a film played as it is, or repackaged, still shows the
-  bars the file carries: neither browser lets a page put anything but the bare video in its window. A
-  converted stream is cropped in the stream itself and shows no bars there.
 
 ## [0.1.0-alpha.5] - 2026-12-10
 

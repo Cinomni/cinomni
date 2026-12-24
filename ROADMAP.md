@@ -26,7 +26,7 @@ flowchart LR
 ```
 
 **The MVP is done.** Milestones M0–M4 are complete and confirmed on linux/amd64, and a good deal of
-post-MVP depth has landed on top. The current version is **0.1.0-alpha.5**, the fifth
+post-MVP depth has landed on top. The current version is **0.1.0-alpha.6**, the sixth
 public alpha. See the *Release plan* below for what comes before a stable 1.0.0.
 
 | Milestone | What it delivered | Status |
@@ -50,7 +50,8 @@ criteria are met.
 | **0.1.0-alpha.2** | Alpha | Rule-based collections, pulled forward from *Next* into 0.1.0 | Released |
 | **0.1.0-alpha.3** | Alpha | Password change, subtitles from OpenSubtitles synced to the audio, a clear stop for a conversion the server cannot keep up with | Released |
 | **0.1.0-alpha.4** | Alpha | A policy-routed WireGuard tunnel is accepted, a title can be placed from the console, and Dolby Vision profile 5 is not given the HDR10 curve | Released |
-| **0.1.0-alpha.5** | Alpha | Usenet for a release that is already a video file, Quick Sync on Intel, a film's IMDb id, and a picture that fills the window | Current |
+| **0.1.0-alpha.5** | Alpha | Usenet for a release that is already a video file, Quick Sync on Intel, a film's IMDb id, and a picture that fills the window | Released |
+| **0.1.0-alpha.6** | Alpha | The library you already have, played where it is; an installation that needs no downloads; failures that say why and go on by themselves; next episode and history; a console that says what is wrong | Current |
 | **0.1.0-alpha.N** | Alpha | Fixes and the gaps below; capabilities may still land | Planned |
 | **0.1.0-beta.1** | Beta | Capabilities frozen for 0.1.0; fixes only from here | When the beta criteria are met |
 | **0.1.0-rc.1** | Release candidate | No known blocker | When the beta has run clean |
@@ -85,16 +86,17 @@ criteria are met.
 
 | Area | You can… |
 |---|---|
+| **Your own files** | Adopt the films and series you already have, where they are and without anything being moved or renamed, and play them without setting up a single download |
 | **Library** | Browse movies and series with artwork, genres and a regional age rating; group titles into collections, by hand from the console or by rules you preview first; limit what an account sees |
 | **Finding releases** | Use Torznab/Newznab indexers or declarative definitions, from catalog sources you subscribe to or written by hand, including private trackers that sign in and sit behind a challenge; a definition can send the title's year |
 | **Decisions** | See why every release was taken or refused; take a film only when the release is that film; set quality profiles and a cutoff; search by hand and override deliberately |
-| **Downloads** | Download with the built-in libtorrent sidecar, optionally only through a VPN that fails closed; resume after any restart; download a Usenet release that is already a video file over NNTP |
+| **Downloads** | Download with the built-in libtorrent sidecar, optionally only through a VPN that fails closed; resume after any restart; download a Usenet release that is already a video file over NNTP; wait out a full disk or a restarting engine and go on by itself |
 | **Import** | Hardlink or copy, rename, land season packs, upgrade and recycle the old file, repair names already on disk |
 | **Subtitles** | Fetch wanted languages from two providers, check each download against the audio and re-time it, and show them in the player, or burn picture subtitles in |
-| **Playback** | Play in the browser with Direct Play, remux or HLS, in a picture that fills the window even when the file carries its own black bars; choose audio, subtitles, quality and speed; resume where you left off |
+| **Playback** | Play in the browser with Direct Play, remux or HLS, in a picture that fills the window even when the file carries its own black bars; choose audio, subtitles, quality and speed; resume where you left off; go on to the next episode, mark things as watched and look back at what you watched |
 | **Transcoding** | Use VAAPI, Quick Sync, NVENC or AMF once they pass a real test; tone-map HDR and Dolby Vision profiles 7 and 8; tune everything live |
 | **Household** | Invite accounts, approve requests, cap open requests per account, enable two-factor sign-in |
-| **Operation** | A console for health, jobs, imports and settings; backups; OpenTelemetry; security headers and a sign-in throttle |
+| **Operation** | A console that says what is wrong and what to do: a first-run checklist, storage, backups that are taken and checked from the page, an activity log, a diagnosis without secrets, and an optional check for new releases; OpenTelemetry; security headers and a sign-in throttle |
 
 ## Now, next and later
 
@@ -221,7 +223,9 @@ says why (alpha.3). A policy-routed WireGuard tunnel is accepted, a film is down
 release is that film, and Dolby Vision profile 5 is no longer given the HDR10 curve (alpha.4). A
 Usenet release that is already a video file downloads over NNTP, real GPUs passed the hardware test,
 a film carries its IMDb id, a definition can send the year, and the picture fills the window,
-cropping the black bars a file carries inside it (alpha.5). Each has a section of its own below.
+cropping the black bars a file carries inside it (alpha.5). A library that already exists is adopted
+where it is and played without any download set up, and a failure says whose fault it was, what comes
+next and what a person can do (alpha.6). Each has a section of its own below.
 
 </details>
 
@@ -1196,6 +1200,36 @@ file.
   iPhone's full screen of a cropped picture is an in-page full window, and a player that does not
   convert crops part way through once its file has been looked at. On Safari and Firefox the
   picture-in-picture of a file played as it is still shows its bars.
+
+</details>
+
+<details>
+<summary><b>A library you already have, and an installation that explains itself (post-MVP)</b></summary>
+
+0.1.0-alpha.6. Until then the only way in was a download, and a problem was something to find in the
+log.
+
+- **Adoption reads and never writes.** An administrator names a folder; Cinomni says what it believes
+  each file is and adds what is accepted. Nothing in the folder is moved, renamed, changed or deleted,
+  by an upgrade and a removal included, so it can be mounted read-only. Only a provider id, or an exact
+  title and year, is accepted without a question. A scan carries on where it was interrupted and lists
+  what it skipped, with the reason.
+- **A file that disappears is missing, not wanted.** It is shown as such, comes back by itself with
+  everybody's progress, and starts no download. A folder that cannot be read, or many files gone at
+  once, changes nothing until an administrator says it is true.
+- **Playing needs no downloading.** `docker-compose.playback-only.yml` starts the database and the
+  application and nothing else, and an installation without a download engine is healthy.
+- **A failure has a class**: the release, this installation, the indexer, or a person. Only a bad release
+  is held against the release. A full disk, an unmounted library or an engine that restarts pauses the
+  work, says so, and lets it go on by itself.
+- **The console answers the questions an operator has**: what is left to set up, whether there is a
+  backup and whether it was checked, how much room is left, what needs attention and what to do about it,
+  who changed what, and, if it is asked to look, whether there is a newer release.
+- **For the people who watch**: the next episode, a watched mark, a history, preferences of their own,
+  and a player that says when it is waiting for the server.
+- **What it does not claim.** Everything above was tested with generated media, on one machine and
+  without a physical phone, television or Safari. A pass on real titles and an upgrade of a real
+  installation are still what separates this from the beta: see the [beta register](docs/roadmap/BETA-CHECKLIST.md).
 
 </details>
 
