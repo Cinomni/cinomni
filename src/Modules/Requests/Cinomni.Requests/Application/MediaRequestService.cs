@@ -1,4 +1,5 @@
 ﻿using Cinomni.Catalog.Contracts;
+using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Results;
 using Cinomni.Kernel.Security;
 using Cinomni.Operations.Messaging;
@@ -38,6 +39,10 @@ public sealed class MediaRequestService(
     /// The message names the limit. An anonymous caller learning a throttle is one thing; a member
     /// being told "you have five of five open" is the difference between a rule and a wall.
     /// </para>
+    /// <para>
+    /// Counted under <see cref="LockRequesterAsync"/>: without it two submissions of different titles
+    /// by one account, in flight together, each counted the other's slot as free.
+    /// </para>
     /// </summary>
     private async Task<Result> CheckOpenRequestQuotaAsync(
         SubmitMediaRequest request, CancellationToken cancellationToken)
@@ -62,25 +67,50 @@ public sealed class MediaRequestService(
                 $"You already have {open} of {limit} requests open. One has to be decided or arrive before you can ask for another."));
     }
 
+    /// <summary>
+    /// Serializes one account's submissions for the rest of the transaction. Held per requester, so
+    /// two people asking at once never wait for each other, and released by the commit or the crash.
+    /// </summary>
+    private Task LockRequesterAsync(Guid requesterId, CancellationToken cancellationToken) =>
+        dbContext.Database.ExecuteSqlAsync(
+            $"SELECT pg_advisory_xact_lock(hashtextextended({"requests.submit:" + requesterId.ToString("N")}, 0))",
+            cancellationToken);
+
+    /// <summary>The id of this account's own live request for the title, if it has one.</summary>
+    private Task<Guid?> FindOwnLiveAsync(MediaRequestRecord record, CancellationToken cancellationToken) =>
+        dbContext.MediaRequests
+            .AsNoTracking()
+            .Where(r => r.Provider == record.Provider
+                && r.ExternalId == record.ExternalId
+                && r.Kind == record.Kind
+                && r.RequestedByUserId == record.RequestedByUserId
+                && r.Status != MediaRequestStatus.Rejected)
+            .Select(r => (Guid?)r.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+
     public async Task<Result<MediaRequestId>> SubmitAsync(
+        SubmitMediaRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var outcome = await SubmitWithOutcomeAsync(request, cancellationToken);
+        return outcome.IsSuccess
+            ? Result<MediaRequestId>.Success(outcome.Value.Id)
+            : Result<MediaRequestId>.Failure(outcome.Error);
+    }
+
+    public async Task<Result<SubmittedRequest>> SubmitWithOutcomeAsync(
         SubmitMediaRequest request,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(request.Title))
         {
-            return Result<MediaRequestId>.Failure(new Error("requests.invalid_title", "A title is required."));
+            return Result<SubmittedRequest>.Failure(new Error("requests.invalid_title", "A title is required."));
         }
 
         if (string.IsNullOrWhiteSpace(request.Provider) || string.IsNullOrWhiteSpace(request.ExternalId))
         {
-            return Result<MediaRequestId>.Failure(new Error(
+            return Result<SubmittedRequest>.Failure(new Error(
                 "requests.invalid_reference", "A request must point at a provider and its external id."));
-        }
-
-        var quota = await CheckOpenRequestQuotaAsync(request, cancellationToken);
-        if (quota.IsFailure)
-        {
-            return Result<MediaRequestId>.Failure(quota.Error);
         }
 
         var record = MediaRequestRecord.Create(request, DateTimeOffset.UtcNow);
@@ -91,8 +121,15 @@ public sealed class MediaRequestService(
         var provider = Providers.Parse(record.Provider);
         if (provider is null)
         {
-            return Result<MediaRequestId>.Failure(new Error(
+            return Result<SubmittedRequest>.Failure(new Error(
                 "requests.invalid_reference", $"'{request.Provider}' is not a metadata provider we can link a title to."));
+        }
+
+        // Asking twice is harmless: the account's own live request for the title is the answer, whatever
+        // has happened to it since — including being fulfilled into a title they can now open.
+        if (await FindOwnLiveAsync(record, cancellationToken) is { } own)
+        {
+            return Result<SubmittedRequest>.Success(new SubmittedRequest(new MediaRequestId(own), AlreadyRequested: true));
         }
 
         // "Already in your library" only when it is in theirs. A title that exists but is hidden from
@@ -108,26 +145,11 @@ public sealed class MediaRequestService(
             if (request.Requester is { } requester
                 && await access.CanSeeWorkAsync(requester, existing.Id.Value, cancellationToken))
             {
-                return Result<MediaRequestId>.Failure(new Error(
+                return Result<SubmittedRequest>.Failure(new Error(
                     "requests.already_catalogued", "That title is already in your library."));
             }
 
             hiddenFromRequester = true;
-        }
-
-        // One live request per title (the partial unique index is the backstop); a rejected one may be
-        // submitted again.
-        var alreadyRequested = await dbContext.MediaRequests.AnyAsync(
-            r => r.Provider == record.Provider
-                && r.ExternalId == record.ExternalId
-                && r.Kind == record.Kind
-                && r.Status != MediaRequestStatus.Rejected,
-            cancellationToken);
-
-        if (alreadyRequested)
-        {
-            return Result<MediaRequestId>.Failure(new Error(
-                "requests.duplicate", "That title has already been requested."));
         }
 
         // A trusted requester decides their own: the request is created already approved, and both events
@@ -138,10 +160,42 @@ public sealed class MediaRequestService(
             && !hiddenFromRequester
             && record.Approve(record.RequestedByUserId, record.RequestedAt);
 
+        Error? refused = null;
+        Guid? repeated = null;
         try
         {
             await unitOfWork.ExecuteAsync(async token =>
             {
+                // Everything below is decided with this account's other submissions held off.
+                await LockRequesterAsync(record.RequestedByUserId, token);
+
+                if (await FindOwnLiveAsync(record, token) is { } alreadyOwn)
+                {
+                    repeated = alreadyOwn;
+                    return;
+                }
+
+                var quota = await CheckOpenRequestQuotaAsync(request, token);
+                if (quota.IsFailure)
+                {
+                    refused = quota.Error;
+                    return;
+                }
+
+                // One live request per title (the partial unique index is the backstop); a rejected one
+                // may be submitted again. Whoever holds it, the answer names nobody.
+                var alreadyRequested = await dbContext.MediaRequests.AnyAsync(
+                    r => r.Provider == record.Provider
+                        && r.ExternalId == record.ExternalId
+                        && r.Kind == record.Kind
+                        && r.Status != MediaRequestStatus.Rejected,
+                    token);
+                if (alreadyRequested)
+                {
+                    refused = Duplicate;
+                    return;
+                }
+
                 dbContext.MediaRequests.Add(record);
                 await dbContext.SaveChangesAsync(token);
                 await eventBus.PublishAsync(
@@ -162,75 +216,97 @@ public sealed class MediaRequestService(
         }
         catch (DbUpdateException ex) when (IsAlreadyRequested(ex))
         {
-            // Two people asked for the same title at once: the partial unique index caught the loser of
-            // the race. Same answer as the check above, rather than surfacing a 500.
+            // The partial unique index caught what the check above could not see (a request somebody
+            // else committed between the check and the insert, were it ever to happen outside the lock).
             dbContext.Entry(record).State = EntityState.Detached;
-            return Result<MediaRequestId>.Failure(new Error(
-                "requests.duplicate", "That title has already been requested."));
+            return Result<SubmittedRequest>.Failure(Duplicate);
         }
 
-        return Result<MediaRequestId>.Success(new MediaRequestId(record.Id));
+        if (refused is { } error)
+        {
+            return Result<SubmittedRequest>.Failure(error);
+        }
+
+        return repeated is { } id
+            ? Result<SubmittedRequest>.Success(new SubmittedRequest(new MediaRequestId(id), AlreadyRequested: true))
+            : Result<SubmittedRequest>.Success(new SubmittedRequest(new MediaRequestId(record.Id), AlreadyRequested: false));
     }
 
-    public async Task<Result> ApproveAsync(
+    private static readonly Error Duplicate = new("requests.duplicate", "That title has already been requested.");
+
+    /// <summary>How many times a decision is attempted when somebody else decided the same request first.</summary>
+    private const int MaxDecisionAttempts = 3;
+
+    public Task<Result> ApproveAsync(
         MediaRequestId id,
         Guid decidedByUserId,
-        CancellationToken cancellationToken = default)
-    {
-        var record = await dbContext.MediaRequests.FirstOrDefaultAsync(r => r.Id == id.Value, cancellationToken);
-        if (record is null)
-        {
-            return Result.Failure(new Error("requests.not_found", "No such request."));
-        }
-
-        // Already decided: approving again is a no-op, rejecting-then-approving is a conflict.
-        if (!record.Approve(decidedByUserId, DateTimeOffset.UtcNow))
-        {
-            return record.Status == MediaRequestStatus.Rejected
+        CancellationToken cancellationToken = default) =>
+        DecideAsync(
+            id,
+            record => record.Approve(decidedByUserId, DateTimeOffset.UtcNow),
+            record => new MediaRequestApproved(
+                record.Id, record.Title, record.Year, record.Provider, record.ExternalId, record.RequestedByUserId),
+            // Already approved is a no-op; rejecting-then-approving is a conflict.
+            current => current == MediaRequestStatus.Rejected
                 ? Result.Failure(new Error("requests.already_decided", "That request was already rejected."))
-                : Result.Success();
-        }
+                : Result.Success(),
+            cancellationToken);
 
-        await unitOfWork.ExecuteAsync(async token =>
-        {
-            await dbContext.SaveChangesAsync(token);
-            await eventBus.PublishAsync(
-                new MediaRequestApproved(
-                    record.Id, record.Title, record.Year, record.Provider, record.ExternalId, record.RequestedByUserId),
-                token);
-        }, cancellationToken);
-
-        return Result.Success();
-    }
-
-    public async Task<Result> RejectAsync(
+    public Task<Result> RejectAsync(
         MediaRequestId id,
         Guid decidedByUserId,
         string? reason,
-        CancellationToken cancellationToken = default)
-    {
-        var record = await dbContext.MediaRequests.FirstOrDefaultAsync(r => r.Id == id.Value, cancellationToken);
-        if (record is null)
-        {
-            return Result.Failure(new Error("requests.not_found", "No such request."));
-        }
-
-        if (!record.Reject(decidedByUserId, reason, DateTimeOffset.UtcNow))
-        {
-            return record.Status == MediaRequestStatus.Rejected
+        CancellationToken cancellationToken = default) =>
+        DecideAsync(
+            id,
+            record => record.Reject(decidedByUserId, reason, DateTimeOffset.UtcNow),
+            record => new MediaRequestRejected(record.Id, record.Title, record.RequestedByUserId, record.DecisionNote),
+            current => current == MediaRequestStatus.Rejected
                 ? Result.Success()
-                : Result.Failure(new Error("requests.already_decided", "That request was already approved."));
-        }
+                : Result.Failure(new Error("requests.already_decided", "That request was already approved.")),
+            cancellationToken);
 
-        await unitOfWork.ExecuteAsync(async token =>
+    /// <summary>
+    /// A decision with one winner. Two administrators deciding the same request read it pending side by
+    /// side; the row's version (<c>xmin</c>) lets only the first save land, and the loser — whose save
+    /// and event are rolled back together — reads the request again and answers from what it now says,
+    /// so no request is ever approved and rejected, and no decision is announced twice.
+    /// </summary>
+    private async Task<Result> DecideAsync(
+        MediaRequestId id,
+        Func<MediaRequestRecord, bool> transition,
+        Func<MediaRequestRecord, IDomainEvent> announce,
+        Func<MediaRequestStatus, Result> whenAlreadyDecided,
+        CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
         {
-            await dbContext.SaveChangesAsync(token);
-            await eventBus.PublishAsync(
-                new MediaRequestRejected(record.Id, record.Title, record.RequestedByUserId, record.DecisionNote),
-                token);
-        }, cancellationToken);
+            dbContext.ChangeTracker.Clear();
+            var record = await dbContext.MediaRequests.FirstOrDefaultAsync(r => r.Id == id.Value, cancellationToken);
+            if (record is null)
+            {
+                return Result.Failure(new Error("requests.not_found", "No such request."));
+            }
 
-        return Result.Success();
+            if (!transition(record))
+            {
+                return whenAlreadyDecided(record.Status);
+            }
+
+            try
+            {
+                await unitOfWork.ExecuteAsync(async token =>
+                {
+                    await dbContext.SaveChangesAsync(token);
+                    await eventBus.PublishAsync(announce(record), token);
+                }, cancellationToken);
+                return Result.Success();
+            }
+            catch (DbUpdateConcurrencyException) when (attempt < MaxDecisionAttempts)
+            {
+                // Somebody decided it between our read and our write; read it again.
+            }
+        }
     }
 
     /// <summary>True when the failure is the live-request uniqueness violation (a concurrent submit).</summary>

@@ -109,9 +109,14 @@ public sealed class RequestFlowTests : IAsyncLifetime
         Assert.True((await SubmitKindResultAsync("Some Show", "1399", MediaRequestKind.Series)).IsSuccess);
         Assert.Equal(2, (await ListAsync()).Count);
 
-        // And each kind still refuses a second live request of its own.
+        // Each kind keeps one live request of its own: the same account asking again is handed it back
+        // (asking twice is harmless), and somebody else is refused without being told who asked.
         var again = await SubmitKindResultAsync("Some Show", "1399", MediaRequestKind.Series);
-        Assert.Equal("requests.duplicate", again.Error.Code);
+        Assert.True(again.IsSuccess);
+        Assert.Equal(2, (await ListAsync()).Count);
+
+        var other = await SubmitRawAsync("Some Show", "1399", year: null, userId: Guid.NewGuid(), username: "bob");
+        Assert.Equal("requests.duplicate", other.Error.Code);
     }
 
     [Fact]
