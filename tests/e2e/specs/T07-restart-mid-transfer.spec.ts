@@ -26,7 +26,7 @@ test.afterEach(() => control('POST', '/engine/hold', { hold: false }))
 test('T07 a transfer interrupted by a restart continues from its checkpoint, once, with the right totals', async ({ page, admin, allowConsole }) => {
   allowConsole(/api\/realtime\/stream/)
   // The page keeps asking while the host is deliberately down; that is the restart, not a defect.
-  allowConsole(/ERR_CONNECTION_REFUSED/)
+  allowConsole(/ERR_CONNECTION_REFUSED|Connection refused/)
   await setIndexer(admin, false)
   await removeTitle(admin, 'Glass Meridian')
   await control('POST', '/engine/hold', { hold: true })

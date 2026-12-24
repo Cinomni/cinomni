@@ -243,7 +243,7 @@ interface ImportRow {
 }
 
 test('T23 an import that cannot tell what its files are is discarded, then decided, from the Imports screen with the keyboard and with touch @mobile', async ({ page, admin }, testInfo) => {
-  const touch = testInfo.project.name === 'mobile'
+  const touch = testInfo.project.use.hasTouch === true
   await setIndexer(admin, false)
   await removeTitle(admin, 'Lantern Bay')
   const work = await addTitle(admin, 'Series', 'Lantern Bay', 2020, '80001')

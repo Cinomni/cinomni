@@ -12,7 +12,7 @@ test('T08 a film and a season pack are imported across a restart, each unit has 
   allowConsole,
 }) => {
   allowConsole(/api\/realtime\/stream/)
-  allowConsole(/ERR_CONNECTION_REFUSED/)
+  allowConsole(/ERR_CONNECTION_REFUSED|Connection refused/)
   await setIndexer(admin, false)
   await removeTitle(admin, 'Aurora Harbor')
   await removeTitle(admin, 'Lantern Bay')

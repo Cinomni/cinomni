@@ -33,7 +33,7 @@ async function expectNoClippedControls(page: Page): Promise<void> {
 }
 
 test('T25 pages fit the width, dialogs hand focus back, and back and reload keep where the viewer was @mobile', async ({ page, admin }, testInfo) => {
-  const touch = testInfo.project.name === 'mobile'
+  const touch = testInfo.project.use.hasTouch === true
   const { work, asset } = await ensureMovie(admin, 'Glass Meridian', 2021, '90002', 'glass-1080')
   await openSignedIn(page, admin.token!, '/')
 
