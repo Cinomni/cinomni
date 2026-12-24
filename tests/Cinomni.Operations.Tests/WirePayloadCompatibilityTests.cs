@@ -95,6 +95,22 @@ public sealed class WirePayloadCompatibilityTests
         Assert.Equal(Guid.Parse(AttemptId), import.AttemptId);
     }
 
+    [Fact]
+    public void A_goal_that_ended_before_its_attempt_was_named_reads_none_and_keeps_its_key()
+    {
+        var succeeded = Deserialize<AcquisitionSucceeded>(
+            $$"""{ "intentId": "{{IntentId}}", "workId": "{{WorkId}}", "eventId": "{{EventId}}", "occurredAt": "{{OccurredAt}}", "idempotencyKey": "k" }""");
+        var cancelled = Deserialize<AcquisitionCancelled>(
+            $$"""{ "intentId": "{{IntentId}}", "workId": "{{WorkId}}", "deleteFiles": true, "eventId": "{{EventId}}", "occurredAt": "{{OccurredAt}}", "idempotencyKey": "k" }""");
+
+        Assert.Null(succeeded.AttemptId);
+        Assert.Equal(Guid.Parse(WorkId), succeeded.WorkId);
+        Assert.Equal($"acquisition-succeeded:{IntentId}", succeeded.IdempotencyKey);
+        Assert.Null(cancelled.AttemptId);
+        Assert.True(cancelled.DeleteFiles);
+        Assert.Equal($"acquisition-cancelled:{IntentId}", cancelled.IdempotencyKey);
+    }
+
     [Theory]
     [InlineData("Environment", FailureClass.Environment)]
     [InlineData("Provider", FailureClass.Provider)]
