@@ -29,13 +29,16 @@ internal static class PlaybackTestHost
     public static async Task<ServiceProvider> CreateAsync(
         string database,
         FakeMediaEncoder encoder,
-        Action<IServiceCollection>? configure = null)
+        Action<IServiceCollection>? configure = null,
+        FakeMediaFiles? files = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddOperations(ConnectionStringFor(database));
         services.AddLibraryModule();
         services.AddCatalogModule();
+        // Registered first so the module's disk check does not replace it: the registered paths are not real.
+        services.AddSingleton<IMediaFiles>(files ?? new FakeMediaFiles());
         services.AddPlaybackModule();
 
         services.AddSingleton(new PlaybackOptions { TranscodeRoot = "/data/test-transcodes" });

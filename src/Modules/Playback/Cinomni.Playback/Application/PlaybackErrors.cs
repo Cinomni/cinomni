@@ -20,4 +20,10 @@ public static class PlaybackErrors
 
     /// <summary>The request named a track or a quality the file does not offer.</summary>
     public const string InvalidPreference = "playback.invalid_preference";
+
+    /// <summary>The library knows the file but it is not on disk: removed, or its storage is not mounted.</summary>
+    public const string SourceMissing = "playback.source_missing";
+
+    /// <summary>A playback setting was not valid (a language that is not a language code).</summary>
+    public const string InvalidSetting = "playback.invalid_setting";
 }

@@ -342,7 +342,9 @@ public sealed record PlaybackSessionDetail(
 /// null for rows written before the series slice. <see cref="DurationTicks"/> is the runtime the player last
 /// reported (0 when none has), so a client can draw the position as a share of the whole;
 /// <see cref="WorkId"/> and <see cref="UpdatedAt"/> let "continue watching" name and order a row without a
-/// second lookup.
+/// second lookup. <see cref="Resumable"/> is the server's answer to "offer Resume?": a position part way in on a
+/// title not finished. <see cref="Played"/> says the viewer is finished with it now; <see cref="FinishedAt"/>
+/// and <see cref="PlayCount"/> remember that they once were, even while a later watch is under way.
 /// </summary>
 public sealed record PlaybackProgressView(
     Guid AssetId,
@@ -352,11 +354,15 @@ public sealed record PlaybackProgressView(
     Guid? UnitId = null,
     long DurationTicks = 0,
     Guid? WorkId = null,
-    DateTimeOffset? UpdatedAt = null);
+    DateTimeOffset? UpdatedAt = null,
+    bool Resumable = false,
+    DateTimeOffset? FinishedAt = null);
 
 /// <summary>
-/// The episode a user should watch next in a series: the first one in season/episode order that has a
-/// playable asset and is not yet watched, with the position to resume from.
+/// The episode a user should watch next in a series. "Next up" follows the viewer: the episode they were
+/// last in when it is unfinished, else the first one after it that has a playable file and is not finished,
+/// else the first unfinished one. "What comes after this file" is the next playable episode in order,
+/// finished or not. Either way it carries the position to resume from (0: from the beginning).
 /// <para>
 /// Only meaningful for a series — a movie has no "next", so <c>GetNextUpAsync</c> returns null for one.
 /// </para>
@@ -369,3 +375,74 @@ public sealed record NextUpView(
     int EpisodeNumber,
     string? EpisodeTitle,
     long ResumePositionTicks);
+
+/// <summary>How subtitles are used when the viewer has not picked a track for the title. Crosses HTTP as its name.</summary>
+public enum SubtitleMode
+{
+    /// <summary>Never, unless the viewer turns them on.</summary>
+    Off = 0,
+
+    /// <summary>Only forced tracks: the lines of a foreign language spoken in the film.</summary>
+    Forced = 1,
+
+    /// <summary>Always, in <see cref="PlaybackSettingsView.SubtitleLanguage"/> when the file has it.</summary>
+    Always = 2,
+}
+
+/// <summary>
+/// A viewer's playback settings. <see cref="AudioLanguage"/> and <see cref="SubtitleLanguage"/> are language
+/// codes (<c>en</c>, <c>spa</c>, <c>pt-BR</c>), null for "whatever the file plays". <see cref="Saved"/> is
+/// false until the viewer saves once: until then the file's own defaults apply, not <see cref="SubtitleMode.Forced"/>.
+/// </summary>
+public sealed record PlaybackSettingsView(
+    string? AudioLanguage,
+    SubtitleMode SubtitleMode,
+    string? SubtitleLanguage,
+    bool AutoplayNext,
+    bool Saved = true);
+
+/// <summary>
+/// One "continue watching" tile: a title the viewer is part way through, or the next episode of a series
+/// they just finished one of (<see cref="IsNextUp"/>). One per work. <see cref="SeasonNumber"/>,
+/// <see cref="EpisodeNumber"/> and <see cref="EpisodeTitle"/> are set for a series. <see cref="PositionTicks"/>
+/// is where it resumes, 0 for a next-up episode not yet started; <see cref="UpdatedAt"/> is when the viewer
+/// last watched anything of the work.
+/// </summary>
+public sealed record ContinueWatchingView(
+    Guid WorkId,
+    Guid AssetId,
+    Guid UnitId,
+    int? SeasonNumber,
+    int? EpisodeNumber,
+    string? EpisodeTitle,
+    long PositionTicks,
+    long DurationTicks,
+    bool IsNextUp,
+    DateTimeOffset UpdatedAt);
+
+/// <summary>One watched title in a viewer's history, with the episode it was when it is one.</summary>
+public sealed record HistoryEntryView(
+    Guid AssetId,
+    Guid WorkId,
+    Guid? UnitId,
+    int? SeasonNumber,
+    int? EpisodeNumber,
+    string? EpisodeTitle,
+    bool Played,
+    bool Resumable,
+    long PositionTicks,
+    long DurationTicks,
+    int PlayCount,
+    DateTimeOffset WatchedAt);
+
+/// <summary>A page of history, newest first. <see cref="NextCursor"/> is null on the last page.</summary>
+public sealed record HistoryPage(IReadOnlyList<HistoryEntryView> Entries, string? NextCursor);
+
+/// <summary>Where the viewer stands on one work, for a badge on a card: finished, part way (a share), or neither.</summary>
+public sealed record WorkWatchState(
+    Guid WorkId,
+    Guid AssetId,
+    bool Played,
+    bool Resumable,
+    long PositionTicks,
+    long DurationTicks);

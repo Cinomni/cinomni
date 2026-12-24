@@ -744,6 +744,7 @@ public sealed class PlaybackHttpTests
         builder.Services.AddIdentityAuthentication();
         builder.Services.AddCatalogModule();
         builder.Services.AddLibraryModule();
+        builder.Services.AddSingleton<IMediaFiles, PresentMediaFiles>();
         builder.Services.AddPlaybackModule();
         builder.Services.AddSingleton(new PlaybackOptions { TranscodeRoot = transcodeRoot, MaxTranscodesPerAccount = 1 });
         builder.Services.AddSingleton<IMediaEncoder, IdleEncoder>();

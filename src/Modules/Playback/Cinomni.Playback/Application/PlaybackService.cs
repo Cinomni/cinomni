@@ -32,7 +32,7 @@ namespace Cinomni.Playback.Application;
 /// so no FFmpeg is ever left running that nothing can stop.
 /// </para>
 /// </summary>
-public sealed class PlaybackService(
+public sealed partial class PlaybackService(
     PlaybackDbContext dbContext,
     IUnitOfWork unitOfWork,
     IEventBus eventBus,
@@ -44,6 +44,7 @@ public sealed class PlaybackService(
     SessionCloser closer,
     PlaybackOptions options,
     PlaybackSourceReader sources,
+    IMediaFiles files,
     PreparedCopies copies,
     HardwareCapabilitiesCache hardware,
     ILiveOptions<TranscodingOptions> transcoding,
@@ -74,14 +75,28 @@ public sealed class PlaybackService(
         }
 
         var version = PrimaryVersion(asset);
+
+        // Before anything is opened: no session row, no FFmpeg for a file that is not there. A viewer is told
+        // it is the server's file that is missing; an administrator is told where to look.
+        if (!files.Exists(version.FullPath))
+        {
+            return Result<PlaybackTicket>.Failure(new Error(PlaybackErrors.SourceMissing, SourceMissingMessage(viewer)));
+        }
+
         var progress = await dbContext.Progress
             .AsNoTracking()
             .FirstOrDefaultAsync(p => p.UserId == userId && p.AssetId == assetId, cancellationToken);
+        var workId = asset.Asset.WorkId;
+        var isSeries = IsSeriesFile(asset);
+        var defaults = await ReadDefaultsAsync(userId, isSeries ? workId : null, cancellationToken);
 
         var quality = QualityLadder.Find(preferences?.Quality, out var knownQuality);
         if (!knownQuality
-            || !PlaybackTracks.TrySelectAudio(version, preferences?.AudioStreamIndex, progress?.AudioStreamIndex, out var audioIndex)
-            || !PlaybackTracks.TrySelectSubtitle(version, preferences, progress?.SubtitleStreamIndex, out var subtitleIndex))
+            || !PlaybackTracks.TrySelectAudio(
+                version, preferences?.AudioStreamIndex, progress?.AudioStreamIndex, out var audioIndex, defaults)
+            || !PlaybackTracks.TrySelectSubtitle(
+                version, preferences, progress?.SubtitleStreamIndex, out var subtitleIndex,
+                progress?.SubtitleChoiceMade == true, defaults, audioIndex))
         {
             return Result<PlaybackTicket>.Failure(
                 new Error(PlaybackErrors.InvalidPreference, "That track or quality is not available for this title."));
@@ -125,7 +140,7 @@ public sealed class PlaybackService(
         }
         var resumePosition = preferences?.StartPositionTicks is { } start
             ? Math.Max(0, start)
-            : progress is { Played: false } ? progress.PositionTicks : 0;
+            : progress is { Resumable: true } ? progress.PositionTicks : 0;
         var durationTicks = DurationTicksOf(version, progress);
 
         // Only a conversion starts part way into the file. A file played as-is is seeked by the player,
@@ -165,6 +180,9 @@ public sealed class PlaybackService(
         var ticket = new PlaybackTicket(
             new PlaybackSessionId(session.Id), plan.Method, plan.ToView(),
             new StreamSelectionView(audioIndex, subtitleIndex), resumePosition, media);
+
+        await RememberExplicitChoicesAsync(
+            userId, asset, version, isSeries, preferences, audioIndex, subtitleIndex, now, cancellationToken);
 
         if (!PlaybackMetrics.IsEncoded(plan.Method))
         {
@@ -220,48 +238,74 @@ public sealed class PlaybackService(
         long positionTicks,
         long durationTicks,
         bool isPaused,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        long? sequence = null)
     {
-        var session = await dbContext.Sessions.FirstOrDefaultAsync(s => s.Id == sessionId.Value, cancellationToken);
-        if (session is null || session.UserId != viewer.UserId)
+        for (var attempt = 1; ; attempt++)
         {
-            return; // unknown session or not the caller's
-        }
-
-        // Access again, on every report, like every segment the streamer serves. A viewer who may no
-        // longer see the title does not get to keep its stream alive — and its slot — by reporting: the
-        // session is closed now instead of when it goes idle.
-        if (session.WorkId is not { } workId || !await access.CanSeeWorkAsync(viewer, workId, cancellationToken))
-        {
-            await closer.CloseAsync(session.Id, PlaybackEndReason.AccessRevoked, cancellationToken);
-            return;
-        }
-
-        // A report is the viewer saying they are still there, whatever it says about the position.
-        transcodes.Touch(session.Id);
-
-        var now = DateTimeOffset.UtcNow;
-        var completed = session.ReportProgress(positionTicks, durationTicks, isPaused, now);
-        if (session.State == PlaybackState.Starting)
-        {
-            return; // a report before Begin — nothing to persist
-        }
-
-        // Watched past the threshold completes the session, but the stream stays on the gauge until it
-        // really ends: the credits are still being converted and served. The runtime recorded is the
-        // session's, never the report's: see PlaybackSession.DurationTicks.
-        await UpsertProgressAsync(session, positionTicks, session.DurationTicks, completed, now, cancellationToken);
-
-        await unitOfWork.ExecuteAsync(async token =>
-        {
-            await dbContext.SaveChangesAsync(token);
-            await eventBus.PublishAsync(
-                new PlaybackProgressUpdated(session.Id, session.PositionTicks, isPaused, session.ProgressSeq), token);
-            if (completed)
+            dbContext.ChangeTracker.Clear();
+            var session = await dbContext.Sessions.FirstOrDefaultAsync(s => s.Id == sessionId.Value, cancellationToken);
+            if (session is null || session.UserId != viewer.UserId)
             {
-                await eventBus.PublishAsync(new PlaybackCompleted(session.Id, session.UserId, session.AssetId), token);
+                return; // unknown session or not the caller's
             }
-        }, cancellationToken);
+
+            // Access again, on every report, like every segment the streamer serves. A viewer who may no
+            // longer see the title does not get to keep its stream alive — and its slot — by reporting: the
+            // session is closed now instead of when it goes idle.
+            if (session.WorkId is not { } workId || !await access.CanSeeWorkAsync(viewer, workId, cancellationToken))
+            {
+                await closer.CloseAsync(session.Id, PlaybackEndReason.AccessRevoked, cancellationToken);
+                return;
+            }
+
+            // A report is the viewer saying they are still there, whatever it says about the position.
+            transcodes.Touch(session.Id);
+
+            var now = DateTimeOffset.UtcNow;
+            var progress = await dbContext.Progress.FirstOrDefaultAsync(
+                p => p.UserId == session.UserId && p.AssetId == session.AssetId, cancellationToken);
+
+            // A late or repeated report must not take the position back from a newer one — nor move the
+            // session, whose own position the sweep and the failure screens read.
+            if (progress?.IsStale(session.Id, session.StartedAt, sequence, now) == true)
+            {
+                return;
+            }
+
+            var completed = session.ReportProgress(positionTicks, durationTicks, isPaused, now);
+            if (session.State == PlaybackState.Starting)
+            {
+                return; // a report before Begin — nothing to persist
+            }
+
+            // Watched past the threshold completes the session, but the stream stays on the gauge until it
+            // really ends: the credits are still being converted and served. The runtime recorded is the
+            // session's, never the report's: see PlaybackSession.DurationTicks.
+            await UpsertProgressAsync(
+                session, progress, positionTicks, session.DurationTicks, completed, sequence, now, cancellationToken);
+
+            try
+            {
+                await unitOfWork.ExecuteAsync(async token =>
+                {
+                    await dbContext.SaveChangesAsync(token);
+                    await eventBus.PublishAsync(
+                        new PlaybackProgressUpdated(session.Id, session.PositionTicks, isPaused, session.ProgressSeq), token);
+                    if (completed)
+                    {
+                        await eventBus.PublishAsync(new PlaybackCompleted(session.Id, session.UserId, session.AssetId), token);
+                    }
+                }, cancellationToken);
+                return;
+            }
+            catch (Exception ex) when (ex is DbUpdateException && attempt < 3)
+            {
+                // The session row (its version) or the progress row (a first report racing another) was saved
+                // by someone else in between — the player's last report and its stop land together. Read both
+                // again and judge the report against what is there now.
+            }
+        }
     }
 
     public async Task<bool> ChooseSubtitleAsync(
@@ -276,18 +320,26 @@ public sealed class PlaybackService(
             return false;
         }
 
-        if (subtitleStreamIndex is { } index)
+        var asset = await library.GetAsync(new MediaAssetId(session.AssetId), cancellationToken);
+        var version = asset?.Versions.FirstOrDefault(v => v.Id.Value == session.VersionId);
+        if (subtitleStreamIndex is { } index
+            && version?.Streams.Any(s => s.StreamIndex == index && s.Type == MediaStreamType.Subtitle) != true)
         {
-            var asset = await library.GetAsync(new MediaAssetId(session.AssetId), cancellationToken);
-            var version = asset?.Versions.FirstOrDefault(v => v.Id.Value == session.VersionId);
-            if (version?.Streams.Any(s => s.StreamIndex == index && s.Type == MediaStreamType.Subtitle) != true)
-            {
-                return false;
-            }
+            return false;
         }
 
         session.ChooseSubtitle(subtitleStreamIndex, DateTimeOffset.UtcNow);
         await unitOfWork.ExecuteAsync(token => dbContext.SaveChangesAsync(token), cancellationToken);
+
+        // Remembered now, not at the next report: a viewer who switches and closes the tab has still chosen.
+        if (asset is not null && version is not null)
+        {
+            await RememberExplicitChoicesAsync(
+                session.UserId, asset, version, IsSeriesFile(asset),
+                subtitleStreamIndex is null ? new PlaybackPreferences(SubtitlesOff: true) : new PlaybackPreferences(SubtitleStreamIndex: subtitleStreamIndex),
+                audioIndex: null, subtitleIndex: subtitleStreamIndex, DateTimeOffset.UtcNow, cancellationToken);
+        }
+
         return true;
     }
 
@@ -426,14 +478,14 @@ public sealed class PlaybackService(
 
     private async Task UpsertProgressAsync(
         PlaybackSession session,
+        PlaybackProgress? progress,
         long positionTicks,
         long durationTicks,
         bool completed,
+        long? sequence,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        var progress = await dbContext.Progress.FirstOrDefaultAsync(
-            p => p.UserId == session.UserId && p.AssetId == session.AssetId, cancellationToken);
         if (progress is null)
         {
             progress = PlaybackProgress.Create(session.UserId, session.AssetId, now);
@@ -442,7 +494,9 @@ public sealed class PlaybackService(
 
         await CorrelateAsync(progress, session.AssetId, cancellationToken);
 
-        progress.Record(positionTicks, durationTicks, session.AudioStreamIndex, session.SubtitleStreamIndex, now);
+        progress.Record(
+            positionTicks, durationTicks, session.AudioStreamIndex, session.SubtitleStreamIndex, now,
+            session.Id, session.StartedAt, sequence);
         if (completed)
         {
             progress.CountPlay(now);

@@ -23,6 +23,10 @@ public sealed class PlaybackDbContext(DbContextOptions<PlaybackDbContext> option
 
     public DbSet<PreparedCopy> PreparedCopies => Set<PreparedCopy>();
 
+    public DbSet<ViewerPlaybackSettings> ViewerSettings => Set<ViewerPlaybackSettings>();
+
+    public DbSet<WorkTrackChoice> WorkChoices => Set<WorkTrackChoice>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema(SchemaName);
@@ -63,6 +67,23 @@ public sealed class PlaybackDbContext(DbContextOptions<PlaybackDbContext> option
         progress.HasKey(x => new { x.UserId, x.AssetId });
         // "Continue watching" and a whole-season watched-flag lookup are both (user, work) scans.
         progress.HasIndex(x => new { x.UserId, x.WorkId }).HasDatabaseName("ix_playback_progress_user_work");
+        // History and "continue watching" both read a viewer's rows newest first.
+        progress.HasIndex(x => new { x.UserId, x.UpdatedAt }).HasDatabaseName("ix_playback_progress_user_updated");
+        progress.Property(x => x.SubtitleChoiceMade).HasDefaultValue(false);
+
+        var settings = modelBuilder.Entity<ViewerPlaybackSettings>();
+        settings.ToTable("viewer_playback_settings");
+        settings.HasKey(x => x.UserId);
+        settings.Property(x => x.UserId).ValueGeneratedNever();
+        settings.Property(x => x.AudioLanguage).HasMaxLength(ViewerPlaybackSettings.LanguageMaxLength);
+        settings.Property(x => x.SubtitleLanguage).HasMaxLength(ViewerPlaybackSettings.LanguageMaxLength);
+        settings.Property(x => x.SubtitleMode).HasConversion<string>().HasMaxLength(20);
+
+        var choice = modelBuilder.Entity<WorkTrackChoice>();
+        choice.ToTable("work_track_choices");
+        choice.HasKey(x => new { x.UserId, x.WorkId });
+        choice.Property(x => x.AudioLanguage).HasMaxLength(ViewerPlaybackSettings.LanguageMaxLength);
+        choice.Property(x => x.SubtitleLanguage).HasMaxLength(ViewerPlaybackSettings.LanguageMaxLength);
 
         var pictureArea = modelBuilder.Entity<PictureArea>();
         pictureArea.ToTable("picture_areas");

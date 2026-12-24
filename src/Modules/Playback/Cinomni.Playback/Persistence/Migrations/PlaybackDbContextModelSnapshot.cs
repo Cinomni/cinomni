@@ -120,6 +120,22 @@ namespace Cinomni.Playback.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("duration_ticks");
 
+                    b.Property<DateTimeOffset?>("FinishedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("finished_at");
+
+                    b.Property<long?>("LastReportSequence")
+                        .HasColumnType("bigint")
+                        .HasColumnName("last_report_sequence");
+
+                    b.Property<Guid?>("LastSessionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("last_session_id");
+
+                    b.Property<DateTimeOffset?>("LastSessionStartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_session_started_at");
+
                     b.Property<int>("PlayCount")
                         .HasColumnType("integer")
                         .HasColumnName("play_count");
@@ -131,6 +147,12 @@ namespace Cinomni.Playback.Persistence.Migrations
                     b.Property<long>("PositionTicks")
                         .HasColumnType("bigint")
                         .HasColumnName("position_ticks");
+
+                    b.Property<bool>("SubtitleChoiceMade")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("subtitle_choice_made");
 
                     b.Property<int?>("SubtitleStreamIndex")
                         .HasColumnType("integer")
@@ -150,6 +172,9 @@ namespace Cinomni.Playback.Persistence.Migrations
 
                     b.HasKey("UserId", "AssetId")
                         .HasName("pk_playback_progress");
+
+                    b.HasIndex("UserId", "UpdatedAt")
+                        .HasDatabaseName("ix_playback_progress_user_updated");
 
                     b.HasIndex("UserId", "WorkId")
                         .HasDatabaseName("ix_playback_progress_user_work");
@@ -460,6 +485,80 @@ namespace Cinomni.Playback.Persistence.Migrations
                         .HasDatabaseName("ix_transcode_jobs_state");
 
                     b.ToTable("transcode_jobs", "playback");
+                });
+
+            modelBuilder.Entity("Cinomni.Playback.Persistence.ViewerPlaybackSettings", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<string>("AudioLanguage")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("audio_language");
+
+                    b.Property<bool>("AutoplayNext")
+                        .HasColumnType("boolean")
+                        .HasColumnName("autoplay_next");
+
+                    b.Property<string>("SubtitleLanguage")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("subtitle_language");
+
+                    b.Property<string>("SubtitleMode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("subtitle_mode");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("UserId")
+                        .HasName("pk_viewer_playback_settings");
+
+                    b.ToTable("viewer_playback_settings", "playback");
+                });
+
+            modelBuilder.Entity("Cinomni.Playback.Persistence.WorkTrackChoice", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<Guid>("WorkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("work_id");
+
+                    b.Property<string>("AudioLanguage")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("audio_language");
+
+                    b.Property<bool>("SubtitleForced")
+                        .HasColumnType("boolean")
+                        .HasColumnName("subtitle_forced");
+
+                    b.Property<string>("SubtitleLanguage")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("subtitle_language");
+
+                    b.Property<bool?>("SubtitlesOn")
+                        .HasColumnType("boolean")
+                        .HasColumnName("subtitles_on");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("UserId", "WorkId")
+                        .HasName("pk_work_track_choices");
+
+                    b.ToTable("work_track_choices", "playback");
                 });
 
             modelBuilder.Entity("Cinomni.Playback.Persistence.TranscodeJob", b =>

@@ -26,6 +26,9 @@ public interface IPlaybackSessionCommands
     /// <summary>
     /// Reports the client's position (and pause state) for a session: advances the finite-state
     /// machine, persists the resume position with thresholds, and completes the session past 90%.
+    /// <paramref name="sequence"/> is the client's own counter, rising with every report of the session: a report
+    /// that repeats or precedes one already applied is left out, and so is one from a session older than the
+    /// one that wrote the position a moment ago.
     /// No-op for a session that is not the viewer's or already terminal. Access to the title is checked
     /// again on every report: a viewer who may no longer see it has the session closed instead.
     /// </summary>
@@ -35,7 +38,8 @@ public interface IPlaybackSessionCommands
         long positionTicks,
         long durationTicks,
         bool isPaused,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        long? sequence = null);
 
     /// <summary>
     /// Records that the viewer switched subtitles in the player (null: off), so the next session of the
@@ -47,6 +51,27 @@ public interface IPlaybackSessionCommands
         PlaybackSessionId sessionId,
         int? subtitleStreamIndex,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Says the viewer has (or has not) watched these files, all or nothing and the same answer when repeated.
+    /// Returns the resulting state of each file the viewer may see; one they may not, or that does not exist, is
+    /// left out and changes nothing. The last action wins: a session still open on the file keeps reporting, and its
+    /// next report counts as the viewer's later word.
+    /// </summary>
+    Task<IReadOnlyList<PlaybackProgressView>> SetPlayedAsync(
+        Viewer viewer,
+        IReadOnlyList<Guid> assetIds,
+        bool played,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Takes files out of the viewer's history: their position, watched flag and count are forgotten. Idempotent.</summary>
+    Task RemoveFromHistoryAsync(Guid userId, IReadOnlyList<Guid> assetIds, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Saves the viewer's playback settings. Fails with <c>playback.invalid_setting</c> when a language is not a
+    /// language code.
+    /// </summary>
+    Task<Result> SaveSettingsAsync(Guid userId, PlaybackSettingsView settings, CancellationToken cancellationToken = default);
 
     /// <summary>Ends a session (client stopped). No-op if it is not the user's or already terminal.</summary>
     Task StopPlaybackAsync(Guid userId, PlaybackSessionId sessionId, CancellationToken cancellationToken = default);
@@ -94,4 +119,28 @@ public interface IPlaybackQuery
     /// for one that does not exist, so the answer is no oracle for a hidden title's episodes.
     /// </summary>
     Task<NextUpView?> GetNextUpAsync(Viewer viewer, Guid workId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// What comes after this file: the next episode in order that has a playable file, finished or not, never
+    /// the one the same file covers, and specials only after specials. Null for a film, the last episode, and a
+    /// title the viewer may not see — the same answer as for one that does not exist.
+    /// </summary>
+    Task<NextUpView?> GetNextAfterAsync(Viewer viewer, Guid assetId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// "Continue watching" with the episode named: one tile per work, a series whose last episode was
+    /// finished carried by its next one. Reads a bounded number of works whatever the viewer has watched.
+    /// </summary>
+    Task<IReadOnlyList<ContinueWatchingView>> GetContinueWatchingAsync(
+        Viewer viewer, int limit, CancellationToken cancellationToken = default);
+
+    /// <summary>The viewer's history, newest first, only titles they may see. <paramref name="cursor"/> comes from the previous page.</summary>
+    Task<HistoryPage> GetHistoryAsync(Viewer viewer, int limit, string? cursor, CancellationToken cancellationToken = default);
+
+    /// <summary>Where the viewer stands on each of these works, for badges on a page of cards, in one read. Works they may not see are left out.</summary>
+    Task<IReadOnlyList<WorkWatchState>> GetWatchStatesAsync(
+        Viewer viewer, IReadOnlyList<Guid> workIds, CancellationToken cancellationToken = default);
+
+    /// <summary>The viewer's playback settings; the defaults, with <see cref="PlaybackSettingsView.Saved"/> false, until they save.</summary>
+    Task<PlaybackSettingsView> GetSettingsAsync(Guid userId, CancellationToken cancellationToken = default);
 }

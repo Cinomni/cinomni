@@ -130,6 +130,27 @@ public sealed class SeriesProgressTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_finished_episode_watched_again_and_left_in_the_middle_is_resumable()
+    {
+        // Arrange — finished once, then started again and left at 40%.
+        var viewer = new Viewer(Uuid7.New(), IsAdministrator: false);
+        var assetId = await RegisterEpisodeAssetAsync(_episodes[0]);
+        await WatchAsync(viewer.UserId, assetId, positionTicks: 960);
+        await WatchAsync(viewer.UserId, assetId, positionTicks: 400);
+
+        // Act
+        var progress = await QueryAsync(q => q.GetProgressAsync(viewer.UserId, assetId));
+        var inProgress = await QueryAsync(q => q.GetInProgressAsync(viewer, limit: 10));
+
+        // Assert — it resumes and shows in Continue watching, and the finished watch is not forgotten.
+        Assert.NotNull(progress);
+        Assert.False(progress.Played);
+        Assert.Equal(400, progress.PositionTicks);
+        Assert.Equal(1, progress.PlayCount);
+        Assert.Equal([assetId], inProgress.Select(p => p.AssetId));
+    }
+
+    [Fact]
     public async Task Next_up_says_nothing_about_a_series_the_viewer_may_not_see()
     {
         // Arrange — a playable episode, on a shelf the member holds no grant for.

@@ -28,6 +28,14 @@ public sealed class PlaybackQuery(
     /// <summary>How many recent unfinished rows are read to fill one "continue watching" page.</summary>
     private const int InProgressScan = 200;
 
+    private static readonly long ResumeFloorTicks = PlaybackProgress.ResumeFloorWithoutRuntime.Ticks;
+
+    /// <summary>The most works "continue watching" resolves episodes for; each series costs one catalog read.</summary>
+    public const int MaxContinue = 24;
+
+    /// <summary>The most entries one history page holds.</summary>
+    public const int MaxHistoryPage = 30;
+
     public async Task<PlaybackSessionDetail?> GetSessionAsync(
         Guid userId,
         PlaybackSessionId sessionId,
@@ -114,7 +122,8 @@ public sealed class PlaybackQuery(
         // years of abandoned starts costs one capped scan, not the table.
         var rows = await dbContext.Progress
             .AsNoTracking()
-            .Where(p => p.UserId == viewer.UserId && !p.Played && p.PositionTicks > 0 && p.WorkId != null)
+            .Where(p => p.UserId == viewer.UserId && !p.Played && p.PositionTicks > 0 && p.WorkId != null
+                && (p.DurationTicks > 0 || p.PositionTicks >= ResumeFloorTicks))
             .OrderByDescending(p => p.UpdatedAt)
             .Take(InProgressScan)
             .ToListAsync(cancellationToken);
@@ -150,7 +159,7 @@ public sealed class PlaybackQuery(
         }
 
         var episodes = await series.GetAllEpisodesAsync(new WorkId(workId), cancellationToken);
-        var ordered = episodes.Where(e => e.SeasonNumber != SpecialsSeasonNumber).ToList();
+        var ordered = Ordered(episodes.Where(e => e.SeasonNumber != SpecialsSeasonNumber));
         if (ordered.Count == 0)
         {
             return null;
@@ -166,31 +175,239 @@ public sealed class PlaybackQuery(
         var progressByAsset = (await GetProgressForAssetsAsync(userId, [.. assetByUnit.Values], cancellationToken))
             .ToDictionary(p => p.AssetId);
 
-        foreach (var episode in ordered)
-        {
-            if (!assetByUnit.TryGetValue(episode.Id.Value, out var assetId))
-            {
-                continue; // not in the library yet — a gap does not block the ones after it
-            }
+        var choice = NextEpisodes.NextUp(ordered, assetByUnit, progressByAsset);
+        return choice is null ? null : ToNextUp(workId, choice);
+    }
 
-            progressByAsset.TryGetValue(assetId, out var progress);
-            if (progress is { Played: true })
+    public async Task<NextUpView?> GetNextAfterAsync(Viewer viewer, Guid assetId, CancellationToken cancellationToken = default)
+    {
+        var asset = await library.GetAsync(new MediaAssetId(assetId), cancellationToken);
+        if (asset is null || !await access.CanSeeWorkAsync(viewer, asset.Asset.WorkId, cancellationToken))
+        {
+            return null;
+        }
+
+        var workId = asset.Asset.WorkId;
+        var unitIds = (asset.UnitIds ?? asset.Asset.UnitIds ?? []).Where(u => u != workId).ToList();
+        if (unitIds.Count == 0 || await catalog.GetByIdAsync(new WorkId(workId), cancellationToken) is not { Kind: WorkKind.Series })
+        {
+            return null; // a film has nothing after it
+        }
+
+        var all = await series.GetAllEpisodesAsync(new WorkId(workId), cancellationToken);
+        var current = all.FirstOrDefault(e => unitIds.Contains(e.Id.Value));
+        if (current is null)
+        {
+            return null;
+        }
+
+        // Specials only follow specials, and a numbered season never runs on into them.
+        var special = current.SeasonNumber == SpecialsSeasonNumber;
+        var ordered = Ordered(all.Where(e => (e.SeasonNumber == SpecialsSeasonNumber) == special));
+        var assetByUnit = await AssetByUnitAsync(ordered, cancellationToken);
+        var progressByAsset = (await GetProgressForAssetsAsync(viewer.UserId, [.. assetByUnit.Values], cancellationToken))
+            .ToDictionary(p => p.AssetId);
+
+        var choice = NextEpisodes.After(ordered, assetByUnit, assetId, unitIds, progressByAsset);
+        return choice is null ? null : ToNextUp(workId, choice);
+    }
+
+    public async Task<IReadOnlyList<ContinueWatchingView>> GetContinueWatchingAsync(
+        Viewer viewer, int limit, CancellationToken cancellationToken = default)
+    {
+        var take = Math.Clamp(limit, 1, MaxContinue);
+        var rows = await dbContext.Progress
+            .AsNoTracking()
+            .Where(p => p.UserId == viewer.UserId && p.WorkId != null
+                && (p.Played || (p.PositionTicks > 0 && (p.DurationTicks > 0 || p.PositionTicks >= ResumeFloorTicks))))
+            .OrderByDescending(p => p.UpdatedAt)
+            .Take(InProgressScan)
+            .ToListAsync(cancellationToken);
+        if (rows.Count == 0)
+        {
+            return [];
+        }
+
+        var visible = await access.FilterWorksAsync(viewer, rows.Select(r => r.WorkId!.Value).Distinct().ToList(), cancellationToken);
+        var workIds = rows.Select(r => r.WorkId!.Value).Where(visible.Contains).Distinct().Take(take).ToList();
+        if (workIds.Count == 0)
+        {
+            return [];
+        }
+
+        var works = (await catalog.GetByIdsAsync(workIds, cancellationToken)).ToDictionary(w => w.Id.Value);
+        var latest = rows.GroupBy(r => r.WorkId!.Value).ToDictionary(g => g.Key, g => g.First());
+        var items = new List<ContinueWatchingView>();
+
+        // Films need nothing more than their row. Series need their episodes: one catalog read each, and one
+        // read of Library and of the progress rows for all of them together — never one per row.
+        var seriesIds = new List<Guid>();
+        foreach (var id in workIds)
+        {
+            if (!works.TryGetValue(id, out var work))
             {
                 continue;
             }
 
-            return new NextUpView(
-                workId,
-                episode.Id.Value,
-                assetId,
-                episode.SeasonNumber,
-                episode.Number,
-                episode.Title,
-                progress?.PositionTicks ?? 0);
+            if (work.Kind == WorkKind.Series)
+            {
+                seriesIds.Add(id);
+            }
+            else if (latest[id] is { Resumable: true } film)
+            {
+                items.Add(new ContinueWatchingView(
+                    id, film.AssetId, film.UnitId ?? id, null, null, null, film.PositionTicks, film.DurationTicks, false, film.UpdatedAt));
+            }
         }
 
-        return null; // every playable episode is watched
+        if (seriesIds.Count > 0)
+        {
+            items.AddRange(await ContinueSeriesAsync(viewer.UserId, seriesIds, cancellationToken));
+        }
+
+        return items.OrderByDescending(i => i.UpdatedAt).ToList();
     }
+
+    private async Task<List<ContinueWatchingView>> ContinueSeriesAsync(
+        Guid userId, IReadOnlyList<Guid> seriesIds, CancellationToken cancellationToken)
+    {
+        var orderedBySeries = new Dictionary<Guid, IReadOnlyList<EpisodeSummary>>();
+        foreach (var id in seriesIds)
+        {
+            var episodes = await series.GetAllEpisodesAsync(new WorkId(id), cancellationToken);
+            orderedBySeries[id] = Ordered(episodes.Where(e => e.SeasonNumber != SpecialsSeasonNumber));
+        }
+
+        var assetByUnit = await AssetByUnitAsync([.. orderedBySeries.Values.SelectMany(e => e)], cancellationToken);
+        var progress = (await dbContext.Progress.AsNoTracking()
+                .Where(p => p.UserId == userId && p.WorkId != null && seriesIds.Contains(p.WorkId.Value))
+                .ToListAsync(cancellationToken))
+            .Select(ToView)
+            .ToDictionary(p => p.AssetId);
+
+        var items = new List<ContinueWatchingView>();
+        foreach (var (id, ordered) in orderedBySeries)
+        {
+            var choice = NextEpisodes.NextUp(ordered, assetByUnit, progress);
+            if (choice is not { Anchored: true, AnchorAt: { } at })
+            {
+                continue; // only specials watched, or nothing left to watch
+            }
+
+            progress.TryGetValue(choice.AssetId, out var row);
+            items.Add(new ContinueWatchingView(
+                id, choice.AssetId, choice.Episode.Id.Value, choice.Episode.SeasonNumber, choice.Episode.Number,
+                choice.Episode.Title, choice.ResumePositionTicks, row?.DurationTicks ?? 0, choice.IsNextUp, at));
+        }
+
+        return items;
+    }
+
+    public async Task<HistoryPage> GetHistoryAsync(Viewer viewer, int limit, string? cursor, CancellationToken cancellationToken = default)
+    {
+        var take = Math.Clamp(limit, 1, MaxHistoryPage);
+        var query = dbContext.Progress.AsNoTracking()
+            .Where(p => p.UserId == viewer.UserId && p.WorkId != null && (p.Played || p.PlayCount > 0 || p.PositionTicks > 0));
+        if (TryParseCursor(cursor, out var at, out var assetId))
+        {
+            query = query.Where(p => p.UpdatedAt < at || (p.UpdatedAt == at && p.AssetId.CompareTo(assetId) < 0));
+        }
+
+        // Read past the page: rows for titles the viewer lost access to are dropped after the read.
+        var scan = Math.Min(take * 3, 100);
+        var rows = await query.OrderByDescending(p => p.UpdatedAt).ThenByDescending(p => p.AssetId)
+            .Take(scan + 1).ToListAsync(cancellationToken);
+        var more = rows.Count > scan;
+        rows = [.. rows.Take(scan)];
+
+        var visible = rows.Count == 0
+            ? new HashSet<Guid>()
+            : [.. await access.FilterWorksAsync(viewer, rows.Select(r => r.WorkId!.Value).Distinct().ToList(), cancellationToken)];
+        var page = rows.Where(r => visible.Contains(r.WorkId!.Value)).Take(take).ToList();
+        var last = page.Count == take ? page[^1] : more && rows.Count > 0 ? rows[^1] : null;
+        var next = last is not null && (more || rows.Where(r => visible.Contains(r.WorkId!.Value)).Skip(take).Any())
+            ? $"{last.UpdatedAt.UtcTicks}.{last.AssetId:N}"
+            : null;
+
+        var episodesByWork = new Dictionary<Guid, Dictionary<Guid, EpisodeSummary>>();
+        foreach (var work in page.Where(r => r.UnitId is { } u && u != r.WorkId).Select(r => r.WorkId!.Value).Distinct())
+        {
+            episodesByWork[work] = (await series.GetAllEpisodesAsync(new WorkId(work), cancellationToken))
+                .ToDictionary(e => e.Id.Value);
+        }
+
+        var entries = page.Select(r =>
+        {
+            EpisodeSummary? episode = null;
+            if (r.UnitId is { } unit && episodesByWork.TryGetValue(r.WorkId!.Value, out var map))
+            {
+                map.TryGetValue(unit, out episode);
+            }
+
+            return new HistoryEntryView(
+                r.AssetId, r.WorkId!.Value, r.UnitId, episode?.SeasonNumber, episode?.Number, episode?.Title,
+                r.Played, r.Resumable, r.PositionTicks, r.DurationTicks, r.PlayCount, r.UpdatedAt);
+        }).ToList();
+        return new HistoryPage(entries, next);
+    }
+
+    private static bool TryParseCursor(string? cursor, out DateTimeOffset at, out Guid assetId)
+    {
+        at = default;
+        assetId = default;
+        var parts = cursor?.Split('.');
+        if (parts is not [var ticks, var id]
+            || !long.TryParse(ticks, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var t)
+            || t < 0 || t > DateTimeOffset.MaxValue.UtcTicks
+            || !Guid.TryParseExact(id, "N", out assetId))
+        {
+            return false;
+        }
+
+        at = new DateTimeOffset(t, TimeSpan.Zero);
+        return true;
+    }
+
+    public async Task<IReadOnlyList<WorkWatchState>> GetWatchStatesAsync(
+        Viewer viewer, IReadOnlyList<Guid> workIds, CancellationToken cancellationToken = default)
+    {
+        var wanted = workIds.Distinct().Take(PlaybackService.MaxAssetsPerRequest).ToList();
+        if (wanted.Count == 0)
+        {
+            return [];
+        }
+
+        var rows = await dbContext.Progress.AsNoTracking()
+            .Where(p => p.UserId == viewer.UserId && p.WorkId != null && wanted.Contains(p.WorkId.Value))
+            .ToListAsync(cancellationToken);
+        if (rows.Count == 0)
+        {
+            return [];
+        }
+
+        var visible = await access.FilterWorksAsync(viewer, rows.Select(r => r.WorkId!.Value).Distinct().ToList(), cancellationToken);
+        return rows
+            .Where(r => visible.Contains(r.WorkId!.Value))
+            .GroupBy(r => r.WorkId!.Value)
+            .Select(g => g.OrderByDescending(r => r.UpdatedAt).First())
+            .Select(r => new WorkWatchState(r.WorkId!.Value, r.AssetId, r.Played, r.Resumable, r.PositionTicks, r.DurationTicks))
+            .ToList();
+    }
+
+    public async Task<PlaybackSettingsView> GetSettingsAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        var row = await dbContext.ViewerSettings.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId, cancellationToken);
+        return row is null
+            ? new PlaybackSettingsView(null, SubtitleMode.Forced, null, AutoplayNext: true, Saved: false)
+            : new PlaybackSettingsView(row.AudioLanguage, row.SubtitleMode, row.SubtitleLanguage, row.AutoplayNext);
+    }
+
+    private static List<EpisodeSummary> Ordered(IEnumerable<EpisodeSummary> episodes) =>
+        [.. episodes.OrderBy(e => e.SeasonNumber).ThenBy(e => e.Number)];
+
+    private static NextUpView ToNextUp(Guid workId, NextEpisodes.Choice choice) => new(
+        workId, choice.Episode.Id.Value, choice.AssetId, choice.Episode.SeasonNumber, choice.Episode.Number,
+        choice.Episode.Title, choice.ResumePositionTicks);
 
     private async Task<Dictionary<Guid, Guid>> AssetByUnitAsync(
         IReadOnlyList<EpisodeSummary> episodes,
@@ -203,6 +420,11 @@ public sealed class PlaybackQuery(
         var assetByUnit = new Dictionary<Guid, Guid>();
         foreach (var asset in assets)
         {
+            if (asset.State != MediaAssetState.Active)
+            {
+                continue; // an upgraded-away or missing file does not play
+            }
+
             foreach (var unitId in asset.UnitIds ?? [])
             {
                 // Newest asset first (Library orders by CreatedAt desc), so the first one wins.
@@ -216,7 +438,7 @@ public sealed class PlaybackQuery(
         return assetByUnit;
     }
 
-    private static PlaybackProgressView ToView(PlaybackProgress progress) => new(
+    internal static PlaybackProgressView ToView(PlaybackProgress progress) => new(
         progress.AssetId,
         progress.PositionTicks,
         progress.Played,
@@ -224,5 +446,7 @@ public sealed class PlaybackQuery(
         progress.UnitId,
         progress.DurationTicks,
         progress.WorkId,
-        progress.UpdatedAt);
+        progress.UpdatedAt,
+        progress.Resumable,
+        progress.FinishedAt);
 }

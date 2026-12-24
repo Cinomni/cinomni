@@ -116,6 +116,16 @@ public sealed class ApiAuthorizationTests
         "GET /api/playback/next-up/{workId}",
         // "Continue watching": your own unfinished rows, narrowed to the titles you may still see.
         "GET /api/playback/in-progress",
+        "GET /api/playback/continue",
+        "GET /api/playback/next-after/{assetId}",
+        "GET /api/playback/watch-states",
+        "PUT /api/playback/progress/{assetId}/watched",
+        "POST /api/playback/progress/watched",
+        "GET /api/playback/history",
+        "DELETE /api/playback/history/{assetId}",
+        "POST /api/playback/history/remove",
+        "GET /api/playback/settings",
+        "PUT /api/playback/settings",
 
         // Requests: submit one and follow your own.
         "GET /api/requests/",
