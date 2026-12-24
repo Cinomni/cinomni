@@ -1,6 +1,8 @@
 using Cinomni.Acquisition.Persistence;
 using Cinomni.Catalog.Application;
 using Cinomni.Catalog.Persistence;
+using Cinomni.Import.Application.LibraryFolders;
+using Cinomni.Import.Contracts;
 using Cinomni.Library.Contracts;
 using Microsoft.EntityFrameworkCore;
 
@@ -58,6 +60,39 @@ public sealed class PartlyReplacedFileTests : IAsyncLifetime
         await _lab.FinishEpisodesAsync(
             _watch, _parts, "Harbour.Watch.S01.1080p.BluRay.x264-GRP", "Harbour.Watch.S01E01.1080p.mkv", "Harbour.Watch.S01E02.1080p.mkv");
 
+        Assert.All(await _lab.EpisodesAsync(_watch), episode => Assert.True(episode.HasAsset));
+        await _lab.AssertCatalogueAgreesWithLibraryAsync();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task The_other_episode_can_be_had_from_the_file_again_without_losing_the_better_one(int scans)
+    {
+        const string Imported = "Harbour Watch (2014)/Season 01/Harbour Watch - S01E01-E02 - Part 1.mkv";
+        const string Better = "Harbour Watch (2014)/Season 01/Harbour Watch - S01E01 - Part 1.mkv";
+        await _lab.FinishEpisodesAsync(_watch, _parts, "Harbour.Watch.S01E01E02.720p.WEB.x264-OLD.mkv");
+        await ScanAsync(_managed);
+        await _lab.FinishEpisodesAsync(_watch, [_parts[0]], "Harbour.Watch.S01E01.1080p.BluRay.x264-GRP.mkv");
+        for (var scan = 0; scan < scans; scan++)
+        {
+            await ScanAsync(_managed);
+        }
+
+        await _lab.ActAsync(
+            (actions, ids) => actions.AssignAsync(
+                ids, new LibraryAssignment(LibraryFileKind.Series, Provider: "tvdb", ExternalId: "202", Season: 1, Episodes: [2]), adopt: true),
+            Imported);
+
+        Assert.Equal((Better, Imported), (await _lab.PlayedForAsync(_parts[0]), await _lab.PlayedForAsync(_parts[1])));
+        await _lab.AssertCatalogueAgreesWithLibraryAsync();
+
+        await _lab.FinishEpisodesAsync(_watch, [_parts[1]], "Harbour.Watch.S01E02.1080p.BluRay.x264-GRP.mkv");
+        await ScanAsync(_managed);
+        await ScanAsync(_managed);
+        Assert.Equal(Better, await _lab.PlayedForAsync(_parts[0]));
         Assert.All(await _lab.EpisodesAsync(_watch), episode => Assert.True(episode.HasAsset));
         await _lab.AssertCatalogueAgreesWithLibraryAsync();
     }

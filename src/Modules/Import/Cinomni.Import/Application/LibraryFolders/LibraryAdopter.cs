@@ -157,6 +157,8 @@ public sealed class LibraryAdopter(
         var paths = known.ToDictionary(file => file.Id, file => roots[file.RootId].FullPathOf(file.RelativePath));
         var held = (await library.FindFilesAsync([.. paths.Values], cancellationToken))
             .ToDictionary(asset => asset.FullPath, StringComparer.Ordinal);
+        var own = (await library.FindFilesOfAssetsAsync([.. known.Select(file => file.AssetId)], cancellationToken))
+            .ToDictionary(asset => asset.AssetId);
         var ready = new List<ReadyFile>(known.Count);
         foreach (var file in known)
         {
@@ -168,7 +170,8 @@ public sealed class LibraryAdopter(
             var inspection = file.MediaInfoJson is null && sight.Status == LibraryFileStatus.Present
                 ? await inspector.AnalyseAsync(path, file.Fingerprint, cancellationToken)
                 : null;
-            ready.Add(new ReadyFile(file, roots[file.RootId], units[file.Id], sight, inspection, held.GetValueOrDefault(path)));
+            ready.Add(new ReadyFile(
+                file, roots[file.RootId], units[file.Id], sight, inspection, held.GetValueOrDefault(path), own.GetValueOrDefault(file.AssetId)));
         }
 
         await unitOfWork.ExecuteAsync(
@@ -184,13 +187,23 @@ public sealed class LibraryAdopter(
     }
 
     /// <param name="Held">What the library already has at this path, from an earlier time it was adopted.</param>
+    /// <param name="Own">What the library has the file's own asset as.</param>
     private sealed record ReadyFile(
         LibraryFile Row,
         LibraryRoot Root,
         IReadOnlyList<Guid> Units,
         LibraryFileSight Sight,
         LibraryFileInspection? Inspection,
-        TrackedMediaFile? Held);
+        TrackedMediaFile? Held,
+        TrackedMediaFile? Own)
+    {
+        /// <summary>
+        /// Whether the asset is of other episodes or another title than the file is now said to hold. It stays
+        /// with them, and with whatever plays there since: a file never takes it along.
+        /// </summary>
+        public bool HasAnothersAsset(Guid workId) =>
+            Own is not null && (Own.WorkId != workId || (Own.UnitIds.Count > 0 && !Own.UnitIds.ToHashSet().SetEquals(Units)));
+    }
 
     private async Task RegisterAsync(ReadyFile ready, WorkSummary work, CancellationToken cancellationToken)
     {
@@ -207,6 +220,11 @@ public sealed class LibraryAdopter(
         {
             await dbContext.SaveChangesAsync(cancellationToken);
             return;
+        }
+
+        if (ready.HasAnothersAsset(work.Id.Value))
+        {
+            file.StartNewAsset();
         }
 
         var isBack = false;

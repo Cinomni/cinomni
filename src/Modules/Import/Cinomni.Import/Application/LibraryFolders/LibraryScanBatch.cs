@@ -120,6 +120,12 @@ public sealed class LibraryScanBatch(
             : (await dbContext.LibraryFiles.AsNoTracking()
                 .Where(file => file.RootId == root.Id && file.State == LibraryFileState.Registered && playing.Contains(file.AssetId))
                 .ToListAsync(cancellationToken)).ToDictionary(file => file.AssetId);
+        var landedAt = playing.Count == 0
+            ? []
+            : await dbContext.Matches.AsNoTracking()
+                .Where(match => match.LandedAt != null && playing.Contains(match.AssetId))
+                .GroupBy(match => match.AssetId)
+                .ToDictionaryAsync(matches => matches.Key, matches => matches.Max(match => match.LandedAt), cancellationToken);
         var landing = root.Kind == LibraryRootKind.Managed
             ? (await dbContext.Jobs.AsNoTracking()
                 .SelectMany(job => job.Matches)
@@ -180,7 +186,11 @@ public sealed class LibraryScanBatch(
 
             var isMoved = row is not null && row.PathKey != keys[index];
             var assetOfRow = row is null ? null : assets.GetValueOrDefault(row.AssetId);
-            findings.Add(new LibraryFinding(entry, path, KindOf(root, entry, row, asset, landing.Contains(path), now), row)
+            var kind = row is not null && asset is not null && IsAsLastSeen(row, entry)
+                && HasNotHeard(asset, row, assetOfRow, ofAsset.GetValueOrDefault(asset.AssetId), landedAt.GetValueOrDefault(asset.AssetId))
+                    ? FindingKind.Settling
+                    : KindOf(root, entry, row, asset, landing.Contains(path), now);
+            findings.Add(new LibraryFinding(entry, path, kind, row)
             {
                 IsMoved = isMoved,
                 Held = asset,
@@ -217,13 +227,47 @@ public sealed class LibraryScanBatch(
             return FindingKind.Returned;
         }
 
-        if (row.Size != entry.Size || row.ModifiedAt != entry.ModifiedAt || LibraryReasons.NeedsProbe(row.Reason))
+        if (!IsAsLastSeen(row, entry) || LibraryReasons.NeedsProbe(row.Reason))
         {
             return FindingKind.Changed;
         }
 
         return LibraryReasons.IsTransient(row.Reason) ? FindingKind.Unidentified : FindingKind.Unchanged;
     }
+
+    /// <summary>
+    /// Whether the library plays something from here only because it has not heard yet what became of it: the
+    /// file was given to another title, left out, or gave its place to another copy a moment ago. Believing the
+    /// library would undo that, so nothing is said about the file until the next scan.
+    /// </summary>
+    /// <param name="held">What the library has at the path of the file.</param>
+    /// <param name="row">The file.</param>
+    /// <param name="asset">What the library makes of the row's own asset, if the row is registered.</param>
+    /// <param name="holder">The registered file that is behind <paramref name="held"/>.</param>
+    /// <param name="landedAt">When <paramref name="held"/> landed. After the file was last seen, it is an import nobody has met.</param>
+    private static bool HasNotHeard(
+        TrackedMediaFile held, LibraryFile row, TrackedMediaFile? asset, LibraryFile? holder, DateTimeOffset? landedAt)
+    {
+        var isRegistered = row.State == LibraryFileState.Registered;
+        if (!IsPlaying(held) || (isRegistered && row.AssetId == held.AssetId))
+        {
+            return false;
+        }
+
+        if ((row.AssetId == held.AssetId ? row : holder) is { } behind)
+        {
+            return held.FileRevision < behind.AssetRevision;
+        }
+
+        if (row.State != LibraryFileState.Adopting && !row.MatchLocked)
+        {
+            return false;
+        }
+
+        return isRegistered ? asset is null || asset.FileRevision < row.AssetRevision : !(landedAt > row.LastSeenAt);
+    }
+
+    private static bool IsAsLastSeen(LibraryFile row, LibraryEntry entry) => row.Size == entry.Size && row.ModifiedAt == entry.ModifiedAt;
 
     private static bool IsPlaying(TrackedMediaFile held) => held is { State: MediaAssetState.Active, IsCurrent: true };
 
@@ -384,7 +428,8 @@ public sealed class LibraryScanBatch(
 
     /// <summary>
     /// A new file of the library that an import put in the same place of the folder the library was in before,
-    /// and that no scan had met there: it is that import's file, and not another copy of its title.
+    /// and that no scan had met there: it is that import's file, and not another copy of its title. One that
+    /// the library does not play any more is known for what it was.
     /// </summary>
     private async Task FindImportedBeforeTheMoveAsync(LibraryRoot root, List<LibraryFinding> findings, CancellationToken cancellationToken)
     {
@@ -408,14 +453,21 @@ public sealed class LibraryScanBatch(
         foreach (var finding in fresh)
         {
             var place = finding.FullPath[root.Path.Length..];
-            var asset = byContent[finding.Inspection!.Fingerprint!].FirstOrDefault(asset => asset is not null
-                && IsPlaying(asset)
-                && asset.FullPath.EndsWith(place, StringComparison.Ordinal)
-                && reader.LookAtFile(asset.FullPath).Status == LibraryFileStatus.Gone);
-            if (asset is not null)
+            var asset = byContent[finding.Inspection!.Fingerprint!]
+                .OfType<TrackedMediaFile>()
+                .Where(asset => (IsPlaying(asset) || asset.State is MediaAssetState.Upgraded or MediaAssetState.Removed)
+                    && asset.FullPath.EndsWith(place, StringComparison.Ordinal))
+                .OrderByDescending(IsPlaying)
+                .FirstOrDefault(asset => reader.LookAtFile(asset.FullPath).Status == LibraryFileStatus.Gone);
+            if (asset is null)
+            {
+                continue;
+            }
+
+            finding.Held = asset;
+            if (IsPlaying(asset))
             {
                 finding.Kind = FindingKind.Recognised;
-                finding.Held = asset;
                 finding.LeftBehindAt = asset.FullPath;
             }
         }
