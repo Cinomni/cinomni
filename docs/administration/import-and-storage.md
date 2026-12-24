@@ -68,6 +68,42 @@ When the folder cannot be read, or many files are gone at once, nothing is marke
 waits for an administrator to confirm. A disk that was not mounted does not empty the library. The page for
 this is **Console → Library folders** ([Adopt an existing library](adopt-an-existing-library.md)).
 
+## Move the library
+
+`Import:LibraryRoot` (`Import__LibraryRoot` as an environment variable) says where the library is. The packaged
+installation fixes it at `/data/library` and moves with `CINOMNI_DATA_DIR`, which changes nothing Cinomni can
+see. Where the path itself changes:
+
+1. Stop Cinomni.
+2. Move the whole folder, keeping what is inside it as it is.
+3. Point `Import:LibraryRoot` at the new place and start.
+
+Cinomni scans the library after the start, unless you paused its scan; then choose **Scan now**. Each file it
+finds in the same place inside the new folder keeps its title, its subtitles and everybody's progress, and plays
+from there. Until the scan has passed over a file, it cannot be played. If you copied the folder and left the old
+one in place, Cinomni goes on playing the old files until they are gone.
+
+### A library that overlaps an adopted folder
+
+Cinomni never writes to a folder you [adopted](adopt-an-existing-library.md). If the configured library is one,
+is inside one or holds one, whatever name or link it goes by, nothing is written to it: no import, no upgrade, no
+path repair, no emptying of the recycle folder and no deletion. The rest of Cinomni works, and what is in the
+library plays.
+
+**Console → System → Needs attention** and **Console → Library folders** name the folder in the way. Do one of
+these:
+
+- point `Import:LibraryRoot` at a folder of its own, or back at the last one in use, which **Library folders**
+  shows, and restart; or
+- if that folder is to be the library, remove it from the library folders. No restart is needed if the folder exists.
+
+Imports wait in the meantime, however long it takes, and go on by themselves within ten minutes. A title that was
+removed with its files keeps them: the deletion is tried again for some hours and is then listed under **Needs
+attention**, where it can be repeated.
+
+The same message appears when two running copies of Cinomni share a database and are configured with different
+libraries.
+
 ## Library path repair
 
 Earlier builds could write some file names without cleaning them. **Console → Imports → Library path
@@ -83,9 +119,11 @@ then after longer, up to once an hour. No restart is needed. It waits when:
   folder looks when its disk is not mounted;
 - the library disk is below the free-space floor, or a copy would take it below;
 - ffprobe could not be run, or did not finish in time;
-- a file could not be linked or copied.
+- a file could not be linked or copied;
+- the configured library [overlaps an adopted folder](#a-library-that-overlaps-an-adopted-folder).
 
-After about a week of waiting it stops, tells its title why, and is left for you.
+After about a week of waiting it stops, tells its title why, and is left for you. Only the last of these is
+waited for without a limit.
 
 The title waits with it. Nothing already in the library is moved or deleted meanwhile.
 

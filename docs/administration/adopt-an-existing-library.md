@@ -37,6 +37,10 @@ Cinomni refuses a folder that is, holds or lies inside its own library, the down
 transcode folder, the prepared copies or the backups, because it deletes files by itself in those. Keep
 `CINOMNI_MEDIA_DIR` outside `CINOMNI_DATA_DIR` and the backup folder.
 
+The library cannot be moved onto a folder you added either. If `Import:LibraryRoot` is changed to one, to a
+folder inside it or to one that holds it, Cinomni starts and writes nothing there. See
+[A library that overlaps an adopted folder](import-and-storage.md#a-library-that-overlaps-an-adopted-folder).
+
 ## Add a folder
 
 Open **Console → Library folders** and choose **Add folder**.
