@@ -1,0 +1,85 @@
+# The recovery drill's local world, layered on the real stack. Never part of an installation.
+#
+# Applied after docker-compose.yml and docker-compose.build.yml, under a project name of its own. It
+# adds the VPN drill's tracker and seeder on an internal network and gives the application and the
+# sidecar an address there. The films are real, generated video files, because this drill goes on where
+# the VPN drill stops: what is downloaded is imported, played, backed up, upgraded and restored.
+#
+# The network looks public on purpose and reaches nothing outside Docker; see ../vpn-drill/README.md.
+
+services:
+  cinomni:
+    # FlareSolverr and its egress proxy take no part, so the application does not wait for them.
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+      torrent-sidecar:
+        condition: service_started
+    networks:
+      wan:
+        ipv4_address: 11.70.0.50
+
+  torrent-sidecar:
+    networks:
+      wan:
+        ipv4_address: 11.70.0.60
+
+  # Makes the films once, with the FFmpeg the application ships. Big enough to pass the importer's
+  # sample check, short enough to encode in a minute or two.
+  drill-payload:
+    image: cinomni:local
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mkdir -p /swarm/payload && cd /swarm/payload
+        make() {
+          [ -f "$$1" ] && return
+          ffmpeg -nostdin -loglevel error -y \
+            -f lavfi -i "testsrc2=size=1280x720:rate=24,noise=alls=40:allf=t" -f lavfi -i "sine=frequency=$$2:sample_rate=48000" \
+            -t 90 -c:v libx264 -preset ultrafast -b:v 7M -minrate 7M -maxrate 7M -bufsize 7M -x264-params nal-hrd=cbr \
+            -c:a aac -b:a 128k -f matroska "$$1.part"
+          mv "$$1.part" "$$1"
+        }
+        make Drill.Film.Alpha.2026.1080p.WEB-DL.x264-DRILL.mkv 300
+        make Drill.Film.Bravo.2026.1080p.WEB-DL.x264-DRILL.mkv 500
+        make Drill.Film.Charlie.2026.1080p.WEB-DL.x264-DRILL.mkv 700
+    user: "0:0"
+    network_mode: none
+    volumes:
+      - drill-swarm:/swarm
+
+  drill-services:
+    image: cinomni-drill-swarm:local
+    build: ./scripts/vpn-drill/swarm
+    command: ["services"]
+    volumes:
+      - drill-swarm:/swarm
+    networks:
+      wan:
+        ipv4_address: 11.70.0.10
+
+  drill-seeder:
+    image: cinomni-drill-swarm:local
+    build: ./scripts/vpn-drill/swarm
+    command: ["seeder"]
+    environment:
+      DRILL_FILMS: Drill Film Alpha;Drill Film Bravo;Drill Film Charlie
+      DRILL_PAYLOAD_DIR: /swarm/payload
+      # Alpha stays in flight through every restart; the other two finish at once.
+      DRILL_UPLOAD_KIBPS: ${DRILL_UPLOAD_KIBPS:-70;20000;20000}
+    volumes:
+      - drill-swarm:/swarm
+    networks:
+      wan:
+        ipv4_address: 11.70.0.20
+
+networks:
+  wan:
+    internal: true
+    ipam:
+      config:
+        - subnet: 11.70.0.0/24
+          gateway: 11.70.0.1
+
+volumes:
+  drill-swarm:

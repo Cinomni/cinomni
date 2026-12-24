@@ -81,7 +81,8 @@ def find_work(auth, title):
     return next((w for w in works if w.get("title") == title), None)
 
 
-def arrange():
+def grab_films():
+    """Adds the swarm's feed as an indexer and one film per release, then searches for and grabs each."""
     auth = token()
     status, indexers = call("GET", "/api/discovery/indexers", token=auth)
     if not any(i.get("baseUrl") == FEED for i in (indexers or [])):
@@ -127,6 +128,9 @@ def arrange():
         status, body = call("POST", f"/api/decision/evaluations/{candidate['evaluationId']}/grab", token=auth)
         print(f"{film}: grab {status}")
 
+
+def arrange():
+    grab_films()
     wait("transferring", str(len(FILMS)), 600)
 
 

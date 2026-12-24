@@ -15,6 +15,7 @@ Test infrastructure only: it is not part of Cinomni and nothing in it ships.
 import html
 import json
 import os
+import shutil
 import sys
 import threading
 import time
@@ -37,7 +38,11 @@ PEER_EXPIRY_SECONDS = 900
 FILMS = [name for name in os.environ.get("DRILL_FILMS", "Drill Film Alpha;Drill Film Bravo").split(";") if name]
 YEAR = os.environ.get("DRILL_YEAR", "2026")
 PAYLOAD_MIB = int(os.environ.get("DRILL_PAYLOAD_MIB", "600"))
-UPLOAD_KIB_PER_SECOND = int(os.environ.get("DRILL_UPLOAD_KIBPS", "96"))
+# One rate for every film, or one per film in DRILL_FILMS order, separated by semicolons.
+UPLOAD_KIB_PER_SECOND = [int(rate) for rate in os.environ.get("DRILL_UPLOAD_KIBPS", "96").split(";") if rate]
+# When set, a film is `<directory>/<its title with dots>.mkv`, waited for and seeded as it is, instead
+# of random bytes. The recovery drill needs payloads an importer will accept.
+PAYLOAD_DIR = os.environ.get("DRILL_PAYLOAD_DIR", "")
 
 
 def now():
@@ -191,7 +196,20 @@ def run_services():
 # --- seeder -------------------------------------------------------------------------------------
 
 
+def upload_rate(index):
+    return UPLOAD_KIB_PER_SECOND[min(index, len(UPLOAD_KIB_PER_SECOND) - 1)]
+
+
 def make_payload(path, mib):
+    if PAYLOAD_DIR:
+        source = os.path.join(PAYLOAD_DIR, os.path.basename(path))
+        while not os.path.exists(source):
+            print(f"waiting for {source}", flush=True)
+            time.sleep(5)
+        if not os.path.exists(path):
+            shutil.copyfile(source, path + ".part")
+            os.replace(path + ".part", path)
+        return
     if os.path.exists(path) and os.path.getsize(path) == mib * 1024 * 1024:
         return
     with open(path + ".part", "wb") as stream:
@@ -228,7 +246,7 @@ def run_seeder():
         }
     )
     releases, handles = [], []
-    for film in FILMS:
+    for index, film in enumerate(FILMS):
         title = ".".join(film.split()) + f".{YEAR}.1080p.WEB-DL.x264-DRILL"
         file_name = title + ".mkv"
         make_payload(os.path.join(data_dir, file_name), PAYLOAD_MIB)
@@ -238,12 +256,12 @@ def run_seeder():
         params.save_path = data_dir
         params.flags |= lt.torrent_flags.seed_mode
         handle = session.add_torrent(params)
-        handle.set_upload_limit(UPLOAD_KIB_PER_SECOND * 1024)
+        handle.set_upload_limit(upload_rate(index) * 1024)
         handles.append((title, handle))
         info_hash = str(info.info_hash())
         magnet = f"magnet:?xt=urn:btih:{info_hash}&dn={urllib.parse.quote(title)}&tr={urllib.parse.quote(announce, safe='')}"
         releases.append({"title": title, "infoHash": info_hash, "magnet": magnet, "size": info.total_size()})
-        print(f"seeding {title} {info_hash} at {UPLOAD_KIB_PER_SECOND} KiB/s", flush=True)
+        print(f"seeding {title} {info_hash} at {upload_rate(index)} KiB/s", flush=True)
     with open(RELEASES + ".part", "w", encoding="utf-8") as stream:
         json.dump(releases, stream)
     os.replace(RELEASES + ".part", RELEASES)
