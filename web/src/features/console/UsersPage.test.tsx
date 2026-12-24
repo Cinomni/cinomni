@@ -5,7 +5,6 @@ import { catalogApi, identityApi } from '@/api/endpoints'
 import { useAuth } from '@/auth/useAuth'
 import type { UserAccount } from '@/api/types'
 import { aCurrentUser, anAuthContext } from '@/test/factories'
-import { ApiError } from '@/lib/api'
 import { renderWithProviders } from '@/test/render'
 import { UsersPage } from './UsersPage'
 
@@ -36,6 +35,7 @@ function aMember(overrides: Partial<UserAccount> = {}): UserAccount {
     isDisabled: false,
     createdAt: '2026-01-01T00:00:00Z',
     lastLoginAt: null,
+    twoFactorEnabled: false,
     ...overrides,
   }
 }
@@ -379,18 +379,44 @@ describe('UsersPage recovery', () => {
     expect(screen.queryByRole('button', { name: 'Reset password' })).not.toBeInTheDocument()
   })
 
-  it('UsersPage_says_when_the_account_has_no_second_factor_to_reset', async () => {
-    const user = userEvent.setup()
+  it('UsersPage_does_not_offer_a_second_factor_reset_for_an_account_without_one', async () => {
     vi.mocked(identityApi.users).mockResolvedValue([aMember()])
-    vi.mocked(identityApi.resetUserTwoFactor).mockRejectedValue(
-      new ApiError(409, 'identity.two_factor_not_enrolled', 'Two-step sign-in is not set up for this account.'),
-    )
+
+    renderWithProviders(<UsersPage />)
+
+    expect(await screen.findByRole('button', { name: 'Reset two-step sign-in' })).toBeDisabled()
+    expect(screen.getByText('nadia does not use two-step sign-in.')).toBeInTheDocument()
+  })
+
+  it('UsersPage_resets_the_second_factor_of_an_account_that_has_one', async () => {
+    const user = userEvent.setup()
+    vi.mocked(identityApi.users).mockResolvedValue([aMember({ twoFactorEnabled: true })])
+    vi.mocked(identityApi.resetUserTwoFactor).mockResolvedValue(undefined as never)
 
     renderWithProviders(<UsersPage />)
     await user.click(await screen.findByRole('button', { name: 'Reset two-step sign-in' }))
     const dialog = await screen.findByRole('dialog')
     await user.click(within(dialog).getByRole('button', { name: 'Reset two-step sign-in' }))
 
-    expect(await screen.findByText('nadia does not use two-step sign-in.')).toBeInTheDocument()
+    expect(identityApi.resetUserTwoFactor).toHaveBeenCalledWith('user-1')
+  })
+
+  it('UsersPage_keeps_the_temporary_password_on_screen_until_Done_and_then_says_it_was_set', async () => {
+    const user = userEvent.setup()
+    vi.mocked(identityApi.users).mockResolvedValue([aMember()])
+    vi.mocked(identityApi.resetUserPassword).mockResolvedValue({ temporaryPassword: 'abcd-efgh-jkmn-pqrs' })
+
+    renderWithProviders(<UsersPage />)
+    await user.click(await screen.findByRole('button', { name: 'Reset password' }))
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Reset password' }))
+    expect(await screen.findByTestId('temporary-password')).toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+    expect(screen.getByTestId('temporary-password')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    expect(screen.queryByTestId('temporary-password')).not.toBeInTheDocument()
+    expect(screen.getByText(/has a temporary password\. If you did not note it, use Reset password again/)).toBeInTheDocument()
   })
 })

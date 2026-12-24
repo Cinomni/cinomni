@@ -21,6 +21,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<AuthStatus>('loading')
   const [user, setUser] = useState<CurrentUser | null>(null)
+  // Why the sign-in screen is showing: the server ended the session, which the person should be told.
+  const [sessionEnded, setSessionEnded] = useState(false)
   // Bumped by every session change, so a `/me` answer that arrives after the session moved on is dropped.
   const generation = useRef(0)
 
@@ -56,6 +58,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // server was restarting while a tab reloaded.
       if (error instanceof ApiError && error.status === 401) {
         tokenStore.clearIfCurrent(token)
+        setSessionEnded(true)
         await resolveAnonymous()
       } else {
         setStatus('unavailable')
@@ -76,6 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const onExpired = () => {
       generation.current++
       setUser(null)
+      setSessionEnded(true)
       queryClient.clear()
       void resolveAnonymous()
     }
@@ -110,6 +114,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Another tab may have signed out or in while `/me` was answering; its session is the one now stored.
       if (current !== generation.current) return
       setUser(me)
+      setSessionEnded(false)
       setStatus('authed')
     },
     [queryClient],
@@ -170,12 +175,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (token) tokenStore.clearIfCurrent(token)
     if (current !== generation.current) return
     setUser(null)
+    setSessionEnded(false)
     queryClient.clear()
     setStatus('anon')
   }, [queryClient])
 
   return (
-    <AuthContext.Provider value={{ status, user, login, completeTwoFactor, setup, logout, refreshUser, retrySession }}>
+    <AuthContext.Provider value={{ status, user, sessionEnded, login, completeTwoFactor, setup, logout, refreshUser, retrySession }}>
       {children}
     </AuthContext.Provider>
   )

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, screen, waitFor } from '@testing-library/react'
 import { identityApi } from '@/api/endpoints'
-import { ApiError } from '@/lib/api'
+import { ApiError, SESSION_EXPIRED_EVENT } from '@/lib/api'
 import { TOKEN_STORAGE_KEY, tokenStore } from '@/lib/token'
 import { aCurrentUser } from '@/test/factories'
 import { renderWithProviders, testQueryClient } from '@/test/render'
@@ -88,6 +88,46 @@ describe('AuthProvider session bootstrap', () => {
 
     expect(await screen.findByText('anon:nobody')).toBeInTheDocument()
     expect(tokenStore.get()).toBeNull()
+  })
+})
+
+describe('AuthProvider ended sessions', () => {
+  function EndedProbe() {
+    const { status, sessionEnded } = useAuth()
+    return (
+      <p>
+        {status}:{sessionEnded ? 'ended' : 'live'}
+      </p>
+    )
+  }
+
+  it('AuthProvider_reports_a_session_the_server_ended_while_the_app_was_open', async () => {
+    vi.mocked(identityApi.me).mockResolvedValue(aCurrentUser({ username: 'nadia' }))
+
+    renderWithProviders(
+      <AuthProvider>
+        <EndedProbe />
+      </AuthProvider>,
+    )
+    expect(await screen.findByText('authed:live')).toBeInTheDocument()
+
+    act(() => {
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
+    })
+
+    expect(await screen.findByText('anon:ended')).toBeInTheDocument()
+  })
+
+  it('AuthProvider_reports_a_stored_token_the_server_no_longer_accepts', async () => {
+    vi.mocked(identityApi.me).mockRejectedValue(new ApiError(401, '401', 'Unauthorized'))
+
+    renderWithProviders(
+      <AuthProvider>
+        <EndedProbe />
+      </AuthProvider>,
+    )
+
+    expect(await screen.findByText('anon:ended')).toBeInTheDocument()
   })
 })
 

@@ -106,7 +106,7 @@ export interface CurrentUser {
   recoveryNotice: RecoveryNotice | null
 }
 export interface RecoveryNotice {
-  kind: 'PasswordReset' | 'TwoFactorReset'
+  kind: 'PasswordReset' | 'TwoFactorReset' | 'BothReset'
   at: string
 }
 /** One signed-in browser of the caller's own account. The label is a short derived name, never the raw agent. */
@@ -127,6 +127,7 @@ export interface UserAccount {
   isDisabled: boolean
   createdAt: string
   lastLoginAt: string | null
+  twoFactorEnabled: boolean
 }
 export interface CreateUserRequest {
   username: string

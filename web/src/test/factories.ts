@@ -125,6 +125,7 @@ export function anAuthContext(user: CurrentUser, overrides: Partial<AuthContextV
   return {
     status: 'authed',
     user,
+    sessionEnded: false,
     login: vi.fn(),
     completeTwoFactor: vi.fn(),
     setup: vi.fn(),

@@ -18,6 +18,9 @@ function noticeText(notice: RecoveryNotice | null): string {
   if (notice?.kind === 'TwoFactorReset') {
     return `An administrator turned off two-step sign-in on your account on ${formatDateTime(notice.at)}. You can set it up again from Your account once you are in.`
   }
+  if (notice?.kind === 'BothReset') {
+    return `An administrator set a temporary password on your account and turned off two-step sign-in, starting on ${formatDateTime(notice.at)}. You can set up two-step sign-in again from Your account once you are in.`
+  }
   if (notice?.kind === 'PasswordReset') {
     return `An administrator set a temporary password on your account on ${formatDateTime(notice.at)}.`
   }

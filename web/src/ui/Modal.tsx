@@ -71,6 +71,7 @@ export function Modal({
   className,
   bare = false,
   placement = 'center',
+  dismissible = true,
 }: {
   open: boolean
   onClose: () => void
@@ -84,6 +85,11 @@ export function Modal({
    * that the person reads alongside the list they opened it from, rather than a decision to confirm.
    */
   placement?: 'center' | 'side'
+  /**
+   * False for a dialog that holds something shown only once: Escape, the backdrop and the corner button do
+   * nothing, and the content must offer its own way out.
+   */
+  dismissible?: boolean
 }) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
@@ -121,7 +127,7 @@ export function Modal({
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onClose()
+        if (dismissible) onClose()
         return
       }
       if (event.key !== 'Tab') return
@@ -156,7 +162,7 @@ export function Modal({
       document.removeEventListener('keydown', onKey)
       document.body.style.overflow = ''
     }
-  }, [open, onClose])
+  }, [open, onClose, dismissible])
 
   if (!open) return null
 
@@ -167,7 +173,7 @@ export function Modal({
         placement === 'side' ? 'justify-end' : 'items-start justify-center overflow-y-auto p-4 py-[8vh]',
       )}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose()
+        if (dismissible && event.target === event.currentTarget) onClose()
       }}
     >
       <div
@@ -189,6 +195,7 @@ export function Modal({
           <>
             <div className="flex items-center justify-between border-b border-line-soft px-5 py-4">
               <h2 className="text-section text-fg">{title}</h2>
+              {dismissible && (
               <button
                 onClick={onClose}
                 aria-label="Close"
@@ -198,6 +205,7 @@ export function Modal({
                   <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />
                 </svg>
               </button>
+              )}
             </div>
             <div className="p-5">{children}</div>
           </>

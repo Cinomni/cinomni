@@ -36,7 +36,9 @@ export function AccountRecovery({ user, disabled }: { user: UserAccount; disable
     mutationFn: () => identityApi.resetUserPassword(user.id),
     onSuccess: (result) => {
       setTemporary(result.temporaryPassword)
-      finished(`${user.username} was signed out everywhere.`)
+      finished(
+        `${user.username} was signed out everywhere and has a temporary password. If you did not note it, use Reset password again.`,
+      )
     },
   })
   const resetTwoFactor = useMutation({
@@ -63,14 +65,24 @@ export function AccountRecovery({ user, disabled }: { user: UserAccount; disable
       <Button size="sm" variant="subtle" disabled={disabled} onClick={() => setStep('password')}>
         Reset password
       </Button>
-      <Button size="sm" variant="subtle" disabled={disabled} onClick={() => setStep('two-factor')}>
+      <Button
+        size="sm"
+        variant="subtle"
+        disabled={disabled || !user.twoFactorEnabled}
+        title={user.twoFactorEnabled ? undefined : `${user.username} does not use two-step sign-in.`}
+        onClick={() => setStep('two-factor')}
+      >
         Reset two-step sign-in
       </Button>
       <Button size="sm" variant="subtle" disabled={disabled} onClick={() => setStep('sign-out')}>
         Sign out everywhere
       </Button>
 
-      {done && !temporary && (
+      {!user.twoFactorEnabled && (
+        <span className="basis-full text-xs text-faint">{user.username} does not use two-step sign-in.</span>
+      )}
+
+      {done && (
         <Alert tone="success" className="basis-full">
           {done}
         </Alert>
@@ -98,7 +110,7 @@ export function AccountRecovery({ user, disabled }: { user: UserAccount; disable
         </div>
       </Modal>
 
-      <Modal open={temporary !== null} onClose={() => setTemporary(null)} title={`Temporary password for ${user.username}`}>
+      <Modal open={temporary !== null} dismissible={false} onClose={() => setTemporary(null)} title={`Temporary password for ${user.username}`}>
         <div className="flex flex-col gap-4">
           <p className="text-sm text-muted">
             Give it to {user.username} in person or over a channel you trust. It is shown only now. They are signed

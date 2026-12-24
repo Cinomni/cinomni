@@ -17,7 +17,7 @@ interface PendingChallenge {
 
 /** First-run setup or returning-user login — one card, driven by the auth gate's mode. */
 export function AuthPage({ mode }: { mode: 'setup' | 'login' }) {
-  const { login, setup, completeTwoFactor } = useAuth()
+  const { login, setup, completeTwoFactor, sessionEnded } = useAuth()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -119,6 +119,12 @@ export function AuthPage({ mode }: { mode: 'setup' | 'login' }) {
               hint={isSetup ? 'Use at least 8 characters.' : undefined}
             />
 
+            {sessionEnded && !error && !isSetup && (
+              <Alert tone="info">
+                You were signed out. If an administrator reset your password, sign in with the temporary password they
+                gave you.
+              </Alert>
+            )}
             {error && <Alert tone="danger">{error}</Alert>}
 
             <Button type="submit" loading={busy} className="mt-1 w-full">
