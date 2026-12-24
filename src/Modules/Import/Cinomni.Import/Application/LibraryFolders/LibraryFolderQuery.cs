@@ -87,10 +87,16 @@ public sealed class LibraryFolderQuery(ImportDbContext dbContext)
         return new LibraryFilePage(items, total, offset, limit);
     }
 
-    public async Task<IReadOnlyDictionary<Guid, string>> PathsOfAsync(IReadOnlyCollection<Guid> fileIds, CancellationToken cancellationToken = default) =>
+    /// <summary>Where the files an extra copy points at are: their path, and the folder that path is relative to.</summary>
+    public async Task<IReadOnlyDictionary<Guid, LibraryFileLocation>> PathsOfAsync(IReadOnlyCollection<Guid> fileIds, CancellationToken cancellationToken = default) =>
         fileIds.Count == 0
-            ? new Dictionary<Guid, string>()
+            ? new Dictionary<Guid, LibraryFileLocation>()
             : await dbContext.LibraryFiles.AsNoTracking()
                 .Where(file => fileIds.Contains(file.Id))
-                .ToDictionaryAsync(file => file.Id, file => file.RelativePath, cancellationToken);
+                .Join(dbContext.LibraryRoots, file => file.RootId, root => root.Id,
+                    (file, root) => new { file.Id, file.RelativePath, RootId = root.Id, RootName = root.Name })
+                .ToDictionaryAsync(row => row.Id, row => new LibraryFileLocation(row.RelativePath, row.RootId, row.RootName), cancellationToken);
 }
+
+/// <summary>A file named by path, with the folder the path belongs to.</summary>
+public sealed record LibraryFileLocation(string RelativePath, Guid RootId, string RootName);

@@ -77,6 +77,12 @@ public static class LibraryFolderErrors
     public static readonly Error EpisodesInvalid =
         new("import.library_episodes_invalid", "Give the season and at least one episode number of the file.");
 
+    public static readonly Error YearInvalid =
+        new("import.library_year_invalid", "Give the year the title came out, as four digits, or leave it empty.");
+
+    public static readonly Error TitleTooLong =
+        new("import.library_title_too_long", "That title is too long.");
+
     public static readonly Error EpisodesRequired =
         new("import.library_episodes_required", "The name of this file does not say which episode it is. Give the season and the episode.");
 

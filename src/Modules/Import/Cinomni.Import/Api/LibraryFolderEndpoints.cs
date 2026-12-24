@@ -267,9 +267,11 @@ public static class LibraryFolderEndpoints
         finishedAt = scan.FinishedAt,
     };
 
-    private static object ToFileDto(LibraryFile file, IReadOnlyDictionary<Guid, string> originals)
+    private static object ToFileDto(LibraryFile file, IReadOnlyDictionary<Guid, LibraryFileLocation> originals)
     {
         var video = file.ReadMediaInfo()?.Streams.FirstOrDefault(stream => stream.Kind == MediaStreamKind.Video);
+        LibraryFileLocation? OriginalOf(LibraryFile copy) =>
+            copy.DuplicateOfId is { } original ? originals.GetValueOrDefault(original) : null;
         return new
         {
             id = file.Id.ToString(),
@@ -316,7 +318,9 @@ public static class LibraryFolderEndpoints
             {
                 kind = duplicate.ToString(),
                 ofFileId = file.DuplicateOfId?.ToString(),
-                ofPath = file.DuplicateOfId is { } original ? originals.GetValueOrDefault(original) : null,
+                ofPath = OriginalOf(file)?.RelativePath,
+                ofRootId = OriginalOf(file)?.RootId.ToString(),
+                ofFolder = OriginalOf(file)?.RootName,
             },
             video = video is null ? null : new { width = video.Width, height = video.Height, codec = video.Codec },
             durationSeconds = file.ReadMediaInfo()?.DurationSeconds,

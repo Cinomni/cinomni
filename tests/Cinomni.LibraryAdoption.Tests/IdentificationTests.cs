@@ -247,6 +247,26 @@ public sealed class IdentificationTests : IAsyncLifetime
         }
     }
 
+    [Theory]
+    [InlineData(99_999_999)]
+    [InlineData(-5)]
+    [InlineData(1500)]
+    public async Task A_title_typed_in_by_hand_with_an_impossible_year_is_refused_and_creates_nothing(int year)
+    {
+        const string Path = "Untitled Thing.mkv";
+        _lab.Media.Video(Path);
+        await _lab.ScanAsync(_folder);
+        var id = (await _lab.FileAsync(Path)).Id;
+
+        var refused = await _lab.WithAsync<LibraryFileActions, Result<LibraryActionResult>>(
+            actions => actions.AssignAsync([id], new LibraryAssignment(LibraryFileKind.Movie, Title: "Zed", Year: year), adopt: true));
+
+        Assert.True(refused.IsFailure);
+        Assert.Equal("import.library_year_invalid", refused.Error.Code);
+        Assert.NotEqual(LibraryFileState.Registered, (await _lab.FileAsync(Path)).State);
+        Assert.DoesNotContain(await _lab.WorksAsync(), work => work.Title == "Zed");
+    }
+
     [Fact]
     public async Task An_episode_that_no_name_gives_away_can_be_said_by_hand()
     {

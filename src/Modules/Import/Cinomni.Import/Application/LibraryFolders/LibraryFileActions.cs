@@ -133,6 +133,11 @@ public sealed class LibraryFileActions(
             return Result<LibraryActionResult>.Failure(episodesError);
         }
 
+        if (CheckTitle(assignment) is { } titleError)
+        {
+            return Result<LibraryActionResult>.Failure(titleError);
+        }
+
         var resolved = await ResolveAsync(assignment, cancellationToken);
         if (resolved.IsFailure)
         {
@@ -348,6 +353,21 @@ public sealed class LibraryFileActions(
         > MaxFilesPerRequest => LibraryFolderErrors.TooManyFiles,
         _ => null,
     };
+
+    /// <summary>The first year of film and the last a title can be announced for: what the person typed becomes a work.</summary>
+    private const int FirstYear = 1870;
+
+    private const int YearsAhead = 5;
+
+    private Error? CheckTitle(LibraryAssignment assignment)
+    {
+        if (assignment.Year is { } year && (year < FirstYear || year > clock.GetUtcNow().Year + YearsAhead))
+        {
+            return LibraryFolderErrors.YearInvalid;
+        }
+
+        return assignment.Title?.Trim().Length > LibraryFile.TitleMaxLength ? LibraryFolderErrors.TitleTooLong : null;
+    }
 
     private static Error? CheckEpisodes(IReadOnlyCollection<Guid> fileIds, LibraryAssignment assignment)
     {
