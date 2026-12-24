@@ -1,6 +1,9 @@
 using System.Net;
 using System.Text.Json;
 using Cinomni.Identity.Contracts;
+using Cinomni.Import.Contracts;
+using Cinomni.Import.Persistence;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Cinomni.Host.Tests;
 
@@ -75,13 +78,41 @@ public sealed class SetupChecklistHttpTests : IAsyncLifetime
         var adoption = Step(setup, "adoption");
         Assert.Equal("todo", adoption.GetProperty("state").GetString());
         Assert.Equal("library.empty", adoption.GetProperty("reason").GetString());
-        Assert.StartsWith("/", adoption.GetProperty("link").GetString());
+        Assert.Equal("/console/library", adoption.GetProperty("link").GetString());
 
         Assert.Equal("downloads.egress_not_configured", Step(setup, "engine").GetProperty("reason").GetString());
         Assert.Equal("account.no_second_factor", Step(setup, "second_factor").GetProperty("reason").GetString());
         Assert.Equal("discovery.no_indexer", Step(setup, "sources").GetProperty("reason").GetString());
         Assert.Equal(JsonValueKind.Null, Step(setup, "storage").GetProperty("reason").ValueKind);
     }
+
+    [Fact]
+    public async Task A_folder_that_was_added_and_not_finished_says_what_is_left_to_do()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var folder = LibraryRoot.Create(LibraryRootKind.Adopted, "Old films", Path.Combine(_root, "media"), autoAdopt: false, now);
+        var scan = LibraryScan.Request(folder.Id, LibraryScanTrigger.Manual, requestedBy: null, expected: null, missingConfirmed: false, now);
+        await SaveAsync(db => { db.Add(folder); db.Add(scan); });
+        Assert.Equal("library.scanning", ReasonOf(await ReadAsync(), "adoption"));
+
+        await SaveAsync(db =>
+        {
+            db.LibraryScans.Remove(db.LibraryScans.Single());
+            db.Add(LibraryFile.Create(folder.Id, "Copper Sky (2011).mkv", LibraryFileState.NeedsReview, now));
+        });
+        Assert.Equal("library.awaiting_review", ReasonOf(await ReadAsync(), "adoption"));
+        Assert.Equal("todo", StateOf(await ReadAsync(), "adoption"));
+    }
+
+    private async Task SaveAsync(Action<ImportDbContext> change)
+    {
+        await using var scope = _host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ImportDbContext>();
+        change(db);
+        await db.SaveChangesAsync();
+    }
+
+    private static string? ReasonOf(JsonElement setup, string id) => Step(setup, id).GetProperty("reason").GetString();
 
     [Fact]
     public async Task A_missing_library_folder_is_a_step_to_do_with_its_reason()

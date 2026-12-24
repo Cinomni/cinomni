@@ -29,7 +29,7 @@ export const SETUP_STEP_TEXT: Record<string, { title: string; hint: string }> = 
   },
   adoption: {
     title: 'Your media is in the library',
-    hint: 'Point Cinomni at the files you already have, or add a title to fetch.',
+    hint: 'Add the folders where you already keep films and series, or add a title to fetch.',
   },
   sources: {
     title: 'An indexer is connected',
@@ -61,6 +61,8 @@ export const SETUP_REASON_TEXT: Record<string, string> = {
   'backup.none_yet': 'No backup has been taken yet. Use Back up now.',
   'account.no_second_factor': 'No administrator has two-step sign-in. Turn it on in your account.',
   'library.empty': 'The library has no files yet.',
+  'library.scanning': 'A folder is being scanned. Its files show up as they are recognised.',
+  'library.awaiting_review': 'Files were found and wait for you to check them and add them to the library.',
   'discovery.no_indexer': 'No indexer is enabled.',
   'decision.no_profile': 'There is no quality profile.',
   'subtitles.no_language': 'No subtitle language is chosen.',

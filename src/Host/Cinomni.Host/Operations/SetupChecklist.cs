@@ -1,6 +1,8 @@
 using Cinomni.Downloads.Contracts;
 using Cinomni.Host.Health;
 using Cinomni.Host.Storage;
+using Cinomni.Import.Application.LibraryFolders;
+using Cinomni.Import.Contracts;
 using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Storage;
 using Cinomni.Operations.Backup;
@@ -55,6 +57,7 @@ internal sealed class SetupChecklist(
     BackupAdministration backups,
     IConfiguration configuration,
     Cinomni.Downloads.Contracts.IDownloadQuery downloads,
+    LibraryFolderQuery libraryFolders,
     WritableProbe writable,
     IAdminAudit audit,
     IUnitOfWork unitOfWork,
@@ -73,7 +76,7 @@ internal sealed class SetupChecklist(
         new("metadata", Core, true, "/console/settings"),
         new("backups", Core, true, "/console"),
         new("second_factor", Core, true, "/account"),
-        new("adoption", Core, true, "/console/imports"),
+        new("adoption", Core, true, "/console/library"),
         new("sources", Acquisition, true, "/console/indexers"),
         new("engine", Acquisition, true, "/console"),
         new("profile", Acquisition, true, "/console/profiles"),
@@ -214,7 +217,7 @@ internal sealed class SetupChecklist(
                     : (Outcome.Todo, "account.no_second_factor");
 
             case "adoption":
-                return counts.LibraryAssets > 0 ? (Outcome.Done, null) : (Outcome.Todo, "library.empty");
+                return counts.LibraryAssets > 0 ? (Outcome.Done, null) : (Outcome.Todo, await EmptyLibraryReasonAsync(cancellationToken));
 
             case "sources":
                 return counts.EnabledIndexers > 0 ? (Outcome.Done, null) : (Outcome.Todo, "discovery.no_indexer");
@@ -233,6 +236,23 @@ internal sealed class SetupChecklist(
             default:
                 return (Outcome.Unknown, "setup.unknown_step");
         }
+    }
+
+    /// <summary>
+    /// Why there is nothing to play yet. A folder that was added and never finished is not the same as
+    /// never having added one: what is left to do is a different thing in each case.
+    /// </summary>
+    private async Task<string> EmptyLibraryReasonAsync(CancellationToken cancellationToken)
+    {
+        var folders = await libraryFolders.ListRootsAsync(cancellationToken);
+        if (folders.Any(f => f.LastScan is { IsActive: true }))
+        {
+            return "library.scanning";
+        }
+
+        return folders.Any(f => f.Counts.Keys.Any(state => state is LibraryFileState.Matched or LibraryFileState.NeedsReview))
+            ? "library.awaiting_review"
+            : "library.empty";
     }
 
     private async Task<(Outcome, string?)> StorageAsync(CancellationToken cancellationToken)
