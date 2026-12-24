@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { catalogApi, libraryApi, playbackApi } from '@/api/endpoints'
-import type { HeldStream, MediaAssetDetail, PlaybackTicket } from '@/api/types'
+import type { HeldStream, MediaAssetDetail, PlaybackSessionDetail, PlaybackTicket } from '@/api/types'
 import { ApiError } from '@/lib/api'
 import { aWork } from '@/test/factories'
 import { testQueryClient } from '@/test/render'
@@ -113,10 +113,22 @@ function playAt(video: HTMLVideoElement, seconds: number) {
   })
 }
 
+/** What hls.js says when nothing answers for the stream any more, each time the one now on the screen is lost. */
+async function loseTheStream() {
+  await waitFor(() => expect(hls.fail).not.toBeNull())
+  const { fail } = hls
+  hls.fail = null
+  act(() => fail?.('hlsError', { fatal: true, type: 'otherError' }))
+}
+
 const theStart = (call: number) => vi.mocked(playbackApi.start).mock.calls[call]?.[0]
+
+const { steadyMs } = reconnectPolicy
 
 beforeEach(() => {
   reconnectPolicy.delaysMs = [0]
+  reconnectPolicy.steadyMs = steadyMs
+  hls.fail = null
   vi.mocked(libraryApi.asset).mockImplementation((id) =>
     Promise.resolve({ asset: { id, workId: id }, targetIds: [], unitIds: [], versions: [] } as unknown as MediaAssetDetail),
   )
@@ -210,6 +222,10 @@ describe('telling the server whether anybody can see the player', () => {
       document.dispatchEvent(new Event('visibilitychange'))
     })
     expect(vi.mocked(playbackApi.progressOnUnload).mock.lastCall?.[1].isHidden).toBe(true)
+    act(() => {
+      video.dispatchEvent(new Event('pause'))
+    })
+    expect(vi.mocked(playbackApi.progress).mock.lastCall?.[1].isHidden).toBe(true)
 
     state.mockReturnValue('visible')
     vi.mocked(playbackApi.progress).mockClear()
@@ -271,10 +287,7 @@ describe('a player whose stream the server has ended', () => {
     })
     await waitFor(() => expect(playbackApi.progress).toHaveBeenCalled())
     // The playlist of a stream that is over is gone too, and hls.js gives up on it: still no reason to start.
-    await waitFor(() => expect(hls.fail).not.toBeNull())
-    act(() => {
-      for (let i = 0; i < 2; i++) hls.fail?.('hlsError', { fatal: true, type: 'otherError' })
-    })
+    await loseTheStream()
     expect(playbackApi.start).toHaveBeenCalledTimes(1)
     expect(screen.queryByText('Reconnecting…')).not.toBeInTheDocument()
 
@@ -285,6 +298,96 @@ describe('a player whose stream the server has ended', () => {
     await waitFor(() => expect(playbackApi.start).toHaveBeenCalledTimes(2))
     expect(theStart(1)?.continues).toEqual({ sessionId: 'session-1', automatic: false })
     expect(theStart(1)?.preferences?.startPositionTicks).toBe(125 * TICKS)
+  })
+
+  it.each([
+    ['the file itself cannot be read any more', (video: HTMLVideoElement) => video.dispatchEvent(new Event('error'))],
+    ['the page comes back from Back', () => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))],
+  ])('waits for the viewer when it was paused and %s', async (_, lose) => {
+    renderPlayer()
+    const video = await theVideo()
+    playAt(video, 125)
+    act(() => {
+      video.dispatchEvent(new Event('pause'))
+    })
+
+    act(() => {
+      lose(video)
+    })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(playbackApi.start).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      video.dispatchEvent(new Event('play'))
+    })
+    await waitFor(() => expect(playbackApi.start).toHaveBeenCalledTimes(2))
+    expect(theStart(1)?.preferences?.startPositionTicks).toBe(125 * TICKS)
+  })
+
+  it('does not take up again a conversion the server says cannot be kept up, and says why', async () => {
+    reconnectPolicy.delaysMs = [0, 0, 0]
+    vi.mocked(playbackApi.session).mockResolvedValue({
+      session: { failure: { code: 'playback.out_of_memory', message: 'The server ran out of memory converting this.' } },
+    } as unknown as PlaybackSessionDetail)
+    renderPlayer()
+    playAt(await theVideo(), 125)
+
+    await loseTheStream()
+
+    expect(await screen.findByText('The server ran out of memory converting this.')).toBeInTheDocument()
+    expect(playbackApi.start).toHaveBeenCalledTimes(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(playbackApi.start).toHaveBeenCalledTimes(2))
+    expect(theStart(1)?.preferences?.startPositionTicks).toBe(125 * TICKS)
+  })
+
+  it('gives up on a stream that dies again soon after each time it is brought back', async () => {
+    reconnectPolicy.delaysMs = [0, 0, 0]
+    let opened = 0
+    vi.mocked(playbackApi.start).mockImplementation(() => Promise.resolve(aTicket(`session-${++opened}`)))
+    renderPlayer()
+
+    for (let round = 1; round <= 4; round++) {
+      await waitFor(() => expect(opened).toBe(round))
+      playAt(await theVideo(), 125)
+      await loseTheStream()
+    }
+
+    expect(await screen.findByText('Playback stopped')).toBeInTheDocument()
+    expect(opened).toBe(4)
+  })
+
+  it('counts from the start again once a stream that was brought back has played on', async () => {
+    reconnectPolicy.delaysMs = [0]
+    reconnectPolicy.steadyMs = 20
+    let opened = 0
+    vi.mocked(playbackApi.start).mockImplementation(() => Promise.resolve(aTicket(`session-${++opened}`)))
+    renderPlayer()
+
+    for (let round = 1; round <= 3; round++) {
+      await waitFor(() => expect(opened).toBe(round))
+      playAt(await theVideo(), 125)
+      await act(() => new Promise((resolve) => setTimeout(resolve, 60)))
+      await loseTheStream()
+    }
+
+    await waitFor(() => expect(opened).toBe(4))
+    expect(screen.queryByText('Playback stopped')).not.toBeInTheDocument()
+  })
+
+  it('shows the stream that Try now opened, and opens no other when the wait runs out', async () => {
+    reconnectPolicy.delaysMs = [400]
+    renderPlayer()
+    playAt(await theVideo(), 125)
+    vi.mocked(playbackApi.start).mockResolvedValue(aTicket('session-2'))
+    await loseTheStream()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Try now' }))
+
+    expect(await screen.findByLabelText('Video player', undefined, { timeout: 250 })).toBeInTheDocument()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 600)))
+    expect(playbackApi.start).toHaveBeenCalledTimes(2)
+    expect(theStart(1)?.continues).toEqual({ sessionId: 'session-1', automatic: false })
   })
 
   it('keeps trying after that play when the network is not back yet, as a laptop that has just woken up', async () => {

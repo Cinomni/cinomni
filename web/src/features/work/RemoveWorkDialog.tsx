@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
 import { catalogApi } from '@/api/endpoints'
 import type { Work } from '@/api/types'
+import { invalidateCatalogued } from '@/features/add/CandidateRow'
 import { errorMessage } from '@/lib/api'
 import { Alert } from '@/ui/Alert'
 import { Button } from '@/ui/Button'
@@ -33,7 +34,8 @@ export function RemoveWorkDialog({
     mutationFn: () => catalogApi.remove(work.id, deleteFiles),
     onSuccess: async () => {
       queryClient.removeQueries({ queryKey: ['work', work.id] })
-      await queryClient.invalidateQueries({ queryKey: ['works'] })
+      // Also what the Add page remembers of it, or it would go on offering a title that is gone.
+      await invalidateCatalogued(queryClient)
       navigate(isSeries ? '/series' : '/movies', { replace: true })
     },
   })

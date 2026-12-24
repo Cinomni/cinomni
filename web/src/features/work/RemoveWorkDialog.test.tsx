@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router'
 import { catalogApi } from '@/api/endpoints'
 import { ApiError } from '@/lib/api'
-import { renderWithProviders } from '@/test/render'
+import { renderWithProviders, testQueryClient } from '@/test/render'
 import { RemoveWorkDialog } from './RemoveWorkDialog'
 
 vi.mock('@/api/endpoints', () => ({
@@ -37,6 +39,26 @@ describe('RemoveWorkDialog', () => {
     // Assert
     await waitFor(() => expect(catalogApi.remove).toHaveBeenCalledWith('work-1', false))
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/movies', { replace: true }))
+  })
+
+  it('RemoveWorkDialog_makes_the_Add_page_ask_again_whether_the_title_is_in_the_library', async () => {
+    const user = userEvent.setup()
+    vi.mocked(catalogApi.remove).mockResolvedValue(undefined)
+    const queryClient = testQueryClient()
+    const remembered = ['catalog', 'work-by-external', 'Tmdb', '72190', 'Movie']
+    queryClient.setQueryData(remembered, film)
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <RemoveWorkDialog work={film} open onClose={vi.fn()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await user.click(screen.getByRole('button', { name: 'Remove' }))
+
+    await waitFor(() => expect(navigate).toHaveBeenCalled())
+    expect(queryClient.getQueryState(remembered)?.isInvalidated).toBe(true)
   })
 
   it('RemoveWorkDialog_deletes_the_files_only_when_the_box_is_ticked', async () => {

@@ -421,7 +421,7 @@ export const playbackApi = {
     api.put<void>(`/api/playback/sessions/${sessionId}/subtitle`, { subtitleStreamIndex }),
   /** The stop sent as the player or the page goes away: it must survive the unload and keep the token out of the URL. */
   stopOnUnload: (sessionId: string) => postOnUnload(`/api/playback/sessions/${sessionId}/stop`),
-  session: (id: string) => api.get<PlaybackSessionDetail>(`/api/playback/sessions/${id}`),
+  session: (id: string, signal?: AbortSignal) => api.get<PlaybackSessionDetail>(`/api/playback/sessions/${id}`, signal),
   /** Asked again during a session that started before its file's black bars were looked at. */
   pictureArea: (sessionId: string, signal?: AbortSignal) =>
     api.get<PictureCropStatus>(`/api/playback/sessions/${sessionId}/picture-area`, signal),

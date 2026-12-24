@@ -396,7 +396,7 @@ export function VideoStage({
       if (!event.persisted) void playbackApi.stopOnUnload(ticket.sessionId)
     }
     const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) failRef.current(resumePreferencesRef.current())
+      if (event.persisted) loseStream()
     }
 
     const timer = window.setInterval(reportNow, PROGRESS_INTERVAL_MS)
@@ -624,7 +624,7 @@ export function VideoStage({
             <video
               ref={videoRef}
               playsInline
-              onError={() => failRef.current(currentPreferences())}
+              onError={loseStream}
               className={frame ? 'absolute max-h-none max-w-none bg-black object-fill' : 'max-h-full w-full bg-black'}
               style={frame?.video}
               aria-label="Video player"

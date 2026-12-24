@@ -1,3 +1,4 @@
+import { playbackApi } from '@/api/endpoints'
 import { ApiError } from '@/lib/api'
 
 /**
@@ -7,9 +8,16 @@ import { ApiError } from '@/lib/api'
  */
 export const RECONNECT_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000]
 
+/**
+ * How long a stream that was brought back has to play before the next drop counts as a new one. Without it a
+ * stream that starts well and dies again each time would be brought back for ever.
+ */
+export const STEADY_MS = 60_000
+
 /** Read at each attempt, so a test can shorten the waits without waiting them out. */
 export const reconnectPolicy = {
   delaysMs: RECONNECT_DELAYS_MS,
+  steadyMs: STEADY_MS,
   random: Math.random,
 }
 
@@ -23,6 +31,25 @@ export function reconnectDelay(attempt: number): number {
 /** How many attempts a drop gets before the failure screen. */
 export function maxReconnectAttempts(): number {
   return reconnectPolicy.delaysMs.length
+}
+
+/** Why the server ended a conversion, when starting it again would only end the same way. */
+const BEYOND_THE_SERVER: ReadonlySet<string> = new Set(['playback.too_slow', 'playback.out_of_memory'])
+
+/** How long a server that does not answer may hold up the next attempt. */
+const ASK_TIMEOUT_MS = 3_000
+
+/**
+ * Whether the server ended this session because converting it is more than the machine can do. Unknown is no: a
+ * server that is away, or that has no reason to give, is what reopening is for.
+ */
+export async function isBeyondTheServer(sessionId: string | null): Promise<boolean> {
+  if (!sessionId) return false
+  const code = await playbackApi
+    .session(sessionId, AbortSignal.timeout(ASK_TIMEOUT_MS))
+    .then((detail) => detail.session.failure?.code)
+    .catch(() => undefined)
+  return code !== undefined && BEYOND_THE_SERVER.has(code)
 }
 
 /**

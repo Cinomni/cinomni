@@ -14,7 +14,7 @@ import { detectCapability } from './capability'
 import { EndOfPlayback } from './EndOfPlayback'
 import { OwnStreams } from './OwnStreams'
 import { readQuality, writeQuality } from './qualityMemory'
-import { isTransientFailure, maxReconnectAttempts, reconnectDelay } from './reconnect'
+import { isBeyondTheServer, isTransientFailure, maxReconnectAttempts, reconnectDelay, reconnectPolicy } from './reconnect'
 import { audioLabel } from './trackLabels'
 import { useTitleInfo } from './useTitleInfo'
 import { VideoStage } from './VideoStage'
@@ -147,9 +147,22 @@ function PlayerSession({ assetId }: { assetId: string }) {
     setRequest((current) => ({ preferences, automatic, nonce: current.nonce + 1 }))
   }, [])
 
+  // Playing is not yet being back: a stream that starts well and dies again each time has to run out of
+  // attempts too, so they are only counted from the start once it has carried on for a while.
+  const steady = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(steady.current), [])
+  const playing = () => {
+    setReconnect(null)
+    window.clearTimeout(steady.current)
+    steady.current = window.setTimeout(() => {
+      attempts.current = 0
+    }, reconnectPolicy.steadyMs)
+  }
+
   // The stream dropped. Open the session again in a moment, at the same place with the same tracks, as
   // many times as the bound allows; past it the viewer gets the failure screen and a Retry.
   const dropped = useCallback((resume: PlaybackPreferences, askedFor = false) => {
+    window.clearTimeout(steady.current)
     lastResume.current = resume
     attempts.current += 1
     if (attempts.current > maxReconnectAttempts()) {
@@ -162,22 +175,36 @@ function PlayerSession({ assetId }: { assetId: string }) {
 
   const attempt = reconnect?.waiting ? reconnect.attempt : null
   const askedFor = reconnect?.askedFor ?? false
+  const tryNow = useRef<() => void>(() => undefined)
   useEffect(() => {
     if (attempt === null) return
     let done = false
-    const go = () => {
+    const go = (isAsked: boolean) => {
       if (done) return
       done = true
-      setReconnect({ attempt, waiting: false, askedFor })
-      reopen(lastResume.current, !askedFor)
+      setReconnect({ attempt, waiting: false, askedFor: isAsked })
+      reopen(lastResume.current, !isAsked)
     }
-    const timer = window.setTimeout(go, askedFor && attempt === 1 ? 0 : reconnectDelay(attempt))
+    // By itself, only while it can help: a conversion this server cannot keep up would end the same way again.
+    const goByItself = async () => {
+      if (!askedFor && (await isBeyondTheServer(lastSession.current))) {
+        if (done) return
+        done = true
+        setReconnect(null)
+        setStreamFailed(true)
+        return
+      }
+      go(askedFor)
+    }
+    const next = () => void goByItself()
+    tryNow.current = () => go(true)
+    const timer = window.setTimeout(next, askedFor && attempt === 1 ? 0 : reconnectDelay(attempt))
     // The network coming back is the moment to try, not the end of the wait.
-    window.addEventListener('online', go)
+    window.addEventListener('online', next)
     return () => {
       done = true
       window.clearTimeout(timer)
-      window.removeEventListener('online', go)
+      window.removeEventListener('online', next)
     }
   }, [attempt, askedFor, reopen])
 
@@ -262,10 +289,7 @@ function PlayerSession({ assetId }: { assetId: string }) {
           key={ticket.sessionId}
           ticket={ticket}
           onPlaybackError={dropped}
-          onPlaying={() => {
-            attempts.current = 0
-            setReconnect(null)
-          }}
+          onPlaying={playing}
           onRestart={(preferences) => reopen(preferences)}
           onQualityChosen={(quality) => writeQuality(accountId, quality)}
           onPrevious={previous ? () => goTo(previous) : undefined}
@@ -302,7 +326,7 @@ function PlayerSession({ assetId }: { assetId: string }) {
             attempt={reconnect.attempt}
             backHref={backHref}
             backLabel={backLabel}
-            onTryNow={() => reopen(lastResume.current)}
+            onTryNow={() => tryNow.current()}
           />
         ) : isFetching ? (
           <LoadingBlock size="lg" label={request.nonce > 0 ? 'Switching the stream' : 'Starting playback'} />
