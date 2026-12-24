@@ -80,9 +80,9 @@ interface SettingFieldMeta {
  */
 const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
   'decision.evaluationRetention': { section: 'Decision', label: 'Evaluation retention' },
-  'retention.decision.interval': { section: 'Decision', label: 'Purge interval', hotReloadWarning: true },
+  'retention.decision.interval': { section: 'Decision', label: 'Evaluation purge interval', hotReloadWarning: true },
   'metadata.snapshotRetention': { section: 'Metadata', label: 'Snapshot retention' },
-  'retention.metadata.interval': { section: 'Metadata', label: 'Purge interval', hotReloadWarning: true },
+  'retention.metadata.interval': { section: 'Metadata', label: 'Snapshot purge interval', hotReloadWarning: true },
   // Empty is the shipped state: no region means no classification, not a guessed one.
   'downloads.stallTimeout': {
     section: 'Downloads',

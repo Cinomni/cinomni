@@ -25,7 +25,7 @@ parts, for example `Playback__Transcoding__MaxResolution=1080`.
 | Setting | Meaning |
 |---|---|
 | Evaluation retention | How long release evaluations (the reasons behind every decision) are kept. |
-| Purge interval | How often old evaluations are purged. Takes effect after a restart. |
+| Evaluation purge interval | How often old evaluations are purged. Takes effect after a restart. |
 
 ## Downloads
 
@@ -50,7 +50,7 @@ parts, for example `Playback__Transcoding__MaxResolution=1080`.
 | TheTVDB subscriber PIN | Only for a user-supported TheTVDB key. |
 | Classification region | Two-letter country code (`US`, `ES`, `DE`, `GB`) whose age ratings are read. Any other is refused. Empty reads none, and disables content ceilings. |
 | Snapshot retention | How long old metadata snapshots are kept. |
-| Purge interval | How often they are purged. Takes effect after a restart. |
+| Snapshot purge interval | How often they are purged. Takes effect after a restart. |
 
 A key set in `.env` wins over one entered here. Keys entered here need `CINOMNI_SECRET_KEY`.
 

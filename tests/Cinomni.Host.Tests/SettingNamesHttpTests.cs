@@ -83,6 +83,8 @@ public sealed class SettingNamesHttpTests : IAsyncLifetime
 
         Assert.Equal(settings, page.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(settings.Select(key => page[key]), settings.Select(Operations.SettingNames.Of));
+        // Outside its section of the page a name has to say by itself which setting it is.
+        Assert.Equal(settings.Count, page.Values.Distinct(StringComparer.Ordinal).Count());
     }
 
     /// <summary>A dotted key, a configuration path or an environment variable.</summary>
