@@ -56,8 +56,9 @@ have to press play again.
 
 The old file stays where it is, and the next scan lists it under **Console → Library folders**, when:
 
-- it is not certain that Cinomni put it there: you adopted it, placed it by hand or put another file under its
-  name;
+- it is not certain that Cinomni put it there: you adopted it, placed it by hand, wrote another file over it or
+  put another one under its name;
+- you moved it back out of the recycle folder. From then on it is a file you put there yourself;
 - it holds something that no other file does. A file with two episodes stays until both have been replaced;
 - you have said since that it is something else, or left it out;
 - it is not in the current library folder, or is reached through a link inside it; or
@@ -87,7 +88,7 @@ scan**). A file that is gone is marked as missing: its title is no longer offere
 progress. A video that was placed in the library folder by hand is listed for review and is never
 renamed or deleted by Cinomni. That includes one you put in the place of a file Cinomni imported, under the
 same name: its title plays it from the next scan on, and it is yours. An upgrade lands beside it instead of
-moving it to the recycle folder.
+moving it to the recycle folder. Once you delete it, its name is free for the next import.
 
 When a file with two episodes is replaced by a better file of only one of them, the other episode is not
 playable any more. It is not downloaded by itself either: use **Find releases** beside it.
@@ -99,12 +100,19 @@ this is **Console → Library folders** ([Adopt an existing library](adopt-an-ex
 ## Delete a title's files
 
 **Remove** on a title, with **Also delete the files from disk**, deletes the files Cinomni imported for it: the
-one that plays and any older copy that an upgrade left elsewhere in the library. What is in the recycle folder
-stays there. Three kinds of file are never deleted, even if they are at a path the title used:
+one that plays and any older copy that an upgrade left elsewhere in the library. It also deletes an imported file
+that you gave to the title under **Console → Library folders**, even if it is only an extra copy. What is in the
+recycle folder stays there. These files are never deleted, even if they are at a path the title used:
 
-- a file that you gave to another title since, or that another title was imported to;
-- a file you put there yourself;
+- a file that you gave to another title since, or that another title was imported to. It stays when that other
+  title is removed without its files, too;
+- a file you left out;
+- a file you put there yourself, wrote over an imported one or moved back out of the recycle folder;
 - a file in a folder you [adopted](adopt-an-existing-library.md).
+
+Keeping one of these is not an error: the deletion counts as done, and the server's log names the file and the
+reason. If you renamed or moved an imported file by hand and no scan has passed since, Cinomni does not find it and
+it stays: choose **Scan now** before you remove the title, or delete it yourself.
 
 Cinomni looks at each file again at the moment it deletes it, so this also holds when the deletion had to wait.
 It waits while the disk is not mounted, is read-only or cannot be written to: it is tried again for some hours and
@@ -128,6 +136,10 @@ Cinomni scans the library after the start, unless you paused its scan; then choo
 finds in the same place inside the new folder keeps its title, its subtitles and everybody's progress, and plays
 from there. Until the scan has passed over a file, it cannot be played. If you copied the folder and left the old
 one in place, Cinomni goes on playing the old files until they are gone.
+
+A title you remove with its files after the move loses them from the new folder, older copies included, whether a
+scan has been there or not. Files that are still in the old folder are not deleted: when you have adopted that folder
+they are yours, and otherwise the deletion ends under **Console → System → Needs attention**.
 
 ### A library that overlaps an adopted folder
 
