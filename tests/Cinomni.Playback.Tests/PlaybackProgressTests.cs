@@ -87,4 +87,86 @@ public sealed class PlaybackProgressTests
         Assert.Equal(2, progress.AudioStreamIndex);
         Assert.Equal(3, progress.SubtitleStreamIndex);
     }
+
+    [Fact]
+    public void Watching_a_finished_title_again_and_leaving_it_in_the_middle_makes_it_resumable_and_keeps_the_count()
+    {
+        var progress = New();
+        progress.Record(950, Duration, 1, null, Now);
+        progress.CountPlay(Now);
+
+        progress.Record(400, Duration, 1, null, Now.AddDays(1));
+
+        Assert.False(progress.Played);
+        Assert.True(progress.Resumable);
+        Assert.Equal(400, progress.PositionTicks);
+        Assert.Equal(1, progress.PlayCount);
+        Assert.Equal(Now, progress.FinishedAt);
+    }
+
+    [Fact]
+    public void The_opening_of_another_watch_does_not_unfinish_a_finished_title()
+    {
+        var progress = New();
+        progress.Record(950, Duration, 1, null, Now);
+        progress.CountPlay(Now);
+
+        progress.Record(20, Duration, 1, null, Now.AddDays(1)); // 2%: under the floor
+
+        Assert.True(progress.Played);
+        Assert.Equal(950, progress.PositionTicks);
+    }
+
+    [Fact]
+    public void A_report_without_a_runtime_never_changes_whether_a_title_is_finished()
+    {
+        var progress = New();
+        progress.CountPlay(Now);
+
+        progress.Record(5_000_000, 0, 1, null, Now);
+
+        Assert.True(progress.Played);
+    }
+
+    [Theory]
+    [InlineData(false, 0, 0, false)]
+    [InlineData(false, 400, 1000, true)]
+    [InlineData(true, 400, 1000, false)]
+    [InlineData(false, 100_000_000, 0, false)] // 10 s with no runtime: not worth resuming
+    [InlineData(false, 400_000_000, 0, true)] // 40 s with no runtime
+    public void Resumable_is_decided_here(bool played, long position, long duration, bool expected) =>
+        Assert.Equal(expected, PlaybackProgress.IsResumable(played, position, duration));
+
+    [Fact]
+    public void Marking_watched_twice_changes_nothing_the_second_time_and_unwatched_keeps_the_count()
+    {
+        var progress = New();
+        progress.Record(400, Duration, 1, null, Now);
+
+        progress.SetPlayed(true, Now.AddMinutes(1));
+        progress.SetPlayed(true, Now.AddMinutes(2));
+        progress.SetPlayed(false, Now.AddMinutes(3));
+
+        Assert.False(progress.Played);
+        Assert.Equal(0, progress.PositionTicks);
+        Assert.Equal(1, progress.PlayCount);
+        Assert.Equal(Now.AddMinutes(1), progress.FinishedAt);
+    }
+
+    [Fact]
+    public void A_report_from_an_older_session_is_stale_only_while_the_newer_one_is_writing()
+    {
+        var progress = New();
+        var newer = Guid.NewGuid();
+        var newerStart = Now;
+        progress.Record(500, Duration, 1, null, Now, newer, newerStart, sequence: 3);
+
+        Assert.True(progress.IsStale(Guid.NewGuid(), Now.AddMinutes(-5), null, Now.AddSeconds(30)));
+        Assert.False(progress.IsStale(Guid.NewGuid(), Now.AddMinutes(-5), null, Now.AddMinutes(3)));
+        Assert.False(progress.IsStale(Guid.NewGuid(), Now.AddSeconds(5), null, Now.AddSeconds(30))); // a newer session
+        Assert.True(progress.IsStale(newer, newerStart, 3, Now.AddSeconds(5))); // repeat
+        Assert.True(progress.IsStale(newer, newerStart, 2, Now.AddSeconds(5))); // overtaken
+        Assert.False(progress.IsStale(newer, newerStart, 4, Now.AddSeconds(5)));
+        Assert.False(progress.IsStale(newer, newerStart, null, Now.AddSeconds(5))); // no counter: arrival order
+    }
 }
