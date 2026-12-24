@@ -13,6 +13,9 @@ internal static partial class QueryPass
 {
     private const string CountDatabase = "cinomni_perf_count";
 
+    private static readonly TimeSpan LogQuiet = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan LongestLogWait = TimeSpan.FromSeconds(10);
+
     public static async Task<JsonObject> RunAsync(
         Options options, string hostDll, HostSettings main, string seedDb, string outFolder, int port, Manifest manifest)
     {
@@ -100,10 +103,10 @@ internal static partial class QueryPass
 
     private static async Task<JsonObject> CountAsync(string logPath, string name, Func<Task<Sample>> call)
     {
-        await Task.Delay(300);
+        await WaitForTheLogAsync(logPath);
         var from = new FileInfo(logPath).Length;
         var sample = await call();
-        await Task.Delay(500);
+        await WaitForTheLogAsync(logPath);
         var text = ReadFrom(logPath, from);
 
         var commands = new List<(string Path, string Request, double Ms)>();
@@ -141,6 +144,22 @@ internal static partial class QueryPass
         };
         Console.WriteLine($"    {name,-44} {commands.Count,4} commands, {commands.Sum(c => c.Ms),7:F0} ms in the database, status {sample.Status}");
         return result;
+    }
+
+    /// <summary>
+    /// The Host writes its log behind the work it describes, and further behind on a busy machine: what a request did is
+    /// there once the file has stopped growing.
+    /// </summary>
+    private static async Task WaitForTheLogAsync(string logPath)
+    {
+        var until = DateTimeOffset.UtcNow + LongestLogWait;
+        long seen;
+        do
+        {
+            seen = new FileInfo(logPath).Length;
+            await Task.Delay(LogQuiet);
+        }
+        while (new FileInfo(logPath).Length != seen && DateTimeOffset.UtcNow < until);
     }
 
     private static string ReadFrom(string path, long offset)

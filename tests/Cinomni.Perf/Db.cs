@@ -41,6 +41,7 @@ internal sealed class Db(string database)
         }
 
         await using var create = new NpgsqlCommand($"CREATE DATABASE \"{target}\" TEMPLATE \"{template}\"", admin);
+        create.CommandTimeout = 300;
         await create.ExecuteNonQueryAsync();
     }
 
