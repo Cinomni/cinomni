@@ -22,10 +22,11 @@ async function expectToPlayFromTheStart(page: Page): Promise<void> {
   await expect
     .poll(
       () =>
-        video.evaluate((v: HTMLVideoElement & { webkitAudioDecodedByteCount?: number }) => ({
+        video.evaluate((v: HTMLVideoElement & { webkitAudioDecodedByteCount?: number; mozHasAudio?: boolean }) => ({
           playing: v.readyState >= 2 && v.currentTime > 0,
           picture: v.videoWidth > 0,
-          sound: (v.webkitAudioDecodedByteCount ?? 0) > 0,
+          // Firefox counts no bytes: it says whether the stream it is playing has sound at all.
+          sound: (v.webkitAudioDecodedByteCount ?? 0) > 0 || v.mozHasAudio === true,
         })),
       { message: 'a first frame with its sound', timeout: 45_000 },
     )
