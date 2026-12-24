@@ -1,7 +1,7 @@
 import { Api, control } from '../support/api'
 import { restartHost, scalar } from '../support/env'
 import { expect, test } from '../support/fixtures'
-import { createMember, ensureMovie } from '../support/world'
+import { createMember, ensureMovie, removeTitle } from '../support/world'
 
 // T20 (the part a browser host can show): a populated installation, backed up, then booted twice.
 // Expected: settings, progress, accounts, assets and transfer state are the same after the second boot.
@@ -35,6 +35,8 @@ const snapshot = () => ({
 })
 
 test('T20 a populated installation, backed up first, comes back from two further boots with the same accounts, assets, progress and transfers', async ({ admin }) => {
+  // Fetched here and now: the engine has let go of what earlier journeys brought once its seeding was over.
+  await removeTitle(admin, 'Glass Meridian')
   const { asset } = await ensureMovie(admin, 'Glass Meridian', 2021, '90002', 'glass-1080')
   const viewer = await createMember(admin, 't20')
   // A saved position for the viewer, made the way the player makes it.

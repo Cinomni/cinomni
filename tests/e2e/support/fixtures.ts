@@ -1,5 +1,5 @@
 import { test as base, expect, type Browser, type BrowserContext, type Page, type TestInfo } from '@playwright/test'
-import { Api } from './api'
+import { Api, control } from './api'
 import { baseURL } from './env'
 
 const TOKEN_KEY = 'cinomni.session.token'
@@ -68,6 +68,8 @@ export const test = base.extend<Fixtures & { consoleWatch: void }>({
       watch(page, errorsOf(testInfo))
       await use()
       await leave(page, testInfo)
+      // One that stopped half way may have left the engine standing still, and those after it need it to move.
+      if (testInfo.status !== testInfo.expectedStatus) await control('POST', '/engine/hold', { hold: false }).catch(() => undefined)
       const allowed = allowedBy(testInfo)
       const unexpected = errorsOf(testInfo).filter((entry) => !allowed.some((pattern) => pattern.test(entry)))
       expect(unexpected, 'console errors during the journey').toEqual([])
