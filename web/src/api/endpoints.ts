@@ -56,6 +56,8 @@ import type {
   DownloadTaskDetail,
   DownloadTaskSummary,
   TunnelEgressStatus,
+  WaitingDownload,
+  RematchFile,
   Episode,
   IndexerSummary,
   CatalogSource,
@@ -455,12 +457,15 @@ export const downloadsApi = {
   get: (id: string) => api.get<DownloadTaskDetail>(`/api/downloads/${id}`),
   pause: (id: string) => api.post<void>(`/api/downloads/${id}/pause`),
   // `force` is the override the PauseAndAlert policy allows and Block refuses. Without it, resuming a
-  // network-held download answers 409 `downloads.network_held` — a refusal with a reason, not a fault.
+  // network-held download answers 409 `downloads.network_held` — a refusal with a reason, not a fault. One
+  // held by the disk answers 409 `downloads.storage_low` or `downloads.storage_unavailable`, forced or not.
   resume: (id: string, force = false) =>
     api.post<void>(`/api/downloads/${id}/resume${force ? '?force=true' : ''}`),
   remove: (id: string, deleteFiles = false) =>
     api.post<void>(`/api/downloads/${id}/remove?deleteFiles=${deleteFiles}`),
   tunnel: () => api.get<TunnelEgressStatus>('/api/downloads/tunnel'),
+  /** The releases that were chosen and are not a download yet, with what each waits for. */
+  waiting: () => api.get<WaitingDownload[]>('/api/downloads/waiting'),
   setPriorities: (id: string, body: SetDownloadPrioritiesRequest) =>
     api.put<void>(`/api/downloads/${id}/priorities`, body),
 }
@@ -478,6 +483,13 @@ export const acquisitionApi = {
 export const importsApi = {
   list: () => api.get<ImportJobSummary[]>('/api/imports/'),
   get: (id: string) => api.get<ImportJobDetail>(`/api/imports/${id}`),
+  // The three answer 202: the import runs on the queue and its progress is read back from the job.
+  /** Try again now, whether it was waiting or had ended, and even if its goal has moved on. */
+  retry: (id: string) => api.post<void>(`/api/imports/${id}/retry`),
+  /** Say what some of its files are and import them as that. The files not named keep what was made of them. */
+  rematch: (id: string, files: RematchFile[]) => api.post<void>(`/api/imports/${id}/rematch`, { files }),
+  /** Give the import up. Its files, when they go too, are deleted once nothing has to be seeded from them. */
+  discard: (id: string, deleteFiles: boolean) => api.post<void>(`/api/imports/${id}/discard`, { deleteFiles }),
   /** A dry run: what a repair pass would move, computed without touching a single file. */
   pathRepairPreview: () => api.get<PathRepairReport>('/api/imports/path-repair'),
   /** Queues the pass as a recoverable command and answers 202 with a receipt, not a result. */

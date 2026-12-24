@@ -929,6 +929,20 @@ export interface WorkWatchState {
   durationTicks: number
 }
 
+// --- Failures -----------------------------------------------------------------------------------
+/**
+ * Whose fault a failure is, which is what decides what happens next. `Release`: another one is looked
+ * for. `Environment` (a disk, a mount, the engine, the network) and `Provider` (an indexer): the same
+ * thing is tried again later. `Manual`: a person stopped it.
+ */
+export type FailureClass = 'Release' | 'Environment' | 'Provider' | 'Manual'
+/** `code` is a stable name such as `downloads.stalled`; null for a failure recorded before codes existed. */
+export interface Failure {
+  reason: string
+  class: FailureClass
+  code: string | null
+}
+
 // --- Downloads ----------------------------------------------------------------------------------
 export type DownloadState =
   | 'Queued'
@@ -963,6 +977,33 @@ export interface DownloadTaskSummary {
    * same torrent (a season pack). It is how Activity puts a transfer under the title it serves.
    */
   intentIds: string[]
+  /** Paused because the staging disk is full or away. It goes on by itself; can be true with `networkHeld`. */
+  storageHeld?: boolean
+  /** What holds it: `downloads.storage_low`, `downloads.storage_unavailable` or `downloads.network_held`. */
+  holdCode?: string | null
+  heldSince?: string | null
+  /** Since when a transfer that should be moving has not; null while it moves or waits for something else. */
+  stalledSince?: string | null
+  /** When a stalled transfer is given up if it does not move before. Null with `stalledSince`. */
+  givesUpAt?: string | null
+  /** Why it failed; null for any task that has not. */
+  failure?: Failure | null
+  /** Its import was discarded with its files: they go as soon as nothing is owed to the swarm. */
+  deletesFilesAfterSeeding?: boolean
+}
+/**
+ * A release that was chosen and is not a download yet: the engine, the indexer, the tunnel or the disk
+ * is in the way. There is no task to pause or remove, and it is tried again by itself.
+ */
+export interface WaitingDownload {
+  attemptId: string
+  intentId: string
+  workId: string
+  failure: Failure
+  since: string
+  tries: number
+  /** Null when the next try depends on how often it was already tried. */
+  nextTryAt: string | null
 }
 export interface DownloadFile {
   index: number
@@ -1030,6 +1071,18 @@ export interface AcquisitionIntentSummary {
   attemptCount: number
   maxAttempts: number
   selectedReleaseGuid: string | null
+  /** The last thing that went wrong, kept until the goal is met. Null when nothing did. */
+  lastFailure?: GoalFailure | null
+  nextAction?: GoalAction
+  /** When `nextAction` is due; null when it comes with the next regular search or with whoever is working on it. */
+  nextActionAt?: string | null
+  /** How many times in a row it failed for reasons outside the release. They spend no attempt. */
+  outsideFailures?: number
+}
+/** What a goal does next by itself. `None`: it has its content, it gave up, or its title was removed. */
+export type GoalAction = 'None' | 'Search' | 'WaitForDownload' | 'WaitForImport'
+export interface GoalFailure extends Failure {
+  at: string
 }
 
 // --- Decision -----------------------------------------------------------------------------------
@@ -1453,6 +1506,8 @@ export type ImportJobState =
   | 'Rejected'
   | 'Unmatched'
 export type ImportFileMatchState = 'Planned' | 'Operated' | 'Probed' | 'Registered' | 'Failed' | 'Unresolved'
+/** What an administrator can do about an import now. */
+export type ImportAction = 'Retry' | 'Rematch' | 'Discard'
 export type ImportOperationType = 'Hardlink' | 'Copy' | 'Move' | 'Rename' | 'Recycle' | 'Unknown'
 export type ImportOperationState = 'Planned' | 'Executing' | 'Verified' | 'RolledBack' | 'Failed'
 export type ImportMediaStreamKind = 'Video' | 'Audio' | 'Subtitle'
@@ -1470,8 +1525,24 @@ export interface ImportJobSummary {
   sourcePath: string
   targetPath: string | null
   assetId: string | null
+  /** Why it ended without landing everything, or what it waits for while `nextAttemptAt` is set. */
   reason: string | null
   fileCount: number
+  /** The stable name of `reason`, such as `import.storage_low`. Null when there is none, or on an old job. */
+  reasonCode: string | null
+  failureClass: FailureClass | null
+  /** Since when it waits for something outside it. Null while it does not. */
+  waitingSince: string | null
+  /** When it is tried again by itself. Null when it is not going to be. */
+  nextAttemptAt: string | null
+  /** How many times in a row it has been put off. */
+  deferrals: number
+  attemptId: string
+  workId: string
+  createdAt: string
+  updatedAt: string
+  /** Empty when there is nothing to decide. */
+  actions: ImportAction[]
 }
 export interface ImportFileMatch {
   seq: number
@@ -1484,6 +1555,14 @@ export interface ImportFileMatch {
   episodeNumbers: number[]
   state: ImportFileMatchState
   reason: string | null
+  reasonCode: string | null
+  /** Set when the same content was in the library already, and nothing was landed for this file. */
+  duplicateOfAssetId: string | null
+}
+/** What one file of an import is: the title itself for a film, episodes of one season for a series. */
+export interface RematchFile {
+  seq: number
+  unitIds: string[]
 }
 export interface ImportMediaStream {
   index: number
@@ -1576,6 +1655,9 @@ export interface AcquisitionAttempt {
   startedAt: string
   closedAt: string | null
   failureReason: string | null
+  /** Null while it has not failed, and for one that failed before this was recorded. */
+  failureClass?: FailureClass | null
+  failureCode?: string | null
   /** Null for an attempt opened before this was recorded. */
   release: AttemptRelease | null
 }
