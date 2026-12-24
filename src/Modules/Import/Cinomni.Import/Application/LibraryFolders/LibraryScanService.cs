@@ -91,6 +91,9 @@ public sealed class LibraryScanService(ImportDbContext dbContext, LibraryWorkSig
             : LibraryFolderErrors.ScanNotFound);
     }
 
+    /// <summary>How long a failed scan holds back the next scheduled one, however long the interval is.</summary>
+    public static readonly TimeSpan FailedRetryAfter = TimeSpan.FromMinutes(15);
+
     /// <summary>
     /// Queues a scan for every enabled folder whose last one is older than <paramref name="interval"/>.
     /// Returns how many were queued; a folder with one under way is left to it.
@@ -102,11 +105,15 @@ public sealed class LibraryScanService(ImportDbContext dbContext, LibraryWorkSig
             return 0;
         }
 
-        var since = clock.GetUtcNow() - interval;
+        var now = clock.GetUtcNow();
+        var since = now - interval;
+        // A scan that failed (a disk not mounted yet, say) proves nothing, so it only holds the next one back briefly.
+        var retrySince = now - (interval < FailedRetryAfter ? interval : FailedRetryAfter);
         var due = await dbContext.LibraryRoots.AsNoTracking()
             .Where(root => root.Enabled && root.RemovalRequestedAt == null)
             .Where(root => !dbContext.LibraryScans.Any(scan => scan.RootId == root.Id
-                && (scan.CreatedAt > since || scan.State == LibraryScanState.Queued || scan.State == LibraryScanState.Running)))
+                && ((scan.State == LibraryScanState.Failed ? scan.CreatedAt > retrySince : scan.CreatedAt > since)
+                    || scan.State == LibraryScanState.Queued || scan.State == LibraryScanState.Running)))
             .Select(root => root.Id)
             .ToListAsync(cancellationToken);
 

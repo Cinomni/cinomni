@@ -163,7 +163,8 @@ under the rules in *Versioning* below.
   upgrade. A file that was deleted by hand is then shown as missing instead of failing when somebody plays
   it, and a video that was put there by hand is listed for review. Nothing on the disk is moved, renamed or
   deleted by it. *Library folder scan* (Console → Settings → Import, `Import:LibraryFolders:ScanInterval`)
-  changes how often it runs, and zero turns it off.
+  changes how often it runs, and zero turns it off. A scan that could not run because the folder was not
+  there yet (a disk that was not mounted at boot) is tried again within fifteen minutes.
 - Import adds three tables (`import.library_roots`, `import.library_scans`, `import.library_files`) and
   Library adds columns to its assets and versions. The migrations run on the first start; every file
   already in the library is recorded as imported by Cinomni, which is what it was.

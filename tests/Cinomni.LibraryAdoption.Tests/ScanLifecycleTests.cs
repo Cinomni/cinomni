@@ -190,6 +190,26 @@ public sealed class ScanLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_periodic_scan_that_found_the_disk_missing_is_tried_again_soon_after_it_is_back()
+    {
+        var unplugged = _lab.PathOf("unplugged");
+        Directory.Move(_lab.Media.Root, unplugged);
+        await ScheduleAsync();
+        Assert.Equal((LibraryScanState.Failed, LibraryReasons.RootUnavailable), Pair(await LatestAsync(_folder)));
+
+        Directory.Move(unplugged, _lab.Media.Root);
+        var failed = await LatestAsync(_folder);
+        await ScheduleAsync();
+        Assert.Equal(failed!.Id, (await LatestAsync(_folder))!.Id);
+
+        _lab.Clock.Advance(LibraryScanService.FailedRetryAfter + TimeSpan.FromMinutes(1));
+        await ScheduleAsync();
+        var retried = await LatestAsync(_folder);
+        Assert.NotEqual(failed.Id, retried!.Id);
+        Assert.Equal((LibraryScanState.Completed, Films), (retried.State, retried.Seen));
+    }
+
+    [Fact]
     public async Task A_periodic_scan_does_not_overlap_one_that_is_running()
     {
         var id = await _lab.RequestScanAsync(_folder);
@@ -223,6 +243,8 @@ public sealed class ScanLifecycleTests : IAsyncLifetime
 
     private Task<IReadOnlyList<LibraryScan>> ScansAsync(Guid folder) =>
         _lab.WithAsync<LibraryFolderQuery, IReadOnlyList<LibraryScan>>(query => query.ListScansAsync(folder));
+
+    private static (LibraryScanState State, string? Reason) Pair(LibraryScan? scan) => (scan!.State, scan.Reason);
 
     private async Task<LibraryScan?> LatestAsync(Guid folder) => (await ScansAsync(folder)).FirstOrDefault();
 }
