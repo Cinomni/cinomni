@@ -125,10 +125,15 @@ public sealed record MonitoredTargetSummary(
 /// season's missing (or, when none is missing, all of its) episode ids for a season pack.
 /// </param>
 /// <param name="Label">A human-readable name for what is being searched ("Season 2", "S02E05").</param>
+/// <param name="IsMonitored">
+/// Whether the target, or for a season any of its episodes, is monitored: only then does Acquisition have,
+/// or is about to have, a goal that can take what the search finds.
+/// </param>
 public sealed record TargetSearchPlan(
     MonitoredTargetId TargetId,
     WorkId WorkId,
     TargetKind Kind,
     SearchCriterion Criterion,
     IReadOnlyList<Guid> UnitIds,
-    string Label);
+    string Label,
+    bool IsMonitored = true);

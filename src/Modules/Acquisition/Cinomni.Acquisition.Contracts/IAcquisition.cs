@@ -191,7 +191,8 @@ public interface IGoalChoice
     /// <param name="unitIds">The units the release covers, when it covers more than the target's own.</param>
     /// <returns>
     /// Success when the goal is ready to take the release; otherwise
-    /// <see cref="AcquisitionErrors.CannotTakeRelease"/> with the reason in the message.
+    /// <see cref="AcquisitionErrors.CannotTakeRelease"/> with the reason in the message, or
+    /// <see cref="AcquisitionErrors.NoGoal"/> when there is none.
     /// </returns>
     Task<Result> ClearTheWayAsync(
         Guid targetId, IReadOnlyList<Guid>? unitIds = null, CancellationToken cancellationToken = default);

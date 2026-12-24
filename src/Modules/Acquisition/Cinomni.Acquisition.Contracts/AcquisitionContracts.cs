@@ -15,6 +15,12 @@ public static class AcquisitionErrors
 
     /// <summary>The goal cannot take a release chosen by hand right now; the message says why.</summary>
     public const string CannotTakeRelease = "acquisition.cannot_take_release";
+
+    /// <summary>
+    /// Nothing is after this content, or not yet: the goal of a title just added is made in the background.
+    /// Whoever asked knows which of the two it is.
+    /// </summary>
+    public const string NoGoal = "acquisition.no_goal";
 }
 
 /// <summary>

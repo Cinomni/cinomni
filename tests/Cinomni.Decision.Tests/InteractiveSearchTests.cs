@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Cinomni.Acquisition.Contracts;
 using Cinomni.Catalog.Contracts;
 using Cinomni.Decision.Contracts;
 using Cinomni.Decision.Persistence;
@@ -7,6 +8,7 @@ using Cinomni.Discovery.Indexers;
 using Cinomni.Discovery.Persistence;
 using Cinomni.Kernel.Identifiers;
 using Cinomni.Kernel.Messaging;
+using Cinomni.Kernel.Results;
 using Cinomni.Monitoring.Contracts;
 using Cinomni.Operations.Messaging;
 using Cinomni.Search.Contracts;
@@ -27,6 +29,8 @@ public sealed class InteractiveSearchTests : IAsyncLifetime
 
     private readonly EventSink _sink = new();
     private readonly FakeIndexer _indexer = new();
+    private readonly FakeSearchPlans _plans = new();
+    private readonly FakeGoals _goals = new();
     private ServiceProvider _provider = null!;
 
     public async Task InitializeAsync()
@@ -35,7 +39,8 @@ public sealed class InteractiveSearchTests : IAsyncLifetime
         {
             services.AddSingleton(_sink);
             services.AddSingleton<IIndexerClient>(_indexer);
-            services.AddSingleton<ITargetSearchPlans>(new FakeSearchPlans());
+            services.AddSingleton<ITargetSearchPlans>(_plans);
+            services.AddSingleton<IGoalChoice>(_goals);
             services.AddScoped<IEventHandler<ReleaseSelected>, SelectionSink>();
             services.AddScoped<IEventHandler<NoAcceptableRelease>, NoAcceptableSink>();
         });
@@ -156,6 +161,39 @@ public sealed class InteractiveSearchTests : IAsyncLifetime
         Assert.Single(stored.Reasons, r => r.Rule == "ManualOverride");
     }
 
+    /// <summary>
+    /// A title just added has its goal made in the background, a moment later. The choice was asked for after
+    /// it, so it arrives after it: refusing it meant refusing whoever was quicker than the server.
+    /// </summary>
+    [Fact]
+    public async Task A_release_chosen_before_the_goal_exists_is_handed_over()
+    {
+        _indexer.Returns(("g1", "The.Matrix.1999.1080p.BluRay.x264-GRP"));
+        var candidate = Assert.Single((await SearchAsync()).Candidates);
+        _goals.Answer = Result.Failure(new Error(AcquisitionErrors.NoGoal, "Nothing is waiting."));
+
+        Assert.True((await GrabAsync(candidate.EvaluationId.Value)).IsSuccess);
+
+        await DrainOutboxAsync();
+        Assert.Equal("g1", Assert.Single(_sink.Selected).ReleaseGuid);
+    }
+
+    [Fact]
+    public async Task A_release_for_a_title_nobody_monitors_is_refused_saying_what_to_do()
+    {
+        _indexer.Returns(("g1", "The.Matrix.1999.1080p.BluRay.x264-GRP"));
+        var candidate = Assert.Single((await SearchAsync()).Candidates);
+        _goals.Answer = Result.Failure(new Error(AcquisitionErrors.NoGoal, "Nothing is waiting."));
+        _plans.IsMonitored = false;
+
+        var grab = await GrabAsync(candidate.EvaluationId.Value);
+
+        Assert.Equal(AcquisitionErrors.CannotTakeRelease, grab.Error.Code);
+        Assert.Contains("Monitor it", grab.Error.Message, StringComparison.Ordinal);
+        await DrainOutboxAsync();
+        Assert.Empty(_sink.Selected);
+    }
+
     [Fact]
     public async Task Grabbing_an_unknown_evaluation_fails_rather_than_inventing_a_download()
     {
@@ -257,6 +295,8 @@ public sealed class InteractiveSearchTests : IAsyncLifetime
     {
         public static readonly Guid UnknownTargetId = Uuid7.New();
 
+        public bool IsMonitored { get; set; } = true;
+
         public Task<TargetSearchPlan?> ResolveAsync(
             MonitoredTargetId targetId,
             CancellationToken cancellationToken = default) =>
@@ -267,8 +307,19 @@ public sealed class InteractiveSearchTests : IAsyncLifetime
                     TargetKind.Movie,
                     new SearchCriterion("The Matrix", 1999, null, null, "Movie"),
                     [WorkId],
-                    "Movie")
+                    "Movie",
+                    IsMonitored)
                 : null);
+    }
+
+    /// <summary>Stands in for Acquisition: what the goal says about taking a release.</summary>
+    private sealed class FakeGoals : IGoalChoice
+    {
+        public Result Answer { get; set; } = Result.Success();
+
+        public Task<Result> ClearTheWayAsync(
+            Guid targetId, IReadOnlyList<Guid>? unitIds = null, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Answer);
     }
 
     private sealed class EventSink

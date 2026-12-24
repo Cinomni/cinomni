@@ -129,7 +129,7 @@ public sealed class AcquisitionService(
         if (intent is null)
         {
             return Result.Failure(new Error(
-                AcquisitionErrors.CannotTakeRelease, "Nothing is waiting for this title, so there is no goal to give it to."));
+                AcquisitionErrors.NoGoal, "Nothing is waiting for this title, so there is no goal to give it to."));
         }
 
         var now = clock.GetUtcNow();

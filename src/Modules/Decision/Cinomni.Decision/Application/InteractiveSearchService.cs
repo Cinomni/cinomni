@@ -127,9 +127,19 @@ public sealed class InteractiveSearchService(
         // A goal busy with another attempt lets it go and an exhausted one is reopened, or the person is told
         // why it cannot take this release. Said now: handed over blind, the choice would vanish in a log line.
         var clear = await goalChoice.ClearTheWayAsync(targetId, unitIds.Count > 0 ? unitIds : null, cancellationToken);
-        if (clear.IsFailure)
+        if (clear.IsFailure && clear.Error.Code != AcquisitionErrors.NoGoal)
         {
             return Result<ManualSelection>.Failure(clear.Error);
+        }
+
+        // The goal of a title that has just been added or monitored is on its way, and was asked for before
+        // this choice, so it is there by the time the choice arrives. One that is not monitored never gets one.
+        if (clear.IsFailure
+            && await searchPlans.ResolveAsync(new MonitoredTargetId(targetId), cancellationToken) is not { IsMonitored: true })
+        {
+            return Result<ManualSelection>.Failure(new Error(
+                AcquisitionErrors.CannotTakeRelease,
+                "This title is not monitored, so nothing would take the release. Monitor it, then choose the release again."));
         }
 
         var blockedMeanwhile = false;

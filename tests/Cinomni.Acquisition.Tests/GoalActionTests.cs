@@ -130,7 +130,7 @@ public sealed class GoalActionTests : IAsyncLifetime
     public async Task A_goal_that_cannot_take_a_release_says_why()
     {
         var unknown = await WithAsync<IGoalChoice, Result>(c => c.ClearTheWayAsync(Uuid7.New()));
-        Assert.Equal(AcquisitionErrors.CannotTakeRelease, unknown.Error.Code);
+        Assert.Equal(AcquisitionErrors.NoGoal, unknown.Error.Code);
 
         var workId = Uuid7.New();
         var targetId = Uuid7.New();
