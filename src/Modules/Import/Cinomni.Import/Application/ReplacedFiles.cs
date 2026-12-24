@@ -233,7 +233,10 @@ public sealed class ReplacedFiles(
             return "it is not the file that was imported any more";
         }
 
-        return await IsReplacedInFullAsync(file, cancellationToken) ? null : "nothing else plays all it holds";
+        // A file from before the library recorded what each one holds is not known to be replaced in full.
+        return file.UnitIds.Count > 0 && await holders.ArePlayedElsewhereAsync(file.FullPath, file.UnitIds, cancellationToken)
+            ? null
+            : "nothing else plays all it holds";
     }
 
     /// <summary>
@@ -257,28 +260,5 @@ public sealed class ReplacedFiles(
         return await dbContext.Matches.AsNoTracking().AnyAsync(
             match => match.State == ImportFileMatchState.Registered && match.Size == size && match.Hash == fingerprint,
             cancellationToken);
-    }
-
-    /// <summary>
-    /// Whether everything the file holds is played from other files that are on the disk at this moment. A
-    /// file from before the library recorded what each one holds is not known to be replaced in full.
-    /// </summary>
-    private async Task<bool> IsReplacedInFullAsync(TrackedMediaFile file, CancellationToken cancellationToken)
-    {
-        var playing = (await library.GetByUnitsAsync(file.UnitIds, cancellationToken))
-            .Where(asset => asset.State == MediaAssetState.Active)
-            .Select(asset => asset.Id.Value)
-            .ToList();
-        var played = new HashSet<Guid>();
-        foreach (var other in await library.FindFilesOfAssetsAsync(playing, cancellationToken))
-        {
-            if (fileSystem.FileExists(other.FullPath)
-                && !await fileSystem.HasSameContentAsync(file.FullPath, other.FullPath, cancellationToken))
-            {
-                played.UnionWith(other.UnitIds);
-            }
-        }
-
-        return file.UnitIds.Count > 0 && file.UnitIds.All(played.Contains);
     }
 }

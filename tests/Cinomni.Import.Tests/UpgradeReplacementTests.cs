@@ -201,16 +201,30 @@ public sealed class UpgradeReplacementTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_title_whose_plain_and_tagged_folders_both_belong_to_others_is_refused_without_touching_either()
+    public async Task A_title_whose_plain_and_tagged_folders_both_belong_to_others_lands_in_a_third_without_touching_either()
     {
-        var firstWork = Uuid7.New();
-        var squatter = Uuid7.New();
         var secondWork = Uuid7.New();
-        await ImportAsync(firstWork, FirstContent, FirstFile, size: 1000);
+        await ImportAsync(Uuid7.New(), FirstContent, FirstFile, size: 1000);
+        await SquatAsync($" [{LibraryOrganizer.OwnerTag(secondWork)}]");
 
-        // A release named exactly like the second title's tagged folder lands there first.
-        var tagged = $"Movie.2024.720p.WEB-DL.x264 [{LibraryOrganizer.OwnerTag(secondWork)}]";
-        await ImportAsync(squatter, "/data/staging/squat", $"/data/staging/squat/{tagged}.mkv", size: 3000);
+        await ImportAsync(secondWork, BetterContent, BetterFile, size: 4000);
+
+        var name = $"Movie.2024.720p.WEB-DL.x264 [{LibraryOrganizer.OwnerTag(secondWork)}-2]";
+        Assert.EndsWith(
+            Path.Combine(name, $"{name}.mkv"), _fileSystem.Linked[^1].To, StringComparison.Ordinal);
+        Assert.Empty(_fileSystem.Moved);
+    }
+
+    [Fact]
+    public async Task A_title_whose_every_folder_belongs_to_others_is_refused_without_touching_any()
+    {
+        var secondWork = Uuid7.New();
+        await ImportAsync(Uuid7.New(), FirstContent, FirstFile, size: 1000);
+        foreach (var tag in LibraryOrganizer.OwnerTags(secondWork))
+        {
+            await SquatAsync($" [{tag}]");
+        }
+
         var linkedBefore = _fileSystem.Linked.Count;
 
         var task = await ImportAsync(secondWork, BetterContent, BetterFile, size: 4000);
@@ -291,6 +305,10 @@ public sealed class UpgradeReplacementTests : IAsyncLifetime
         Assert.Empty(_fileSystem.Moved);
         Assert.DoesNotContain((await JobAsync(task)).Operations, o => o.Type == FileOperationType.Recycle);
     }
+
+    /// <summary>Another title's release that is named exactly like one of the second title's own folders.</summary>
+    private Task SquatAsync(string suffix) => ImportAsync(
+        Uuid7.New(), $"/data/staging/squat{suffix}", $"/data/staging/squat{suffix}/Movie.2024.720p.WEB-DL.x264{suffix}.mkv", size: 3000);
 
     /// <summary>Runs one whole import for a work and returns its download task id.</summary>
     private async Task<Guid> ImportAsync(Guid workId, string contentPath, string filePath, long size)

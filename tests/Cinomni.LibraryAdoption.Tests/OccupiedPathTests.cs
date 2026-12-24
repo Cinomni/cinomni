@@ -178,27 +178,120 @@ public sealed class OccupiedPathTests : IAsyncLifetime
         await _lab.AssertNothingWasDownloadedAsync();
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task The_only_file_with_an_episode_is_never_set_aside_for_one_of_its_name(int scans)
+    {
+        await _lab.FinishEpisodesAsync(_line, [_parts[0]], "Northern.Line.S01E01.720p.WEB.x264-OLD.mkv");
+        await CorrectAsync(First, 1, 2);
+        var before = await File.ReadAllTextAsync(_lab.Managed.PathOf(First));
+        await _lab.FinishEpisodesAsync(_line, [_parts[0]], "Northern.Line.S01E01.1080p.BluRay.x264-GRP.mkv");
+        await ScanAsync(scans);
+
+        await _lab.FinishEpisodesAsync(_line, [_parts[0]], "Northern.Line.S01E01.2160p.WEB.x265-NEW.mkv");
+
+        Assert.Equal(before, await File.ReadAllTextAsync(_lab.Managed.PathOf(First)));
+        var played = await _lab.PlayedForAsync(_parts[0]);
+        Assert.NotNull(played);
+        Assert.NotEqual(First, played);
+        // The second one of the first episode replaced its own, and nothing else moved.
+        Assert.EndsWith(Path.GetFileName(played), Assert.Single(_lab.SetAside()), StringComparison.Ordinal);
+        await _lab.AssertNothingWasDownloadedAsync();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task A_file_replaced_in_part_keeps_its_name_from_the_episode_it_is_named_after(int scans)
+    {
+        await _lab.FinishEpisodesAsync(_line, [_parts[0]], "Northern.Line.S01E01.720p.WEB.x264-OLD.mkv");
+        await CorrectAsync(First, 2, 3);
+        var before = await File.ReadAllTextAsync(_lab.Managed.PathOf(First));
+        await _lab.FinishEpisodesAsync(_line, [_parts[1]], "Northern.Line.S01E02.1080p.BluRay.x264-GRP.mkv");
+        await ScanAsync(scans);
+
+        await _lab.FinishEpisodesAsync(_line, [_parts[0]], "Northern.Line.S01E01.1080p.BluRay.x264-GRP.mkv");
+
+        Assert.Equal(before, await File.ReadAllTextAsync(_lab.Managed.PathOf(First)));
+        Assert.NotNull(await _lab.PlayedForAsync(_parts[0]));
+        Assert.NotNull(await _lab.PlayedForAsync(_parts[1]));
+        AssertNothingWasSetAside();
+        await _lab.AssertNothingWasDownloadedAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_file_somebody_left_out_or_said_is_another_episode_is_not_set_aside(bool isLeftOut)
+    {
+        await _lab.FinishEpisodesAsync(_line, [_parts[1]], "Northern.Line.S01E02.1080p.BluRay.x264-GRP.mkv");
+        await _lab.FinishEpisodesAsync(_line, [_parts[0]], "Northern.Line.S01E01.720p.WEB.x264-OLD.mkv");
+        await ScanAsync();
+        await _lab.ActAsync(
+            (actions, ids) => isLeftOut
+                ? actions.IgnoreAsync(ids)
+                : actions.AssignAsync(ids, new LibraryAssignment(LibraryFileKind.Series, WorkId: _line, Season: 1, Episodes: [2])),
+            First);
+        var before = await File.ReadAllTextAsync(_lab.Managed.PathOf(First));
+
+        await _lab.FinishEpisodesAsync(_line, [_parts[0]], "Northern.Line.S01E01.1080p.BluRay.x264-GRP.mkv");
+
+        Assert.Equal(before, await File.ReadAllTextAsync(_lab.Managed.PathOf(First)));
+        var played = await _lab.PlayedForAsync(_parts[0]);
+        Assert.NotNull(played);
+        Assert.NotEqual(First, played);
+        AssertNothingWasSetAside();
+        await _lab.AssertNothingWasDownloadedAsync();
+    }
+
     [Fact]
-    public async Task With_both_names_taken_the_import_is_refused_and_says_why()
+    public async Task With_both_names_taken_the_next_one_is_used()
     {
         await _lab.FinishEpisodesAsync(_line, [_parts[0]], "Northern.Line.S01E01.720p.WEB.x264-OLD.mkv");
         await CorrectAsync(First, 2);
         await _lab.FinishEpisodesAsync(_line, [_parts[0]], "Northern.Line.S01E01.1080p.WEB.x264-ANY.mkv");
-        await CorrectAsync((await _lab.PlayedForAsync(_parts[0]))!, 3);
+        var second = (await _lab.PlayedForAsync(_parts[0]))!;
+        await CorrectAsync(second, 3);
+
+        await _lab.FinishEpisodesAsync(_line, [_parts[0]], "Northern.Line.S01E01.2160p.WEB.x265-NEW.mkv");
+
+        var third = await _lab.PlayedForAsync(_parts[0]);
+        Assert.Equal($"Northern Line (2010) [{_line.ToString("N")[^8..]}-2]/Season 01/Northern Line - S01E01 - Part 1.mkv", third);
+        Assert.Equal((First, second), (await _lab.PlayedForAsync(_parts[1]), await _lab.PlayedForAsync(_parts[2])));
+        AssertNothingWasSetAside();
+
+        // And the one after that replaces it there.
+        await _lab.FinishEpisodesAsync(_line, [_parts[0]], "Northern.Line.S01E01.2160p.BluRay.x265-END.mkv");
+        Assert.Equal(third, await _lab.PlayedForAsync(_parts[0]));
+        Assert.Single(_lab.SetAside());
+        await _lab.AssertCatalogueAgreesWithLibraryAsync();
+        await _lab.AssertNothingWasDownloadedAsync();
+    }
+
+    [Fact]
+    public async Task With_every_name_taken_the_import_is_refused_and_says_why()
+    {
+        var tag = _line.ToString("N")[^8..];
+        string[] tags = ["", $" [{tag}]", .. Enumerable.Range(2, 8).Select(number => $" [{tag}-{number}]")];
+        foreach (var name in tags)
+        {
+            _lab.Managed.Video($"Northern Line (2010){name}/Season 01/Northern Line - S01E01 - Part 1.mkv", content: $"theirs{name}");
+        }
+
+        await ScanAsync();
         var before = _lab.Managed.Inventory();
 
         await _lab.FinishEpisodesAsync(_line, [_parts[0]], "Northern.Line.S01E01.2160p.WEB.x265-NEW.mkv");
 
         Assert.Equal(before, _lab.Managed.Inventory());
-        Assert.Equal(First, await _lab.PlayedForAsync(_parts[1]));
-        Assert.NotNull(await _lab.PlayedForAsync(_parts[2]));
         var refused = await _lab.WithAsync<ImportDbContext, ImportFileMatch>(database =>
             database.Matches.AsNoTracking().Where(match => match.SourcePath.Contains("NEW")).SingleAsync());
         Assert.Equal(
-            (ImportFileMatchState.Failed, ImportReasons.Rejected, "a file that plays something else already has its library path"),
+            (ImportFileMatchState.Failed, ImportReasons.Rejected, "a file that Cinomni did not put there already has its library path"),
             (refused.State, refused.ReasonCode, refused.Reason));
-        await _lab.AssertCatalogueAgreesWithLibraryAsync();
-        await _lab.AssertNothingWasDownloadedAsync();
     }
 
     [Fact]
@@ -241,10 +334,13 @@ public sealed class OccupiedPathTests : IAsyncLifetime
         Assert.Equal(LibraryFileState.Registered, (await _lab.FileAsync(path)).State);
     }
 
-    private async Task ScanAsync()
+    private async Task ScanAsync(int times = 1)
     {
-        _lab.Clock.Advance(TimeSpan.FromMinutes(10));
-        Assert.Equal(LibraryScanState.Completed, (await _lab.ScanAsync(_managed)).State);
+        for (var time = 0; time < times; time++)
+        {
+            _lab.Clock.Advance(TimeSpan.FromMinutes(10));
+            Assert.Equal(LibraryScanState.Completed, (await _lab.ScanAsync(_managed)).State);
+        }
     }
 
     private void AssertNothingWasSetAside() => Assert.Empty(_lab.SetAside());

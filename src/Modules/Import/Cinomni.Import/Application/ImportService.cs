@@ -545,15 +545,17 @@ public sealed class ImportService(
             return (plain, null);
         }
 
-        var tagged = Compose(LibraryOrganizer.OwnerTag(OwnerOf(job)));
-        if (tagged is null || await WhyTakenAsync(tagged) is not null)
+        foreach (var tag in LibraryOrganizer.OwnerTags(OwnerOf(job)))
         {
-            return (null, taken);
+            if (Compose(tag) is { } tagged && await WhyTakenAsync(tagged) is null)
+            {
+                logger.LogInformation(
+                    "Import job {JobId} lands a file under a name of its own, because {Reason}.", job.Id, taken);
+                return (tagged, null);
+            }
         }
 
-        logger.LogInformation(
-            "Import job {JobId} lands a file under a name of its own, because {Reason}.", job.Id, taken);
-        return (tagged, null);
+        return (null, taken);
 
         async Task<string?> WhyTakenAsync(string path) =>
             await adopted.IsProtectedAsync(path, cancellationToken)

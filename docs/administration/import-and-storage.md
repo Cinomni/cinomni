@@ -33,9 +33,11 @@ For movies, **Console → Settings → Import → Movie file names** chooses:
 A change applies to new imports only. File names are cleaned of characters that are unsafe on disk.
 
 An import never takes the place of a file that plays something else. If you said under **Console → Library
-folders** that a file is another episode than its name says, the next download of the episode in the name
-lands beside it, in a folder with a tag after the title: `Harbour Watch (2014) [1f2e3d4c]`. When that name is
-taken in the same way, the file is not imported and the job under **Console → Imports** says why.
+folders** that a file is another episode than its name says, or left it out, the next download of the episode
+in the name lands beside it, in a folder with a tag after the title: `Harbour Watch (2014) [1f2e3d4c]`. The same
+happens with a file that holds several episodes while it is the only one with any of the others. When that name
+is taken in the same way the tag gets a number, `[1f2e3d4c-2]`. After nine of them the file is not imported and
+the job under **Console → Imports** says why.
 
 ## Season packs
 

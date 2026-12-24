@@ -41,6 +41,9 @@ public sealed class LibraryOrganizer(ImportOptions options)
     /// </summary>
     private const int MovieSegmentLength = 200;
 
+    /// <summary>How many folders of its own a title may have. Each one after the first is there because of a correction.</summary>
+    private const int MaxOwnerTags = 9;
+
     /// <summary>
     /// The shipped movie layout, unchanged: <c>&lt;library&gt;/&lt;name&gt;/&lt;name&gt;.&lt;ext&gt;</c>.
     /// <para>
@@ -119,6 +122,13 @@ public sealed class LibraryOrganizer(ImportOptions options)
     /// still differ — and always the same for the same work, so a re-drive composes the same path.
     /// </summary>
     public static string OwnerTag(Guid workId) => workId.ToString("N")[^8..];
+
+    /// <summary>
+    /// The tags a title's files may land under, in the order they are tried. More than one is needed when
+    /// the file under the first plays something else by now, which takes an administrator who said so twice.
+    /// </summary>
+    public static IEnumerable<string> OwnerTags(Guid workId) =>
+        Enumerable.Range(1, MaxOwnerTags).Select(number => number == 1 ? OwnerTag(workId) : $"{OwnerTag(workId)}-{number}");
 
     /// <summary>
     /// The series layout. Returns <see langword="null"/> when the naming is unusable (no episode
