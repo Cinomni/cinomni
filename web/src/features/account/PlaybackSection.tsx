@@ -138,8 +138,9 @@ function PlaybackForm({
           : 'Until you save these, each file plays with its own defaults.'}
       </p>
 
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Select
+          className="w-full min-w-0"
           label="Audio language"
           value={draft.audioLanguage ?? ''}
           onChange={(event) => change({ audioLanguage: event.target.value || null })}
@@ -149,6 +150,7 @@ function PlaybackForm({
         </Select>
 
         <Select
+          className="w-full min-w-0"
           label="Subtitles"
           value={draft.subtitleMode}
           onChange={(event) => change({ subtitleMode: event.target.value as SubtitleMode })}
@@ -162,6 +164,7 @@ function PlaybackForm({
 
         {draft.subtitleMode !== 'Off' && (
           <Select
+          className="w-full min-w-0"
             label="Subtitle language"
             value={draft.subtitleLanguage ?? ''}
             onChange={(event) => change({ subtitleLanguage: event.target.value || null })}
