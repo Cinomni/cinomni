@@ -134,7 +134,11 @@ export async function ensureMovie(api: Api, title: string, year: number, externa
 export async function ensurePilotEpisode(api: Api, title: string, year: number, externalId: string, releaseGuid: string): Promise<{ work: Work; asset: Asset }> {
   await setIndexer(api, false)
   const work = await addTitle(api, 'Series', title, year, externalId)
-  const existing = (await assetsOf(api, work.id)).find((a) => a.state === 'Active')
+  // The pilot's own file: once another journey has taken the whole season, any file of the series is not it.
+  const pilot = sql(
+    `select target_ref from monitoring.monitored_targets where work_id = '${work.id}' and season_number = 1 and episode_number = 1`,
+  )[0]?.[0]
+  const existing = (await assetsOf(api, work.id)).find((a) => a.state === 'Active' && pilot !== undefined && a.unitIds.includes(pilot))
   if (existing) return { work, asset: existing }
   await targetOf(api, work.id)
   await api.put(`/api/monitoring/works/${work.id}/policy`, { mode: 'Pilot' })

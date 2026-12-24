@@ -55,7 +55,10 @@ export const test = base.extend<Fixtures & { consoleWatch: void }>({
       watch(page, errorsOf(testInfo))
       return { context, page }
     })
-    for (const context of opened) await context.close()
+    for (const context of opened) {
+      for (const page of context.pages()) await leave(page)
+      await context.close()
+    }
   },
 
   // Every journey asserts at its end that no page it opened logged a console error.
@@ -63,6 +66,7 @@ export const test = base.extend<Fixtures & { consoleWatch: void }>({
     async ({ page, allowConsole: _ }, use, testInfo) => {
       watch(page, errorsOf(testInfo))
       await use()
+      await leave(page)
       const allowed = allowedBy(testInfo)
       const unexpected = errorsOf(testInfo).filter((entry) => !allowed.some((pattern) => pattern.test(entry)))
       expect(unexpected, 'console errors during the journey').toEqual([])
@@ -70,6 +74,14 @@ export const test = base.extend<Fixtures & { consoleWatch: void }>({
     { auto: true },
   ],
 })
+
+/**
+ * Leaves the page the way closing a tab does. Playwright ends a page without telling it, so a player still
+ * open kept its stream, and one of the account's two slots, for the journeys that came after.
+ */
+async function leave(page: Page): Promise<void> {
+  if (!page.isClosed()) await page.goto('about:blank').catch(() => undefined)
+}
 
 const allowances = new WeakMap<object, RegExp[]>()
 function allowedBy(testInfo: object): RegExp[] {
