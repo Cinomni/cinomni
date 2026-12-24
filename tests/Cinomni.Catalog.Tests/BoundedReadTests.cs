@@ -158,13 +158,14 @@ public sealed class BoundedReadTests : IAsyncLifetime
     [Fact]
     public async Task Relevance_puts_titles_that_begin_with_the_term_before_titles_that_contain_it()
     {
-        foreach (var title in new[] { "A Star Is Born", "Star Wars", "Ed Wood", "Stardust", "Lone Star" })
+        // Titles that sort the same whether the database's collation counts spaces or not.
+        foreach (var title in new[] { "A Star Is Born", "Star Wars", "Ed Wood", "Star Trek", "Lone Star" })
         {
             await AddMovieAsync(title);
         }
 
         Assert.Equal(
-            ["Star Wars", "Stardust", "Lone Star", "A Star Is Born"],
+            ["Star Trek", "Star Wars", "Lone Star", "A Star Is Born"],
             await TitlesAsync(new WorkListQuery(Term: "star", Sort: WorkSort.Relevance)));
     }
 
