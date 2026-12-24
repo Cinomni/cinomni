@@ -1,4 +1,5 @@
 import { control } from '../support/api'
+import { sql } from '../support/env'
 import { expect, expectNoHorizontalOverflow, openSignedIn, test } from '../support/fixtures'
 import {
   advanceClock,
@@ -8,7 +9,7 @@ import {
   intentOf,
   runSweep,
 } from '../support/recovery'
-import { addTitle, removeTitle, searchTarget, setIndexer, targetOf, waitForAsset } from '../support/world'
+import { addTitle, assetsOf, removeTitle, searchTarget, setIndexer, targetOf, waitForAsset } from '../support/world'
 import type { Api } from '../support/api'
 
 // T23: inject provider downtime and a stalled release.
@@ -226,4 +227,100 @@ test('T23 a transfer that stops moving is named with what happens next, and one 
 
   // Nothing is left that needs a person.
   await expectAttentionClear(admin)
+})
+
+interface ImportRow {
+  id: string
+  workId: string
+  state: string
+  reasonCode: string | null
+  actions: string[]
+}
+
+test('T23 an import that cannot tell what its files are is discarded, then decided, from the Imports screen with the keyboard and with touch @mobile', async ({ page, admin }, testInfo) => {
+  const touch = testInfo.project.name === 'mobile'
+  await setIndexer(admin, false)
+  await removeTitle(admin, 'Lantern Bay')
+  const work = await addTitle(admin, 'Series', 'Lantern Bay', 2020, '80001')
+  await targetOf(admin, work.id)
+  await admin.put(`/api/monitoring/works/${work.id}/policy`, { mode: 'All' })
+  let season2: string | undefined
+  await expect
+    .poll(() => (season2 = sql(`select id from monitoring.monitored_targets where work_id = '${work.id}' and kind = 'Season' and season_number = 2`)[0]?.[0]), { timeout: 30_000 })
+    .toBeDefined()
+
+  const grabOdd = async () => {
+    await setIndexer(admin, true)
+    const pack = (await searchTarget(admin, season2!)).find((c) => c.releaseGuid === 'lantern-s02-odd')!
+    await admin.post(`/api/decision/evaluations/${pack.evaluationId}/grab`)
+    await setIndexer(admin, false)
+  }
+  const jobs = async () => (await admin.get<ImportRow[]>('/api/imports/')).filter((j) => j.workId === work.id)
+
+  // The files are named "part-one" and "part-two": nothing says which episodes they are.
+  await grabOdd()
+  await expect.poll(async () => (await jobs())[0]?.reasonCode, { message: 'the import to stop for a decision', timeout: 60_000 }).toBe('import.nothing_matched')
+  expect((await jobs())[0]!.actions).toEqual(expect.arrayContaining(['Retry', 'Rematch', 'Discard']))
+
+  await openSignedIn(page, admin.token!, '/console/imports')
+  // The state and what happens next are on the screen without scrolling the table sideways.
+  const row = page.getByRole('row').filter({ hasText: 'Odd.Names' })
+  await expect(row.getByText('Waiting for you')).toBeInViewport()
+  await expectNoHorizontalOverflow(page)
+
+  // Discard, reached by keyboard on the desktop and by touch on the phone.
+  const open = row.getByRole('button').first()
+  if (touch) await open.tap()
+  else {
+    await open.focus()
+    await page.keyboard.press('Enter')
+  }
+  const detail = page.getByRole('dialog', { name: 'Import job' })
+  await expect(detail.getByText('the file name carries no episode numbering').first()).toBeVisible()
+  await expect(detail.getByText('Nothing will happen until somebody decides.')).toBeVisible()
+  const discard = detail.getByRole('button', { name: 'Discard', exact: true })
+  if (touch) await discard.tap()
+  else {
+    await discard.focus()
+    await page.keyboard.press('Enter')
+  }
+  const confirm = page.getByRole('dialog', { name: 'Discard this import' })
+  await expect(confirm.getByText(/The files stay in the download folder/)).toBeVisible()
+  // The keyboard backs out and focus returns to the button that opened it.
+  if (!touch) {
+    await page.keyboard.press('Escape')
+    await expect(confirm).toBeHidden()
+    await expect(discard).toBeFocused()
+    await page.keyboard.press('Enter')
+  } else {
+    await confirm.getByRole('button', { name: 'Keep it' }).tap()
+    await discard.tap()
+  }
+  await confirm.getByRole('button', { name: 'Discard import' }).click()
+  await expect(confirm).toBeHidden()
+  await expect.poll(async () => (await jobs())[0]?.reasonCode, { timeout: 30_000 }).toBe('import.discarded')
+  expect((await jobs())[0]!.actions).toEqual([])
+
+  // The same pack offered again lands in a new job, and this time the person says what the files are.
+  await page.keyboard.press('Escape')
+  await grabOdd()
+  await expect.poll(async () => (await jobs()).filter((j) => j.actions.includes('Rematch')).length, { message: 'a new import to wait for a decision', timeout: 60_000 }).toBe(1)
+  await page.goto('/console/imports')
+  const second = page.getByRole('row').filter({ hasText: 'Odd.Names' }).filter({ hasText: 'Waiting for you' })
+  await second.getByRole('button').first().click()
+  await page.getByRole('dialog', { name: 'Import job' }).getByRole('button', { name: 'Say what the files are' }).click()
+  const say = page.getByRole('dialog', { name: 'Say what the files are' })
+  await expect(say.getByRole('button', { name: 'Import as chosen' })).toBeDisabled()
+  await say.getByLabel('Season for file 0').selectOption('2')
+  await say.getByRole('checkbox', { name: /S02E01/ }).check()
+  await expectNoHorizontalOverflow(page)
+  await say.getByRole('button', { name: 'Import as chosen' }).click()
+  await expect(say).toBeHidden()
+
+  // The file the person named is in the library as that episode.
+  const episode = sql(`select id from catalog.episodes where work_id = '${work.id}' and season_number = 2 and number = 1`)[0]![0]!
+  await expect
+    .poll(async () => (await assetsOf(admin, work.id)).filter((a) => a.state === 'Active' && a.unitIds.includes(episode)).length, { timeout: 90_000 })
+    .toBe(1)
+  await removeTitle(admin, 'Lantern Bay')
 })

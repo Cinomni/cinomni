@@ -73,6 +73,13 @@ function releaseInertAppRoot(): void {
   }
 }
 
+/**
+ * The dialogs that are open, the one opened last at the end. A dialog opened from inside another (a
+ * confirmation over a detail view) is the only one that answers the keyboard: without this Escape closed
+ * both and Tab was pulled back into the one underneath.
+ */
+const openDialogs: symbol[] = []
+
 /** A centered modal dialog. Closes on Escape and backdrop click; locks page scroll while open. */
 export function Modal({
   open,
@@ -104,6 +111,18 @@ export function Modal({
 }) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
+  const stackId = useRef(Symbol('dialog'))
+
+  // Takes its place in the stack once per opening, in the order dialogs open; the key handler below is
+  // re-created on every render and must not reorder it.
+  useEffect(() => {
+    if (!open) return
+    const id = stackId.current
+    openDialogs.push(id)
+    return () => {
+      openDialogs.splice(openDialogs.indexOf(id), 1)
+    }
+  }, [open])
 
   // Hide the rest of the app from assistive technology and pointer input while this dialog is open.
   // Declared before the focus-management effect below on purpose: React runs cleanup functions in
@@ -137,7 +156,9 @@ export function Modal({
 
   useEffect(() => {
     if (!open) return
+    const id = stackId.current
     const onKey = (event: KeyboardEvent) => {
+      if (openDialogs[openDialogs.length - 1] !== id) return
       if (event.key === 'Escape') {
         if (dismissible) onClose()
         return

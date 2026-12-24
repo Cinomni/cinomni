@@ -22,9 +22,9 @@ const JOB_COLUMNS: Column<ImportJobSummary>[] = [
   {
     key: 'sourcePath',
     header: 'Source path',
-    width: '24rem',
+    width: '12rem',
     render: (job) => (
-      <span className="block max-w-[min(24rem,55vw)] truncate font-mono text-xs" title={job.sourcePath}>
+      <span className="block max-w-[min(12rem,45vw)] truncate font-mono text-xs" title={job.sourcePath}>
         {job.sourcePath}
       </span>
     ),
@@ -45,13 +45,17 @@ const JOB_COLUMNS: Column<ImportJobSummary>[] = [
   {
     key: 'reason',
     header: 'Reason',
-    width: '16rem',
-    render: (job) => (job.reason ? <span className="text-fg">{job.reason}</span> : <span className="text-faint">—</span>),
+    width: '12rem',
+    render: (job) => (job.reason ? (
+        <span className="block max-w-[12rem] truncate text-fg" title={job.reason}>
+          {job.reason}
+        </span>
+      ) : <span className="text-faint">—</span>),
   },
   {
     key: 'next',
     header: 'What happens next',
-    width: '14rem',
+    width: '12rem',
     render: (job) =>
       job.nextAttemptAt ? (
         <span className="text-muted">Tries again {formatDue(job.nextAttemptAt)}</span>

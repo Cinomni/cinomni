@@ -204,4 +204,34 @@ describe('Modal', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
   })
+
+  it('Modal_answers_Escape_only_in_the_dialog_opened_last', async () => {
+    // Arrange — a confirmation opened from inside a detail dialog.
+    function Nested() {
+      const [outer, setOuter] = useState(true)
+      const [inner, setInner] = useState(false)
+      return (
+        <>
+          <Modal open={outer} onClose={() => setOuter(false)} title="Detail">
+            <button onClick={() => setInner(true)}>Discard</button>
+          </Modal>
+          <Modal open={inner} onClose={() => setInner(false)} title="Confirm">
+            <button>Yes</button>
+          </Modal>
+        </>
+      )
+    }
+    const user = userEvent.setup()
+    render(<Nested />)
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(screen.getByRole('dialog', { name: 'Confirm' })).toBeInTheDocument()
+
+    // Act
+    await user.keyboard('{Escape}')
+
+    // Assert — only the confirmation went; the detail is still there, with focus back on its button.
+    expect(screen.queryByRole('dialog', { name: 'Confirm' })).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Detail' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Discard' })).toHaveFocus()
+  })
 })
