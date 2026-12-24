@@ -65,9 +65,10 @@ public sealed partial class PlaybackService(
         // same shape, no oracle. Access is checked here and again on every file the streamer serves.
         // Only an active asset plays. One that was upgraded away names a version that is history — its
         // replacement usually lands on the very same path, so planning from the old streams would serve
-        // the new file under the old file's description.
+        // the new file under the old file's description. One whose file has gone from the disk is still in
+        // the library, so a viewer who may see it is told that instead.
         if (asset is null
-            || asset.Asset.State != MediaAssetState.Active
+            || asset.Asset.State is not (MediaAssetState.Active or MediaAssetState.Missing)
             || asset.Versions.Count == 0
             || !await access.CanSeeWorkAsync(viewer, asset.Asset.WorkId, cancellationToken))
         {
@@ -78,7 +79,7 @@ public sealed partial class PlaybackService(
 
         // Before anything is opened: no session row, no FFmpeg for a file that is not there. A viewer is told
         // it is the server's file that is missing; an administrator is told where to look.
-        if (!files.Exists(version.FullPath))
+        if (asset.Asset.State == MediaAssetState.Missing || !files.Exists(version.FullPath))
         {
             return Result<PlaybackTicket>.Failure(new Error(PlaybackErrors.SourceMissing, SourceMissingMessage(viewer)));
         }

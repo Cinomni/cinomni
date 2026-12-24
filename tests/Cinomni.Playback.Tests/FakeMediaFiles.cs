@@ -9,5 +9,7 @@ internal sealed class FakeMediaFiles : IMediaFiles
 
     public void Remove(string path) => _gone.Add(path);
 
+    public void Restore(string path) => _gone.Remove(path);
+
     public bool Exists(string path) => !_gone.Contains(path);
 }

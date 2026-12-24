@@ -1,5 +1,6 @@
 using Cinomni.Catalog.Contracts;
 using Cinomni.Kernel.Identifiers;
+using Cinomni.Kernel.Results;
 using Cinomni.Kernel.Security;
 using Cinomni.Library.Contracts;
 using Cinomni.Playback.Application;
@@ -22,9 +23,11 @@ public sealed class PlaybackAccessTests : IAsyncLifetime
     private static readonly Viewer Member = new(Uuid7.New(), IsAdministrator: false);
 
     private readonly FakeMediaEncoder _encoder = new();
+    private readonly FakeMediaFiles _files = new();
     private ServiceProvider _provider = null!;
 
-    public async Task InitializeAsync() => _provider = await PlaybackTestHost.CreateAsync("cinomni_test_playback_access", _encoder);
+    public async Task InitializeAsync() => _provider = await PlaybackTestHost.CreateAsync(
+        "cinomni_test_playback_access", _encoder, files: _files);
 
     public async Task DisposeAsync() => await _provider.DisposeAsync();
 
@@ -84,7 +87,60 @@ public sealed class PlaybackAccessTests : IAsyncLifetime
         Assert.Null(await ResolveAsync(Member, ticket.SessionId));
     }
 
+    [Fact]
+    public async Task A_title_whose_file_is_gone_says_so_and_plays_again_when_it_is_back()
+    {
+        var shelf = await RestrictedShelfAsync();
+        var workId = await AddWorkAsync(shelf);
+        await GrantAsync(shelf, Member);
+        var outsider = new Viewer(Uuid7.New(), IsAdministrator: false);
+        const string path = "/media/films/adopted.mkv";
+        var assetId = Uuid7.New();
+        await LibraryAsync(library => library.AttachMediaFileAsync(Adopted(assetId, workId, path, revision: 1)));
+        var ticket = await StartAsync(Member, assetId);
+
+        // The drive is unplugged: nothing has noticed yet but the file cannot be opened.
+        _files.Remove(path);
+        Assert.Equal(PlaybackErrors.SourceMissing, (await RequestAsync(Member, assetId)).Error.Code);
+
+        // A scan notices, and the file is back before the next one: it plays only once the library says so.
+        // Somebody who may not see the title learns nothing from any of it.
+        await LibraryAsync(library => library.MarkFileMissingAsync(assetId, revision: 2));
+        _files.Restore(path);
+        Assert.Equal(PlaybackErrors.SourceMissing, (await RequestAsync(Member, assetId)).Error.Code);
+        Assert.Equal(PlaybackErrors.AssetNotFound, (await RequestAsync(outsider, assetId)).Error.Code);
+
+        await LibraryAsync(library => library.AttachMediaFileAsync(Adopted(assetId, workId, path, revision: 3)));
+        Assert.Equal(ticket.Method, (await StartAsync(Member, assetId)).Method);
+    }
+
     // -- helpers ---------------------------------------------------------------------------------
+
+    private static AttachMediaFileRequest Adopted(Guid assetId, Guid workId, string path, int revision) => new(
+        assetId,
+        workId,
+        [workId],
+        path,
+        2_000_000_000,
+        [
+            new MediaStreamInput(0, MediaStreamType.Video, "h264", null, null, 1920, 1080, null, null, true, false),
+            new MediaStreamInput(1, MediaStreamType.Audio, "aac", "eng", 6, null, null, null, null, true, false),
+        ],
+        revision,
+        MediaFileOrigin.Adopted);
+
+    private async Task LibraryAsync(Func<ILibraryCommands, Task> act)
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        await act(scope.ServiceProvider.GetRequiredService<ILibraryCommands>());
+    }
+
+    private async Task<Result<PlaybackTicket>> RequestAsync(Viewer viewer, Guid assetId)
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<IPlaybackSessionCommands>()
+            .RequestPlaybackAsync(viewer, assetId, Client());
+    }
 
     private static ClientCapability Client() => new(["matroska"], ["h264"], ["aac"], MaxHeight: null);
 

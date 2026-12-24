@@ -60,6 +60,11 @@ public sealed class SubtitleSyncAnalyzer(
             return Keep(SubtitleSyncOutcome.Unsupported, "Not synchronized: the video is no longer in the library.");
         }
 
+        if (version.Origin == MediaFileOrigin.Adopted)
+        {
+            return Keep(SubtitleSyncOutcome.Unsupported, "Not synchronized: the copy would be written into a folder Cinomni only reads.");
+        }
+
         if (SyncAudioTrack.Choose(version.Streams, subject.Language) is not { } audioStream)
         {
             return Keep(SubtitleSyncOutcome.Unsupported, "Not synchronized: the video has no audio track to compare with.");

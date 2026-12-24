@@ -1,4 +1,5 @@
 using Cinomni.Kernel.Results;
+using Cinomni.Library.Contracts;
 using Cinomni.Operations.Transactions;
 using Cinomni.Subtitles.Contracts;
 using Cinomni.Subtitles.Files;
@@ -17,6 +18,7 @@ public sealed class SubtitleSyncCommands(
     SubtitlesDbContext dbContext,
     IUnitOfWork unitOfWork,
     ISubtitleFileStore fileStore,
+    ILibraryQuery library,
     ILogger<SubtitleSyncCommands> logger,
     SubtitleSyncOptions? options = null)
 {
@@ -34,6 +36,11 @@ public sealed class SubtitleSyncCommands(
     public static readonly Error NotDownloaded = new(
         "subtitles.not_downloaded", "This subtitle did not finish landing, so it cannot be synchronized yet.");
 
+    public static readonly Error AdoptedFile = new(
+        "subtitles.adopted_file",
+        "This title plays from a folder Cinomni only reads, and a synchronized copy would be written there. "
+        + "The subtitle keeps playing as it is.");
+
     /// <summary>
     /// Queues the subtitle for another pass over its original file. The subtitle keeps playing what it
     /// plays now until the pass decides.
@@ -43,6 +50,11 @@ public sealed class SubtitleSyncCommands(
         if (options is not { Enabled: true })
         {
             return Result.Failure(Disabled);
+        }
+
+        if (await PlaysAnAdoptedFileAsync(id, cancellationToken))
+        {
+            return Result.Failure(AdoptedFile);
         }
 
         var now = DateTimeOffset.UtcNow;
@@ -89,6 +101,16 @@ public sealed class SubtitleSyncCommands(
         }
 
         return result;
+    }
+
+    private async Task<bool> PlaysAnAdoptedFileAsync(SubtitleAssetId id, CancellationToken cancellationToken)
+    {
+        var assetId = await dbContext.Assets
+            .Where(subtitle => subtitle.Id == id.Value)
+            .Select(subtitle => (Guid?)subtitle.AssetId)
+            .FirstOrDefaultAsync(cancellationToken);
+        var asset = assetId is { } known ? await library.GetAsync(new MediaAssetId(known), cancellationToken) : null;
+        return asset?.Versions.Any(v => v.Id == asset.Asset.PrimaryVersionId && v.Origin == MediaFileOrigin.Adopted) == true;
     }
 
     /// <summary>Plays the downloaded file again and records that an administrator chose it.</summary>

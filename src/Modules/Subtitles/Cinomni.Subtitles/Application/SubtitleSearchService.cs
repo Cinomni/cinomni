@@ -52,6 +52,14 @@ public sealed class SubtitleSearchService(
         }
 
         var version = asset.Versions.FirstOrDefault(v => v.Id == asset.Asset.PrimaryVersionId) ?? asset.Versions[0];
+        if (version.Origin == MediaFileOrigin.Adopted)
+        {
+            // Checked here as well as by those who ask: a search queued before the file was swapped for
+            // one somebody already had would otherwise still write into their folder.
+            logger.LogInformation("Asset {AssetId} plays from an adopted file; no subtitles are searched for it.", assetId);
+            return;
+        }
+
         var release = Path.GetFileNameWithoutExtension(version.FullPath);
         var present = await PresentAsync(assetId, version, cancellationToken);
 

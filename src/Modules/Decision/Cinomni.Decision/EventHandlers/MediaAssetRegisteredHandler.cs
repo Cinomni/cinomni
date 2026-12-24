@@ -28,7 +28,7 @@ public sealed class MediaAssetRegisteredHandler(ICommandQueue commandQueue) : IE
         }
 
         await commandQueue.EnqueueAsync(
-            new AssessUpgradeCommand(domainEvent.AssetId, domainEvent.WorkId, unitIds),
+            new AssessUpgradeCommand(domainEvent.AssetId, domainEvent.WorkId, unitIds, domainEvent.Adopted),
             idempotencyKey: $"assess-upgrade:{domainEvent.AssetId}",
             cancellationToken);
     }

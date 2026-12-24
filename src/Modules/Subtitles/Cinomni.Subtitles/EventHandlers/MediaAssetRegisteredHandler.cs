@@ -20,6 +20,10 @@ namespace Cinomni.Subtitles.EventHandlers;
 /// <see cref="SubtitleProviderThrottle"/> and deferring the command to the first of them keeps the rate
 /// limit while the worker stays free. With no usable provider nothing is booked at all.
 /// </para>
+/// <para>
+/// A file somebody already had is never searched for: a download would be written into their folder. The
+/// subtitles they keep beside it are recorded instead.
+/// </para>
 /// </summary>
 public sealed class MediaAssetRegisteredHandler(
     ICommandQueue commandQueue,
@@ -29,6 +33,15 @@ public sealed class MediaAssetRegisteredHandler(
 {
     public async Task HandleAsync(MediaAssetRegistered domainEvent, CancellationToken cancellationToken = default)
     {
+        if (domainEvent.Adopted)
+        {
+            await commandQueue.EnqueueAsync(
+                new RecordStoredSubtitlesCommand(domainEvent.AssetId),
+                $"record-stored-subtitles:{domainEvent.AssetId}",
+                cancellationToken);
+            return;
+        }
+
         var command = new SearchSubtitlesCommand(domainEvent.AssetId);
         var key = $"search-subtitles:{domainEvent.AssetId}";
 

@@ -155,6 +155,17 @@ public sealed class SubtitleSearch
         Transition(SubtitleSearchState.Available, now);
     }
 
+    /// <summary>
+    /// Requested/NotFound → Available with a subtitle nobody downloaded: the file was already beside the
+    /// video.
+    /// </summary>
+    public void MarkStored(Guid subtitleAssetId, DateTimeOffset now)
+    {
+        Require(SubtitleSearchState.Requested, SubtitleSearchState.NotFound);
+        SubtitleAssetId = subtitleAssetId;
+        Transition(SubtitleSearchState.Available, now);
+    }
+
     private void Require(params SubtitleSearchState[] valid)
     {
         if (Array.IndexOf(valid, State) < 0)

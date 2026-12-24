@@ -46,6 +46,12 @@ internal sealed class FakeSubtitleFileStore : ISubtitleFileStore
 
     public bool Exists(string path) => Files.ContainsKey(path);
 
+    public IReadOnlyList<string> ListBeside(string videoPath) =>
+        Files.Keys
+            .Where(path => Path.GetDirectoryName(path) == Path.GetDirectoryName(videoPath)
+                && Path.GetFileName(path).StartsWith(Path.GetFileNameWithoutExtension(videoPath), StringComparison.Ordinal))
+            .ToList();
+
     public async Task<string> WriteSyncedAsync(string originalPath, byte[] content, CancellationToken cancellationToken = default)
     {
         if (BeforeWriteSynced is { } hook)

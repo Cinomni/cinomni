@@ -28,7 +28,14 @@ public sealed record EvaluateReleasesCommand(Guid SearchId, Guid? TargetId) : IC
 /// Judges what an import landed against the profile's cutoff, unit by unit, and announces the verdict
 /// (enqueued by the MediaAssetRegistered reaction). Idempotent by <c>assess-upgrade:{assetId}</c>.
 /// </summary>
-public sealed record AssessUpgradeCommand(Guid AssetId, Guid WorkId, IReadOnlyList<Guid> UnitIds) : ICommand;
+/// <param name="Adopted">
+/// The file is one somebody already had. Trailing optional: a row queued before this existed is an import.
+/// </param>
+public sealed record AssessUpgradeCommand(
+    Guid AssetId,
+    Guid WorkId,
+    IReadOnlyList<Guid> UnitIds,
+    bool Adopted = false) : ICommand;
 
 /// <summary>
 /// Stops offering a release to the goal it just failed (enqueued by the AcquisitionAttemptFailed

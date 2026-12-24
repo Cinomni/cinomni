@@ -11,7 +11,7 @@ public interface ISubtitleSearch
     /// Finds the missing subtitle languages for an asset (profile requirements minus what it already
     /// has) and, for each, searches providers, downloads the best candidate over the threshold, writes
     /// it next to the video and registers it — emitting <c>SubtitleAvailable</c>. No-op for an unknown
-    /// asset or a language already satisfied.
+    /// asset, a language already satisfied, or a file somebody already had: nothing is written beside it.
     /// </summary>
     Task SearchForAssetAsync(Guid assetId, CancellationToken cancellationToken = default);
 }

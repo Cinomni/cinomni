@@ -127,6 +127,10 @@ public sealed class LibraryService(
             .OrderByDescending(v => v.Id == asset.PrimaryVersionId)
             .FirstOrDefault(v => IsSameFile(v, request));
         var version = same is null ? NewVersion(request) : null;
+        if (version is not null && asset.CurrentVersion is { } before && before.FullPath == version.FullPath)
+        {
+            KeepExternalSubtitles(before, version);
+        }
 
         var superseded = (await SupersededAssetsAsync(request.WorkId, unitIds, request.FullPath, cancellationToken))
             .Where(a => a.Id != asset.Id)
@@ -294,6 +298,21 @@ public sealed class LibraryService(
             .SequenceEqual(request.Streams
                 .OrderBy(s => s.StreamIndex)
                 .Select(s => (s.StreamIndex, s.Type, s.Codec, s.Language, s.Width, s.Height, s.Channels)));
+
+    /// <summary>
+    /// A file changed where it is still has the same subtitle files beside it. They are announced once,
+    /// when the asset is registered, so nothing would add them to the new version again.
+    /// </summary>
+    private static void KeepExternalSubtitles(MediaVersion before, MediaVersion version)
+    {
+        var next = version.Streams.Count == 0 ? 0 : version.Streams.Max(s => s.StreamIndex) + 1;
+        foreach (var stream in before.Streams
+            .Where(s => s.IsExternal && s.Type == MediaStreamType.Subtitle && s.Language is not null)
+            .OrderBy(s => s.StreamIndex))
+        {
+            version.Streams.Add(MediaStream.ExternalSubtitle(version.Id, next++, stream.Language!, stream.IsForced));
+        }
+    }
 
     private static MediaVersion NewVersion(AttachMediaFileRequest request) =>
         MediaVersion.Create(

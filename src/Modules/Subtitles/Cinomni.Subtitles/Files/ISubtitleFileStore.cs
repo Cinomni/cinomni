@@ -29,6 +29,12 @@ public interface ISubtitleFileStore
     bool Exists(string path);
 
     /// <summary>
+    /// The full paths of the plain files in the video's directory whose names start with the video's own,
+    /// or none when the directory cannot be read.
+    /// </summary>
+    IReadOnlyList<string> ListBeside(string videoPath);
+
+    /// <summary>
     /// Writes a synchronized copy of <paramref name="originalPath"/> beside it, under a name no other file
     /// has (<c>&lt;stem&gt;.&lt;lang&gt;[.forced][.hi].synced-&lt;token&gt;.&lt;ext&gt;</c>, see
     /// <see cref="SyncedSidecar"/>), and returns where it landed. It never replaces an existing file — not

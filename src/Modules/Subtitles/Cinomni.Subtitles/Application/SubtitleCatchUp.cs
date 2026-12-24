@@ -39,7 +39,12 @@ public sealed class SubtitleCatchUp(
             return 0;
         }
 
-        var assets = await library.ListAsync(cancellationToken);
+        // A file somebody already had is left out: a download would be written into their folder.
+        var adopted = (await library.ListActiveVersionPathsAsync(cancellationToken))
+            .Where(path => path.Origin == MediaFileOrigin.Adopted)
+            .Select(path => path.AssetId)
+            .ToHashSet();
+        var assets = (await library.ListAsync(cancellationToken)).Where(a => !adopted.Contains(a.Id.Value)).ToList();
         var ids = assets.Select(a => a.Id.Value).ToList();
         if (ids.Count == 0)
         {

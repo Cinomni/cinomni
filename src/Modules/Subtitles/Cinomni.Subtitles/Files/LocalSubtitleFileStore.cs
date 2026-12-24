@@ -85,6 +85,28 @@ public sealed class LocalSubtitleFileStore : ISubtitleFileStore
         return file.Exists && file.LinkTarget is null;
     }
 
+    public IReadOnlyList<string> ListBeside(string videoPath)
+    {
+        var stem = Path.GetFileNameWithoutExtension(videoPath);
+        if (Path.GetDirectoryName(videoPath) is not { } directory || stem.Length == 0)
+        {
+            return [];
+        }
+
+        try
+        {
+            return new DirectoryInfo(directory)
+                .EnumerateFiles()
+                .Where(file => file.Name.StartsWith(stem, StringComparison.Ordinal) && file.LinkTarget is null)
+                .Select(file => file.FullName)
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return [];
+        }
+    }
+
     public async Task<string> WriteSyncedAsync(string originalPath, byte[] content, CancellationToken cancellationToken = default)
     {
         if (content.Length == 0 || content.Length > MaxSubtitleBytes)

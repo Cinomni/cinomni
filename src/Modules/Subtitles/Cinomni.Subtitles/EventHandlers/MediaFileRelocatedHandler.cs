@@ -8,7 +8,7 @@ namespace Cinomni.Subtitles.EventHandlers;
 /// <summary>
 /// Reacts to Import's <see cref="MediaFileRelocated"/> by catching this module's sidecar paths up with
 /// the video they belong to. Enqueues a command, as every consumer write does. Idempotent by
-/// <c>relocate-subtitles:{assetId}</c>.
+/// <c>relocate-subtitles:{assetId}</c>, with the event's revision for a file that can move more than once.
 /// <para>
 /// Subtitles does not move the files: they sit in the video's directory and are named from its stem,
 /// so Import moves them along with it and this module owns only the rows that point at them. Leaving
@@ -21,6 +21,8 @@ public sealed class MediaFileRelocatedHandler(ICommandQueue commandQueue) : IEve
     public async Task HandleAsync(MediaFileRelocated domainEvent, CancellationToken cancellationToken = default) =>
         await commandQueue.EnqueueAsync(
             new RelocateSubtitlesCommand(domainEvent.AssetId, domainEvent.FromPath, domainEvent.ToPath),
-            idempotencyKey: $"relocate-subtitles:{domainEvent.AssetId}",
+            idempotencyKey: domainEvent.Revision == 0
+                ? $"relocate-subtitles:{domainEvent.AssetId}"
+                : $"relocate-subtitles:{domainEvent.AssetId}:{domainEvent.Revision}",
             cancellationToken);
 }

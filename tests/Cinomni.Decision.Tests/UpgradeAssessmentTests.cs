@@ -79,14 +79,28 @@ public sealed class UpgradeAssessmentTests : IAsyncLifetime
         Assert.Equal([WorkId], assessed.UnitsSatisfied);
     }
 
+    [Fact]
+    public async Task Wants_nothing_for_a_file_somebody_already_had()
+    {
+        // Pointing Cinomni at a folder must not send it looking for a better copy of everything there,
+        // and a title that was waiting for one stops waiting.
+        await SeedProfileAsync(cutoffRank: BlurayRank, upgradesAllowed: true);
+        _library.Holding(WorkId, new ReleaseQuality("WebDl", "R720p", null, 1));
+
+        var assessed = await AssessAsync(adopted: true);
+
+        Assert.Empty(assessed.UnitsWantingUpgrade);
+        Assert.Equal([WorkId], assessed.UnitsSatisfied);
+    }
+
     /// <summary>Runs the assessment and returns the single event it wrote to the outbox.</summary>
-    private async Task<UpgradeAssessed> AssessAsync()
+    private async Task<UpgradeAssessed> AssessAsync(bool adopted = false)
     {
         var assetId = Uuid7.New();
         await using (var scope = _provider.CreateAsyncScope())
         {
             await scope.ServiceProvider.GetRequiredService<UpgradeAssessment>()
-                .AssessAsync(assetId, WorkId, [WorkId]);
+                .AssessAsync(assetId, WorkId, [WorkId], adopted);
         }
 
         await using var read = _provider.CreateAsyncScope();
