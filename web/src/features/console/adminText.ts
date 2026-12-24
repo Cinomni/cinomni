@@ -16,8 +16,8 @@ export const SETUP_STEP_TEXT: Record<string, { title: string; hint: string }> = 
     hint: 'Set CINOMNI_SECRET_KEY so indexer passwords and API keys can be kept encrypted.',
   },
   metadata: {
-    title: 'A metadata provider works',
-    hint: 'Titles, posters and episode lists come from a provider that needs no account or has a key set.',
+    title: 'Films and series can be identified',
+    hint: 'Titles, posters and episode lists come from a metadata provider with a key.',
   },
   backups: {
     title: 'Backups run and have a good copy',
@@ -56,7 +56,8 @@ export const SETUP_REASON_TEXT: Record<string, string> = {
   'storage.unreadable': 'The free space of a storage folder could not be read.',
   'storage.not_writable': 'A storage folder does not accept writes. Give the account the application runs as write access to it.',
   'settings.secrets_unavailable': 'No secret key is set, so credentials cannot be stored. Set CINOMNI_SECRET_KEY and restart.',
-  'metadata.no_provider': 'No metadata provider is usable yet. Add a key or choose a provider in Settings.',
+  'metadata.no_provider': 'No metadata provider is usable yet. Add a TMDB or TheTVDB key in Settings.',
+  'metadata.series_only': 'Series are identified without a key. Films need a TMDB or TheTVDB key: add one in Settings.',
   'backup.disabled': 'Backups are switched off. Turn them on in Settings.',
   'backup.none_yet': 'No backup has been taken yet. Use Back up now.',
   'account.no_second_factor': 'No administrator has two-step sign-in. Turn it on in your account.',

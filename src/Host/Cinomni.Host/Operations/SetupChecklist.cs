@@ -5,6 +5,7 @@ using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Contracts;
 using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Storage;
+using Cinomni.Metadata.Application;
 using Cinomni.Operations.Backup;
 using Cinomni.Operations.Persistence;
 using Cinomni.Operations.Settings;
@@ -199,7 +200,7 @@ internal sealed class SetupChecklist(
             case "metadata":
                 return Supplied(summaries, "metadata.tmdb.apiKey", "metadata.tvdb.apiKey")
                     ? (Outcome.Done, null)
-                    : (Outcome.Todo, "metadata.no_provider");
+                    : (Outcome.Todo, KeylessProviderConfigured() ? "metadata.series_only" : "metadata.no_provider");
 
             case "backups":
                 if (!backup.Enabled)
@@ -237,6 +238,11 @@ internal sealed class SetupChecklist(
                 return (Outcome.Unknown, "setup.unknown_step");
         }
     }
+
+    /// <summary>TVmaze needs no key and knows only series, so without another provider films stay unidentified.</summary>
+    private bool KeylessProviderConfigured() =>
+        (configuration.GetSection("Metadata:Providers").Get<string[]>() ?? new MetadataOptions().Providers)
+            .Contains("tvmaze", StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Why there is nothing to play yet. A folder that was added and never finished is not the same as

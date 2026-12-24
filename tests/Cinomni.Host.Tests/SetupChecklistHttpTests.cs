@@ -75,6 +75,9 @@ public sealed class SetupChecklistHttpTests : IAsyncLifetime
         Assert.Equal("done", StateOf(setup, "storage"));
         Assert.Equal("done", StateOf(setup, "profile"));
 
+        // TVmaze is on by default and needs no key, but it knows no films.
+        Assert.Equal("metadata.series_only", ReasonOf(setup, "metadata"));
+
         var adoption = Step(setup, "adoption");
         Assert.Equal("todo", adoption.GetProperty("state").GetString());
         Assert.Equal("library.empty", adoption.GetProperty("reason").GetString());
