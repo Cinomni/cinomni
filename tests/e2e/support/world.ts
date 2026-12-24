@@ -3,7 +3,7 @@ import { copyFile, mkdir, readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { Api } from './api'
-import { e2eDir, newSecret, sql } from './env'
+import { e2eDir, newSecret, scalar, sql } from './env'
 
 /** The name the indexer fake of the test host answers to (see World.cs). */
 const INDEXER_NAME = 'E2E Indexer'
@@ -228,10 +228,22 @@ export async function adoptOwnMovie(api: Api, folder: string, fixture: string, t
   return waitForAsset(api, work!.id)
 }
 
-/** Removes every work of this name, files included, so a journey starts from a title nobody has touched. */
+/**
+ * Removes every work of this name, files included, so a journey starts from a title nobody has touched. The
+ * answer comes before its transfers are let go, which happens in the background: a journey that left in the
+ * meantime changed what the next one was looking at.
+ */
 export async function removeTitle(api: Api, title: string, deleteFiles = true): Promise<void> {
   const works = (await api.get<Work[]>('/api/catalog/works')).filter((w) => w.title === title)
-  for (const work of works) await api.request('DELETE', `/api/catalog/works/${work.id}?deleteFiles=${deleteFiles}`)
+  for (const work of works) {
+    await api.request('DELETE', `/api/catalog/works/${work.id}?deleteFiles=${deleteFiles}`)
+    await expect
+      .poll(() => scalar(`select count(*) from downloads.download_tasks where work_id = '${work.id}' and state <> 'Removed'`), {
+        message: `the transfers of ${title} to be let go`,
+        timeout: 30_000,
+      })
+      .toBe('0')
+  }
 }
 
 /** An account of the household, made through the administrator's own API, with a name no other run or journey shares. */

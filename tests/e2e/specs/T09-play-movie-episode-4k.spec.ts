@@ -89,7 +89,7 @@ test('T09 a movie and an episode play with the planned path shown and nothing le
   // The episode: the same, and the header names the episode, not only the series.
   await page.goto(`/watch/${episode.asset.id}`)
   await expectToPlayFromTheStart(page)
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('Lantern Bay')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Lantern Bay · S01E01')
   await readThePlan(page)
   await closePlayer(page, /\/series\/[0-9a-f-]{36}/)
 

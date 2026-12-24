@@ -47,6 +47,9 @@ test('T12 cancelling the countdown keeps the next episode from starting by itsel
   // Choosing the next episode by hand starts it, once, even if the button is hit again at once.
   await endCard.getByRole('button', { name: 'Play next episode' }).dblclick()
   await expect(page).toHaveURL(new RegExp(`/watch/${second!.id}`))
+  // Its own session first: until then the picture on the page is still the first episode's.
+  await expect.poll(() => nextStarts.length, { message: 'a session of the next episode' }).toBeGreaterThan(0)
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('S01E02')
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState >= 2 && v.currentTime > 0), { timeout: 45_000 }).toBe(true)
   expect(nextStarts).toHaveLength(1)
   await expect(endCard).toHaveCount(0)

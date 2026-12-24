@@ -38,6 +38,23 @@ public sealed class LibraryAccessTests : IAsyncLifetime
         Assert.NotNull(await GetAsync(Operator, hiddenAsset));
     }
 
+    // The player reads which episode it plays from here: without them it only named the series.
+    [Fact]
+    public async Task An_asset_read_by_id_says_which_episodes_it_holds()
+    {
+        var open = await RegisterAssetAsync(await AddWorkAsync("The Wire", "1438"));
+        Guid[] episodes = [Uuid7.New(), Uuid7.New()];
+        await using (var scope = _provider.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ILibraryCommands>().LinkAssetUnitsAsync(open, episodes);
+        }
+
+        var detail = await GetAsync(Member, open);
+
+        Assert.Equal(episodes.Order(), detail?.UnitIds?.Order());
+        Assert.Equal(episodes.Order(), detail?.Asset.UnitIds?.Order());
+    }
+
     [Fact]
     public async Task Asking_for_a_hidden_works_assets_returns_nothing()
     {
