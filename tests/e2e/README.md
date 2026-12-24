@@ -49,8 +49,8 @@ The picture and the log of a CI job can be seen by others, so nothing that signs
 
 - `support/fixtures.ts` takes the picture and paints over every password or code field and the temporary password an
   administrator is shown. A journey that puts another secret on the screen adds it there.
-- `newSecret()`, the administrator's password and every session the API hands out go through `keepOutOfTheLog`, which has
-  GitHub print `***` instead. A secret a journey reads off the page goes through it too.
+- `newSecret()`, the administrator's password and every session `Api` opens go through `keepOutOfTheLog`, which has GitHub
+  print `***` instead. A secret a journey reads off a page, out of an answer or from a file goes through it too.
 - The address of a stream carries the session; what a page logs about one is kept without it.
 
 ## The film the subtitle journeys watch
