@@ -93,6 +93,7 @@ public sealed class TvMazeSeriesParsingTests
         Assert.Equal(2024, candidate.Year);
         Assert.Equal("900001", candidate.ExternalIds!.TvdbId);
         Assert.Equal("tt9000001", candidate.ExternalIds.ImdbId);
+        Assert.StartsWith("https://images.example/", candidate.PosterUrl, StringComparison.Ordinal);
     }
 
     [Fact]

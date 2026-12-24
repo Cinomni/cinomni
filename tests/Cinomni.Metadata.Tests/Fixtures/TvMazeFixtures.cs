@@ -162,6 +162,7 @@ internal static class TvMazeFixtures
               "name": "Fake Frontier",
               "premiered": "2024-01-08",
               "summary": "<p>A synthetic show.</p>",
+              "image": { "medium": "https://images.example/m.jpg", "original": "https://images.example/o.jpg" },
               "externals": { "tvrage": 0, "thetvdb": 900001, "imdb": "tt9000001" }
             }
           }

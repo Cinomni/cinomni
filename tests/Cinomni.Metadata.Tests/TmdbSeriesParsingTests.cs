@@ -120,6 +120,9 @@ public sealed class TmdbSeriesParsingTests
         // A TMDB hit publishes no cross-references, but its own id is one — that is what lets a TheTVDB
         // hit carrying remoteIds[TheMovieDB] be recognised as the same show.
         Assert.Equal("3", candidate.ExternalIds!.TmdbId);
+        // What tells one title from another of the same name: how it is called at home, and its poster.
+        Assert.Equal("Frontera Falsa", candidate.OriginalTitle);
+        Assert.EndsWith("/search-poster.jpg", candidate.PosterUrl, StringComparison.Ordinal);
         Assert.Contains("search/tv?", _handler.Requests[0], StringComparison.Ordinal);
         Assert.Contains("first_air_date_year=2024", _handler.Requests[0], StringComparison.Ordinal);
     }

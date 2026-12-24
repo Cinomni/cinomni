@@ -33,6 +33,17 @@ public sealed class MetadataCandidateMergeTests
     }
 
     [Fact]
+    public async Task What_only_the_dropped_row_knew_stays_on_the_one_that_is_kept()
+    {
+        var tmdb = Source("tmdb", Candidate("1438", "The Frontier", 2002, tmdbId: "1438") with { OriginalTitle = "La frontera" });
+        var tvdb = Source("tvdb", Candidate("79126", "Frontier, The", 2002, tmdbId: "1438") with { PosterUrl = "https://images.example/p.jpg" });
+
+        var candidate = Assert.Single(await SearchAsync([tmdb, tvdb]));
+
+        Assert.Equal(("tmdb", "La frontera", "https://images.example/p.jpg"), (candidate.Provider, candidate.OriginalTitle, candidate.PosterUrl));
+    }
+
+    [Fact]
     public async Task An_id_learned_from_one_duplicate_merges_a_later_one()
     {
         // tvmaze shares nothing with tmdb directly — only with the tvdb row that merged in between.
