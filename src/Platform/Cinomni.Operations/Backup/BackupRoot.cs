@@ -89,8 +89,9 @@ public static class BackupRoot
 
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-        return canonicalCandidate.Equals(canonicalRoot, comparison)
-            || canonicalCandidate.StartsWith(canonicalRoot + Path.DirectorySeparatorChar, comparison);
+        // The root of a filesystem is the one folder that keeps its separator, and it holds everything.
+        var prefix = Path.EndsInDirectorySeparator(canonicalRoot) ? canonicalRoot : canonicalRoot + Path.DirectorySeparatorChar;
+        return canonicalCandidate.Equals(canonicalRoot, comparison) || canonicalCandidate.StartsWith(prefix, comparison);
     }
 
     /// <summary>

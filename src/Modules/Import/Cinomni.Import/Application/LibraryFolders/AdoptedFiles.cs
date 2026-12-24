@@ -1,7 +1,6 @@
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Files;
 using Cinomni.Import.Persistence;
-using Cinomni.Operations.Backup;
 using Microsoft.EntityFrameworkCore;
 
 namespace Cinomni.Import.Application.LibraryFolders;
@@ -16,11 +15,9 @@ public sealed class AdoptedFiles(ImportDbContext dbContext) : IAdoptedFiles
     public async Task<bool> IsProtectedAsync(string fullPath, CancellationToken cancellationToken = default)
     {
         var roots = await dbContext.LibraryRoots.AsNoTracking().ToListAsync(cancellationToken);
-        var real = PathGuard.RealPath(Path.GetFullPath(fullPath)) ?? fullPath;
         foreach (var root in roots)
         {
-            var inside = BackupRoot.Contains(root.Path, fullPath)
-                || BackupRoot.Contains(PathGuard.RealPath(root.Path) ?? root.Path, real);
+            var inside = FolderOverlap.Contains(root.Path, fullPath);
             if (inside && root.Kind == LibraryRootKind.Adopted)
             {
                 return true;

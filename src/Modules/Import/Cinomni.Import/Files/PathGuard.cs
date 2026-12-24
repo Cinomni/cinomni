@@ -98,7 +98,8 @@ public static class PathGuard
         return canonicalCandidate.StartsWith(prefix, Comparison) ? canonicalCandidate : null;
     }
 
-    private static StringComparison Comparison =>
+    /// <summary>Paths compare the way the host filesystem does.</summary>
+    internal static StringComparison Comparison =>
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     /// <summary>How many links one path may pass through before it is treated as a loop.</summary>

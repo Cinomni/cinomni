@@ -1,7 +1,6 @@
 using Cinomni.Import.Files;
 using Cinomni.Import.Persistence;
 using Cinomni.Kernel.Results;
-using Cinomni.Operations.Backup;
 
 namespace Cinomni.Import.Application.LibraryFolders;
 
@@ -76,14 +75,14 @@ public sealed class LibraryRootRules(
                 return Refuse(LibraryFolderErrors.FolderNotReadable);
         }
 
-        if (Overlaps(importOptions.LibraryRoot, canonical, real))
+        if (FolderOverlap.Between(importOptions.LibraryRoot, canonical))
         {
             return Refuse(LibraryFolderErrors.OverlapsLibrary);
         }
 
         foreach (var folder in reserved.List())
         {
-            if (Overlaps(folder.Path, canonical, real))
+            if (FolderOverlap.Between(folder.Path, canonical))
             {
                 return Refuse(LibraryFolderErrors.OverlapsReserved(folder.Purpose));
             }
@@ -91,7 +90,7 @@ public sealed class LibraryRootRules(
 
         foreach (var root in existing)
         {
-            if (Overlaps(root.Path, canonical, real))
+            if (FolderOverlap.Between(root.Path, canonical))
             {
                 return Refuse(LibraryFolderErrors.OverlapsRoot(root.Name));
             }
@@ -104,19 +103,6 @@ public sealed class LibraryRootRules(
         path == Path.GetPathRoot(path)
         || TooBroad.Contains(path, StringComparer.Ordinal)
         || SystemTrees.Any(tree => path == tree || path.StartsWith(tree + "/", StringComparison.Ordinal));
-
-    private static bool Overlaps(string? other, string canonical, string real)
-    {
-        if (string.IsNullOrWhiteSpace(other))
-        {
-            return false;
-        }
-
-        // Contains resolves the folder itself when it is a link; the real path also covers a link higher up.
-        var realOther = PathGuard.RealPath(Path.GetFullPath(other)) ?? other;
-        return BackupRoot.Contains(other, canonical) || BackupRoot.Contains(canonical, other)
-            || BackupRoot.Contains(realOther, real) || BackupRoot.Contains(real, realOther);
-    }
 
     private static Result<string> Refuse(Error error) => Result<string>.Failure(error);
 }

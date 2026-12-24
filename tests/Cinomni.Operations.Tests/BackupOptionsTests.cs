@@ -143,6 +143,10 @@ public sealed class BackupOptionsTests
         BackupRoot.VerifySeparateFrom(backupRoot, [("Import:LibraryRoot", library)]);
 
         Assert.False(BackupRoot.Contains(library, backupRoot));
+
+        // The root of the disk is the one folder whose name already ends in a separator.
+        Assert.True(BackupRoot.Contains(Path.GetPathRoot(backupRoot)!, backupRoot));
+        Assert.False(BackupRoot.Contains(backupRoot, Path.GetPathRoot(backupRoot)!));
     }
 
     /// <summary>An unset storage root cannot make the check pass or fail by accident.</summary>
