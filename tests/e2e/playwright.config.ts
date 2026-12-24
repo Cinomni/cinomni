@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test'
 
 // The journeys drive one real installation (tests/Cinomni.E2E.Host) through a browser. They share its
 // database and its filesystem, so there is exactly one worker and nothing runs in parallel; each spec
-// creates what it needs under names of its own and does not rely on what another left behind.
+// removes or reuses what it needs of the titles they share and does not rely on another having run.
 //
 // Locally $CHROME names the Chromium to use; in CI there is no such variable and the browser that
 // `npx playwright install chromium` fetched is used.
