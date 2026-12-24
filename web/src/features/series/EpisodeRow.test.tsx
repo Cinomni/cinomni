@@ -20,6 +20,18 @@ beforeEach(() => {
 })
 
 describe('EpisodeRow', () => {
+  it('EpisodeRow_says_the_file_is_missing_and_offers_no_play_when_the_disk_lost_it', () => {
+    // Arrange — the library still lists the asset, but its file is gone from the disk.
+    const asset = { id: 'asset-4', workId: 'work-1', state: 'Missing' as const, primaryVersionId: null, createdAt: '2026-12-01T00:00:00Z', unitIds: ['e-4'] }
+
+    // Act
+    renderWithProviders(<EpisodeRow workId="work-1" episode={episode} target={null} asset={asset} canManage={false} />)
+
+    // Assert
+    expect(screen.getByText('File missing')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Play S03E04' })).not.toBeInTheDocument()
+  })
+
   it('EpisodeRow_toggle_calls_set_monitored_and_invalidates_the_season_key', async () => {
     // Arrange — the row's own season subtree is what a toggle may invalidate; the other seasons of a
     // twenty-season show must stay in cache.

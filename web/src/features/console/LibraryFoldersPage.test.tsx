@@ -1,0 +1,228 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { libraryFoldersApi, metadataApi } from '@/api/endpoints'
+import type { LibraryFile, LibraryRoot, LibraryScan } from '@/api/types'
+import { ApiError } from '@/lib/api'
+import { renderWithProviders } from '@/test/render'
+import { LibraryFoldersPage } from './LibraryFoldersPage'
+
+vi.mock('@/api/endpoints', () => ({
+  libraryFoldersApi: {
+    roots: vi.fn(),
+    suggestions: vi.fn(),
+    addRoot: vi.fn(),
+    updateRoot: vi.fn(),
+    removeRoot: vi.fn(),
+    scans: vi.fn(),
+    startScan: vi.fn(),
+    cancelScan: vi.fn(),
+    confirmMissing: vi.fn(),
+    files: vi.fn(),
+    adopt: vi.fn(),
+    assign: vi.fn(),
+    ignore: vi.fn(),
+    restore: vi.fn(),
+    matchAgain: vi.fn(),
+    useCopy: vi.fn(),
+  },
+  metadataApi: { search: vi.fn() },
+  catalogApi: { getByExternalId: vi.fn() },
+}))
+
+function aScan(overrides: Partial<LibraryScan> = {}): LibraryScan {
+  return {
+    id: 'scan-1', rootId: 'root-1', trigger: 'Manual', state: 'Completed', phase: 'Done', cancelRequested: false,
+    expected: null, seen: 40, added: 40, changed: 0, moved: 0, unchanged: 0, matched: 30, needsReview: 6,
+    duplicates: 2, skipped: 0, links: 0, missing: 0, failed: 0, adopted: 0, missingUnconfirmed: 0,
+    reason: null, detail: null, createdAt: '2026-12-24T10:00:00Z', startedAt: '2026-12-24T10:00:00Z',
+    finishedAt: '2026-12-24T10:01:00Z', ...overrides,
+  }
+}
+
+function aRoot(overrides: Partial<LibraryRoot> = {}): LibraryRoot {
+  return {
+    id: 'root-1', name: 'Films', path: '/media/Films', kind: 'Adopted', enabled: true, autoAdopt: false,
+    readOnly: true, removing: false, createdAt: '2026-12-24T09:00:00Z', lastScan: aScan(),
+    counts: { matched: 30, needsReview: 6, adopting: 0, registered: 0, duplicate: 2, ignored: 0, missing: 0, failed: 0 },
+    ...overrides,
+  }
+}
+
+function aFile(overrides: Partial<LibraryFile> = {}): LibraryFile {
+  return {
+    id: 'file-1', rootId: 'root-1', path: 'Heat (1995)/Heat (1995).mkv', size: 1_000_000, modifiedAt: '2026-12-01T00:00:00Z',
+    state: 'Matched', reason: null, detail: null, origin: 'Adopted', kind: 'Movie', parsedTitle: 'Heat', parsedYear: 1995,
+    season: null, episodes: [], absoluteNumbers: [], airDate: null, edition: null,
+    match: { title: 'Heat', year: 1995, provider: 'tmdb', externalId: '949', workId: null, source: 'Provider', confidence: 'High', locked: false },
+    candidates: [], duplicate: null, video: { width: 1920, height: 1080, codec: 'h264' }, durationSeconds: 100,
+    assetId: null, firstSeenAt: '2026-12-24T10:00:00Z', missingSince: null, ...overrides,
+  }
+}
+
+const filesPage = (items: LibraryFile[]) => ({ items, total: items.length, offset: 0, limit: 50 })
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.mocked(libraryFoldersApi.roots).mockResolvedValue([aRoot()])
+  vi.mocked(libraryFoldersApi.files).mockResolvedValue(filesPage([aFile()]))
+  vi.mocked(libraryFoldersApi.scans).mockResolvedValue([aScan()])
+  vi.mocked(libraryFoldersApi.suggestions).mockResolvedValue({
+    adoptionBase: '/media',
+    folders: [{ name: 'Series', path: '/media/Series', added: false, problem: null }],
+  })
+})
+
+describe('LibraryFoldersPage', () => {
+  it('shows_what_a_file_was_understood_as_next_to_its_relative_path', async () => {
+    renderWithProviders(<LibraryFoldersPage />)
+
+    expect(await screen.findByText('Heat (1995)/Heat (1995).mkv')).toBeInTheDocument()
+    expect(screen.getByText('Sure')).toBeInTheDocument()
+    expect(screen.getByText(/Cinomni only reads this folder/)).toBeInTheDocument()
+  })
+
+  it('adds_ready_files_only_after_a_confirmation_that_says_nothing_on_the_disk_changes', async () => {
+    // Arrange
+    const user = userEvent.setup()
+    vi.mocked(libraryFoldersApi.adopt).mockResolvedValue({ accepted: 30, skipped: [] })
+    renderWithProviders(<LibraryFoldersPage />)
+
+    // Act — the button only opens the confirmation.
+    await user.click(await screen.findByRole('button', { name: 'Add 30 ready files' }))
+    const dialog = await screen.findByRole('dialog')
+
+    // Assert
+    expect(libraryFoldersApi.adopt).not.toHaveBeenCalled()
+    expect(within(dialog).getByText(/No file is moved, renamed, written or deleted/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/Nothing is searched for or downloaded/)).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Add 30 files' }))
+    expect(libraryFoldersApi.adopt).toHaveBeenCalledWith({ rootId: 'root-1' })
+    expect(await screen.findByText('Adding 30 files.')).toBeInTheDocument()
+  })
+
+  it('shows_the_server_reason_next_to_the_path_field_when_a_folder_is_refused', async () => {
+    // Arrange
+    const user = userEvent.setup()
+    vi.mocked(libraryFoldersApi.addRoot).mockRejectedValue(
+      new ApiError(400, 'import.library_path_system', 'That is a folder of the system, not of a library.'),
+    )
+    renderWithProviders(<LibraryFoldersPage />)
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Add folder' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.type(await within(dialog).findByLabelText('Path of the folder'), '/etc')
+    await user.click(within(dialog).getByRole('button', { name: 'Add folder' }))
+
+    // Assert
+    expect(await screen.findByText('That is a folder of the system, not of a library.')).toBeInTheDocument()
+  })
+
+  it('offers_the_suggested_folders_and_fills_the_path_from_one', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<LibraryFoldersPage />)
+
+    await user.click(await screen.findByRole('button', { name: 'Add folder' }))
+    await user.click(await screen.findByRole('button', { name: /Series/ }))
+
+    expect(screen.getByLabelText('Path of the folder')).toHaveValue('/media/Series')
+  })
+
+  it('asks_for_confirmation_of_a_mass_disappearance_before_marking_anything', async () => {
+    // Arrange
+    const user = userEvent.setup()
+    vi.mocked(libraryFoldersApi.roots).mockResolvedValue([
+      aRoot({ lastScan: aScan({ reason: 'missing_needs_confirmation', missingUnconfirmed: 120 }) }),
+    ])
+    vi.mocked(libraryFoldersApi.confirmMissing).mockResolvedValue(aScan({ id: 'scan-2', state: 'Queued', phase: 'Waiting' }))
+    renderWithProviders(<LibraryFoldersPage />)
+
+    // Act
+    expect(await screen.findByText(/Nothing was marked missing/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Confirm 120 missing' }))
+
+    // Assert
+    expect(libraryFoldersApi.confirmMissing).toHaveBeenCalledWith('scan-1')
+  })
+
+  it('shows_progress_and_a_cancel_button_while_a_scan_runs', async () => {
+    // Arrange
+    const user = userEvent.setup()
+    vi.mocked(libraryFoldersApi.roots).mockResolvedValue([
+      aRoot({ lastScan: aScan({ state: 'Running', phase: 'Reading', expected: 100, seen: 25, finishedAt: null }) }),
+    ])
+    vi.mocked(libraryFoldersApi.cancelScan).mockResolvedValue(undefined)
+    renderWithProviders(<LibraryFoldersPage />)
+
+    // Act
+    const bar = await screen.findByRole('progressbar', { name: 'Scan progress' })
+    await user.click(screen.getByRole('button', { name: 'Cancel scan' }))
+
+    // Assert
+    expect(bar).toHaveAttribute('aria-valuenow', '25')
+    expect(libraryFoldersApi.cancelScan).toHaveBeenCalledWith('scan-1')
+  })
+
+  it('says_the_files_stay_on_the_disk_when_a_folder_is_removed', async () => {
+    // Arrange
+    const user = userEvent.setup()
+    vi.mocked(libraryFoldersApi.removeRoot).mockResolvedValue(undefined)
+    renderWithProviders(<LibraryFoldersPage />)
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Remove folder' }))
+    const dialog = await screen.findByRole('dialog')
+
+    // Assert
+    expect(within(dialog).getByText(/No file or folder is deleted, moved or changed on the disk/)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Remove folder' }))
+    expect(libraryFoldersApi.removeRoot).toHaveBeenCalledWith('root-1')
+  })
+
+  it('corrects_a_file_by_choosing_one_of_the_candidates_it_stored', async () => {
+    // Arrange
+    const user = userEvent.setup()
+    vi.mocked(libraryFoldersApi.files).mockResolvedValue(
+      filesPage([
+        aFile({
+          state: 'NeedsReview', reason: 'several_candidates', match: null,
+          candidates: [
+            { kind: 'Movie', title: 'Heat', year: 1995, provider: 'tmdb', externalId: '949', workId: null, overview: null, posterUrl: null },
+          ],
+        }),
+      ]),
+    )
+    vi.mocked(libraryFoldersApi.assign).mockResolvedValue({ accepted: 1, skipped: [] })
+    vi.mocked(metadataApi.search).mockResolvedValue([])
+    renderWithProviders(<LibraryFoldersPage />)
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: /^Correct / }))
+    await user.click(await screen.findByRole('button', { name: 'Use Heat' }))
+
+    // Assert
+    expect(libraryFoldersApi.assign).toHaveBeenCalledWith({
+      fileIds: ['file-1'], adopt: false, kind: 'Movie', provider: 'tmdb', externalId: '949',
+    })
+  })
+
+  it('lists_the_files_an_action_left_alone_with_their_reason', async () => {
+    // Arrange
+    const user = userEvent.setup()
+    vi.mocked(libraryFoldersApi.adopt).mockResolvedValue({
+      accepted: 0,
+      skipped: [{ fileId: 'file-1', error: 'import.library_file_not_adoptable', message: 'This file is in the library already.' }],
+    })
+    renderWithProviders(<LibraryFoldersPage />)
+
+    // Act
+    await user.click(await screen.findByRole('checkbox', { name: /^Select Heat/ }))
+    await user.click(screen.getByRole('button', { name: 'Add to library' }))
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Add 1 file' }))
+
+    // Assert
+    expect(await screen.findByText('This file is in the library already.')).toBeInTheDocument()
+  })
+})

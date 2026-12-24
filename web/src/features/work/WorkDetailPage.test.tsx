@@ -84,6 +84,25 @@ describe('WorkDetailPage', () => {
     expect(await screen.findByText('Arrival')).toBeInTheDocument()
     expect(screen.queryByText(NOT_FOUND_COPY)).not.toBeInTheDocument()
   })
+
+  it('WorkDetailPage_explains_a_missing_file_and_does_not_offer_to_play_it', async () => {
+    // Arrange — registered in the library, gone from the disk.
+    vi.mocked(catalogApi.get).mockResolvedValue(aWork({ id: 'work-1', kind: 'Movie', title: 'Arrival', hasAsset: true }))
+    vi.mocked(libraryApi.assets).mockResolvedValue([
+      { id: 'asset-1', workId: 'work-1', state: 'Missing', primaryVersionId: null, createdAt: '2026-12-01T00:00:00Z', unitIds: ['work-1'] },
+    ])
+    vi.mocked(libraryApi.asset).mockResolvedValue({
+      asset: { id: 'asset-1', workId: 'work-1', state: 'Missing', primaryVersionId: null, createdAt: '2026-12-01T00:00:00Z', unitIds: ['work-1'] },
+      targetIds: [], unitIds: ['work-1'], versions: [],
+    })
+
+    // Act
+    renderWithProviders(<WorkDetailPage />)
+
+    // Assert
+    expect(await screen.findByText('The file is missing')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /^Play/ })).not.toBeInTheDocument()
+  })
 })
 
 describe('WorkDetailPage viewing state', () => {

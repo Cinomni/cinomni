@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Navigate, useParams } from 'react-router'
+import { Link, Navigate, useParams } from 'react-router'
 import { catalogApi, libraryApi, metadataApi, monitoringApi, playbackApi } from '@/api/endpoints'
 import type { MediaAssetSummary, MediaVersion, Work } from '@/api/types'
 import { useAuth } from '@/auth/useAuth'
@@ -64,7 +64,8 @@ export function WorkDetailPage() {
     },
   })
 
-  const playableAsset = assets.data?.find((a) => a.state === 'Active') ?? assets.data?.[0]
+  // A file the library lists but the disk lost is not offered to play; the file panel says what to do.
+  const playableAsset = assets.data?.find((a) => a.state === 'Active')
 
   // Where this viewer stopped, so the hero can offer to resume rather than start over.
   const resume = useQuery({
@@ -336,6 +337,7 @@ function AssetPanel({ assets, work, isAdmin }: { assets: AssetsQueryView; work: 
   }
 
   const versions = detail.data?.versions ?? []
+  const fileMissing = asset.state === 'Missing'
   const primary = versions[0]
   const quality = primary ? summarizeStreams(primary.streams) : null
 
@@ -345,6 +347,7 @@ function AssetPanel({ assets, work, isAdmin }: { assets: AssetsQueryView; work: 
         <h2 id="playback-heading" className="text-section text-fg">
           Playback
         </h2>
+        {fileMissing && <MissingFileNotice isAdmin={isAdmin} />}
         {detail.isPending ? (
           <div role="status" aria-label="Loading file details" className="grid gap-4 sm:grid-cols-3">
             <Skeleton className="h-12" />
@@ -406,6 +409,27 @@ function AssetPanel({ assets, work, isAdmin }: { assets: AssetsQueryView; work: 
         </Disclosure>
       </div>
     </>
+  )
+}
+
+/** The file is registered and the disk does not have it. It is not fetched again by itself. */
+function MissingFileNotice({ isAdmin }: { isAdmin: boolean }) {
+  return (
+    <Alert tone="warning" title="The file is missing">
+      {isAdmin ? (
+        <>
+          Cinomni cannot find this title&apos;s file on the disk, so it cannot be played. Put the file back where
+          it was and it plays again, with its watch progress, after the next scan. If it was moved, scan its
+          folder under{' '}
+          <Link to="/console/library" className="font-medium underline underline-offset-2">
+            Library folders
+          </Link>
+          . Nothing is downloaded again by itself.
+        </>
+      ) : (
+        "This title's file is not available right now. Ask an administrator to check the library."
+      )}
+    </Alert>
   )
 }
 

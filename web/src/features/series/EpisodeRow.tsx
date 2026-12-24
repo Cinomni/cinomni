@@ -52,6 +52,9 @@ export function EpisodeRow({
       ? Math.min(1, progress.positionTicks / progress.durationTicks)
       : null
 
+  // The library knows this file, and the disk no longer has it: nothing to play, and not the same
+  // thing as an episode that was never obtained.
+  const fileMissing = asset?.state === 'Missing'
   const availability = availabilityOfEpisode(episode)
   const code = formatEpisodeCode(episode.seasonNumber, episode.number)
   const airDate = formatAirDate(episode.airDate)
@@ -84,7 +87,7 @@ export function EpisodeRow({
   return (
     <li className="group/row -mx-3 flex items-center gap-3 rounded-control px-3 py-2 transition-colors hover:bg-surface sm:gap-4">
       {/* Play leads the row: it is the one action everyone has, and it sits where the eye starts. */}
-      {asset ? (
+      {asset && !fileMissing ? (
         <button
           onClick={() => navigate(`/watch/${asset.id}`)}
           aria-label={`Play ${code}${watched ? ' again' : ''}`}
@@ -126,11 +129,16 @@ export function EpisodeRow({
             {errorMessage(setWatched.error, `${code} could not be marked.`)}
           </p>
         )}
+        {fileMissing && (
+          <p className="mt-0.5 text-meta text-muted">
+            The file is no longer on the disk. It plays again once it is put back and its folder is scanned.
+          </p>
+        )}
       </div>
 
       <MediaStatus
-        state={mediaStateFromEpisode[availability]}
-        label={episodeAvailabilityLabel[availability]}
+        state={mediaStateFromEpisode[fileMissing ? 'Missing' : availability]}
+        label={fileMissing ? 'File missing' : episodeAvailabilityLabel[availability]}
         className="shrink-0"
       />
 
