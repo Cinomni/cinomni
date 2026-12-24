@@ -170,7 +170,7 @@ public sealed class LibraryWorkLinks(
             return true;
         }
 
-        var fetchedAt = await FetchAsync(due, now, cancellationToken);
+        var fetchedAt = await FetchAsync(due, cancellationToken);
         var row = await dbContext.LibraryWorks.FirstOrDefaultAsync(work => work.Id == due.Id, cancellationToken);
         if (row is null || row.WorkId != due.WorkId)
         {
@@ -191,11 +191,12 @@ public sealed class LibraryWorkLinks(
     }
 
     /// <summary>When the record now on file was fetched; null when the provider did not give one.</summary>
-    private async Task<DateTimeOffset?> FetchAsync(LibraryWork due, DateTimeOffset now, CancellationToken cancellationToken)
+    private async Task<DateTimeOffset?> FetchAsync(LibraryWork due, CancellationToken cancellationToken)
     {
         // The first time, a record the catalogue already has is good enough. After that somebody is
         // missing something from it, or the provider failed, and its own pacing would refuse to ask.
         var force = due.Attempts > 0 || due.RefreshedAt is not null;
+        var before = force ? await metadata.GetLatestSnapshotForWorkAsync(due.WorkId, cancellationToken) : null;
         try
         {
             await refresh.RefreshAsync(
@@ -209,7 +210,7 @@ public sealed class LibraryWorkLinks(
         }
 
         var snapshot = await metadata.GetLatestSnapshotForWorkAsync(due.WorkId, cancellationToken);
-        return snapshot is not null && (!force || snapshot.FetchedAt >= now) ? snapshot.FetchedAt : null;
+        return snapshot is not null && snapshot.Id != before?.Id ? snapshot.FetchedAt : null;
     }
 
     /// <summary>

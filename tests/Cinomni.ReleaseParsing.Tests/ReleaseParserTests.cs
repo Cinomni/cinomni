@@ -87,6 +87,8 @@ public sealed class ReleaseParserTests
     [InlineData("The.Godfather.1972.REMASTERED.1080p.BluRay.x264-GRP", "Remastered")]
     [InlineData("Blade.Runner.1982.The.Final.Cut.1080p.BluRay-GRP", "Final Cut")]
     [InlineData("Aliens.1986.Extended.Cut.1080p.BluRay.x264-GRP", "Extended Cut")]
+    [InlineData("Movie Title (2010) Director's Cut 1080p", "Directors Cut")]
+    [InlineData("Movie Title (2010) Collector\u2019s Edition", "Collectors Edition")]
     [InlineData("Some.Movie.2010.1080p.BluRay.x264-GRP", null)]
     public void Detects_edition(string title, string? edition)
     {

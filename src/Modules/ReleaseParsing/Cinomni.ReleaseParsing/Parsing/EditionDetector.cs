@@ -6,8 +6,8 @@ namespace Cinomni.ReleaseParsing.Parsing;
 internal static class EditionDetector
 {
     private static readonly Regex Edition = ParserRegex.Compile(
-        @"\b(directors?[. _]?cut|final[. _]?cut|extended([. _]?(cut|edition))?|special[. _]?edition"
-        + @"|ultimate[. _]?edition|anniversary[. _]?edition|collectors[. _]?edition|unrated|uncut|imax"
+        @"\b(director['\u2019]?s?[. _]?cut|final[. _]?cut|extended([. _]?(cut|edition))?|special[. _]?edition"
+        + @"|ultimate[. _]?edition|anniversary[. _]?edition|collector['\u2019]?s[. _]?edition|unrated|uncut|imax"
         + @"|remastered|criterion|theatrical([. _]?cut)?|redux)\b");
 
     public static string? Detect(string scope)
@@ -21,6 +21,9 @@ internal static class EditionDetector
         var words = match.Value
             .Replace('.', ' ')
             .Replace('_', ' ')
+            // A release name has no apostrophes and a file somebody named by hand does; it is one edition.
+            .Replace("'", string.Empty, StringComparison.Ordinal)
+            .Replace("\u2019", string.Empty, StringComparison.Ordinal)
             .Split(' ', StringSplitOptions.RemoveEmptyEntries)
             .Select(w => char.ToUpperInvariant(w[0]) + w[1..].ToLowerInvariant());
 

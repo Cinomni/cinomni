@@ -106,11 +106,25 @@ public sealed class LibraryIdentification(
         }
         else if (!rival.CoversEverything)
         {
-            file.MarkNeedsReview(LibraryReasons.EpisodesOverlap, $"It holds episodes the library has and others it does not. {rival.Detail}");
+            AskAbout(file, LibraryReasons.EpisodesOverlap, $"It holds episodes the library has and others it does not. {rival.Detail}");
         }
         else if (file.State != LibraryFileState.Duplicate)
         {
             file.MarkDuplicate(rival.Kind, rival.File?.Id, LibraryReasons.ExtraCopy, rival.Detail);
+        }
+    }
+
+    /// <summary>
+    /// Every scan looks again at a file whose state depends on another one. When the answer is the same,
+    /// there is nothing to write.
+    /// </summary>
+    private static void AskAbout(LibraryFile file, string reason, string detail)
+    {
+        if (file.State != LibraryFileState.NeedsReview
+            || file.Reason != reason
+            || file.Detail != Text.Truncate(detail, LibraryFile.DetailMaxLength))
+        {
+            file.MarkNeedsReview(reason, detail);
         }
     }
 

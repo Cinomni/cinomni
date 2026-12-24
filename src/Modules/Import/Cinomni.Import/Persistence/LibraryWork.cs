@@ -117,11 +117,15 @@ public sealed class LibraryWork
         NextAttemptAt = now + DelayAfter(Attempts);
     }
 
-    /// <summary>Asks once more, for a series whose stored structure does not have an episode found on the disk.</summary>
+    /// <summary>
+    /// Asks once more, for a series whose stored structure does not have an episode found on the disk or
+    /// whose provider was given up on. It never starts as the first attempt did: that one settles for a
+    /// record that is already there and lets the provider's own pacing answer "not yet".
+    /// </summary>
     public void AskAgain(DateTimeOffset now)
     {
         Enrichment = LibraryEnrichment.Pending;
-        Attempts = 0;
+        Attempts = 1;
         NextAttemptAt = now;
     }
 
