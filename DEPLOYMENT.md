@@ -177,7 +177,8 @@ Application settings rather than `.env` variables: set them in the `cinomni` ser
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `Downloads__Transfers__StallTimeout` | `1.00:00:00` | How long a download may make no progress while the engine is trying before it fails and its goal searches for another release. Paused, held and engine-queued downloads are waiting, not stalled. |
+| `Downloads__Transfers__StallTimeout` | `1.00:00:00` | How long a download may make no progress while the engine is trying before it fails and its goal searches for another release. Paused, held and engine-queued downloads are waiting, not stalled. Also the live setting `downloads.stallTimeout`. |
+| `Downloads__Transfers__MetadataTimeout` | `02:00:00` | How long a magnet may take to say what it contains before it fails the same way. One longer than the stall timeout changes nothing. Also the live setting `downloads.metadataTimeout`. |
 | `Downloads__Transfers__SeedRatioLimit` | `1.0` | A new download stops seeding once it has uploaded this multiple of what it downloaded. Empty or `none` removes the bound. |
 | `Downloads__Transfers__SeedTimeLimit` | `7.00:00:00` | A new download stops seeding after this long. Empty or `none` removes the bound. |
 
@@ -782,7 +783,8 @@ itself. Check the backup you just took (System → Backups → Check this set) b
 Console → System → Storage reports free space, the floor and what Cinomni itself holds in each of the
 library, downloads, transcodes, prepared copies and backups, per volume (a hard link between a download and
 its library copy is counted once). A volume below `storage.minFreeBytes` (Settings → Storage; the readiness
-floor) is reported low and backups to it are refused (other writers do not check it yet); it counts as recovered only after a margin above the floor. The recycle folder can be
+floor) is reported low, and downloads, imports and backups to it wait (conversions do not check it yet); it
+counts as recovered only after a margin above the floor, and then everything goes on by itself. The recycle folder can be
 emptied there, or aged out with `storage.recycleRetentionDays` (default 0, keep for ever). To rehearse a full
 disk without filling one, set `Storage__AllowSimulation=true` and `Storage__SimulatedFreeBytes`; it is a
 drill switch, refused otherwise, and the console says while it is on. See

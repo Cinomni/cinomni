@@ -42,6 +42,14 @@ disk).
 | Searches return nothing | See [Indexers](indexers.md#when-searches-find-nothing). |
 | Downloads are paused with *Network held* | The VPN tunnel is not verified. **Console → System → Torrent egress** shows the reason; downloads resume on their own when it is back. See [Downloads](downloads.md#through-a-vpn). |
 | Resuming a download fails with `downloads.network_held` | Under the `block` policy a held download is released only by the tunnel coming back. |
+| Downloads are paused and nobody paused them, or resuming one fails with `downloads.storage_low` | The downloads disk is below the free-space floor. Free space (or lower **Free space floor** in Settings → Storage): they go on by themselves within a minute. See [Downloads](downloads.md#when-the-disk-is-full-or-away). |
+| `downloads.storage_unavailable`, `import.library_unavailable` or `import.staging_unavailable` | The disk of that folder is not mounted, or the folder is empty although it should not be. Mount it again. Downloads go on at once and imports within the hour; no restart is needed. |
+| An import waits with `import.storage_low` | The library disk is below the floor, or the file has to be copied and would not fit. Free space; it is tried again by itself. |
+| An import waits with `import.probe_unavailable` | ffprobe could not be run or did not finish. Look for it in the log; it comes with the image, so a custom image or a very slow disk is the usual cause. |
+| An import ended with `import.staged_files_gone` | The downloaded files were deleted before they were imported. The title searches again by itself. |
+| An import ended with `import.unreadable_media` | The release was not a playable video. It is not chosen again, and the title looks for another one. |
+| A download failed with `downloads.metadata_timeout` | Nobody answered for that magnet link. Another release is searched for. See [Downloads](downloads.md#stalls-and-seeding). |
+| A title says it searches again later, with a reason about the disk, the engine or an indexer | Nothing is wrong with the release. Fix what the reason names, or press **Retry now** on the title not to wait. |
 | Transcodes fail after changing `CINOMNI_UID` | The transcode volume belongs to the old user: `docker compose down`, `docker volume rm cinomni_cinomni-transcodes`, start again. |
 | *Hardware transcoding: no … backend passed its test* | Expected without a GPU overlay, and on Docker Desktop. Otherwise see [Transcoding](transcoding.md#the-hardware-test). |
 | The player says the server (or your account) is converting as many streams as it can | The transcode limits were reached; see [Transcoding](transcoding.md#limits). |
@@ -50,7 +58,7 @@ disk).
 | An administrator lost the two-factor device and the recovery codes | See [DEPLOYMENT.md, "If you are locked out of an account"](../../DEPLOYMENT.md#if-you-are-locked-out-of-an-account). |
 | Backups fail, naming `pg_dump` | The image was modified; backups are not running. Every attempt is in `operations.backup_run`. |
 | **System → Backups** says the backup volume is too full | Free space on that volume or lower the floor in Settings → Storage. The next attempt follows by itself once there is room. |
-| A storage area is *Low on space* | Backups to it are refused until free space is back above the floor plus a margin, then resume by themselves. Free space, or lower **Free space floor** in Settings → Storage. See [Storage and cleanup](storage-and-cleanup.md). |
+| A storage area is *Low on space* | Downloads, imports and backups to it wait until free space is back above the floor plus a margin, then go on by themselves. Free space, or lower **Free space floor** in Settings → Storage. See [Storage and cleanup](storage-and-cleanup.md). |
 | I only play media and Readiness complains about the torrent sidecar | Start with the [playback-only overlay](../getting-started/installation.md#playback-only), or set `Downloads__Engine=None`. |
 | The setup checklist is still on **System** | Each step says why. Skip what you do not want with **Later**, or **I only want to play my own media**. |
 | Log says *Using an ephemeral key repository* | Harmless and expected. |

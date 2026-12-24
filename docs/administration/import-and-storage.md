@@ -74,7 +74,44 @@ Earlier builds could write some file names without cleaning them. **Console → 
 repair** lists the stored files whose name would change. The list is a preview computed without
 touching the disk; confirm to rename them.
 
+## When an import has to wait
+
+An import that cannot run now is not a failure. It waits, says for what, and is tried again after a minute,
+then after longer, up to once an hour. No restart is needed. It waits when:
+
+- the library or the downloads folder cannot be reached, or is empty when it should not be, which is how a
+  folder looks when its disk is not mounted;
+- the library disk is below the free-space floor, or a copy would take it below;
+- ffprobe could not be run, or did not finish in time;
+- a file could not be linked or copied.
+
+After about a week of waiting it stops, tells its title why, and is left for you.
+
+The title waits with it. Nothing already in the library is moved or deleted meanwhile.
+
 ## When an import fails
 
-The job's page shows its attempts and history with the reason. Interrupted imports (a restart in the
-middle) resume on the next start. See also [Troubleshooting](troubleshooting.md).
+**A file that is not a video** (ffprobe can make nothing of it, it has no picture, or it has no length) is
+never added to the library. The release is to blame, so the title looks for another one.
+
+**A file whose content is already in the library** is not added again.
+
+**An import nobody waits for any more** is not carried out: the title was met by another release, was given
+up, or was removed. What had already landed stays.
+
+An interrupted import (a restart in the middle) resumes on the next start with the files it had not landed.
+One that is interrupted, or fails for no known reason, five times is left for you.
+
+The job's page shows its history with the reason. An administrator can decide about a job that has not
+finished; each decision is recorded in the [activity log](diagnostics.md#the-activity-log):
+
+| Request | What it does |
+|---|---|
+| `POST /api/imports/{id}/retry` | Tries again now, even if its title no longer waits for it. |
+| `POST /api/imports/{id}/rematch` | Says what files are, when their names do not: `{"files":[{"seq":0,"unitIds":["…"]}]}`, with the title itself for a film, or episodes of one season. Also works on a finished import that left a file out. |
+| `POST /api/imports/{id}/discard` | Gives the import up: `{"deleteFiles":true}` or `false`. |
+
+Discarding with the files deletes them from the downloads folder, never from the library. A torrent that
+still has to be seeded keeps them until its seeding limit is met, and one that another title uses keeps them.
+
+See also [Troubleshooting](troubleshooting.md).

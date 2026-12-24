@@ -14,26 +14,60 @@ recycle folder, never the database.
 
 From there you can **Pause**, **Resume** and **Retry** a download.
 
-A download that fails does not give up on the title. Cinomni records why, and searches for another
-release.
+A download that fails does not give up on the title. Cinomni records why, whose fault it was, and does
+what follows from it:
+
+| Whose fault | For example | What happens |
+|---|---|---|
+| The release | Nobody shares it, the torrent is broken, the file is not a video | It is not chosen again for that title, and another one is searched for a minute later. This is the only kind that uses up one of the title's attempts. |
+| This installation | The disk, the network, the download engine | Nothing is held against the release. It is tried again after 5 minutes, then after longer, up to every 6 hours. |
+| The indexer | It did not serve the file, or refused the account | The same. |
+| A person | Somebody removed the download | The title waits 6 hours before it searches again. |
+
+A title that keeps failing for reasons outside the release gives up after 24 times in a row, which is more
+than four days; one whose releases keep failing gives up when its attempts are spent. **Retry now** starts it
+over in both cases. A title is never left waiting for a download or an import that no longer exists:
+Cinomni looks once a minute, and moves it on with the reason.
+
+A release that was chosen and cannot be handed to the engine yet (the engine does not answer, the disk is
+full) is not a download, so it is not in the list of downloads. `GET /api/downloads/waiting` shows it, with
+what it waits for.
 
 ## Restarts
 
 Download progress is saved in the database, not only on disk. After a restart (of Cinomni, of the
 engine, or of the whole machine) downloads resume where they were, without starting again.
 
+## When the disk is full or away
+
+Cinomni looks at the free space of the downloads folder every 15 seconds. Below the free-space floor
+(**Console → Settings → Storage**), or when the folder's disk is not mounted:
+
+- every download is paused with its progress kept, and its history says why;
+- a release chosen meanwhile waits, and starts later;
+- finished downloads keep seeding, which only reads;
+- nothing fails and nothing is searched for again.
+
+When there is room again, or the disk is back, the downloads go on by themselves. One you paused yourself
+stays paused. Resuming one by hand before that is refused with `downloads.storage_low` or
+`downloads.storage_unavailable`. A finished download is never written off because its disk is away. See
+[Storage and cleanup](storage-and-cleanup.md#the-floor-and-what-pauses).
+
 ## Stalls and seeding
 
-These are application settings, set in the `cinomni` service's `environment` in the compose file:
+These are application settings, set in the `cinomni` service's `environment` in the compose file. The two
+timeouts are also live settings (`downloads.stallTimeout` and `downloads.metadataTimeout`): when the
+environment does not fix them, they can be changed while Cinomni runs and apply to the downloads in progress.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `Downloads__Transfers__StallTimeout` | `1.00:00:00` (1 day) | How long a download may make no progress before it fails and another release is searched for. A paused or held download is waiting, not stalled. |
+| `Downloads__Transfers__MetadataTimeout` | `02:00:00` (2 hours) | How long a magnet link may take to say what it contains. Until it does nothing can be downloaded, and a swarm that has not answered in a couple of hours is almost always empty. |
 | `Downloads__Transfers__SeedRatioLimit` | `1.0` | Stop seeding once the upload reaches this multiple of the size. `none` removes the limit. |
 | `Downloads__Transfers__SeedTimeLimit` | `7.00:00:00` (7 days) | Stop seeding after this long. `none` removes the limit. |
 
-Seeding ends when the engine restarts: a finished download is closed rather than added again, because
-re-adding it would download again whatever has been removed from the downloads folder since.
+Seeding survives a restart of the engine: a finished download goes back to seeding only, never to
+downloading, as long as its files are still in the downloads folder. If they are not, it is closed.
 
 ## Usenet
 

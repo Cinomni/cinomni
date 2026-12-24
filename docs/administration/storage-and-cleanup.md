@@ -16,7 +16,7 @@ The card never shows a folder path. The report is labels and numbers only.
 | State | Meaning |
 |---|---|
 | Enough room | Free space is above the floor. |
-| Low on space | Free space is below the floor. Backups to that place are refused (see below). |
+| Low on space | Free space is below the floor. Backups, downloads and imports to that place wait (see below). |
 | Missing | The folder does not exist. Create it or fix the mount. |
 | Cannot be read | The volume's free space could not be read. Writes are **not** blocked on this alone, because a failing measurement is not a full disk. |
 
@@ -25,12 +25,17 @@ The card never shows a folder path. The report is labels and numbers only.
 The floor is **Free space floor (bytes)** under Console → Settings → Storage (5 GiB by default). It is
 also what the readiness check uses. It applies to the next reading without a restart.
 
-A volume below its floor is reported as low, here and in readiness. In this release the one writer that
-checks it before it starts is the backup: it is refused with the reason *the backup volume is too full* and
-tries again by itself. Downloads, imports and conversions do not yet look at it, so watch the card on a
-small disk. A volume resumes only once it has a margin above
-the floor, so a disk hovering at the limit does not flap between paused and running. When you free space the
-card moves back on its own; there is nothing to press.
+A volume below its floor is reported as low, here and in readiness. What writes to it waits:
+
+| Writer | Below the floor |
+|---|---|
+| Downloads | Paused with their progress kept; new ones wait. Seeding goes on. See [Downloads](downloads.md#when-the-disk-is-full-or-away). |
+| Imports | Wait and are tried again by themselves, also when a file has to be copied and would not fit. See [Import and storage](import-and-storage.md#when-an-import-has-to-wait). |
+| Backups | Refused with the reason *the backup volume is too full*, and tried again by themselves. |
+
+Conversions do not look at it yet. A volume resumes only once it has a margin above the floor, so a disk
+hovering at the limit does not flap between paused and running. When you free space everything goes on by
+itself; there is nothing to press. Nothing that is already on the disk is deleted to make room.
 
 ## The recycle folder
 

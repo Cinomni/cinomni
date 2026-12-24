@@ -79,7 +79,15 @@ under the rules in *Versioning* below.
   that was kept for ever now ages out on the same window.
 - Free space is now measured on the volume each folder is really on, and reported low below **Free space
   floor** (default 5 GiB, the same figure readiness used). A backup refuses to start below it, with the
-  reason `backup.storage_low`; downloads, imports and conversions do not check it yet.
+  reason `backup.storage_low`, and **downloads and imports wait** below it. An installation that has been
+  running with less than that free on its media disk will find its downloads paused after the upgrade: free
+  space, or lower the floor in Settings → Storage. Conversions do not check it yet.
+
+- Acquisition, Downloads and Import each add columns, and Downloads and Import a small table each. The
+  migrations run on the first start and change no existing row. A failure recorded before the upgrade keeps
+  counting as the release's fault, which is what it meant.
+- An import that was waiting for an administrator after five restarts stays as it is. One that was still
+  pending is tried again with the first round after the start, and from then on by itself.
 
 ### Added
 
@@ -122,6 +130,25 @@ under the rules in *Versioning* below.
   **Check this set**, what is not covered), pending work, the version with the steps to upgrade by hand, and a
   diagnostic export that shows the whole file before it is saved. A new **Activity** page lists the activity log.
   An administrator who opens Home with an empty library is pointed to the checklist.
+- **A failure says whose fault it was, and only a bad release is held against the release.** Every download
+  or import that fails now carries a reason with a stable code and a class: the release, this installation
+  (disk, mount, engine, network), the indexer, or a person. A full disk or an engine that was restarting no
+  longer uses up a title's attempts or blocks a good release; the same title is tried again after five
+  minutes, then after longer, up to every six hours. `GET /api/acquisition/intents` says what went wrong
+  last, how often, and what happens next and when.
+- **Downloads pause when their disk is full or gone, and go on by themselves.** They keep their progress and
+  say why; seeding goes on, a download you paused stays paused, and nothing fails or is searched for again.
+  A release chosen meanwhile waits: `GET /api/downloads/waiting` lists those with what each waits for.
+- **Imports wait instead of failing.** With the library or the downloads disk away, too little space, or
+  ffprobe missing, an import says what it waits for and tries again after a minute, then after longer, up to
+  every hour. No restart is needed when the disk comes back.
+- **An administrator can decide about an import.** `POST /api/imports/{id}/retry` tries it again,
+  `/rematch` says which film or episodes its files are, and `/discard` gives it up, with or without deleting
+  the downloaded files. Files a torrent still has to seed go when its seeding limit is met. Each decision is
+  in the activity log. The console does not have buttons for them yet.
+- **A stalled download says since when, and when it is given up.** The stall timeout can be changed while
+  Cinomni runs (`downloads.stallTimeout`). A magnet link that never says what it contains is given up after
+  two hours instead of a day (`downloads.metadataTimeout`, `Downloads__Transfers__MetadataTimeout`).
 - **Playback-only stack.** `docker-compose.playback-only.yml` starts only PostgreSQL and the application, with no
   sidecar, indexer egress guard or FlareSolverr; `docker-compose.yml` is unchanged. Compose still needs some text
   for `CINOMNI_TORRENT_EGRESS` and `CINOMNI_SIDECAR_CONTROL_TOKEN` (it reads every file before merging them), so
@@ -136,9 +163,9 @@ under the rules in *Versioning* below.
   recycle folder and prepared copies are listed on their own. It carries labels, never paths. The sizes come
   from a walk that runs in the background, so asking is cheap; `POST /api/operations/storage/refresh` asks for
   a new one.
-- **A full volume is reported, and backups to it wait.** A volume below the floor reports low and
-  backups to it are refused (other writers do not check it yet); it resumes only once it has a margin above the floor, so a disk hovering at the
-  limit does not flap. A volume that cannot be read is reported as unreadable rather than as full.
+- **A full volume is reported, and what writes to it waits.** A volume below the floor reports low;
+  downloads are paused, imports are put off and backups are refused until it has a margin above the floor, so a
+  disk hovering at the limit does not flap. Conversions do not check it yet. A volume that cannot be read is reported as unreadable rather than as full.
   `Storage:SimulatedFreeBytes` lets an operator rehearse this without filling a disk; it is refused unless
   `Storage:AllowSimulation=true`, and the host says so at start while it is on.
 - **Backups from the console's API.** `GET /api/operations/backup` shows the last success and failure (with a
@@ -300,6 +327,18 @@ under the rules in *Versioning* below.
   says **Remux** and why.
 - **Correcting a file that is already in the library no longer takes it out of it.** The file was taken for
   a copy of itself while the library let go of its old record.
+- **A title could wait for ever for something that was not going to happen.** A download whose record was
+  gone, an import that was left for an administrator, or a queued task that had run out of tries kept its
+  title in *Downloading* or *Importing* with nothing left to move it. Cinomni now looks once a minute and
+  moves such a title on, with the reason. A transfer the engine lost and cannot take back ends too, after the
+  stall timeout.
+- **A file that is not a video no longer enters the library as a title that cannot be played.** When ffprobe
+  finds no picture in it, or no length, the release is refused and the title looks for another one.
+- **The same film or episode is no longer imported twice.** An import that finishes after its title was met by
+  another release, given up or removed is not carried out, and a file whose content is already in the
+  library is not added again.
+- **A finished download is no longer written off while its disk is away**, and one that has finished no longer
+  shows the speed it had at the last moment.
 - **Seeding survives an upgrade.** Recreating the sidecar, which every upgrade does, cleared the
   torrents it held, and Cinomni closed each finished download as `SeedingLost`, so an upgrade ended all
   seeding. A finished download now goes back to seeding from its last checkpoint once egress verifies,
