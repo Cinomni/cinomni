@@ -39,4 +39,16 @@ describe('summarizeStreams', () => {
     expect(summary.audio).toBe('AAC · Stereo')
     expect(summary.subtitles).toEqual([])
   })
+
+  it('names the languages of the other audio tracks once each, and not the main one again', () => {
+    const summary = summarizeStreams([
+      stream({ language: 'eng' }),
+      stream({ streamIndex: 1, language: 'spa', isDefault: false }),
+      stream({ streamIndex: 2, language: 'eng', isDefault: false }),
+      stream({ streamIndex: 3, language: 'spa', isDefault: false }),
+    ])
+
+    expect(summary.audio).toBe('English · AAC · Stereo')
+    expect(summary.otherAudio).toEqual(['Spanish'])
+  })
 })

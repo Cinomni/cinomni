@@ -367,7 +367,10 @@ function AssetPanel({ assets, work, isAdmin }: { assets: AssetsQueryView; work: 
         ) : (
           <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-3">
             <Fact term="Picture" value={quality.video ?? 'Unknown'} />
-            <Fact term="Sound" value={quality.audio ?? 'Unknown'} />
+            <Fact
+              term="Sound"
+              value={[quality.audio ?? 'Unknown', ...(quality.otherAudio.length > 0 ? [`also ${quality.otherAudio.join(', ')}`] : [])].join(' · ')}
+            />
             <Fact
               term="Subtitles"
               value={quality.subtitles.length > 0 ? quality.subtitles.join(', ') : 'None in the file'}

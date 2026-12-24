@@ -172,7 +172,7 @@ export function AppLayout() {
           >
             <SearchIcon className="size-4" />
             <span className="flex-1 text-left">Search</span>
-            <kbd className="rounded bg-elevated px-1.5 text-label text-faint">Ctrl K</kbd>
+            <kbd className="rounded bg-elevated px-1.5 text-label text-muted">Ctrl K</kbd>
           </button>
         </div>
 

@@ -102,7 +102,7 @@ export function PlayerControls(props: PlayerControlsProps) {
             className="hidden h-1 w-0 cursor-pointer accent-accent opacity-0 transition-all group-hover/volume:w-20 group-hover/volume:opacity-100 focus-visible:w-20 focus-visible:opacity-100 sm:block"
           />
         </div>
-        <span className="ml-1 text-xs tabular-nums text-muted sm:text-sm">
+        <span className="ml-1 whitespace-nowrap text-xs tabular-nums text-muted sm:text-sm">
           <span className="text-fg">{formatDuration(props.position)}</span>
           {known && <> / {formatDuration(props.duration)}</>}
         </span>

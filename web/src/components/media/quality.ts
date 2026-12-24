@@ -65,6 +65,8 @@ export interface QualitySummary {
   video: string | null
   /** "English · Dolby Digital+ · 5.1" */
   audio: string | null
+  /** The languages of the other audio tracks, once each, without the main one's. */
+  otherAudio: string[]
   /** Distinct subtitle languages, in stream order. */
   subtitles: string[]
 }
@@ -77,6 +79,11 @@ export interface QualitySummary {
 export function summarizeStreams(streams: readonly MediaStream[]): QualitySummary {
   const video = streams.find((stream) => stream.type === 'Video')
   const audio = streams.find((stream) => stream.type === 'Audio' && stream.isDefault) ?? streams.find((stream) => stream.type === 'Audio')
+  const mainLanguage = audio ? languageName(audio.language) : null
+  const otherAudio = streams
+    .filter((stream) => stream.type === 'Audio' && stream !== audio)
+    .map((stream) => languageName(stream.language))
+    .filter((language): language is string => language != null && language !== mainLanguage)
   const subtitleLanguages = streams
     .filter((stream) => stream.type === 'Subtitle')
     .map((stream) => languageName(stream.language))
@@ -91,7 +98,8 @@ export function summarizeStreams(streams: readonly MediaStream[]): QualitySummar
     video: video
       ? join([resolutionLabel(video.height), codecLabel(video.codec), video.videoRangeType ? RANGE_LABEL[video.videoRangeType] : null])
       : null,
-    audio: audio ? join([languageName(audio.language), codecLabel(audio.codec), channelLabel(audio.channels)]) : null,
+    audio: audio ? join([mainLanguage, codecLabel(audio.codec), channelLabel(audio.channels)]) : null,
+    otherAudio: [...new Set(otherAudio)],
     subtitles: [...new Set(subtitleLanguages)],
   }
 }
