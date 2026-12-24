@@ -61,7 +61,7 @@ public sealed class AcquisitionService(
             await dbContext.SaveChangesAsync(token);
             foreach (var intent in cancelled)
             {
-                await eventBus.PublishAsync(new AcquisitionCancelled(intent.Id, intent.WorkId, deleteFiles), token);
+                await eventBus.PublishAsync(new AcquisitionCancelled(intent.Id, intent.WorkId, deleteFiles, intent.LatestAttempt?.Id), token);
             }
         }, cancellationToken);
 
@@ -262,7 +262,7 @@ public sealed class AcquisitionService(
             await dbContext.SaveChangesAsync(token);
             foreach (var intent in met)
             {
-                await eventBus.PublishAsync(new AcquisitionSucceeded(intent.Id, intent.WorkId), token);
+                await eventBus.PublishAsync(new AcquisitionSucceeded(intent.Id, intent.WorkId, intent.LatestAttempt?.Id), token);
             }
         }, cancellationToken);
     }
@@ -400,7 +400,7 @@ public sealed class AcquisitionService(
         }
 
         await SaveAsync(
-            intent, historyBefore, [new AcquisitionSucceeded(intent.Id, intent.WorkId)], cancellationToken);
+            intent, historyBefore, [new AcquisitionSucceeded(intent.Id, intent.WorkId, intent.LatestAttempt?.Id)], cancellationToken);
     }
 
     /// <summary>

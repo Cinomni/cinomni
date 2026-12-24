@@ -99,13 +99,13 @@ public sealed record MarkDownloadNotStartedCommand(
 
 /// <summary>
 /// The import completed — enqueued by Import's <c>ImportCompleted</c> reaction. Meets the goal
-/// (Importing → Available). Idempotent by <c>mark-imported:{importJobId}</c>.
+/// (Importing → Available). Idempotent by <c>mark-imported:{importJobId}:{eventId}</c>.
 /// </summary>
 public sealed record MarkImportedCommand(Guid IntentId, Guid? AttemptId = null, Guid? AssetId = null) : ICommand;
 
 /// <summary>
 /// The import failed — enqueued by Import's <c>ImportFailed</c> reaction. Returns the goal to
-/// searching or exhausts it (case #6). Idempotent by <c>mark-import-failed:{importJobId}</c>.
+/// searching or exhausts it (case #6). Idempotent by <c>mark-import-failed:{importJobId}:{eventId}</c>.
 /// </summary>
 public sealed record MarkImportFailedCommand(
     Guid IntentId,
@@ -117,7 +117,7 @@ public sealed record MarkImportFailedCommand(
 /// <summary>
 /// Content landed for a set of catalog units — enqueued by Import's <c>ImportCompleted</c> reaction.
 /// Meets every goal whose unit is in the set, which is how one season-pack attempt closes the N
-/// episode goals it satisfied. Idempotent by <c>units-satisfied:{importJobId}</c>.
+/// episode goals it satisfied. Idempotent by <c>units-satisfied:{importJobId}:{eventId}</c>.
 /// </summary>
 public sealed record MarkUnitsSatisfiedCommand(IReadOnlyList<Guid> UnitIds, Guid AssetId) : ICommand;
 

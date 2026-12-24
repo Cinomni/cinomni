@@ -67,9 +67,12 @@ public sealed record DownloadQueued(
 
 /// <summary>
 /// A goal ended because its work was removed from the catalog. Consumed by Downloads, which drops every
-/// torrent the goal claimed — and, when <paramref name="DeleteFiles"/> is true, the files it downloaded.
+/// torrent the goal claimed — and, when <paramref name="DeleteFiles"/> is true, the files it downloaded —
+/// and by Import, which drops an import of that goal that was still waiting.
 /// </summary>
-public sealed record AcquisitionCancelled(Guid IntentId, Guid WorkId, bool DeleteFiles) : DomainEvent
+/// <param name="AttemptId">The goal's last attempt; null when it never made one, and on an older payload.</param>
+public sealed record AcquisitionCancelled(
+    Guid IntentId, Guid WorkId, bool DeleteFiles, Guid? AttemptId = null) : DomainEvent
 {
     public override string IdempotencyKey => $"acquisition-cancelled:{IntentId}";
 }
@@ -78,7 +81,8 @@ public sealed record AcquisitionCancelled(Guid IntentId, Guid WorkId, bool Delet
 /// The goal was met: content was imported and is now available. Consumed by Requests/Notifications, and
 /// by Import, which drops an import of that goal that was still waiting when it was met.
 /// </summary>
-public sealed record AcquisitionSucceeded(Guid IntentId, Guid WorkId) : DomainEvent
+/// <param name="AttemptId">The goal's last attempt; null when it never made one, and on an older payload.</param>
+public sealed record AcquisitionSucceeded(Guid IntentId, Guid WorkId, Guid? AttemptId = null) : DomainEvent
 {
     public override string IdempotencyKey => $"acquisition-succeeded:{IntentId}";
 }
