@@ -123,8 +123,11 @@ export function FilesTable({ root }: { root: LibraryRoot }) {
   }, [root.id])
 
   const working = isActiveScan(root.lastScan) || root.counts.adopting > 0
+  // The counts are part of the key: whenever a scan or an adoption moves a file between states the table
+  // is asked again, instead of showing the page it fetched before the scan had found anything.
+  const version = FILE_STATES.map((s) => countOf(root.counts, s)).join('.')
   const files = useQuery({
-    queryKey: [...FOLDER_KEYS.files, root.id, state, debounced, offset],
+    queryKey: [...FOLDER_KEYS.files, root.id, state, debounced, offset, version],
     queryFn: ({ signal }) =>
       libraryFoldersApi.files(
         { rootId: root.id, states: state ? [state] : undefined, text: debounced, offset, limit: PAGE_SIZE },
@@ -181,19 +184,20 @@ export function FilesTable({ root }: { root: LibraryRoot }) {
     {
       key: 'path',
       header: 'File',
-      width: '18rem',
+      width: '11rem',
       render: (file) => (
-        <span className="block max-w-[18rem] truncate font-mono text-xs" title={file.path}>
+        <span className="block max-w-[11rem] truncate font-mono text-xs" title={file.path}>
           {file.path}
         </span>
       ),
     },
-    { key: 'understood', header: 'Understood as', width: '20rem', render: (file) => <Understood file={file} /> },
-    { key: 'state', header: 'State', width: '16rem', render: (file) => <Status file={file} /> },
+    { key: 'understood', header: 'Understood as', width: '13rem', render: (file) => <Understood file={file} /> },
+    { key: 'state', header: 'State', width: '12rem', render: (file) => <Status file={file} /> },
     {
       key: 'actions',
       header: 'Actions',
       srOnlyHeader: true,
+      width: '10rem',
       render: (file) => <RowActions file={file} onCorrect={() => setCorrecting([file])} onRun={run} />,
     },
   ]

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { errorMessage } from '@/lib/api'
+import { Alert } from '@/ui/Alert'
 import { cn } from '@/lib/cn'
 import { Badge } from '@/ui/Badge'
 import { Button } from '@/ui/Button'
@@ -48,6 +49,12 @@ export function LibraryFoldersPage() {
         <EmptyState icon={<ServerIcon />} title="No folders yet" description="Add the folder that holds your films or series." />
       ) : (
         <>
+          {!list.some((root) => root.kind === 'Adopted') && (
+            <Alert tone="info" title="No folder of your own yet">
+              This is Cinomni's own library. Choose Add folder to use films and series you already have, where they
+              are.
+            </Alert>
+          )}
           {list.length > 1 && (
             <nav aria-label="Library folders" className="flex flex-wrap gap-2">
               {list.map((root) => (

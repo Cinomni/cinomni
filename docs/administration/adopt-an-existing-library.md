@@ -59,7 +59,8 @@ pauses just that one.
 
 Left out without being counted as problems: samples, extras and trailers folders, `.recycle`, `@eaDir`,
 `lost+found`, hidden files, partial downloads (`.part`, `.!qB` and the like), files that are not video, and
-very small files. Links to a file already seen count as the same file, and a link that leaves the folder is
+very small files (under 50 MiB for a film and 8 MiB for an episode, `Import__MinVideoBytes` and
+`Import__MinEpisodeBytes`). Links to a file already seen count as the same file, and a link that leaves the folder is
 skipped.
 
 ## Review what Cinomni understood

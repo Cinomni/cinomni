@@ -58,7 +58,7 @@ export function DataTable<T>({
   const columnCount = columns.length
 
   return (
-    <div className="overflow-x-auto">
+    <div className="relative overflow-x-auto">
       <table className="w-full border-collapse text-card">
         <caption className="sr-only">{caption}</caption>
         <colgroup>
