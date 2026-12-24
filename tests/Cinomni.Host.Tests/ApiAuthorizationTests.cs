@@ -118,6 +118,7 @@ public sealed class ApiAuthorizationTests
         "GET /api/playback/in-progress",
         "GET /api/playback/continue",
         "GET /api/playback/next-after/{assetId}",
+        "GET /api/playback/previous-before/{assetId}",
         "GET /api/playback/watch-states",
         "PUT /api/playback/progress/{assetId}/watched",
         "POST /api/playback/progress/watched",

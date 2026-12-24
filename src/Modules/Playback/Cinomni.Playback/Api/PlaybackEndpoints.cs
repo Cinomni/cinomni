@@ -247,6 +247,22 @@ public static class PlaybackEndpoints
             return next is null ? Results.NoContent() : Results.Ok(next);
         });
 
+        // The other side of it, for the player's "previous episode" button.
+        group.MapGet("/previous-before/{assetId:guid}", async (
+            Guid assetId,
+            ClaimsPrincipal principal,
+            IPlaybackQuery query,
+            CancellationToken cancellationToken) =>
+        {
+            if (Viewer.From(principal) is not { } viewer)
+            {
+                return Results.Unauthorized();
+            }
+
+            var previous = await query.GetPreviousBeforeAsync(viewer, assetId, cancellationToken);
+            return previous is null ? Results.NoContent() : Results.Ok(previous);
+        });
+
         // "Continue watching" with episodes named and next-up tiles; the older /in-progress stays as it was.
         group.MapGet("/continue", async (
             int? limit,

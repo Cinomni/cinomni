@@ -179,7 +179,14 @@ public sealed class PlaybackQuery(
         return choice is null ? null : ToNextUp(workId, choice);
     }
 
-    public async Task<NextUpView?> GetNextAfterAsync(Viewer viewer, Guid assetId, CancellationToken cancellationToken = default)
+    public Task<NextUpView?> GetNextAfterAsync(Viewer viewer, Guid assetId, CancellationToken cancellationToken = default) =>
+        NeighbourAsync(viewer, assetId, previous: false, cancellationToken);
+
+    public Task<NextUpView?> GetPreviousBeforeAsync(Viewer viewer, Guid assetId, CancellationToken cancellationToken = default) =>
+        NeighbourAsync(viewer, assetId, previous: true, cancellationToken);
+
+    /// <summary>The episode with a file on one side of this file's, in the order of its own kind (numbered or special).</summary>
+    private async Task<NextUpView?> NeighbourAsync(Viewer viewer, Guid assetId, bool previous, CancellationToken cancellationToken)
     {
         var asset = await library.GetAsync(new MediaAssetId(assetId), cancellationToken);
         if (asset is null || !await access.CanSeeWorkAsync(viewer, asset.Asset.WorkId, cancellationToken))
@@ -191,7 +198,7 @@ public sealed class PlaybackQuery(
         var unitIds = (asset.UnitIds ?? asset.Asset.UnitIds ?? []).Where(u => u != workId).ToList();
         if (unitIds.Count == 0 || await catalog.GetByIdAsync(new WorkId(workId), cancellationToken) is not { Kind: WorkKind.Series })
         {
-            return null; // a film has nothing after it
+            return null; // a film has nothing after it, or before it
         }
 
         var all = await series.GetAllEpisodesAsync(new WorkId(workId), cancellationToken);
@@ -208,7 +215,9 @@ public sealed class PlaybackQuery(
         var progressByAsset = (await GetProgressForAssetsAsync(viewer.UserId, [.. assetByUnit.Values], cancellationToken))
             .ToDictionary(p => p.AssetId);
 
-        var choice = NextEpisodes.After(ordered, assetByUnit, assetId, unitIds, progressByAsset);
+        var choice = previous
+            ? NextEpisodes.Before(ordered, assetByUnit, assetId, unitIds, progressByAsset)
+            : NextEpisodes.After(ordered, assetByUnit, assetId, unitIds, progressByAsset);
         return choice is null ? null : ToNextUp(workId, choice);
     }
 

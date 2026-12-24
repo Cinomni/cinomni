@@ -380,6 +380,31 @@ public sealed class ViewingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Previous_before_goes_back_across_seasons_never_into_specials_and_skips_the_file_itself()
+    {
+        var viewer = Member();
+        var assets = await AllEpisodesAsync();
+        var special1 = await RegisterAsync(_workId.Value, [_specials[0].Id.Value], "sp1");
+        var special2 = await RegisterAsync(_workId.Value, [_specials[1].Id.Value], "sp2");
+
+        Assert.Equal(assets[2], (await Query(q => q.GetPreviousBeforeAsync(viewer, assets[3])))!.AssetId);
+        Assert.Equal(_episodes[2].Id.Value, (await Query(q => q.GetPreviousBeforeAsync(viewer, assets[3])))!.UnitId);
+        Assert.Null(await Query(q => q.GetPreviousBeforeAsync(viewer, assets[0]))); // the first numbered one
+        Assert.Equal(special1, (await Query(q => q.GetPreviousBeforeAsync(viewer, special2)))!.AssetId);
+        Assert.Null(await Query(q => q.GetPreviousBeforeAsync(viewer, special1)));
+    }
+
+    [Fact]
+    public async Task Previous_before_a_multi_episode_file_is_the_episode_before_its_first()
+    {
+        var viewer = Member();
+        var first = await EpisodeAsync(0);
+        var pair = await RegisterAsync(_workId.Value, [_episodes[1].Id.Value, _episodes[2].Id.Value], "pair");
+
+        Assert.Equal(first, (await Query(q => q.GetPreviousBeforeAsync(viewer, pair)))!.AssetId);
+    }
+
+    [Fact]
     public async Task Next_after_is_null_for_a_film_and_for_a_series_the_viewer_may_not_see()
     {
         var viewer = Member();

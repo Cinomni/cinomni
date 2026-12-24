@@ -128,6 +128,13 @@ public interface IPlaybackQuery
     Task<NextUpView?> GetNextAfterAsync(Viewer viewer, Guid assetId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// What comes before this file, on the same terms as <see cref="GetNextAfterAsync"/>: the previous episode
+    /// with a playable file, never the one the same file covers, specials only before specials. Null for a film,
+    /// the first episode, and a title the viewer may not see.
+    /// </summary>
+    Task<NextUpView?> GetPreviousBeforeAsync(Viewer viewer, Guid assetId, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// "Continue watching" with the episode named: one tile per work, a series whose last episode was
     /// finished carried by its next one. Reads a bounded number of works whatever the viewer has watched.
     /// </summary>

@@ -81,6 +81,36 @@ public static class NextEpisodes
         return next is null ? null : Offer(next, progressByAsset, isNextUp: true, anchored: true, null);
     }
 
+    /// <summary>
+    /// The episode with a file just before the one this file plays, finished or not: what the player's
+    /// "previous episode" button goes to. Null for the first one, and for a file that plays none of the list.
+    /// </summary>
+    public static Choice? Before(
+        IReadOnlyList<EpisodeSummary> ordered,
+        IReadOnlyDictionary<Guid, Guid> assetByUnit,
+        Guid assetId,
+        IReadOnlyCollection<Guid> assetUnitIds,
+        IReadOnlyDictionary<Guid, PlaybackProgressView> progressByAsset)
+    {
+        var first = -1;
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            if (assetUnitIds.Contains(ordered[i].Id.Value))
+            {
+                first = i;
+                break;
+            }
+        }
+
+        if (first < 0)
+        {
+            return null;
+        }
+
+        var previous = Slots(ordered, assetByUnit).LastOrDefault(s => s.LastIndex < first && s.AssetId != assetId);
+        return previous is null ? null : Offer(previous, progressByAsset, isNextUp: false, anchored: true, null);
+    }
+
     private sealed record Slot(EpisodeSummary Episode, Guid AssetId, int Index, int LastIndex);
 
     /// <summary>One slot per file, at its first episode: a file that plays two episodes is offered once.</summary>
