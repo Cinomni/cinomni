@@ -38,6 +38,7 @@ disk).
 | The sidecar exits saying `/data/downloads` is not writable | Same cause, on the downloads folder. |
 | `cinomni` never becomes *healthy* | Look for a migration error in `docker compose logs cinomni`. The application does not serve until its database is up to date. |
 | Log warns that a hardlink *is not possible* (`EXDEV` or `EPERM`) | Every import will copy. `EXDEV`: library and downloads are on different filesystems. `EPERM`: the two containers run as different users. See [Import and storage](import-and-storage.md). |
+| Adding a title says a provider *did not answer* | The provider (TMDB, TheTVDB) is down or slow. Nothing was changed; search again in a few minutes. It is not the same as *No results*, which means the providers answered and found nothing. |
 | Adding a movie finds nothing / says no metadata provider | Set a TMDB key (and TheTVDB for series) in `.env` or **Console → Settings → Metadata**. |
 | Saving an indexer credential or metadata key fails, naming `CINOMNI_SECRET_KEY` | Set `CINOMNI_SECRET_KEY` in `.env` and restart. Cinomni refuses to store credentials unencrypted. |
 | Stored credentials show as *not configured* after a change | `CINOMNI_SECRET_KEY` changed or was lost. Put the old key back, or enter the credentials again. |

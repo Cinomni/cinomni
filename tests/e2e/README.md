@@ -20,6 +20,13 @@ Set `CHROME` to a Chromium binary to use it instead of the browser Playwright in
 (`npx playwright install chromium`). `CINOMNI_E2E_PORT`, `CINOMNI_E2E_DIR` and `CINOMNI_E2E_DATABASE`
 move the host, its folders and its database.
 
+The host also has controls for the journeys about waiting and failing (all in `tests/Cinomni.E2E.Host/ControlEndpoints.cs`):
+the provider and the indexer can be switched off, the engine held, the host's clock moved forward (every backoff and
+retry time the modules compute is arithmetic on it), a scheduled job made due now (the scheduler runs on the real clock),
+imports made to copy instead of link, and the call counts of the fakes read back. The storage drill the product ships
+(`Storage__AllowSimulation`, `Storage__SimulationFile`) is turned on by `e2e-up.sh` and the file does not exist until a
+journey writes it.
+
 Rules the suite keeps: credentials are random per run; media is generated with FFmpeg at run time and never
 committed; a spec starts from what it creates and does not rely on another spec's leftovers; waits are on
 conditions, never fixed sleeps; `networkidle` is never used because the live-update stream never settles.

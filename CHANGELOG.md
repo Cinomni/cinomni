@@ -41,6 +41,14 @@ under the rules in *Versioning* below.
 - After a member changes their own password, Your account stops listing the sessions that ended with it.
 - A dialog whose first field takes focus as it opens (Add user, the library folder dialogs, and others) now gives
   focus back to the button that opened it when it closes, instead of dropping it on the page.
+- A search for a title while the metadata provider is down now says which provider did not answer (and that
+  nothing was changed) instead of reading as "no results". A provider that stays quiet while another answers
+  does not turn the answer into a failure.
+- A dialog opened from inside another (discarding an import, calling off an attempt) is the only one that
+  answers Escape and Tab; Escape used to close the one underneath as well.
+- Imports lists its state and what happens next without scrolling the table sideways, Wanted names the
+  series an episode belongs to, and an indexer that failed a search is described in words rather than by its
+  code.
 
 **Upgrade notes (household accounts):**
 
