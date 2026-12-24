@@ -32,6 +32,23 @@ committed; a spec starts from what it creates and does not rely on another spec'
 conditions, never fixed sleeps; `networkidle` is never used because the live-update stream never settles.
 Control endpoints (`/__e2e/...`) exist only in the test host and answer only on loopback.
 
+## The film the subtitle journeys watch
+
+`movie-disc.mkv` is made by `scripts/make-fixtures.sh` like the rest: 60 s of a flat picture, with two sounds (440 and
+880 Hz), two text subtitles and two picture ones. Nothing in it is taken from a disc or from another project.
+
+- **The number of every frame is written along its top edge**, 16 black or white blocks, lowest bit first. A journey
+  reads the pixels of what is shown (`support/picture.ts`) and so knows which moment of the film it is looking at.
+- **The picture subtitles are written by `support/picture-subtitles.ts`**, from the structure of the format: FFmpeg reads
+  Presentation Graphics (PGS, `.sup`) and cannot write it. Each line is a flat block of colour in a place of its own.
+  The PGS track is drawn for 1920x1080, as a disc's is, over a picture of 1280x720; the VobSub one is made from the same
+  program by FFmpeg's own `dvdsub` encoder. The journey reads its times and places from that same file.
+- **How exact it is**: a picture subtitle must come and go within two frames (83 ms) of its time, for every frame that
+  reached the screen. A text subtitle is drawn by the page, which hears where the film is about four times a second, and
+  has half a second.
+- **A line that began before the stream did is not shown**, only the next one: FFmpeg starts reading the subtitles where
+  the picture starts. The journeys that restart a stream do it from a stop between two lines.
+
 ## Third-party component
 
 | Component | Version | Licence | Provenance |
