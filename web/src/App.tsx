@@ -3,7 +3,9 @@ import { Navigate, Route, Routes, useNavigate } from 'react-router'
 import { useAuth } from './auth/useAuth'
 import { RealtimeProvider } from './realtime/RealtimeProvider'
 import { AppLayout } from './components/AppLayout'
+import { ConsoleNotFoundPage, NotFoundPage } from './components/NotFoundPage'
 import { PageFrame } from './components/PageFrame'
+import { RequireAdmin } from './components/RequireAdmin'
 import { ErrorState } from './ui/ErrorState'
 import { ApertureMark } from './ui/Brand'
 import { AuthPage } from './features/auth/AuthPage'
@@ -81,9 +83,6 @@ export function App() {
     return <ChooseNewPasswordPage />
   }
 
-  // The API refuses these to a regular account, so the client does not offer them either.
-  const isAdmin = user?.isAdministrator ?? false
-
   return (
     // Held open for the whole signed-in session: the stream is what keeps downloads, activity and the
     // inbox current, so it outlives any one page. Keyed by account: when another tab signs in as someone
@@ -110,15 +109,21 @@ export function App() {
             <Route path="/requests" element={<RequestsPage />} />
             <Route path="/account" element={<AccountPage />} />
             <Route path="/history" element={<HistoryPage />} />
-            {/* Transfers live under the titles they serve now; an old bookmark lands there. */}
-            {isAdmin && <Route path="/downloads" element={<Navigate to="/activity" replace />} />}
-            {isAdmin && <Route path="/activity" element={<ActivityPage />} />}
             {/*
-              The console stays mapped for every account, unlike the two routes above, and refuses from
-              inside through RequireAdmin. Dropping the route entirely would send a member who followed
-              a shared link to the library with no explanation, which reads as a broken link rather than
-              as a surface that was never theirs.
+              Activity and the console stay mapped for every account and refuse from inside through
+              RequireAdmin, whatever the rest of the address says. A member who followed a shared link is
+              told it was never theirs, and is not told which administration pages exist.
             */}
+            <Route
+              path="/activity"
+              element={
+                <RequireAdmin>
+                  <ActivityPage />
+                </RequireAdmin>
+              }
+            />
+            {/* Transfers live under the titles they serve now; an old bookmark lands there. */}
+            <Route path="/downloads" element={<Navigate to="/activity" replace />} />
             <Route path="/console" element={<ConsoleLayout />}>
               <Route index element={<SystemPage />} />
               <Route path="operations" element={<OperationsPage />} />
@@ -133,11 +138,12 @@ export function App() {
               <Route path="channels" element={<ChannelsPage />} />
               <Route path="collections" element={<CollectionsPage />} />
               <Route path="users" element={<UsersPage />} />
+              <Route path="*" element={<ConsoleNotFoundPage />} />
             </Route>
+            <Route path="*" element={<NotFoundPage />} />
           </Route>
           {/* The two administrative surfaces merged into the console; an old bookmark still lands somewhere sensible. */}
           <Route path="/settings" element={<Navigate to="/console" replace />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
     </RealtimeProvider>

@@ -2,7 +2,9 @@
 
 **Administration** in the side bar opens the console: the pages that configure and diagnose the
 installation. Only administrators can open it; the server refuses every console request from a member
-account whatever the interface shows.
+account whatever the interface shows. A member who opens a console address reads *Administrators only*, the
+same for a page that exists and for one that does not. An address nobody knows, in the console or anywhere else,
+says *Page not found*, repeats the address and offers links to go on.
 
 ## System
 

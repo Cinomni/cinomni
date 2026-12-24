@@ -15,9 +15,8 @@ export const CONSOLE_GROUPS: readonly ConsoleGroup[] = ['System', 'Library', 'Ac
  * is it healthy (System), what is in or wanted by the library (Library), where releases come from and
  * which are acceptable (Acquisition), who hears about it (Notifications), who uses it (People).
  *
- * A section is added here only once its page exists. A sub-navigation entry pointing at a route that
- * is not mapped would answer with the catch-all redirect, which reads as the console losing the
- * click rather than as a page that has not been built.
+ * A section is added here only once its page exists: an entry pointing at a route that is not mapped
+ * would answer that the page was not found.
  */
 export const CONSOLE_SECTIONS: readonly { to: string; label: string; group: ConsoleGroup; end?: boolean }[] = [
   { to: '/console', label: 'System', group: 'System', end: true },
