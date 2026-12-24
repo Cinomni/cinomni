@@ -1,13 +1,15 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { catalogApi, libraryApi, monitoringApi, playbackApi } from '@/api/endpoints'
-import type { ContinueWatchingItem, Work } from '@/api/types'
+import { catalogApi, monitoringApi, playbackApi } from '@/api/endpoints'
+import type { ContinueWatchingItem, ContinueWatchingWork, Work } from '@/api/types'
+import { RECENT_LIMIT, useRecentWorks, useWorksById } from '@/features/library/useWorks'
 
 /** How many tiles the rail asks for; the server answers one per title and caps it at 24. */
 export const CONTINUE_LIMIT = 24
+const UPCOMING_LIMIT = 12
 
 export interface ContinueItem {
-  work: Work
+  work: ContinueWatchingWork & { id: string }
   assetId: string
   positionTicks: number
   /** 0 when the player never reported a runtime; then only the position can be shown. */
@@ -20,26 +22,19 @@ export interface ContinueItem {
   episodeTitle: string | null
 }
 
-/** Newest first. Work ids are UUIDv7, so their string order is creation order. */
-export function newestFirst(works: readonly Work[]): Work[] {
-  return [...works].sort((a, b) => b.id.localeCompare(a.id))
-}
-
 /**
  * What the viewer can carry on with, one tile per title. The server already chose and ordered the rows (a
  * title part way through, or the next episode of a series just finished, visible to this viewer, most
- * recent first); this only pairs each with its work.
+ * recent first) and named the title of each.
  */
-export function continueWatching(works: readonly Work[], items: readonly ContinueWatchingItem[]): ContinueItem[] {
-  const workById = new Map(works.map((work) => [work.id, work]))
+export function continueWatching(items: readonly ContinueWatchingItem[]): ContinueItem[] {
   const seen = new Set<string>()
   const tiles: ContinueItem[] = []
   for (const row of items) {
-    const work = workById.get(row.workId)
-    if (!work || seen.has(work.id)) continue
-    seen.add(work.id)
+    if (seen.has(row.workId)) continue
+    seen.add(row.workId)
     tiles.push({
-      work,
+      work: { ...row.work, id: row.workId },
       assetId: row.assetId,
       positionTicks: row.positionTicks,
       durationTicks: row.durationTicks,
@@ -57,46 +52,38 @@ export function progressFraction(item: Pick<ContinueItem, 'positionTicks' | 'dur
   return item.durationTicks > 0 ? Math.min(1, item.positionTicks / item.durationTicks) : null
 }
 
-/**
- * The title the home page opens on: the newest one that can be watched right now and has a backdrop to
- * show, then the newest with a backdrop at all, then simply the newest. A presentation choice over the
- * catalog's own answer — nothing here ranks or recommends.
- */
-export function pickFeatured(works: readonly Work[]): Work | null {
-  const newest = newestFirst(works)
-  const watchable = (work: Work) => work.hasAsset || work.availableEpisodeCount > 0
-  return (
-    newest.find((work) => work.backdropUrl && watchable(work)) ??
-    newest.find((work) => work.backdropUrl) ??
-    newest[0] ??
-    null
-  )
-}
-
 export function useHomeData(isAdmin: boolean) {
-  // Same key as the activity page and the search overlay: one read of the visible catalog.
-  const works = useQuery({ queryKey: ['works', null], queryFn: () => catalogApi.list() })
-  const assets = useQuery({ queryKey: ['assets', 'all'], queryFn: () => libraryApi.assets() })
+  const recent = useRecentWorks()
 
   const progress = useQuery({
     queryKey: ['playback', 'continue'],
     queryFn: ({ signal }) => playbackApi.continueWatching(CONTINUE_LIMIT, signal),
   })
+  const continueItems = useMemo(() => continueWatching(progress.data ?? []), [progress.data])
 
-  // Same key as the calendar page.
-  const calendar = useQuery({ queryKey: ['monitoring', 'calendar'], queryFn: () => monitoringApi.calendar() })
+  // Under the calendar page's key, so whatever makes that page stale re-reads this rail too.
+  const calendar = useQuery({
+    queryKey: ['monitoring', 'calendar', { limit: UPCOMING_LIMIT }],
+    queryFn: () => monitoringApi.calendar(UPCOMING_LIMIT),
+  })
 
+  return { recent, progress, calendar, trending: useTrending(isAdmin), continueItems }
+}
+
+/** The titles of the import lists that are in the library, in the lists' own order. */
+function useTrending(isAdmin: boolean): Work[] {
   // Administrator-only on the API; a member's client never asks. Same key as the console page.
   const importList = useQuery({
     queryKey: ['catalog', 'import-list'],
     queryFn: catalogApi.importList,
     enabled: isAdmin,
   })
-
-  const continueItems = useMemo(
-    () => continueWatching(works.data ?? [], progress.data ?? []),
-    [works.data, progress.data],
-  )
-
-  return { works, assets, progress, calendar, importList, continueItems }
+  const ids = [
+    ...new Set((importList.data?.entries ?? []).map((entry) => entry.workId).filter((id): id is string => id !== null)),
+  ]
+  const works = useWorksById(ids)
+  return ids
+    .map((id) => works.find(id))
+    .filter((work): work is Work => work !== undefined)
+    .slice(0, RECENT_LIMIT)
 }

@@ -204,6 +204,11 @@ export interface WorkPage {
   limit: number
 }
 export type WorkAvailabilityFilter = 'Complete' | 'Partial' | 'None' | 'Missing'
+/** The newest titles, and the one a landing page opens on: null only when there is nothing to see. */
+export interface RecentWorks {
+  featured: Work | null
+  items: Work[]
+}
 export type WorkSortKey = 'Title' | 'Year' | 'Added'
 /** The server-side filters of the paged list; every one optional, combined with AND. */
 export interface WorkPageQuery {
@@ -214,7 +219,8 @@ export interface WorkPageQuery {
   availability?: WorkAvailabilityFilter
   /** A provider genre label, matched exactly. */
   genre?: string
-  sort?: WorkSortKey
+  /** `Relevance` is for a search: titles that begin with `q` first. */
+  sort?: WorkSortKey | 'Relevance'
   /**
    * When set, only titles placed by hand (`true`) or only titles the rules may still move (`false`).
    * Omitted does not filter.
@@ -457,6 +463,7 @@ export interface CalendarEntry {
   airDateTime: string | null
   monitored: boolean
   isMissing: boolean
+  posterSmallUrl: string | null
 }
 
 export interface ImportListEntry {
@@ -909,6 +916,14 @@ export interface ContinueWatchingItem {
   durationTicks: number
   isNextUp: boolean
   updatedAt: string
+  work: ContinueWatchingWork
+}
+/** What a "continue watching" tile draws of its title. */
+export interface ContinueWatchingWork {
+  kind: WorkKind
+  title: string
+  posterSmallUrl: string | null
+  backdropSmallUrl: string | null
 }
 export interface HistoryEntry {
   assetId: string
@@ -1087,6 +1102,13 @@ export interface AcquisitionIntentSummary {
   nextActionAt?: string | null
   /** How many times in a row it failed for reasons outside the release. They spend no attempt. */
   outsideFailures?: number
+}
+/** One page of the goals in some states, the newest first; `total` counts all of them. */
+export interface AcquisitionIntentPage {
+  items: AcquisitionIntentSummary[]
+  total: number
+  offset: number
+  limit: number
 }
 /** What a goal does next by itself. `None`: it has its content, it gave up, or its title was removed. */
 export type GoalAction = 'None' | 'Search' | 'WaitForDownload' | 'WaitForImport'

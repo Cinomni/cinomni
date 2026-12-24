@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { administrationApi } from '@/api/endpoints'
-import type { Work } from '@/api/types'
 import { useAuth } from '@/auth/useAuth'
 import { MediaPoster } from '@/components/media/MediaPoster'
 import { MediaRail } from '@/components/media/MediaRail'
@@ -14,37 +13,22 @@ import { FilmIcon, TvIcon } from '@/ui/icons'
 import { SkeletonHero, SkeletonRail } from '@/ui/Skeleton'
 import { HomeHero } from './HomeHero'
 import { ContinueTile, UpcomingStub } from './HomeTiles'
-import { newestFirst, pickFeatured, useHomeData } from './useHomeData'
-
-/** Enough to fill two screen widths of a rail; the library page is where the rest lives. */
-const RAIL_LIMIT = 20
-const UPCOMING_LIMIT = 12
+import { useHomeData } from './useHomeData'
 
 /**
  * Where the app opens: what to watch next, what just arrived, what is coming. Each row is its own
- * query, so one slow or failed source leaves the others standing; only the catalog itself — without
- * which there is nothing to show — takes over the page when it fails.
+ * query, so one slow or failed source leaves the others standing; only the newest titles — without
+ * which there is nothing to open on — take over the page when they fail. Each asks for what its row shows,
+ * so the page costs the same whatever the size of the library.
  */
 export function HomePage() {
   const { user } = useAuth()
   const isAdmin = user?.isAdministrator ?? false
-  const { works, assets, progress, calendar, importList, continueItems } = useHomeData(isAdmin)
-
-  const workById = useMemo(() => new Map((works.data ?? []).map((work) => [work.id, work])), [works.data])
-  const featured = useMemo(() => pickFeatured(works.data ?? []), [works.data])
-  const recent = useMemo(() => newestFirst(works.data ?? []).slice(0, RAIL_LIMIT), [works.data])
-  const trending = useMemo(
-    () =>
-      (importList.data?.entries ?? [])
-        .map((entry) => (entry.workId ? workById.get(entry.workId) : undefined))
-        .filter((work): work is Work => work !== undefined)
-        .slice(0, RAIL_LIMIT),
-    [importList.data, workById],
-  )
-  const upcoming = (calendar.data ?? []).slice(0, UPCOMING_LIMIT)
+  const { recent, progress, calendar, trending, continueItems } = useHomeData(isAdmin)
+  const upcoming = calendar.data ?? []
   const today = new Date()
 
-  if (works.isPending) {
+  if (recent.isPending) {
     return (
       <div className="space-y-10 pb-12">
         <SkeletonHero label="Loading your home page" />
@@ -53,18 +37,19 @@ export function HomePage() {
     )
   }
 
-  if (works.isError) {
+  if (recent.isError) {
     return (
       <div className="gutter py-16">
         <ErrorState
           title="Your library couldn't be loaded"
-          message={errorMessage(works.error)}
-          onRetry={() => void works.refetch()}
+          message={errorMessage(recent.error)}
+          onRetry={() => void recent.refetch()}
         />
       </div>
     )
   }
 
+  const { featured, items } = recent.data
   if (!featured) {
     return <WelcomeState isAdmin={isAdmin} canRequest={user?.permissions?.canRequest ?? false} />
   }
@@ -72,7 +57,7 @@ export function HomePage() {
   return (
     <div className="pb-12">
       <h1 className="sr-only">Home</h1>
-      <HomeHero work={featured} assets={assets.data ?? []} continueItems={continueItems} />
+      <HomeHero work={featured} continueItems={continueItems} />
 
       {/* Positioned, or the hero it overlaps is painted over the first heading. */}
       <div className="relative -mt-4 space-y-12">
@@ -94,7 +79,7 @@ export function HomePage() {
 
         <MediaRail
           title="Recently added"
-          items={recent}
+          items={items}
           itemKey={(work) => work.id}
           shape="posterLarge"
           seeAllHref="/library?sort=added"
@@ -114,7 +99,7 @@ export function HomePage() {
               itemKey={(entry) => entry.id}
               shape="landscape"
               seeAllHref="/calendar"
-              renderItem={(entry) => <UpcomingStub entry={entry} work={workById.get(entry.workId)} today={today} />}
+              renderItem={(entry) => <UpcomingStub entry={entry} today={today} />}
             />
           )
         )}

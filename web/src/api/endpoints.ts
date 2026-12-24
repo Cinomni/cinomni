@@ -14,6 +14,7 @@ import type {
   SetupChecklist,
   StorageReport,
   AcquisitionIntentDetail,
+  AcquisitionIntentPage,
   AcquisitionIntentSummary,
   AcquisitionProfile,
   AddChannelRequest,
@@ -86,6 +87,7 @@ import type {
   MediaKind,
   CalendarEntry,
   ImportListView,
+  IntentState,
   MonitoredTarget,
   MonitoredTargetTree,
   MonitoringMode,
@@ -98,6 +100,7 @@ import type {
   HardwareReport,
   PreparedCopyReport,
   ProgressBody,
+  RecentWorks,
   RefreshMetadataRequest,
   ReleaseEvaluation,
   RequestPlaybackBody,
@@ -121,6 +124,11 @@ import type {
   WorkPage,
   WorkPageQuery,
 } from './types'
+
+/** Several ids as one repeated query parameter. */
+function idsQuery(ids: readonly string[]): string {
+  return new URLSearchParams(ids.map((id) => ['ids', id])).toString()
+}
 
 // --- Platform health ----------------------------------------------------------------------------
 export const healthApi = {
@@ -235,6 +243,11 @@ export const catalogApi = {
     if (query.pinned != null) params.set('pinned', String(query.pinned))
     return api.get<WorkPage>(`/api/catalog/works/page?${params.toString()}`, signal)
   },
+  /** The newest titles this account may see (the server clamps `limit` to 50) and the one Home opens on. */
+  recent: (limit: number, signal?: AbortSignal) => api.get<RecentWorks>(`/api/catalog/works/recent?limit=${limit}`, signal),
+  /** Titles by id, at most 100. One that does not exist or is hidden from this account is left out. */
+  byIds: (ids: readonly string[], signal?: AbortSignal) =>
+    api.get<Work[]>(`/api/catalog/works/by-ids?${idsQuery(ids)}`, signal),
   facets: (collectionId?: string, kind?: WorkKind, signal?: AbortSignal) => {
     const params = new URLSearchParams()
     if (collectionId) params.set('collection', collectionId)
@@ -341,18 +354,17 @@ export const monitoringApi = {
   setSubtreeMonitored: (targetId: string, monitored: boolean) =>
     api.put<void>(`/api/monitoring/targets/${targetId}/subtree-monitored`, { monitored }),
   targets: () => api.get<MonitoredTarget[]>('/api/monitoring/targets'),
+  /** Targets by id, at most 100; one of a title hidden from this account is left out. */
+  targetsByIds: (ids: readonly string[], signal?: AbortSignal) =>
+    api.get<MonitoredTarget[]>(`/api/monitoring/targets/by-ids?${idsQuery(ids)}`, signal),
+  /** The airings of the server's own window, the soonest first; with `limit`, only the first of them. */
+  calendar: (limit?: number) =>
+    api.get<CalendarEntry[]>(`/api/monitoring/calendar${limit === undefined ? '' : `?limit=${limit}`}`),
   /**
    * Monitored targets still absent from the library — the wanted list. `limit` is clamped server-side
    * to at most 500, so a caller asking for more silently gets 500 rather than an error; the page must
    * not present the result as complete when it comes back full.
    */
-  calendar: (from?: string, to?: string) => {
-    const params = new URLSearchParams()
-    if (from) params.set('from', from)
-    if (to) params.set('to', to)
-    const query = params.toString()
-    return api.get<CalendarEntry[]>(`/api/monitoring/calendar${query ? `?${query}` : ''}`)
-  },
   missing: (limit = 100, workId?: string) => {
     const params = new URLSearchParams({ limit: String(limit) })
     if (workId) params.set('workId', workId)
@@ -477,6 +489,15 @@ export const downloadsApi = {
 // --- Acquisition --------------------------------------------------------------------------------
 export const acquisitionApi = {
   intents: () => api.get<AcquisitionIntentSummary[]>('/api/acquisition/intents'),
+  /** One page of the goals in any of these states, the newest first, with how many there are in all. */
+  intentsPage: (states: readonly IntentState[], offset: number, limit: number, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ offset: String(offset), limit: String(limit) })
+    for (const state of states) params.append('state', state)
+    return api.get<AcquisitionIntentPage>(`/api/acquisition/intents/page?${params.toString()}`, signal)
+  },
+  /** Goals by id, at most 100; one that no longer exists is left out. */
+  intentsByIds: (ids: readonly string[], signal?: AbortSignal) =>
+    api.get<AcquisitionIntentSummary[]>(`/api/acquisition/intents/by-ids?${idsQuery(ids)}`, signal),
   /** One intent with every attempt it made and the transitions between them. */
   intent: (id: string) => api.get<AcquisitionIntentDetail>(`/api/acquisition/intents/${id}`),
   /** Reopens an exhausted goal, or leaves a searching one as it is; the search itself is Monitoring's. */

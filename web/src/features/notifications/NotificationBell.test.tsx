@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useLocation } from 'react-router'
 import { catalogApi, notificationsApi } from '@/api/endpoints'
 import type { AppNotification } from '@/api/types'
 import { ApiError } from '@/lib/api'
@@ -40,10 +41,31 @@ async function openPanel(user: ReturnType<typeof userEvent.setup>) {
 
 beforeEach(() => {
   vi.mocked(notificationsApi.unreadCount).mockResolvedValue({ count: 0 })
-  vi.mocked(catalogApi.list).mockResolvedValue([])
 })
 
+function Location() {
+  return <p data-testid="location">{useLocation().pathname}</p>
+}
+
 describe('NotificationBell', () => {
+  it('NotificationBell_opens_the_title_a_notification_is_about_without_reading_the_library', async () => {
+    const user = userEvent.setup()
+    vi.mocked(notificationsApi.list).mockResolvedValue([aNotification({ workId: 'work-1', read: true })])
+    renderWithProviders(
+      <>
+        <NotificationBell />
+        <Location />
+      </>,
+    )
+
+    await openPanel(user)
+    await user.click(await screen.findByRole('button', { name: /Arrival was imported/ }))
+
+    // The title's page forwards a series to its own.
+    expect(screen.getByTestId('location')).toHaveTextContent('/works/work-1')
+    expect(catalogApi.list).not.toHaveBeenCalled()
+  })
+
   it('NotificationBell_reports_a_failed_inbox_read_instead_of_claiming_it_is_empty', async () => {
     // Arrange — the inbox cannot be read. Saying "you're all caught up" here would be a false
     // all-clear at exactly the moment the household most needs to know something is wrong.

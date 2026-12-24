@@ -1,5 +1,5 @@
 import { Link, useNavigate } from 'react-router'
-import type { CalendarEntry, Work } from '@/api/types'
+import type { CalendarEntry, WorkKind } from '@/api/types'
 import { PosterArt, ProgressEdge } from '@/components/media/MediaPoster'
 import { startOverPath } from '@/components/media/primaryAction'
 import { useSetWatched } from '@/features/viewing/useWatched'
@@ -23,7 +23,6 @@ export function ContinueTile({ item }: { item: ContinueItem }) {
   const setWatched = useSetWatched()
   const position = formatDuration(ticksToSeconds(item.positionTicks))
   const fraction = item.isNextUp ? null : progressFraction(item)
-  const backdrop = work.backdropSmallUrl ?? work.backdropUrl
   const code =
     item.seasonNumber != null && item.episodeNumber != null ? formatEpisodeCode(item.seasonNumber, item.episodeNumber) : null
   const subtitle = item.isNextUp ? `Next: ${code ?? 'episode'}` : `${code ? `${code} · ` : ''}Resume at ${position}`
@@ -45,9 +44,9 @@ export function ContinueTile({ item }: { item: ContinueItem }) {
     <div className="group/tile relative">
       <Link to={`/watch/${item.assetId}`} aria-label={label} className="group block rounded-media outline-none">
         <div className="relative aspect-video overflow-hidden rounded-media bg-surface ring-2 ring-transparent ring-offset-2 ring-offset-bg group-focus-visible:ring-accent">
-          {backdrop ? (
+          {work.backdropSmallUrl ? (
             <img
-              src={backdrop}
+              src={work.backdropSmallUrl}
               alt=""
               loading="lazy"
               decoding="async"
@@ -112,7 +111,8 @@ function dayLabel(airDate: string, today: Date): string {
  * One airing as a ticket stub: the day large on the left, the show and episode on the right. Upcoming
  * items are about *when*, so the date — not the artwork — leads.
  */
-export function UpcomingStub({ entry, work, today }: { entry: CalendarEntry; work: Work | undefined; today: Date }) {
+export function UpcomingStub({ entry, today }: { entry: CalendarEntry; today: Date }) {
+  const kind: WorkKind = entry.kind === 'Movie' ? 'Movie' : 'Series'
   const date = localDate(entry.airDate)
   const code =
     entry.seasonNumber != null && entry.episodeNumber != null
@@ -121,11 +121,11 @@ export function UpcomingStub({ entry, work, today }: { entry: CalendarEntry; wor
   const isToday = dayLabel(entry.airDate, today) === 'Today'
   return (
     <Link
-      to={workPath({ id: entry.workId, kind: entry.kind === 'Movie' ? 'Movie' : 'Series' })}
+      to={workPath({ id: entry.workId, kind })}
       className="group flex h-full items-stretch gap-3 rounded-media bg-surface p-2 pr-4 outline-none transition-colors hover:bg-elevated focus-visible:ring-2 focus-visible:ring-accent"
     >
       <span className="h-18 w-12 shrink-0 overflow-hidden rounded-media bg-elevated">
-        {work && <PosterArt work={work} />}
+        <PosterArt work={{ kind, title: entry.workTitle, posterSmallUrl: entry.posterSmallUrl }} />
       </span>
       <span className="flex min-w-0 flex-1 flex-col justify-center border-l border-dashed border-line pl-3">
         <span className={cn('text-label uppercase', isToday ? 'text-accent' : 'text-faint')}>

@@ -52,6 +52,9 @@ describe('RealtimeProvider library signal', () => {
     const queryClient = testQueryClient()
     const affected = [
       ['works', null],
+      ['works', 'recent'],
+      ['works', 'by-ids', 'work-1'],
+      ['works', 'search', 'arr'],
       ['work', 'work-1'],
       ['assets', 'work', 'work-1'],
       ['asset', 'asset-1'],
@@ -59,6 +62,8 @@ describe('RealtimeProvider library signal', () => {
       seriesKeys.episodes('work-2', 1),
       seriesKeys.assets('work-2'),
       ['monitoring', 'calendar'],
+      ['monitoring', 'calendar', { limit: 12 }],
+      ['monitoring', 'targets', 'by-ids', 'target-1'],
       ['monitoring', 'missing', 50],
       ['imports'],
       ['subtitles', 'asset', 'asset-1'],
@@ -76,5 +81,19 @@ describe('RealtimeProvider library signal', () => {
       expect(queryClient.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(true)
     }
     expect(queryClient.getQueryState(['users'])?.isInvalidated).toBe(false)
+  })
+
+  it('RealtimeProvider_marks_stale_every_page_of_goals_when_a_goal_moves', () => {
+    const queryClient = testQueryClient()
+    const affected = [['intents', 'page', 'progress'], ['intents', 'page', 'done'], ['intents', 'by-ids', 'goal-1']] as const
+    for (const key of affected) queryClient.setQueryData(key, 'cached')
+    renderWithProviders(<RealtimeProvider>{null}</RealtimeProvider>, queryClient)
+    const stream = vi.mocked(openRealtimeStream).mock.lastCall?.[0]
+
+    act(() => stream?.onMessage({ topic: 'activity', payload: null }))
+
+    for (const key of affected) {
+      expect(queryClient.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(true)
+    }
   })
 })

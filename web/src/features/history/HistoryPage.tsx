@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
-import { catalogApi, playbackApi } from '@/api/endpoints'
+import { playbackApi } from '@/api/endpoints'
 import type { HistoryEntry, Work } from '@/api/types'
 import { PageHeader } from '@/components/PageHeader'
+import { useWorksById } from '@/features/library/useWorks'
 import { errorMessage } from '@/lib/api'
 import { formatDuration, formatEpisodeCode, formatRelative, ticksToSeconds } from '@/lib/format'
 import { workPath } from '@/lib/routes'
@@ -29,9 +30,8 @@ export function HistoryPage() {
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
   })
-  // The same read of the visible catalog the rest of the app shares: it names each entry's title.
-  const works = useQuery({ queryKey: ['works', null], queryFn: () => catalogApi.list() })
-  const workById = new Map((works.data ?? []).map((work) => [work.id, work]))
+  const entries = history.data?.pages.flatMap((page) => page.entries) ?? []
+  const works = useWorksById(entries.map((entry) => entry.workId))
 
   const remove = useMutation({
     mutationFn: (assetId: string) => playbackApi.removeFromHistory([assetId]),
@@ -48,8 +48,6 @@ export function HistoryPage() {
       )
     },
   })
-
-  const entries = history.data?.pages.flatMap((page) => page.entries) ?? []
 
   return (
     <>
@@ -80,7 +78,7 @@ export function HistoryPage() {
               <HistoryRow
                 key={entry.assetId}
                 entry={entry}
-                work={workById.get(entry.workId)}
+                work={works.find(entry.workId)}
                 onRemove={(title) => setRemoving({ entry, title })}
               />
             ))}

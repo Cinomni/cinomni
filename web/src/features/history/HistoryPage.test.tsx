@@ -9,7 +9,7 @@ import { renderWithProviders } from '@/test/render'
 import { HistoryPage } from './HistoryPage'
 
 vi.mock('@/api/endpoints', () => ({
-  catalogApi: { list: vi.fn() },
+  catalogApi: { byIds: vi.fn() },
   playbackApi: { history: vi.fn(), removeFromHistory: vi.fn() },
 }))
 
@@ -32,7 +32,7 @@ function anEntry(overrides: Partial<HistoryEntry> = {}): HistoryEntry {
 }
 
 beforeEach(() => {
-  vi.mocked(catalogApi.list).mockResolvedValue([
+  vi.mocked(catalogApi.byIds).mockResolvedValue([
     aWork({ id: 'w1', title: 'Arrival' }),
     aWork({ id: 'w2', kind: 'Series', title: 'Dark' }),
   ])
@@ -61,6 +61,7 @@ describe('HistoryPage', () => {
     renderWithProviders(<HistoryPage />)
 
     expect(await screen.findByRole('link', { name: 'Dark · S02E03' })).toHaveAttribute('href', '/series/w2')
+    expect(vi.mocked(catalogApi.byIds).mock.calls.map(([ids]) => ids)).toEqual([['w1', 'w2']]) // only what is listed
     expect(screen.getByText('Lies')).toBeInTheDocument()
     expect(screen.getByText('At 10:00')).toBeInTheDocument()
     expect(screen.getByText('Watched 3 times')).toBeInTheDocument()

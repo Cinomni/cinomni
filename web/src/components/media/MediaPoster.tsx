@@ -32,7 +32,7 @@ export function PosterArt({
   work,
   className,
 }: {
-  work: Pick<Work, 'title' | 'kind' | 'posterUrl' | 'posterSmallUrl'>
+  work: Pick<Work, 'title' | 'kind' | 'posterSmallUrl'> & Partial<Pick<Work, 'posterUrl'>>
   className?: string
 }) {
   const src = work.posterSmallUrl ?? work.posterUrl

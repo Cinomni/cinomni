@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { catalogApi, playbackApi } from '@/api/endpoints'
-import type { MediaAssetSummary, Work } from '@/api/types'
+import { catalogApi, libraryApi, playbackApi } from '@/api/endpoints'
+import type { Work } from '@/api/types'
 import { MediaHero } from '@/components/media/MediaHero'
 import { primaryActionFor } from '@/components/media/primaryAction'
 import { WorkAvailability, WorkEyebrow } from '@/components/media/WorkFacts'
@@ -26,11 +26,9 @@ const EYEBROW: Record<Availability, string> = {
  */
 export function HomeHero({
   work,
-  assets,
   continueItems,
 }: {
   work: Work
-  assets: readonly MediaAssetSummary[]
   continueItems: readonly ContinueItem[]
 }) {
   const isSeries = work.kind === 'Series'
@@ -45,11 +43,13 @@ export function HomeHero({
     enabled: isSeries,
   })
 
-  const playableAssetId = isSeries
-    ? null
-    : (assets.find((asset) => asset.workId === work.id && asset.state === 'Active')?.id ??
-      assets.find((asset) => asset.workId === work.id)?.id ??
-      null)
+  // Only this film's files, under the key its own page reads. A file that is missing is not offered to play.
+  const assets = useQuery({
+    queryKey: ['assets', 'work', work.id],
+    queryFn: () => libraryApi.assets(work.id),
+    enabled: !isSeries && work.hasAsset,
+  })
+  const playableAssetId = isSeries ? null : (assets.data?.find((asset) => asset.state === 'Active')?.id ?? null)
   const resume = continueItems.find((item) => item.work.id === work.id)
 
   const action = primaryActionFor({
