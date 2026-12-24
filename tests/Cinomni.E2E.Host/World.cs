@@ -84,6 +84,12 @@ internal static class World
             ("Lantern.Bay.S01E02.1080p.WEB-DL.mkv", "episode-2"),
             ("Lantern.Bay.S01E03.1080p.WEB-DL.mkv", "episode-3"),
         ]),
+        // A pack whose files say nothing about which episode they are: the import cannot place them and waits for a person.
+        Pack("lantern-s02-odd", "Lantern.Bay.S02.1080p.WEB-DL.Odd.Names-NORTH", 2,
+        [
+            ("part-one.mkv", "episode-1"),
+            ("part-two.mkv", "episode-2"),
+        ]),
         Episode("lantern-s02e01", "Lantern.Bay.S02E01.1080p.WEB-DL.DDP5.1.H.264-NORTH", 2, 1, "episode-1"),
     ];
 

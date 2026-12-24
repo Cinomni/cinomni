@@ -24,7 +24,7 @@ const JOB_COLUMNS: Column<ImportJobSummary>[] = [
     header: 'Source path',
     width: '24rem',
     render: (job) => (
-      <span className="block truncate font-mono text-xs" title={job.sourcePath}>
+      <span className="block max-w-[min(24rem,55vw)] truncate font-mono text-xs" title={job.sourcePath}>
         {job.sourcePath}
       </span>
     ),

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
-import { acquisitionApi, monitoringApi } from '@/api/endpoints'
+import { acquisitionApi, catalogApi, monitoringApi } from '@/api/endpoints'
 import type { AcquisitionIntentSummary, MonitoredTarget, WorkKind } from '@/api/types'
 import { errorMessage } from '@/lib/api'
 import { failureText } from '@/lib/recovery'
@@ -98,8 +98,14 @@ function GoalCell({ intent }: { intent: AcquisitionIntentSummary | undefined }) 
   )
 }
 
+/** The row's title with the work it belongs to: "Episode 1" alone does not say of which series. */
+function titleWithWork(target: MonitoredTarget, workTitle: string | undefined): string {
+  const own = titleFor(target)
+  return workTitle && target.kind !== 'Movie' && target.kind !== 'Series' ? `${workTitle} · ${own}` : (workTitle ?? own)
+}
+
 const baseColumns: Column<MonitoredTarget>[] = [
-  { key: 'title', header: 'Title', render: titleFor },
+  { key: 'title', header: 'Title', render: (target) => titleFor(target) },
   {
     key: 'type',
     header: 'Type',
@@ -145,16 +151,20 @@ export function WantedPage() {
     }
     return map
   }, [intents.data])
+  // Only to name the series an episode belongs to; without it the rows still say what is missing.
+  const works = useQuery({ queryKey: ['works', null], queryFn: () => catalogApi.list() })
+  const workTitles = useMemo(() => new Map((works.data ?? []).map((work) => [work.id, work.title])), [works.data])
   const columns = useMemo<Column<MonitoredTarget>[]>(
     () => [
-      ...baseColumns,
+      { ...baseColumns[0]!, render: (target) => titleWithWork(target, workTitles.get(target.workId)) },
+      ...baseColumns.slice(1),
       {
         key: 'goal',
         header: 'Goal',
         render: (target) => <GoalCell intent={intentByTarget.get(target.id)} />,
       },
     ],
-    [intentByTarget],
+    [intentByTarget, workTitles],
   )
 
   const atLimit = missing.data !== undefined && missing.data.length === limit

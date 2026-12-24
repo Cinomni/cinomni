@@ -1,18 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen } from '@testing-library/react'
-import { acquisitionApi, monitoringApi } from '@/api/endpoints'
+import { acquisitionApi, catalogApi, monitoringApi } from '@/api/endpoints'
 import type { MonitoredTarget } from '@/api/types'
 import { renderWithProviders } from '@/test/render'
-import { aTarget } from '@/test/factories'
+import { aTarget, aWork } from '@/test/factories'
 import { WantedPage } from './WantedPage'
 
 vi.mock('@/api/endpoints', () => ({
   monitoringApi: { missing: vi.fn() },
   acquisitionApi: { intents: vi.fn() },
+  catalogApi: { list: vi.fn() },
 }))
 
 beforeEach(() => {
   vi.mocked(acquisitionApi.intents).mockResolvedValue([])
+  vi.mocked(catalogApi.list).mockResolvedValue([])
 })
 
 function targets(count: number, overrides: Partial<MonitoredTarget> = {}): MonitoredTarget[] {
@@ -22,6 +24,20 @@ function targets(count: number, overrides: Partial<MonitoredTarget> = {}): Monit
 }
 
 describe('WantedPage', () => {
+  it('WantedPage_names_the_series_an_episode_belongs_to', async () => {
+    // Arrange — "Episode 1" alone cannot tell two series apart.
+    vi.mocked(catalogApi.list).mockResolvedValue([aWork({ id: 'work-1', title: 'Lantern Bay', kind: 'Series' })])
+    vi.mocked(monitoringApi.missing).mockResolvedValue([
+      aTarget({ id: 'e1', workId: 'work-1', kind: 'Episode', monitored: true, isMissing: true, seasonNumber: 1, episodeNumber: 1, title: 'Episode 1', airDate: '2020-01-01' }),
+    ])
+
+    // Act
+    renderWithProviders(<WantedPage />)
+
+    // Assert
+    expect(await screen.findByText('Lantern Bay · Episode 1')).toBeInTheDocument()
+  })
+
   it('WantedPage_warns_there_may_be_more_when_the_page_comes_back_exactly_full', async () => {
     // Arrange — the default row limit is 100; a full page is the only honest signal of a truncation,
     // since the endpoint has no total count and no offset paging.

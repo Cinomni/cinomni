@@ -175,7 +175,7 @@ function JobSummary({ job, files }: { job: ImportJobSummary; files: ImportFileMa
 
       {isMultiFile ? (
         <Alert tone="info">
-          This job landed {job.fileCount} files — a season pack still lands as one job. The target path and
+          This job covers {job.fileCount} files — a season pack still lands as one job. The target path and
           asset this job summary carries name only the first of them; see the files trail below for what
           happened to every one.
         </Alert>
