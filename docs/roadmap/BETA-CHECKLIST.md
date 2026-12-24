@@ -21,9 +21,9 @@ These are additional acceptance decisions for this plan. Keep them distinct from
 
 | ID | Milestone | Passing condition | Cases | State | Proof |
 |---|---|---|---|---|---|
-| G01 | M5 | Restart preserves active transfers and eligible seeding. No duplicate or unwanted download | T07, T19, R3 | IN_PROGRESS | EV-007, on `dd9ca10`. Run again on the candidate |
-| G02 | M5 | Isolated upgrade and restore retain accounts, progress, settings and library | T18, T20, T21 | IN_PROGRESS | EV-008, on `bb96c18`, changed setting not exercised. Run again on the candidate |
-| G03 | M6 | 1,000-file adoption and repeat scan preserve files and stable identities | T03, T19, L1 | IN_PROGRESS | EV-011 on `319d645`. Repeat on the candidate |
+| G01 | M5 | Restart preserves active transfers and eligible seeding. No duplicate or unwanted download | T07, T19, R3 | IN_PROGRESS | EV-007, on `1f8f897`. Run again on the candidate |
+| G02 | M5 | Isolated upgrade and restore retain accounts, progress, settings and library | T18, T20, T21 | IN_PROGRESS | EV-008, on `a58cdda`, changed setting not exercised. Run again on the candidate |
+| G03 | M6 | 1,000-file adoption and repeat scan preserve files and stable identities | T03, T19, L1 | IN_PROGRESS | EV-011 on `d8b03ed`. Repeat on the candidate |
 | G04 | M6 | Ambiguities can be reviewed and corrected without implicit acquisition | T22, L1 | IN_PROGRESS | EV-010, EV-011. Browser pass on the candidate pending |
 | G05 | M7 | Fresh install reaches playback without mandatory acquisition setup | T01, T02, T09 | IN_PROGRESS | EV-010. Browser and image pass on the candidate pending |
 | G06 | M7 | Backup status, storage guard and redacted diagnosis are usable from administration | T18, T24, R4 | IN_PROGRESS | EV-010. Browser and image pass on the candidate pending |

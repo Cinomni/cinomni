@@ -12,7 +12,7 @@ Convert a lead into a defect only after confirming the affected version, and ret
 | Q02, decided for this candidate | [#90](https://github.com/Cinomni/cinomni/pull/90) combines several changes, including broader Usenet support | Reconcile individual fixes. The supplied local scope allows single-video NZBs only. Repair and unpacking stay out: the scope allows only an NZB that is already a video file. The rest is integrated. The maintainer decides about `28524d8` separately |
 | Q03 | Previous GPU and tunnel validation may describe different images or environments | Tie claims to image digest, GPU, driver and tunnel type. A local WireGuard peer is distinct from a commercial provider |
 | Q04 | The proposed Definition of Done contains historical license and branch-protection wording | Check revised ADR-0002, the code license and current ruleset. Report the documentation drift separately |
-| Q05, resolved | README badges and implementation differed in the reference snapshot | Badges, ruleset text, proxy paragraph and example versions corrected in `6ce4a38` |
+| Q05, resolved | README badges and implementation differed in the reference snapshot | Badges, ruleset text, proxy paragraph and example versions corrected in `4c97b05` |
 
 ## Defects
 
@@ -20,7 +20,7 @@ S0 covers data loss, access boundary failures or unusable installation. S1 cover
 
 | ID | Severity | Candidate and case | Reproduction / expected / actual | Impact and workaround | State | Fix and retest |
 |---|---|---|---|---|---|---|
-| BUG-001 | S2 | M5 tree, T09 | A prepared copy that carries on from the middle of an MPEG-TS source / the picture continues / 2.5 s of frozen picture at the seam, frame count unchanged | A visible freeze once per film. No workaround | Fixed | `dd9ca10`, EV-003 |
+| BUG-001 | S2 | M5 tree, T09 | A prepared copy that carries on from the middle of an MPEG-TS source / the picture continues / 2.5 s of frozen picture at the seam, frame count unchanged | A visible freeze once per film. No workaround | Fixed | `1f8f897`, EV-003 |
 | BUG-002 | S1 | `fd8f958`, T24 | Free space is read from the root of the path (`/` on Linux), not from the volume that holds the folder / the media disk's free space / the container's own filesystem | A full media disk is reported as healthy | Fixed | Free space is measured on the volume of each folder. `StorageGuardTests`, EV-010 |
 | BUG-003 | S1 | `fd8f958`, T23 | An import that parks (unavailable mount, conflict) leaves the acquisition goal in `Importing` for good / bounded, actionable state / stuck | Title can never be acquired again without a database repair | Open | Work package C |
 | BUG-004 | S1 | `fd8f958`, T19 | A folder that is unavailable for a moment is only retried when the process starts again / automatic retry / stuck until restart | Restart the application | Open | Work package C |
@@ -31,9 +31,9 @@ S0 covers data loss, access boundary failures or unusable installation. S1 cover
 | BUG-009 | S2 | `fd8f958`, T14 | Two simultaneous requests can both pass the open-request limit; two administrators can decide the same request | Small overrun | Fixed | Quota under a lock per requester, one winner per decision. EV-010 |
 | BUG-010 | S2 | `fd8f958`, L2 | Home, search, calendar, activity and the bell each load the whole catalogue; home also every asset | Slow on large libraries | Open | Work package G |
 | BUG-011 | S3 | M5 tree | Jumping to a point in an MPEG-TS source can show a still picture for up to one keyframe interval | Wait or jump again | Open | Known limit candidate |
-| BUG-012 | S2 | M7 tree before `b6b5214`, T14 | A module that handles its own unique-key conflict (a second install of the same indexer) inside an audited action / the winner is returned / PostgreSQL refuses the rest of the transaction and the request fails | Repeat the action | Fixed | Nested units of work join behind a savepoint. `UnitOfWorkTests`, EV-009 |
-| BUG-013 | S3 | M6 tree, T22 | The season line counted from monitoring, so an adopted series had no count and one with a missing file still said it was complete | Look at the series header | Fixed | `319d645`, EV-010 |
-| BUG-014 | S3 | `319d645`, T03 | The poster and the Home feature of a film whose adopted file is missing say "Not downloaded"; the title page says "File missing" | Open the title | Open | Accepted for the beta |
+| BUG-012 | S2 | M7 tree before `949f2b1`, T14 | A module that handles its own unique-key conflict (a second install of the same indexer) inside an audited action / the winner is returned / PostgreSQL refuses the rest of the transaction and the request fails | Repeat the action | Fixed | Nested units of work join behind a savepoint. `UnitOfWorkTests`, EV-009 |
+| BUG-013 | S3 | M6 tree, T22 | The season line counted from monitoring, so an adopted series had no count and one with a missing file still said it was complete | Look at the series header | Fixed | `d8b03ed`, EV-010 |
+| BUG-014 | S3 | `d8b03ed`, T03 | The poster and the Home feature of a film whose adopted file is missing say "Not downloaded"; the title page says "File missing" | Open the title | Open | Accepted for the beta |
 | BUG-015 | S1 | `main` `fd8f958` and later, T09, T10 | Play a title the browser cannot open directly but whose video can be copied (H.264 in MKV), on a fast disk / it starts at 0:00 / it starts near what is already prepared, minutes in, **Start from the beginning** included | Seek back | Fixed | FFmpeg's growing playlist has no end, so players joined it as a live broadcast. `HlsPlaylistTests`, `PlaybackHttpTests`; browser: first picture at 0.04 s with 84 s prepared, before at 24 s |
 | BUG-016 | S2 | M6 tree, T03, T22 | Correct a file already in the library to the same series, or to fewer episodes / it stays in the library / it became an extra copy of itself and the episode was no longer available | **Use this copy** | Fixed | `IdentificationTests` |
 | BUG-017 | S3 | M6 tree, T03 | Naming one episode of a series did not reach the other files with the same title already waiting | Select all, **Set title** | Fixed | `IdentificationTests`, browser |
