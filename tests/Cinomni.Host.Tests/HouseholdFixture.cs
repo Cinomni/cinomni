@@ -72,12 +72,14 @@ internal sealed class Household : IAsyncDisposable
     public IReadOnlyList<HouseholdWork> VisibleTo(HouseholdAccount account) =>
         All.Except(HiddenFrom(account)).ToList();
 
-    public static async Task<Household> StartAsync(string database, string? root = null)
+    public static async Task<Household> StartAsync(
+        string database, string? root = null, IReadOnlyDictionary<string, string?>? configuration = null)
     {
         var host = await InstallationTestHost.StartAsync(
             database,
             // A fixed region, so a ceiling can be set without the metadata settings being configured.
             services => services.AddSingleton<IContentRatingRegion>(new FixedContentRatingRegion("US")),
+            configuration,
             root: root);
 
         await using var scope = host.Services.CreateAsyncScope();
