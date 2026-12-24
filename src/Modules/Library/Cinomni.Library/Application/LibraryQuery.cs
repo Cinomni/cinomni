@@ -58,19 +58,20 @@ public sealed class LibraryQuery(LibraryDbContext dbContext) : ILibraryQuery
         return assets.Select(ToSummary).ToList();
     }
 
-    public async Task<IReadOnlyCollection<Guid>> ListUnitsMissingAFileAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyCollection<UnitHolding>> ListUnitHoldingsAsync(CancellationToken cancellationToken = default)
     {
-        var played = dbContext.Assets
-            .Where(a => a.State == MediaAssetState.Active)
-            .SelectMany(a => a.UnitLinks);
-        return await dbContext.Assets
+        var states = await dbContext.Assets
             .AsNoTracking()
-            .Where(a => a.State == MediaAssetState.Missing)
-            .SelectMany(a => a.UnitLinks)
-            .Where(link => !played.Any(other => other.UnitId == link.UnitId))
-            .Select(link => link.UnitId)
+            .SelectMany(asset => asset.UnitLinks, (asset, link) => new { link.UnitId, asset.State })
             .Distinct()
             .ToListAsync(cancellationToken);
+        return
+        [
+            .. states.GroupBy(unit => unit.UnitId, unit => unit.State).Select(unit => new UnitHolding(
+                unit.Key,
+                IsPlayed: unit.Contains(MediaAssetState.Active),
+                IsExpected: !unit.Contains(MediaAssetState.Active) && unit.Contains(MediaAssetState.Missing))),
+        ];
     }
 
     public async Task<ReleaseQuality?> GetCurrentQualityAsync(Guid unitId, CancellationToken cancellationToken = default)

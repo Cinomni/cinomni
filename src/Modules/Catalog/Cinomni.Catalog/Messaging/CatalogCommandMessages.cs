@@ -37,7 +37,8 @@ public sealed record MarkEpisodeAvailableCommand(Guid EpisodeId, Guid AssetId, G
 
 /// <summary>
 /// Takes availability away from units nothing in the library plays any more — enqueued by Library's
-/// <c>MediaAssetAvailabilityChanged</c> reaction. Idempotent by asset and revision.
+/// <c>MediaAssetAvailabilityChanged</c> reaction, and at the start for whatever the catalogue and the library
+/// do not agree on. Idempotent by asset and revision.
 /// </summary>
 public sealed record MarkUnitsUnavailableCommand(Guid WorkId, IReadOnlyList<Guid> UnitIds) : ICommand;
 

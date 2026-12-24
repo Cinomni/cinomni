@@ -106,6 +106,11 @@ public sealed record MediaVersionPath(
     string FullPath,
     MediaFileOrigin Origin = MediaFileOrigin.Imported);
 
+/// <summary>What the library has for a catalog unit it has, or once had, a file for.</summary>
+/// <param name="IsPlayed">Something in the library plays it.</param>
+/// <param name="IsExpected">Nothing plays it, and the library waits for the file that did, which is missing.</param>
+public sealed record UnitHolding(Guid UnitId, bool IsPlayed, bool IsExpected);
+
 /// <summary>
 /// What the library holds about one file on the disk, for the scanner that compares the two.
 /// </summary>

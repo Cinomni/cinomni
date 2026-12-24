@@ -169,11 +169,11 @@ public interface ILibraryQuery
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// The catalog units whose file is missing from the disk and that no active asset plays: what the library is
-    /// waiting for, which is not what somebody wants downloaded.
+    /// What the library has for every catalog unit it has ever had a file for. One read over the whole library,
+    /// for comparing it with the catalogue, not for showing a title.
     /// </summary>
-    Task<IReadOnlyCollection<Guid>> ListUnitsMissingAFileAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyCollection<Guid>>([]);
+    Task<IReadOnlyCollection<UnitHolding>> ListUnitHoldingsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyCollection<UnitHolding>>([]);
 
     /// <summary>
     /// The quality of what is currently playable for a unit (an episode, or a movie's work), so a

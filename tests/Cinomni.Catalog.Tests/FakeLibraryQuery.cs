@@ -29,10 +29,15 @@ internal sealed class FakeLibraryQuery : ILibraryQuery
         Task.FromResult<IReadOnlyList<MediaAssetSummary>>(
             [.. _assets.Where(asset => asset.UnitIds!.Any(unitIds.Contains))]);
 
-    public Task<IReadOnlyCollection<Guid>> ListUnitsMissingAFileAsync(CancellationToken cancellationToken = default)
+    public Task<IReadOnlyCollection<UnitHolding>> ListUnitHoldingsAsync(CancellationToken cancellationToken = default)
     {
-        IEnumerable<Guid> In(MediaAssetState state) => _assets.Where(asset => asset.State == state).SelectMany(asset => asset.UnitIds!);
-        return Task.FromResult<IReadOnlyCollection<Guid>>([.. In(MediaAssetState.Missing).Except(In(MediaAssetState.Active))]);
+        HashSet<Guid> In(MediaAssetState state) => [.. _assets.Where(asset => asset.State == state).SelectMany(asset => asset.UnitIds!)];
+        var (played, missing) = (In(MediaAssetState.Active), In(MediaAssetState.Missing));
+        return Task.FromResult<IReadOnlyCollection<UnitHolding>>(
+        [
+            .. _assets.SelectMany(asset => asset.UnitIds!).Distinct()
+                .Select(unit => new UnitHolding(unit, played.Contains(unit), !played.Contains(unit) && missing.Contains(unit))),
+        ]);
     }
 
     public Task<IReadOnlyList<MediaAssetSummary>> ListAsync(CancellationToken cancellationToken = default) =>

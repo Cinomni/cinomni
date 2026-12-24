@@ -1,3 +1,4 @@
+using Cinomni.Catalog.Contracts;
 using Cinomni.Catalog.Messaging;
 using Cinomni.Catalog.Persistence;
 using Cinomni.Kernel.Identifiers;
@@ -11,45 +12,77 @@ using Microsoft.Extensions.Logging;
 namespace Cinomni.Catalog.Application;
 
 /// <summary>
-/// Finds the works and episodes whose file was already missing before the catalogue could tell that from never having
-/// had one. Library is asked what it waits for, and only what the catalogue does not say yet is sent through the
-/// command that a file going missing sends, which asks Library again. A second pass finds nothing left to do.
+/// Finds the works and episodes of which the catalogue does not say what the library plays: from before it could tell
+/// a missing file from never having had one, or from before a file that was replaced took what else it held with it.
+/// Only those are sent through the command that a file going missing sends, which asks Library again. A second pass
+/// finds nothing left to do.
 /// </summary>
 public sealed class MissingFileCatchUp(CatalogDbContext dbContext, ILibraryQuery library, ICommandQueue commandQueue)
 {
+    /// <summary>What the catalogue says of a film or an episode.</summary>
+    private sealed record Unit(Guid WorkId, Guid Id, bool HasAsset, bool FileMissing);
+
     /// <summary>Returns how many works were sent to be counted again.</summary>
     public async Task<int> RunAsync(CancellationToken cancellationToken = default)
     {
-        var missing = await library.ListUnitsMissingAFileAsync(cancellationToken);
-        if (missing.Count == 0)
-        {
-            return 0;
-        }
+        var holdings = (await library.ListUnitHoldingsAsync(cancellationToken)).ToDictionary(holding => holding.UnitId);
+        var wrong = (await ListUnitsAsync(holdings, cancellationToken))
+            .Where(unit => IsWrong(unit, holdings.GetValueOrDefault(unit.Id)))
+            .GroupBy(unit => unit.WorkId)
+            .ToList();
 
-        var unsaid = await UnsaidAsync(missing.ToList(), cancellationToken);
         var run = Uuid7.New();
-        foreach (var work in unsaid.GroupBy(unit => unit.WorkId))
+        foreach (var work in wrong)
         {
             await commandQueue.EnqueueAsync(
-                new MarkUnitsUnavailableCommand(work.Key, [.. work.Select(unit => unit.UnitId)]),
+                new MarkUnitsUnavailableCommand(work.Key, [.. work.Select(unit => unit.Id)]),
                 idempotencyKey: $"mark-units-unavailable:catch-up:{run}:{work.Key}",
                 cancellationToken);
         }
 
-        return unsaid.Select(unit => unit.WorkId).Distinct().Count();
+        return wrong.Count;
     }
 
-    private async Task<List<(Guid WorkId, Guid UnitId)>> UnsaidAsync(List<Guid> units, CancellationToken cancellationToken)
+    /// <summary>
+    /// A unit the library has no record of and that is said to be available is left as it is: it was imported before
+    /// units were recorded, or its file is being registered at this moment. One said to be missing a file is wrong
+    /// then, because nobody waits for it.
+    /// </summary>
+    private static bool IsWrong(Unit unit, UnitHolding? holding) => holding switch
     {
-        var films = await dbContext.Works
-            .Where(work => units.Contains(work.Id) && work.MissingFileCount == 0)
-            .Select(work => work.Id)
+        null => unit.FileMissing,
+        { IsPlayed: true } => !unit.HasAsset,
+        _ => unit.HasAsset || unit.FileMissing != holding.IsExpected,
+    };
+
+    /// <summary>
+    /// The films and episodes that can be wrong: those the catalogue says anything about, and those the library plays
+    /// or waits for.
+    /// </summary>
+    private async Task<List<Unit>> ListUnitsAsync(
+        IReadOnlyDictionary<Guid, UnitHolding> holdings, CancellationToken cancellationToken)
+    {
+        var units = await dbContext.Works.AsNoTracking()
+            .Where(work => work.Kind == WorkKind.Movie)
+            .Select(work => new Unit(work.Id, work.Id, work.HasAsset, work.MissingFileCount > 0))
             .ToListAsync(cancellationToken);
-        var episodes = await dbContext.Episodes
-            .Where(episode => units.Contains(episode.Id) && !episode.FileMissing)
-            .Select(episode => new { episode.WorkId, episode.Id })
-            .ToListAsync(cancellationToken);
-        return [.. films.Select(film => (film, film)), .. episodes.Select(episode => (episode.WorkId, episode.Id))];
+        units.AddRange(await dbContext.Episodes.AsNoTracking()
+            .Where(episode => episode.HasAsset || episode.FileMissing)
+            .Select(episode => new Unit(episode.WorkId, episode.Id, episode.HasAsset, episode.FileMissing))
+            .ToListAsync(cancellationToken));
+
+        var unsaid = holdings.Values.Where(holding => holding.IsPlayed || holding.IsExpected).Select(holding => holding.UnitId)
+            .Except(units.Select(unit => unit.Id))
+            .ToList();
+        if (unsaid.Count > 0)
+        {
+            units.AddRange(await dbContext.Episodes.AsNoTracking()
+                .Where(episode => unsaid.Contains(episode.Id))
+                .Select(episode => new Unit(episode.WorkId, episode.Id, episode.HasAsset, episode.FileMissing))
+                .ToListAsync(cancellationToken));
+        }
+
+        return units;
     }
 }
 
@@ -64,7 +97,7 @@ public sealed class MissingFileCatchUpService(IServiceScopeFactory scopeFactory,
             var works = await scope.ServiceProvider.GetRequiredService<MissingFileCatchUp>().RunAsync(stoppingToken);
             if (works > 0)
             {
-                logger.LogInformation("Counting the missing files of {Count} titles.", works);
+                logger.LogInformation("Counting the files of {Count} titles again.", works);
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -72,7 +105,7 @@ public sealed class MissingFileCatchUpService(IServiceScopeFactory scopeFactory,
         }
         catch (Exception failure)
         {
-            logger.LogWarning(failure, "Counting missing files failed; it runs again at the next start.");
+            logger.LogWarning(failure, "Comparing the catalogue with the library failed; it runs again at the next start.");
         }
     }
 }

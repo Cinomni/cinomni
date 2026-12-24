@@ -53,6 +53,7 @@ public sealed class LibraryService(
 
         var unitIds = asset.UnitLinks.Select(l => l.UnitId).ToList();
         var superseded = await SupersededAssetsAsync(request.WorkId, unitIds, request.FullPath, cancellationToken);
+        var lost = await UnitsLeftWithoutAFileAsync(superseded, unitIds, cancellationToken);
 
         await unitOfWork.ExecuteAsync(async token =>
         {
@@ -75,7 +76,25 @@ public sealed class LibraryService(
                     asset.Id, asset.WorkId, version.Id, version.Streams.Count,
                     UnitIds: unitIds.Count == 0 ? null : unitIds),
                 token);
+            await PublishLostAsync(lost, asset.Id, token);
         }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Says which units a replaced asset served and nothing plays any more: the other episode of a file with
+    /// two, when a better one arrives for the first. In the transaction that retires it, or the catalogue
+    /// would go on offering an episode that cannot be played.
+    /// </summary>
+    private async Task PublishLostAsync(
+        IReadOnlyList<(MediaAsset Asset, IReadOnlyList<Guid> Units)> lost, Guid replacedBy, CancellationToken cancellationToken)
+    {
+        foreach (var (previous, units) in lost)
+        {
+            await eventBus.PublishAsync(
+                new MediaAssetAvailabilityChanged(
+                    previous.Id, previous.WorkId, units, Available: false, previous.FileRevision, replacedBy),
+                cancellationToken);
+        }
     }
 
     /// <summary>
@@ -195,12 +214,7 @@ public sealed class LibraryService(
                     token);
             }
 
-            foreach (var (previous, units) in lost)
-            {
-                await eventBus.PublishAsync(
-                    new MediaAssetAvailabilityChanged(previous.Id, previous.WorkId, units, Available: false, previous.FileRevision),
-                    token);
-            }
+            await PublishLostAsync(lost, asset.Id, token);
         }, cancellationToken);
     }
 

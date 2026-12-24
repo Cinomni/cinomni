@@ -252,7 +252,8 @@ public sealed class AdoptedMediaFileTests : IAsyncLifetime
     private async Task<IReadOnlyCollection<Guid>> UnitsMissingAFileAsync()
     {
         await using var scope = _provider.CreateAsyncScope();
-        return await scope.ServiceProvider.GetRequiredService<ILibraryQuery>().ListUnitsMissingAFileAsync();
+        var holdings = await scope.ServiceProvider.GetRequiredService<ILibraryQuery>().ListUnitHoldingsAsync();
+        return [.. holdings.Where(holding => holding.IsExpected).Select(holding => holding.UnitId)];
     }
 
     private async Task DrainAsync()

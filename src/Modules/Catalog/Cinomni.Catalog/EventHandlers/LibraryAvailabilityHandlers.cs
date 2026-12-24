@@ -24,8 +24,8 @@ public sealed class LibraryFileAdoptedHandler(ICommandQueue commandQueue) : IEve
 }
 
 /// <summary>
-/// Follows a file that went missing or came back. Library decides which units that leaves with nothing to
-/// play; Catalog only counts them.
+/// Follows a file that went missing, came back, or was replaced by one that does not hold everything it did.
+/// Library decides which units that leaves with nothing to play; Catalog only counts them.
 /// </summary>
 public sealed class MediaAssetAvailabilityChangedHandler(ICommandQueue commandQueue)
     : IEventHandler<MediaAssetAvailabilityChanged>
@@ -42,6 +42,12 @@ public sealed class MediaAssetAvailabilityChangedHandler(ICommandQueue commandQu
                 cancellationToken)
             : commandQueue.EnqueueAsync(
                 new MarkUnitsUnavailableCommand(domainEvent.WorkId, domainEvent.UnitIds),
-                idempotencyKey: $"mark-units-unavailable:{domainEvent.AssetId}:{domainEvent.Revision}",
+                idempotencyKey: $"mark-units-unavailable:{OccurrenceOf(domainEvent)}",
                 cancellationToken);
+
+    /// <summary>A file can be replaced after the last report about it, and that is something else that happened to it.</summary>
+    private static string OccurrenceOf(MediaAssetAvailabilityChanged change) =>
+        change.ReplacedBy is { } successor
+            ? $"{change.AssetId}:{change.Revision}:{successor}"
+            : $"{change.AssetId}:{change.Revision}";
 }
