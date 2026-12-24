@@ -23,7 +23,7 @@ dotnet tests/Cinomni.Perf/bin/Release/net10.0/Cinomni.Perf.dll run \
 ```
 
 It needs PostgreSQL 16 on 127.0.0.1:5442 with the development credentials, `ffmpeg` and `ffprobe` on the path, and no network.
-Files go under `~/.cache/cinomni-beta/perf/data` (`CINOMNI_PERF_DATA` overrides it): the generated media fixtures, a library of
+Files go under `~/.cache/cinomni-perf` (`CINOMNI_PERF_DATA` overrides it): the generated media fixtures, a library of
 hard links to them, and two folders of a thousand files each for the scan scenarios. A seed makes the same catalogue every time;
 the ids of accounts, versions and streams come from the product's own factories and are the only thing that differs.
 

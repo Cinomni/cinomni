@@ -28,9 +28,9 @@ internal static class Defaults
 
     public static string ViewerName(int number) => $"perf-viewer-{number}";
 
-    public static string DataRoot => Path.Combine(
+    public static string DataRoot =>
         Environment.GetEnvironmentVariable("CINOMNI_PERF_DATA")
-        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "cinomni-beta", "perf", "data"));
+        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "cinomni-perf"));
 
     public static string ConnectionString(string database) =>
         $"Host={Host};Port={Port};Database={database};Username={User};Password={Password};Maximum Pool Size=20";
