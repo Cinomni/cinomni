@@ -22,6 +22,7 @@ const KIND_LABEL: Record<AttentionKind, string> = {
   library_conflict: 'Library',
   backup_failing: 'Backup',
   command_failed: 'Background task',
+  setting_without_effect: 'Setting',
 }
 
 /**

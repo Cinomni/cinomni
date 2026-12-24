@@ -48,7 +48,7 @@ parts, for example `Playback__Transcoding__MaxResolution=1080`.
 | TMDB API key | Movie search needs it; series use it alongside TheTVDB and TVmaze. Stored encrypted, never shown. |
 | TheTVDB API key | Gives series their seasons and episodes. |
 | TheTVDB subscriber PIN | Only for a user-supported TheTVDB key. |
-| Classification region | Two-letter country code (`US`, `ES`, `DE`, `GB`) whose age ratings are read. Empty reads none, and disables content ceilings. |
+| Classification region | Two-letter country code (`US`, `ES`, `DE`, `GB`) whose age ratings are read. Any other is refused. Empty reads none, and disables content ceilings. |
 | Snapshot retention | How long old metadata snapshots are kept. |
 | Purge interval | How often they are purged. Takes effect after a restart. |
 

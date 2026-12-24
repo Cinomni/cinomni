@@ -3,6 +3,7 @@ using Cinomni.Catalog;
 using Cinomni.Decision;
 using Cinomni.Discovery;
 using Cinomni.Downloads;
+using Cinomni.Host.Operations;
 using Cinomni.Host.Operations.Attention;
 using Cinomni.Identity;
 using Cinomni.Import;
@@ -88,6 +89,9 @@ internal static class CinomniModules
         services.AddNotificationsModule(retention.Notifications);
         services.AddNotificationAdapters();
         services.AddRealTimeModule();
+
+        // The one settings rule that needs two modules at once.
+        services.AddClassificationRegionCheck();
 
         // What needs a person, read from every module above, and the watch that tells the administrators.
         services.AddAttention();

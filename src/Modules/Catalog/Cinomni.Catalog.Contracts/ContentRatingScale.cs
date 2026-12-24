@@ -40,6 +40,9 @@ public static class ContentRatingScale
             ["GB"] = Rank(("U", 0), ("PG", 1), ("12A", 2), ("12", 2), ("15", 3), ("18", 4), ("R18", 5)),
         };
 
+    /// <summary>The regions that have a ladder, in alphabetical order. No other can be chosen to classify by.</summary>
+    public static IReadOnlyList<string> Regions { get; } = [.. Ladders.Keys.Order(StringComparer.Ordinal)];
+
     /// <summary>Whether this installation can order classifications for <paramref name="region"/>.</summary>
     public static bool HasLadder(string? region) => TryLadder(region, out _);
 

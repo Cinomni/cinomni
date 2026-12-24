@@ -112,7 +112,7 @@ const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
   'metadata.contentRatingRegion': {
     section: 'Metadata',
     label: 'Classification region',
-    hint: 'Two-letter country code, or empty. Empty means no age classification is read.',
+    hint: 'DE, ES, GB or US: the regions Cinomni has a list of age ratings for. Empty means no age rating is read, and content ceilings do not apply.',
   },
   // Secrets: never shown, only replaced. An empty key switches its provider off, and it says so in the log.
   'metadata.tmdb.apiKey': {

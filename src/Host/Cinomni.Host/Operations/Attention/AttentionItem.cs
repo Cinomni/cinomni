@@ -38,4 +38,5 @@ internal static class AttentionKinds
     public const string LibraryConflict = "library_conflict";
     public const string BackupFailing = "backup_failing";
     public const string CommandFailed = "command_failed";
+    public const string SettingWithoutEffect = "setting_without_effect";
 }

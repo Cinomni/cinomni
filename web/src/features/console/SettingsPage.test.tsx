@@ -151,7 +151,7 @@ describe('SettingsPage', () => {
 
     expect(await screen.findByRole('heading', { name: 'Metadata' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Security' })).toBeInTheDocument()
-    expect(screen.getByText('Empty means no age classification is read.', { exact: false })).toBeInTheDocument()
+    expect(screen.getByText('DE, ES, GB or US', { exact: false })).toHaveTextContent('Empty means no age rating is read')
     expect(screen.getByLabelText('Sign-in attempts per client')).toHaveValue(10)
     expect(screen.getByText('1 minute to 1 hour', { exact: false })).toBeInTheDocument()
 

@@ -122,6 +122,11 @@ Titles above the ceiling are hidden everywhere for that account: lists, search, 
 links. **Titles with no rating stay visible.** A ceiling set for one region is not applied while the
 installation uses another region; the page says so.
 
+Any other region is refused, because no ceiling could be compared with its ratings. If an earlier version
+stored one, or `Metadata__ContentRatingRegion` names one in the environment, the installation still starts and
+its ceilings are kept but not applied, as before. **Needs attention** says so until you choose a supported
+region, and the ceilings set for that region then apply again.
+
 The account holder can see the limit under **Your account → What you can watch**.
 
 ## Sign-in protection

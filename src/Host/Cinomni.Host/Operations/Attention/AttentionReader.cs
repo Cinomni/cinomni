@@ -6,6 +6,7 @@ using Cinomni.Downloads.Contracts;
 using Cinomni.Host.Storage;
 using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Contracts;
+using Cinomni.Metadata.Contracts;
 using Cinomni.Operations.Backup;
 using Cinomni.Operations.Diagnostics;
 using Cinomni.Operations.Messaging;
@@ -31,6 +32,7 @@ internal sealed class AttentionReader(
     StorageSimulation simulation,
     StorageUsageService usage,
     ManagedLibraryStatus library,
+    IContentRatingRegion classification,
     TimeProvider clock)
 {
     /// <summary>An import that waits for its disk or mount is its own business for this long; after that a person is told.</summary>
@@ -53,6 +55,7 @@ internal sealed class AttentionReader(
         AddLibrary(items);
         await AddBackupAsync(items, cancellationToken);
         await AddCommandsAsync(items, cancellationToken);
+        AddClassificationRegion(items);
 
         return items
             .OrderBy(i => i.Severity == "Error" ? 0 : 1)
@@ -322,6 +325,32 @@ internal sealed class AttentionReader(
                 null,
                 new AttentionAction("post", "Retry it", $"/api/operations/commands/{command.Id}/retry")));
         }
+    }
+
+    /// <summary>
+    /// A classification region nothing can be ordered by leaves every content ceiling without effect, and nothing
+    /// else would say so: the accounts still show the limit they were given.
+    /// </summary>
+    private void AddClassificationRegion(List<AttentionItem> items)
+    {
+        var region = classification.Current;
+        if (!ClassificationRegion.IsUnsupported(region))
+        {
+            return;
+        }
+
+        items.Add(new AttentionItem(
+            "classification-region",
+            AttentionKinds.SettingWithoutEffect,
+            "Warning",
+            "Content ceilings are not applied",
+            $"The classification region is {(region is { Length: 2 } ? region : "not a two-letter country code")}, and there is no list of age ratings for it. "
+            + $"The regions with one are {string.Join(", ", ContentRatingScale.Regions)}.",
+            "metadata.region_without_ratings",
+            null,
+            "Nothing, until the region is changed: in Settings, or where the environment fixes it.",
+            null,
+            new AttentionAction("link", "Open Settings", "/console/settings")));
     }
 
     /// <summary>A failed command's text is free-form and can quote what it was working on; only a code-shaped prefix is kept.</summary>

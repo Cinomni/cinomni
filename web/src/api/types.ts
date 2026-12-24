@@ -1746,6 +1746,7 @@ export type AttentionKind =
   | 'library_conflict'
   | 'backup_failing'
   | 'command_failed'
+  | 'setting_without_effect'
 /** Go to the place where it is dealt with (`link`, a console route), or make an API call (`post`). */
 export interface AttentionAction {
   kind: 'link' | 'post'

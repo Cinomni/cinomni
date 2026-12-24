@@ -217,7 +217,7 @@ public sealed class BackupStandingHttpTests : IAsyncLifetime
     {
         await PutSetAsync(Today.AddHours(-1));
         var status = await ReadAsync("/api/operations/backup");
-        var types = await File.ReadAllTextAsync(ClientTypesFile());
+        var types = WebSource.Read("api/types.ts");
 
         Assert.Equal(FieldsOf(types, "BackupStatus"), NamesOf(status));
         Assert.Equal(FieldsOf(types, "BackupNewest"), NamesOf(status.GetProperty("newest")));
@@ -241,20 +241,6 @@ public sealed class BackupStandingHttpTests : IAsyncLifetime
 
     private static IEnumerable<string> NamesOf(JsonElement element) =>
         element.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal);
-
-    private static string ClientTypesFile()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-        {
-            var file = Path.Combine(directory.FullName, "web", "src", "api", "types.ts");
-            if (File.Exists(file))
-            {
-                return file;
-            }
-        }
-
-        throw new InvalidOperationException("web/src/api/types.ts was not found above the test assembly.");
-    }
 
     private static void AssertNewest(JsonElement status, string state, string name)
     {
