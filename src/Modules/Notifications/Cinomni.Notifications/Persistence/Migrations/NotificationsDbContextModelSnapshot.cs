@@ -18,7 +18,7 @@ namespace Cinomni.Notifications.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("notifications")
-                .HasAnnotation("ProductVersion", "10.0.10")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -112,6 +112,10 @@ namespace Cinomni.Notifications.Persistence.Migrations
                         .HasColumnType("character varying(300)")
                         .HasColumnName("dedup_key");
 
+                    b.Property<Guid?>("RecipientUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recipient_user_id");
+
                     b.Property<string>("Severity")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -143,6 +147,10 @@ namespace Cinomni.Notifications.Persistence.Migrations
                     b.HasIndex("DedupKey")
                         .IsUnique()
                         .HasDatabaseName("ux_notifications_dedup_key");
+
+                    b.HasIndex("RecipientUserId")
+                        .HasDatabaseName("ix_notifications_recipient")
+                        .HasFilter("recipient_user_id IS NOT NULL");
 
                     b.HasIndex("WorkId")
                         .HasDatabaseName("ix_notifications_household_work")

@@ -209,7 +209,7 @@ public sealed class MediaRequestService(
                     await eventBus.PublishAsync(
                         new MediaRequestApproved(
                             record.Id, record.Title, record.Year, record.Provider, record.ExternalId,
-                            record.RequestedByUserId),
+                            record.RequestedByUserId, record.RequestedByUserId),
                         token);
                 }
             }, cancellationToken);
@@ -245,7 +245,8 @@ public sealed class MediaRequestService(
             id,
             record => record.Approve(decidedByUserId, DateTimeOffset.UtcNow),
             record => new MediaRequestApproved(
-                record.Id, record.Title, record.Year, record.Provider, record.ExternalId, record.RequestedByUserId),
+                record.Id, record.Title, record.Year, record.Provider, record.ExternalId, record.RequestedByUserId,
+                decidedByUserId),
             // Already approved is a no-op; rejecting-then-approving is a conflict.
             current => current == MediaRequestStatus.Rejected
                 ? Result.Failure(new Error("requests.already_decided", "That request was already rejected."))

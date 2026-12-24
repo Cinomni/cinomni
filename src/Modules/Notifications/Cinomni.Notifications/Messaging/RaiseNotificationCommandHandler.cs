@@ -39,11 +39,11 @@ public sealed class RaiseNotificationCommandHandler(
         }
 
         var workTitle = await ResolveTitleAsync(command.WorkId, cancellationToken);
-        var composed = NotificationComposer.Compose(command.Kind, workTitle, command.Detail);
+        var composed = NotificationComposer.Compose(command.Kind, workTitle, command.Detail, command.Note);
 
         var record = NotificationRecord.Create(
             command.DedupKey, composed.Type, composed.Severity, composed.Title, composed.Body, command.WorkId,
-            composed.AdminOnly, DateTimeOffset.UtcNow);
+            composed.AdminOnly, DateTimeOffset.UtcNow, command.RecipientUserId);
 
         await unitOfWork.ExecuteAsync(async token =>
         {
@@ -54,11 +54,17 @@ public sealed class RaiseNotificationCommandHandler(
             // told about a notification that then failed to commit.
             await eventBus.PublishAsync(
                 new NotificationRaised(
-                    record.Id, record.Type, record.Severity.ToString(), record.AdminOnly, record.WorkId),
+                    record.Id, record.Type, record.Severity.ToString(), record.AdminOnly, record.WorkId, record.RecipientUserId),
                 token);
         }, cancellationToken);
 
-        await FanOutAsync(record, cancellationToken);
+        // What a member is told about their own request is for them. An outbound channel is the
+        // household's (a chat room, a shared address), so it never carries it.
+        if (record.RecipientUserId is null)
+        {
+            await FanOutAsync(record, cancellationToken);
+        }
+
         return Result.Success();
     }
 

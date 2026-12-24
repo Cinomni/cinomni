@@ -78,6 +78,8 @@ public static class NotificationsModule
         services.AddScoped<IEventHandler<AcquisitionFailed>, AcquisitionFailedHandler>();
         services.AddScoped<IEventHandler<ProviderDegraded>, ProviderDegradedHandler>();
         services.AddScoped<IEventHandler<MediaRequested>, MediaRequestedHandler>();
+        services.AddScoped<IEventHandler<MediaRequestApproved>, MediaRequestApprovedHandler>();
+        services.AddScoped<IEventHandler<MediaRequestRejected>, MediaRequestRejectedHandler>();
         services.AddScoped<IEventHandler<TunnelEgressLost>, TunnelEgressLostHandler>();
         services.AddScoped<IEventHandler<TunnelEgressRestored>, TunnelEgressRestoredHandler>();
 

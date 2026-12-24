@@ -92,6 +92,7 @@ public sealed class NotificationInboxService(NotificationsDbContext dbContext, I
              FROM notifications.notifications n
              WHERE ({adminOnly} OR NOT n.admin_only)
                AND (n.work_id IS NULL OR NOT (n.work_id = ANY({hidden})))
+               AND (n.recipient_user_id IS NULL OR n.recipient_user_id = {reader.UserId})
              ON CONFLICT (notification_id, user_id) DO NOTHING
              """,
             cancellationToken);
@@ -100,12 +101,14 @@ public sealed class NotificationInboxService(NotificationsDbContext dbContext, I
     /// <summary>The notifications this reader is allowed to see — the one place audience and access are applied.</summary>
     private IQueryable<NotificationRecord> Visible(Viewer reader, IReadOnlyCollection<Guid> hiddenWorkIds)
     {
+        // Somebody else's own-request outcome is nobody's to read, an administrator's included.
+        var own = dbContext.Notifications.Where(n => n.RecipientUserId == null || n.RecipientUserId == reader.UserId);
         if (reader.IsAdministrator)
         {
-            return dbContext.Notifications;
+            return own;
         }
 
-        var query = dbContext.Notifications.Where(n => !n.AdminOnly);
+        var query = own.Where(n => !n.AdminOnly);
         return hiddenWorkIds.Count == 0
             ? query
             : query.Where(n => n.WorkId == null || !hiddenWorkIds.Contains(n.WorkId.Value));

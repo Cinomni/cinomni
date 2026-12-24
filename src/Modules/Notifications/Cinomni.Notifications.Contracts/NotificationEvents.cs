@@ -20,12 +20,17 @@ public static class NotificationEventNames
 /// </para>
 /// </summary>
 /// <param name="AdminOnly">The audience: an operator concern never reaches a household member's inbox.</param>
+/// <param name="RecipientUserId">
+/// Set when the notification is for one account only (the outcome of their own request): the signal
+/// then goes to that account's connections and nobody else's.
+/// </param>
 public sealed record NotificationRaised(
     Guid NotificationId,
     string Type,
     string Severity,
     bool AdminOnly,
-    Guid? WorkId) : DomainEvent
+    Guid? WorkId,
+    Guid? RecipientUserId = null) : DomainEvent
 {
     public override string IdempotencyKey => $"notification-raised:{NotificationId}";
 }

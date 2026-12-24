@@ -24,6 +24,8 @@ public enum NotificationKind
     MediaRequested = 4,
     TunnelEgressLost = 5,
     TunnelEgressRestored = 6,
+    MediaRequestApproved = 7,
+    MediaRequestRejected = 8,
 }
 
 /// <summary>
@@ -33,4 +35,10 @@ public enum NotificationKind
 /// is a stable business key (same across redeliveries of the source event) so the persist is idempotent —
 /// a re-executed or recovered command is a no-op, never a duplicate notification or re-fired webhook.
 /// </summary>
-public sealed record RaiseNotificationCommand(NotificationKind Kind, Guid? WorkId, string? Detail, string DedupKey) : ICommand;
+public sealed record RaiseNotificationCommand(
+    NotificationKind Kind,
+    Guid? WorkId,
+    string? Detail,
+    string DedupKey,
+    Guid? RecipientUserId = null,
+    string? Note = null) : ICommand;

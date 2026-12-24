@@ -21,7 +21,7 @@ public sealed record ComposedNotification(
 /// </summary>
 public static class NotificationComposer
 {
-    public static ComposedNotification Compose(NotificationKind kind, string? workTitle, string? detail)
+    public static ComposedNotification Compose(NotificationKind kind, string? workTitle, string? detail, string? note = null)
     {
         var title = workTitle ?? "a title";
         return kind switch
@@ -82,6 +82,20 @@ public static class NotificationComposer
                 "The VPN tunnel is carrying download traffic again",
                 "Downloads held during the outage have resumed from where they stopped.",
                 AdminOnly: true),
+
+            // The two outcomes below are addressed to the account that asked and nobody else; the
+            // detail is the title as they requested it and the note is the reason, when one was given.
+            NotificationKind.MediaRequestApproved => new ComposedNotification(
+                "request-approved",
+                NotificationSeverity.Success,
+                $"Your request for {detail ?? "a title"} was approved",
+                "It will show up in your library once it has been downloaded."),
+
+            NotificationKind.MediaRequestRejected => new ComposedNotification(
+                "request-rejected",
+                NotificationSeverity.Warning,
+                $"Your request for {detail ?? "a title"} was not approved",
+                string.IsNullOrWhiteSpace(note) ? "No reason was given." : $"Reason: {note.Trim()}"),
 
             _ => new ComposedNotification("notification", NotificationSeverity.Info, "Notification", string.Empty),
         };

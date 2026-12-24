@@ -43,6 +43,11 @@ public sealed class NotificationsDbContext(DbContextOptions<NotificationsDbConte
             .HasDatabaseName("ix_notifications_household_work")
             .HasFilter("work_id IS NOT NULL AND NOT admin_only");
 
+        // Personal notifications are read by their recipient alone; only those rows are indexed.
+        notification.HasIndex(x => x.RecipientUserId)
+            .HasDatabaseName("ix_notifications_recipient")
+            .HasFilter("recipient_user_id IS NOT NULL");
+
         var read = modelBuilder.Entity<NotificationReadRecord>();
         read.ToTable("notification_reads");
         // One receipt per (notification, account): the key is the idempotency of "mark read".
