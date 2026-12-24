@@ -94,6 +94,9 @@ public static class PlaybackModule
         services.AddScoped<SessionUpdates>();
         services.AddScoped<SessionCloser>();
         services.AddScoped<TranscodeSweep>();
+        services.AddScoped<ProgressBackfill>();
+        // Older resume points carry no work, which members' reads treat as hidden; this fills them in at start.
+        services.AddHostedService<ProgressBackfillService>();
         services.TryAddSingleton<IMediaFiles, DiskMediaFiles>();
         services.AddScoped<IPlaybackSessionCommands, PlaybackService>();
         services.AddScoped<IPlaybackQuery, PlaybackQuery>();
