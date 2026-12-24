@@ -5,6 +5,7 @@ import { administrationApi } from '@/api/endpoints'
 import type { SetupChecklist } from '@/api/types'
 import { ApiError } from '@/lib/api'
 import { renderWithProviders } from '@/test/render'
+import { SETUP_STEP_TEXT } from './adminText'
 import { SetupChecklistCard } from './SetupChecklistCard'
 
 vi.mock('@/api/endpoints', () => ({ administrationApi: { setup: vi.fn(), decideSetup: vi.fn() } }))
@@ -35,6 +36,23 @@ describe('SetupChecklistCard', () => {
     expect(await screen.findByText('Backups run and have a good copy')).toBeInTheDocument()
     expect(screen.getByText('No backup has been taken yet. Use Back up now.')).toBeInTheDocument()
     expect(screen.getByText('2 steps left')).toBeInTheDocument()
+  })
+
+  it('SetupChecklistCard_stops_telling_what_to_do_once_a_step_is_done', async () => {
+    const everyStep = Object.keys(SETUP_STEP_TEXT)
+    vi.mocked(administrationApi.setup).mockResolvedValue(
+      aChecklist({
+        steps: everyStep.map((id) => ({ id, state: 'done', reason: null, link: '/console', group: 'core', skippable: true })),
+      }),
+    )
+
+    renderWithProviders(<SetupChecklistCard />)
+
+    expect(await screen.findAllByText('Done')).toHaveLength(everyStep.length)
+    for (const { title, hint } of Object.values(SETUP_STEP_TEXT)) {
+      expect(screen.getByText(title)).toBeInTheDocument()
+      expect(screen.queryByText(hint)).not.toBeInTheDocument()
+    }
   })
 
   it('SetupChecklistCard_renders_nothing_once_the_server_says_the_list_is_complete', async () => {

@@ -38,12 +38,14 @@ function StepRow({
 }) {
   const text = SETUP_STEP_TEXT[step.id] ?? { title: step.id, hint: '' }
   const reason = step.state === 'todo' || step.state === 'unavailable' ? setupReasonText(step) : ''
+  // The hint says what to do, so a step that is done has none: its title is already the whole statement.
+  const explanation = step.state === 'done' ? '' : reason || text.hint
 
   return (
     <li className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-3">
       <div className="min-w-0 flex-1 basis-60 space-y-0.5">
         <p className="text-sm font-medium text-fg">{text.title}</p>
-        <p className="text-meta text-muted">{reason || text.hint}</p>
+        {explanation && <p className="text-meta text-muted">{explanation}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-2">
         <Badge tone={STATE_TONE[step.state]}>{STATE_LABEL[step.state]}</Badge>
