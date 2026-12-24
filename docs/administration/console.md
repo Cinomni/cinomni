@@ -44,7 +44,8 @@ says *Page not found*, repeats the address and offers links to go on.
 **Activity** sits next to **Administration** in the side bar. This is not the activity log; that is **Console → Activity**. It shows each title Cinomni is trying to
 acquire (its *intent*), every attempt, the download with its progress, and the state history, so
 you can see what is happening and why. Downloads can be paused, resumed and retried from there. See
-[Downloads](downloads.md).
+[Downloads](downloads.md). Each group says how many titles are in it and shows the newest 50; **Show older** loads
+the next ones. A title with a transfer or a release waiting to start is always shown, however old it is.
 
 For a title in the middle of a download or an import, an administrator can **cancel the attempt**
 (`POST /api/acquisition/intents/{id}/cancel-attempt`; the transfer is removed unless another title still needs it, and the
