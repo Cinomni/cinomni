@@ -166,7 +166,7 @@ public sealed class StartupChecksTests : IDisposable
             Path.Combine(_workingDirectory, "downloads"),
             Path.Combine(_workingDirectory, "transcodes"));
 
-        var exitCode = StartupChecks.VerifyRuntimeContract(app);
+        var exitCode = await StartupChecks.VerifyRuntimeContractAsync(app);
 
         // Non-zero is the requirement a supervisor reads: this installation did not start. The value
         // says why — EX_CONFIG, the configuration is wrong — and it is not a signal.
@@ -192,7 +192,7 @@ public sealed class StartupChecksTests : IDisposable
             Path.Combine(_workingDirectory, "media", "downloads"),
             Path.Combine(_workingDirectory, "media", "transcodes"));
 
-        Assert.Null(StartupChecks.VerifyRuntimeContract(app));
+        Assert.Null(await StartupChecks.VerifyRuntimeContractAsync(app));
         Assert.DoesNotContain(logger.Records, record => record.Level == LogLevel.Critical);
     }
 
@@ -212,7 +212,7 @@ public sealed class StartupChecksTests : IDisposable
             Path.Combine(_workingDirectory, "development", "transcodes"),
             environment: "Development");
 
-        Assert.Null(StartupChecks.VerifyRuntimeContract(app));
+        Assert.Null(await StartupChecks.VerifyRuntimeContractAsync(app));
         Assert.False(Directory.Exists(library));
         Assert.Empty(logger.Records);
     }

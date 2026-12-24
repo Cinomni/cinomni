@@ -35,6 +35,7 @@ internal static class AttentionKinds
     public const string TransferStalled = "transfer_stalled";
     public const string IndexerDown = "indexer_down";
     public const string StoragePaused = "storage_paused";
+    public const string LibraryConflict = "library_conflict";
     public const string BackupFailing = "backup_failing";
     public const string CommandFailed = "command_failed";
 }

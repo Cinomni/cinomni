@@ -19,6 +19,7 @@ const KIND_LABEL: Record<AttentionKind, string> = {
   transfer_stalled: 'Stalled download',
   indexer_down: 'Indexer',
   storage_paused: 'Storage',
+  library_conflict: 'Library',
   backup_failing: 'Backup',
   command_failed: 'Background task',
 }

@@ -47,6 +47,26 @@ describe('AttentionPanel', () => {
     expect(screen.getByText('All clear')).toBeInTheDocument()
   })
 
+  it('AttentionPanel_sends_a_library_that_cannot_be_used_to_the_library_folders', async () => {
+    vi.mocked(operationsApi.attention).mockResolvedValue(
+      report([
+        anItem({
+          key: 'library:1',
+          kind: 'library_conflict',
+          title: 'The configured library cannot be used',
+          code: 'import.library_conflict',
+          action: { kind: 'link', label: 'Open Library folders', target: '/console/library' },
+        }),
+      ]),
+    )
+
+    renderPanel()
+
+    expect(await screen.findByText('The configured library cannot be used')).toBeInTheDocument()
+    expect(screen.getByText('Library')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Open Library folders/ })).toHaveAttribute('href', '/console/library')
+  })
+
   it('AttentionPanel_gives_each_item_its_cause_its_next_step_and_where_to_deal_with_it', async () => {
     vi.mocked(operationsApi.attention).mockResolvedValue(
       report([

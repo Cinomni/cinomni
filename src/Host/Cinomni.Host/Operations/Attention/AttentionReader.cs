@@ -4,6 +4,7 @@ using Cinomni.Catalog.Contracts;
 using Cinomni.Discovery.Contracts;
 using Cinomni.Downloads.Contracts;
 using Cinomni.Host.Storage;
+using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Contracts;
 using Cinomni.Operations.Backup;
 using Cinomni.Operations.Diagnostics;
@@ -29,6 +30,7 @@ internal sealed class AttentionReader(
     StorageGuard guard,
     StorageSimulation simulation,
     StorageUsageService usage,
+    ManagedLibraryStatus library,
     TimeProvider clock)
 {
     /// <summary>An import that waits for its disk or mount is its own business for this long; after that a person is told.</summary>
@@ -48,6 +50,7 @@ internal sealed class AttentionReader(
         await AddTransfersAsync(items, now, cancellationToken);
         await AddIndexersAsync(items, now, cancellationToken);
         AddStorage(items, now);
+        AddLibrary(items);
         await AddBackupAsync(items, cancellationToken);
         await AddCommandsAsync(items, cancellationToken);
 
@@ -222,6 +225,28 @@ internal sealed class AttentionReader(
                 "What it holds waits, and carries on by itself once there is room again.",
                 null,
                 new AttentionAction("link", "See storage", "/console")));
+        }
+    }
+
+    /// <summary>
+    /// Listed at once, unlike the imports that wait because of it: it does not pass by itself, and a household
+    /// that downloads nothing this week would not hear of it.
+    /// </summary>
+    private void AddLibrary(List<AttentionItem> items)
+    {
+        if (library.Problem is { } problem)
+        {
+            items.Add(new AttentionItem(
+                $"library:{Ticks(problem.Since)}",
+                AttentionKinds.LibraryConflict,
+                "Error",
+                "The configured library cannot be used",
+                problem.Why.Reason,
+                problem.Why.Code,
+                problem.Since,
+                "Nothing is written to it. Imports wait, and go on by themselves once this is corrected.",
+                null,
+                new AttentionAction("link", "Open Library folders", "/console/library")));
         }
     }
 

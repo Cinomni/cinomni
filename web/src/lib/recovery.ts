@@ -53,6 +53,7 @@ const CODE_TEXT: Readonly<Record<string, string>> = {
   'downloads.storage_low': 'Paused: the download disk is nearly full',
   'downloads.storage_unavailable': 'Paused: the download disk is not there',
   'import.library_unavailable': 'The library folder is not there',
+  'import.library_conflict': 'The configured library is a folder Cinomni only reads',
   'import.staging_unavailable': 'The download folder is not there',
   'import.staged_files_gone': 'The downloaded files are gone',
   'import.storage_low': 'The library disk has no room',

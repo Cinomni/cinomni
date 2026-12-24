@@ -59,6 +59,7 @@ internal sealed class SetupChecklist(
     IConfiguration configuration,
     Cinomni.Downloads.Contracts.IDownloadQuery downloads,
     LibraryFolderQuery libraryFolders,
+    ManagedLibraryStatus library,
     WritableProbe writable,
     IAdminAudit audit,
     IUnitOfWork unitOfWork,
@@ -263,6 +264,17 @@ internal sealed class SetupChecklist(
 
     private async Task<(Outcome, string?)> StorageAsync(CancellationToken cancellationToken)
     {
+        // Before the check below, which writes: a library that is somebody's adopted folder is left alone.
+        if (library.Problem is { } problem)
+        {
+            return (Outcome.Todo, problem.Why.Code);
+        }
+
+        if (!library.IsKnown)
+        {
+            return (Outcome.Unknown, "storage.write_check_pending");
+        }
+
         var verdict = storage.Check(StorageArea.Library);
         if (verdict.Reason == StorageReasons.Unreadable)
         {

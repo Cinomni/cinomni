@@ -1,8 +1,10 @@
 using Cinomni.Import.Application;
+using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Messaging;
 using System.Security.Claims;
 using Cinomni.Kernel.Audit;
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Identifiers;
 using Cinomni.Kernel.Results;
 using Cinomni.Kernel.Security;
@@ -37,9 +39,16 @@ public static class ImportEndpoints
         group.MapGet("/recycle", async (
             int? olderThanDays,
             [FromServices] RecycleFolder recycle,
+            [FromServices] ManagedLibraryStatus library,
             [FromServices] ILiveOptions<RecycleOptions> options,
             CancellationToken cancellationToken) =>
         {
+            // A folder of that name in a library that is not Cinomni's is somebody else's bin.
+            if (library.Problem is { } problem)
+            {
+                return LibraryRefused(problem.Why);
+            }
+
             var configured = options.Current.RetentionDays;
             var days = olderThanDays ?? (configured > 0 ? configured : DefaultPreviewDays);
             if (days is < 0 or > RecycleFolder.MaxDays)
@@ -88,12 +97,18 @@ public static class ImportEndpoints
             RecyclePurgeRequest request,
             ClaimsPrincipal principal,
             [FromServices] RecycleFolder recycle,
+            [FromServices] IManagedLibrary library,
             [FromServices] IAdminAudit audit,
             CancellationToken cancellationToken) =>
         {
             if (request.OlderThanDays is not { } days || days is < 0 or > RecycleFolder.MaxDays)
             {
                 return RecycleDaysRefused();
+            }
+
+            if (await library.FindProblemAsync(cancellationToken) is { } problem)
+            {
+                return LibraryRefused(problem);
             }
 
             var result = recycle.Purge(days, cancellationToken);
@@ -117,8 +132,14 @@ public static class ImportEndpoints
         group.MapGet("/path-repair", async (LibraryPathRepair repair, CancellationToken cancellationToken) =>
             Results.Ok(ToRepairDto(await repair.PreviewAsync(cancellationToken))));
 
-        group.MapPost("/path-repair", async (ICommandQueue commandQueue, CancellationToken cancellationToken) =>
+        group.MapPost("/path-repair", async (
+            ICommandQueue commandQueue, IManagedLibrary library, CancellationToken cancellationToken) =>
         {
+            if (await library.FindProblemAsync(cancellationToken) is { } problem)
+            {
+                return LibraryRefused(problem);
+            }
+
             // A run id per request: a deliberate second pass, after an operator has cleared whatever
             // blocked the first, must not be dropped as a duplicate of it.
             var runId = Uuid7.New();
@@ -186,6 +207,9 @@ public static class ImportEndpoints
                 || error == ImportErrors.InvalidUnits || error == ImportErrors.RepeatedUnits ? StatusCodes.Status400BadRequest
             : StatusCodes.Status409Conflict);
     }
+
+    private static IResult LibraryRefused(Failure problem) =>
+        Refused(new Error(problem.Code!, problem.Reason), StatusCodes.Status409Conflict);
 
     private static IResult Refused(Error error, int statusCode) =>
         Results.Json(new { error = error.Code, message = error.Message }, statusCode: statusCode);

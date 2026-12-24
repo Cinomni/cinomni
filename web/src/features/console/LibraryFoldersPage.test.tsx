@@ -43,7 +43,7 @@ function aScan(overrides: Partial<LibraryScan> = {}): LibraryScan {
 function aRoot(overrides: Partial<LibraryRoot> = {}): LibraryRoot {
   return {
     id: 'root-1', name: 'Films', path: '/media/Films', kind: 'Adopted', enabled: true, autoAdopt: false,
-    readOnly: true, removing: false, createdAt: '2026-12-24T09:00:00Z', lastScan: aScan(),
+    readOnly: true, removing: false, problem: null, createdAt: '2026-12-24T09:00:00Z', lastScan: aScan(),
     counts: { matched: 30, needsReview: 6, adopting: 0, registered: 0, duplicate: 2, ignored: 0, missing: 0, failed: 0 },
     ...overrides,
   }
@@ -74,6 +74,21 @@ beforeEach(() => {
 })
 
 describe('LibraryFoldersPage', () => {
+  it('says_why_nothing_is_written_to_the_library_whichever_folder_is_open', async () => {
+    const message = 'The configured library is, holds or lies inside the library folder "Films".'
+    vi.mocked(libraryFoldersApi.roots).mockResolvedValue([
+      aRoot({ id: 'managed', name: 'Cinomni library', path: '/data/library', kind: 'Managed', readOnly: false,
+        problem: { error: 'import.library_conflict', message } }),
+      aRoot({ name: 'Films' }),
+    ])
+    renderWithProviders(<LibraryFoldersPage />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Nothing is written to the library')
+    expect(alert).toHaveTextContent(message)
+    expect(alert).toHaveTextContent('/data/library')
+  })
+
   it('shows_what_a_file_was_understood_as_next_to_its_relative_path', async () => {
     renderWithProviders(<LibraryFoldersPage />)
 

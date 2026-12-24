@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Cinomni.Identity.Contracts;
+using Cinomni.Import;
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Persistence;
 using Microsoft.Extensions.DependencyInjection;
@@ -36,6 +37,7 @@ public sealed class SetupChecklistHttpTests : IAsyncLifetime
     private async Task StartAsync(bool keepDatabase)
     {
         _host = await InstallationTestHost.StartAsync(Database, root: _root, keepDatabase: keepDatabase);
+        await _host.Services.IsLibraryClearAsync();
         if (!keepDatabase)
         {
             _admin = (await _host.SignInAsync("operator", UserRole.Administrator)).Token;

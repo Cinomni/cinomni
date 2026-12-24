@@ -1,6 +1,7 @@
 using Cinomni.Downloads.Contracts;
 using Cinomni.Downloads.Engine;
 using Cinomni.Kernel.Acquisition;
+using Cinomni.Import;
 using Cinomni.Import.Application;
 using Cinomni.Import.Files;
 using Cinomni.Import.Probe;
@@ -68,7 +69,7 @@ internal static class StartupChecks
     /// <c>null</c> when the contract holds, and when the environment is not Production. Otherwise the exit
     /// code the process must take, having already said why.
     /// </returns>
-    public static int? VerifyRuntimeContract(WebApplication app)
+    public static async Task<int?> VerifyRuntimeContractAsync(WebApplication app)
     {
         if (!app.Environment.IsProduction())
         {
@@ -79,7 +80,7 @@ internal static class StartupChecks
 
         try
         {
-            VerifyRuntimeContract(app.Services, app.Configuration, logger);
+            VerifyRuntimeContract(app.Services, app.Configuration, logger, await app.Services.IsLibraryClearAsync());
             return null;
         }
         catch (StartupContractException violation)
@@ -105,16 +106,25 @@ internal static class StartupChecks
     /// The check itself, over an already-composed container. Separated from the <see cref="WebApplication"/>
     /// entry point so it can be driven directly by a test.
     /// </summary>
+    /// <param name="isLibraryClear">
+    /// False when the configured library shares its folder with an adopted one. Proving that it can be written
+    /// to would write to that folder, so it is not proved: nothing is going to write there, and the console
+    /// this start leads to is where it is put right.
+    /// </param>
     public static void VerifyRuntimeContract(
         IServiceProvider services,
         IConfiguration configuration,
-        ILogger logger)
+        ILogger logger,
+        bool isLibraryClear = true)
     {
         // Fatal: the two halves of the import contract. A hardlink from staging into the library is the
         // whole acquisition path, and neither side has a degraded mode.
         var libraryRoot = services.GetRequiredService<ImportOptions>().LibraryRoot;
         var stagingPath = services.GetRequiredService<SidecarOptions>().StagingPath;
-        VerifyWritableRoot("Import:LibraryRoot", libraryRoot);
+        if (isLibraryClear)
+        {
+            VerifyWritableRoot("Import:LibraryRoot", libraryRoot);
+        }
 
         // An installation that deliberately has no download engine has no staging half to the contract:
         // nothing is downloaded, so nothing is linked, and a folder nothing writes to cannot fail the start.
@@ -127,7 +137,7 @@ internal static class StartupChecks
         // A warning: both roots are writable, so imports run — they just stop sharing bytes with the
         // download and start costing a second full copy of everything. An operator who genuinely wants
         // copies must not be locked out of their installation over it.
-        if (!playbackOnly)
+        if (!playbackOnly && isLibraryClear)
         {
             WarnWhenHardlinkNotPossible(
                 logger,

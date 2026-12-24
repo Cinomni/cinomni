@@ -1743,6 +1743,7 @@ export type AttentionKind =
   | 'transfer_stalled'
   | 'indexer_down'
   | 'storage_paused'
+  | 'library_conflict'
   | 'backup_failing'
   | 'command_failed'
 /** Go to the place where it is dealt with (`link`, a console route), or make an API call (`post`). */
@@ -2041,6 +2042,8 @@ export interface LibraryRoot {
   autoAdopt: boolean
   readOnly: boolean
   removing: boolean
+  /** On the library itself: why nothing is written to it. Its `path` is then the last good one, not the configured one. */
+  problem: { error: string; message: string } | null
   createdAt: string
   lastScan: LibraryScan | null
   counts: LibraryStateCounts

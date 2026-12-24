@@ -25,6 +25,7 @@ export function LibraryFoldersPage() {
   const list = roots.data ?? []
   // Falls back to the first folder when none was picked, or the picked one was removed.
   const selected = list.find((root) => root.id === selectedId) ?? list.find((root) => root.kind === 'Adopted') ?? list[0]
+  const blocked = list.find((root) => root.problem)
 
   return (
     <div className="space-y-6">
@@ -49,6 +50,15 @@ export function LibraryFoldersPage() {
         <EmptyState icon={<ServerIcon />} title="No folders yet" description="Add the folder that holds your films or series." />
       ) : (
         <>
+          {blocked?.problem && (
+            <Alert tone="danger" title="Nothing is written to the library">
+              <p>{blocked.problem.message}</p>
+              <p>
+                Imports wait until this is corrected. The last library that was in use is{' '}
+                <span className="break-all font-mono">{blocked.path}</span>.
+              </p>
+            </Alert>
+          )}
           {!list.some((root) => root.kind === 'Adopted') && (
             <Alert tone="info" title="No folder of your own yet">
               This is Cinomni's own library. Choose Add folder to use films and series you already have, where they

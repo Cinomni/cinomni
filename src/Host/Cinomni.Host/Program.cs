@@ -89,7 +89,7 @@ if (backupCommand is not null)
 // configuration is wrong. The application is disposed first so the logging providers flush that line
 // before the process goes. Everything above this point still crashes as it always did — a composition or
 // binding failure is a bug, and its stack trace is the answer to it.
-if (StartupChecks.VerifyRuntimeContract(app) is { } contractExitCode)
+if (await StartupChecks.VerifyRuntimeContractAsync(app) is { } contractExitCode)
 {
     await app.DisposeAsync();
     return contractExitCode;

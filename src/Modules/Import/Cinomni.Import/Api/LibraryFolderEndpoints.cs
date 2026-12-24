@@ -228,6 +228,8 @@ public static class LibraryFolderEndpoints
         // Adopted folders are only ever read. Said here so that no client has to know the rule.
         readOnly = overview.Root.Kind == LibraryRootKind.Adopted,
         removing = overview.Root.RemovalRequestedAt is not null,
+        // Why nothing is written to the library now. Its path is then the last good one, not the configured one.
+        problem = overview.Problem is { } problem ? new { error = problem.Code, message = problem.Reason } : null,
         createdAt = overview.Root.CreatedAt,
         lastScan = overview.LastScan is null ? null : ToScanDto(overview.LastScan),
         counts = Enum.GetValues<LibraryFileState>().ToDictionary(

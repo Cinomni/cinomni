@@ -80,6 +80,10 @@ internal static class HostStartup
         await services.MigrateRequestsAsync();
         await services.MigrateNotificationsAsync();
 
+        // Before anything below, or any worker, can look for the library: whether the configured one is
+        // Cinomni's to write to is settled first.
+        await services.RecordLibraryAsync();
+
         // What recovery hands back to the engine depends on there being room for it, and nothing has measured
         // the volumes yet: the sampler is a hosted service, and those start with the server.
         await StorageStartup.TakeFirstReadingAsync(

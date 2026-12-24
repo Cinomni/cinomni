@@ -1,17 +1,19 @@
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Persistence;
+using Cinomni.Kernel.Failures;
 using Microsoft.EntityFrameworkCore;
 
 namespace Cinomni.Import.Application.LibraryFolders;
 
 /// <summary>A library folder as the console lists it.</summary>
+/// <param name="Problem">On the library itself: what keeps the configured one from being written to.</param>
 public sealed record LibraryRootOverview(
-    LibraryRoot Root, LibraryScan? LastScan, IReadOnlyDictionary<LibraryFileState, int> Counts);
+    LibraryRoot Root, LibraryScan? LastScan, IReadOnlyDictionary<LibraryFileState, int> Counts, Failure? Problem = null);
 
 public sealed record LibraryFilePage(IReadOnlyList<LibraryFile> Items, int Total, int Offset, int Limit);
 
 /// <summary>What the console reads about library folders, their scans and their files.</summary>
-public sealed class LibraryFolderQuery(ImportDbContext dbContext)
+public sealed class LibraryFolderQuery(ImportDbContext dbContext, ManagedLibraryStatus library)
 {
     public const int MaxPageSize = 200;
 
@@ -30,7 +32,8 @@ public sealed class LibraryFolderQuery(ImportDbContext dbContext)
             .. roots.Select(root => new LibraryRootOverview(
                 root,
                 latest.FirstOrDefault(scan => scan.RootId == root.Id),
-                counts.Where(count => count.RootId == root.Id).ToDictionary(count => count.State, count => count.Count))),
+                counts.Where(count => count.RootId == root.Id).ToDictionary(count => count.State, count => count.Count),
+                root.Kind == LibraryRootKind.Managed ? library.Problem?.Why : null)),
         ];
     }
 
