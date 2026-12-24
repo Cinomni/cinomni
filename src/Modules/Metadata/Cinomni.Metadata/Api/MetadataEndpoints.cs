@@ -42,7 +42,10 @@ public static class MetadataEndpoints
                 : Results.Json(
                     new { error = result.Error.Code, message = result.Error.Message },
                     statusCode: StatusCodes.Status503ServiceUnavailable);
-        });
+        })
+            // Every search spends a provider call, and what it is for is requesting a title: an account
+            // that may not request has no use for it.
+            .RequireAuthorization(AuthorizationPolicies.CanRequest);
 
         // Spending a provider call on a work, and overriding its artwork, are operator actions. Forced:
         // somebody pressed "Refresh metadata" and expects a fetch now, not once the refresh TTL lapses.

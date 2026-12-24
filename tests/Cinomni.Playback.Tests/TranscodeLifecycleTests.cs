@@ -684,7 +684,7 @@ public sealed class TranscodeLifecycleTests : IAsyncLifetime, IDisposable
 
         await using var scope = _provider.CreateAsyncScope();
         var detail = await scope.ServiceProvider.GetRequiredService<IPlaybackQuery>()
-            .GetSessionAsync(viewer, slow.SessionId);
+            .GetSessionAsync(new Viewer(viewer, IsAdministrator: true), slow.SessionId);
         Assert.Equal("playback.too_slow", detail!.Session.Failure!.Code);
     }
 

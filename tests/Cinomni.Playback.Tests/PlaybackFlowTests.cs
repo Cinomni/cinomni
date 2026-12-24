@@ -44,8 +44,8 @@ public sealed class PlaybackFlowTests : IAsyncLifetime
         var ticket = await RequestAsync(owner, assetId, Client(["matroska"], ["h264"], ["aac"]));
 
         // Installations are multi-account: knowing a session id is not permission to read it.
-        Assert.NotNull(await QueryAsync(q => q.GetSessionAsync(owner, ticket.SessionId)));
-        Assert.Null(await QueryAsync(q => q.GetSessionAsync(Uuid7.New(), ticket.SessionId)));
+        Assert.NotNull(await QueryAsync(q => q.GetSessionAsync(new Viewer(owner, IsAdministrator: true), ticket.SessionId)));
+        Assert.Null(await QueryAsync(q => q.GetSessionAsync(new Viewer(Uuid7.New(), IsAdministrator: true), ticket.SessionId)));
     }
 
     /// <summary>
@@ -235,7 +235,7 @@ public sealed class PlaybackFlowTests : IAsyncLifetime
 
         await ReportAsync(userId, ticket.SessionId, positionTicks: 400, isPaused: false);
 
-        var progress = await QueryAsync(q => q.GetProgressAsync(userId, assetId));
+        var progress = await QueryAsync(q => q.GetProgressAsync(new Viewer(userId, IsAdministrator: true), assetId));
         Assert.Equal(400, progress!.PositionTicks);
 
         // A fresh request resumes from the saved position.
@@ -253,7 +253,7 @@ public sealed class PlaybackFlowTests : IAsyncLifetime
         await ReportAsync(userId, ticket.SessionId, positionTicks: 960, isPaused: false);
 
         Assert.Equal(PlaybackState.Completed, await SessionStateAsync(userId, ticket.SessionId));
-        var progress = await QueryAsync(q => q.GetProgressAsync(userId, assetId));
+        var progress = await QueryAsync(q => q.GetProgressAsync(new Viewer(userId, IsAdministrator: true), assetId));
         Assert.True(progress!.Played);
         await DrainOutboxAsync();
         Assert.Contains(ticket.SessionId.Value, _sink.Completed);
@@ -343,7 +343,7 @@ public sealed class PlaybackFlowTests : IAsyncLifetime
 
     private async Task<PlaybackState> SessionStateAsync(Guid userId, PlaybackSessionId sessionId)
     {
-        var detail = await QueryAsync(q => q.GetSessionAsync(userId, sessionId));
+        var detail = await QueryAsync(q => q.GetSessionAsync(new Viewer(userId, IsAdministrator: true), sessionId));
         return detail!.Session.State;
     }
 

@@ -148,8 +148,8 @@ public sealed class ViewingTests : IAsyncLifetime
 
         Assert.Equal(3, marked.Count);
         Assert.All(marked, p => Assert.True(p.Played));
-        Assert.Equal(3, (await Query(q => q.GetProgressForAssetsAsync(viewer.UserId, assets))).Count(p => p.Played));
-        Assert.Single(await Query(q => q.GetProgressForAssetsAsync(other.UserId, assets)));
+        Assert.Equal(3, (await Query(q => q.GetProgressForAssetsAsync(new Viewer(viewer.UserId, IsAdministrator: true), assets))).Count(p => p.Played));
+        Assert.Single(await Query(q => q.GetProgressForAssetsAsync(new Viewer(other.UserId, IsAdministrator: true), assets)));
     }
 
     [Fact]
@@ -557,7 +557,7 @@ public sealed class ViewingTests : IAsyncLifetime
         var works = new List<Guid>();
         foreach (var asset in new[] { done, half, untouched })
         {
-            works.Add((await Query(q => q.GetProgressAsync(viewer.UserId, asset)))?.WorkId ?? Guid.Empty);
+            works.Add((await Query(q => q.GetProgressAsync(new Viewer(viewer.UserId, IsAdministrator: true), asset)))?.WorkId ?? Guid.Empty);
         }
 
         var states = await Query(q => q.GetWatchStatesAsync(viewer, [.. works.Where(w => w != Guid.Empty)]));
@@ -912,7 +912,7 @@ public sealed class ViewingTests : IAsyncLifetime
     }
 
     private Task<PlaybackProgressView?> ProgressAsync(Viewer viewer, Guid assetId) =>
-        Query(q => q.GetProgressAsync(viewer.UserId, assetId));
+        Query(q => q.GetProgressAsync(new Viewer(viewer.UserId, IsAdministrator: true), assetId));
 
     private async Task<T> Query<T>(Func<IPlaybackQuery, Task<T>> query)
     {

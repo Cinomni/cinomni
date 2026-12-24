@@ -37,15 +37,23 @@ public sealed class PlaybackQuery(
     public const int MaxHistoryPage = 30;
 
     public async Task<PlaybackSessionDetail?> GetSessionAsync(
-        Guid userId,
+        Viewer viewer,
         PlaybackSessionId sessionId,
         CancellationToken cancellationToken = default)
     {
         var session = await dbContext.Sessions
             .AsNoTracking()
             .Include(s => s.TranscodeJobs)
-            .FirstOrDefaultAsync(s => s.Id == sessionId.Value && s.UserId == userId, cancellationToken);
+            .FirstOrDefaultAsync(s => s.Id == sessionId.Value && s.UserId == viewer.UserId, cancellationToken);
         if (session is null)
+        {
+            return null;
+        }
+
+        // A session of a title that has since been hidden from this viewer is answered like one that
+        // never existed; a row with no work to check is not theirs to read either.
+        if (!viewer.IsAdministrator
+            && (session.WorkId is not { } sessionWork || !await access.CanSeeWorkAsync(viewer, sessionWork, cancellationToken)))
         {
             return null;
         }
@@ -85,30 +93,38 @@ public sealed class PlaybackQuery(
         return (PreparedCopyEstimate.Progress(copy, queue), false);
     }
 
-    public async Task<PlaybackProgressView?> GetProgressAsync(Guid userId, Guid assetId, CancellationToken cancellationToken = default)
-    {
-        var progress = await dbContext.Progress
-            .AsNoTracking()
-            .FirstOrDefaultAsync(p => p.UserId == userId && p.AssetId == assetId, cancellationToken);
-        return progress is null ? null : ToView(progress);
-    }
+    public async Task<PlaybackProgressView?> GetProgressAsync(Viewer viewer, Guid assetId, CancellationToken cancellationToken = default) =>
+        (await GetProgressForAssetsAsync(viewer, [assetId], cancellationToken)).FirstOrDefault();
 
     public async Task<IReadOnlyList<PlaybackProgressView>> GetProgressForAssetsAsync(
-        Guid userId,
+        Viewer viewer,
         IReadOnlyList<Guid> assetIds,
         CancellationToken cancellationToken = default)
     {
-        if (assetIds.Count == 0)
+        var rows = await OwnProgressAsync(viewer.UserId, assetIds, cancellationToken);
+        if (rows.Count == 0 || viewer.IsAdministrator)
         {
-            return [];
+            return rows.Select(ToView).ToList();
         }
 
-        var rows = await dbContext.Progress
-            .AsNoTracking()
-            .Where(p => p.UserId == userId && assetIds.Contains(p.AssetId))
-            .ToListAsync(cancellationToken);
-        return rows.Select(ToView).ToList();
+        // Hidden is missing: the viewer's own rows for titles they cannot see any more are not reported.
+        var visible = await access.FilterWorksAsync(
+            viewer, rows.Where(p => p.WorkId is not null).Select(p => p.WorkId!.Value).Distinct().ToList(), cancellationToken);
+        return rows.Where(p => p.WorkId is { } work && visible.Contains(work)).Select(ToView).ToList();
     }
+
+    /// <summary>
+    /// The viewer's rows with no access filter: for the callers that already checked access to the work
+    /// the assets belong to.
+    /// </summary>
+    private async Task<List<PlaybackProgress>> OwnProgressAsync(
+        Guid userId, IReadOnlyList<Guid> assetIds, CancellationToken cancellationToken) =>
+        assetIds.Count == 0
+            ? []
+            : await dbContext.Progress
+                .AsNoTracking()
+                .Where(p => p.UserId == userId && assetIds.Contains(p.AssetId))
+                .ToListAsync(cancellationToken);
 
     public async Task<IReadOnlyList<PlaybackProgressView>> GetInProgressAsync(
         Viewer viewer,
@@ -172,8 +188,8 @@ public sealed class PlaybackQuery(
             return null; // nothing playable yet
         }
 
-        var progressByAsset = (await GetProgressForAssetsAsync(userId, [.. assetByUnit.Values], cancellationToken))
-            .ToDictionary(p => p.AssetId);
+        var progressByAsset = (await OwnProgressAsync(userId, [.. assetByUnit.Values], cancellationToken))
+            .Select(ToView).ToDictionary(p => p.AssetId);
 
         var choice = NextEpisodes.NextUp(ordered, assetByUnit, progressByAsset);
         return choice is null ? null : ToNextUp(workId, choice);
@@ -212,8 +228,8 @@ public sealed class PlaybackQuery(
         var special = current.SeasonNumber == SpecialsSeasonNumber;
         var ordered = Ordered(all.Where(e => (e.SeasonNumber == SpecialsSeasonNumber) == special));
         var assetByUnit = await AssetByUnitAsync(ordered, cancellationToken);
-        var progressByAsset = (await GetProgressForAssetsAsync(viewer.UserId, [.. assetByUnit.Values], cancellationToken))
-            .ToDictionary(p => p.AssetId);
+        var progressByAsset = (await OwnProgressAsync(viewer.UserId, [.. assetByUnit.Values], cancellationToken))
+            .Select(ToView).ToDictionary(p => p.AssetId);
 
         var choice = previous
             ? NextEpisodes.Before(ordered, assetByUnit, assetId, unitIds, progressByAsset)

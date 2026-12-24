@@ -503,7 +503,8 @@ export interface MediaStream {
 }
 export interface MediaVersion {
   id: string
-  relativePath: string
+  /** Path inside the library: only present for administrators. */
+  relativePath: string | null
   /** Server-side path: only present for administrators. */
   fullPath: string | null
   size: number

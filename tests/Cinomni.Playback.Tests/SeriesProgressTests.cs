@@ -84,7 +84,7 @@ public sealed class SeriesProgressTests : IAsyncLifetime
         await WatchAsync(userId, assetIds[1], positionTicks: 400);
 
         // Act
-        var progress = await QueryAsync(q => q.GetProgressForAssetsAsync(userId, assetIds));
+        var progress = await QueryAsync(q => q.GetProgressForAssetsAsync(new Viewer(userId, IsAdministrator: true), assetIds));
 
         // Assert — one call, one row per asset that has progress, each mapped to its episode.
         Assert.Equal(2, progress.Count);
@@ -139,7 +139,7 @@ public sealed class SeriesProgressTests : IAsyncLifetime
         await WatchAsync(viewer.UserId, assetId, positionTicks: 400);
 
         // Act
-        var progress = await QueryAsync(q => q.GetProgressAsync(viewer.UserId, assetId));
+        var progress = await QueryAsync(q => q.GetProgressAsync(new Viewer(viewer.UserId, IsAdministrator: true), assetId));
         var inProgress = await QueryAsync(q => q.GetInProgressAsync(viewer, limit: 10));
 
         // Assert — it resumes and shows in Continue watching, and the finished watch is not forgotten.
@@ -182,7 +182,7 @@ public sealed class SeriesProgressTests : IAsyncLifetime
         await WatchAsync(userId, assetId, positionTicks: 400);
 
         // Act
-        var progress = await QueryAsync(q => q.GetProgressAsync(userId, assetId));
+        var progress = await QueryAsync(q => q.GetProgressAsync(new Viewer(userId, IsAdministrator: true), assetId));
 
         // Assert — enough to draw the position as a share of the whole.
         Assert.NotNull(progress);

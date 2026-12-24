@@ -83,13 +83,19 @@ public interface IPlaybackQuery
     /// <summary>
     /// A session, scoped to the user who owns it — another account's session reads as missing, the same
     /// answer the stream endpoints give. Installations are multi-account, so a session id is not a capability.
+    /// A session of a title the viewer may no longer see reads as missing too.
     /// </summary>
     Task<PlaybackSessionDetail?> GetSessionAsync(
-        Guid userId,
+        Viewer viewer,
         PlaybackSessionId sessionId,
         CancellationToken cancellationToken = default);
 
-    Task<PlaybackProgressView?> GetProgressAsync(Guid userId, Guid assetId, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// The viewer's own resume state for one file. A file of a title the viewer may not see, and a row
+    /// written before progress knew its work (nothing to check access against), read as absent for anyone
+    /// but an administrator.
+    /// </summary>
+    Task<PlaybackProgressView?> GetProgressAsync(Viewer viewer, Guid assetId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Resume state for many assets in one round trip. The per-episode UI needs the watched flag of a
@@ -98,7 +104,7 @@ public interface IPlaybackQuery
     /// an empty list.
     /// </summary>
     Task<IReadOnlyList<PlaybackProgressView>> GetProgressForAssetsAsync(
-        Guid userId,
+        Viewer viewer,
         IReadOnlyList<Guid> assetIds,
         CancellationToken cancellationToken = default);
 

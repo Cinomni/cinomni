@@ -128,12 +128,12 @@ public static class PlaybackEndpoints
             IPlaybackQuery query,
             CancellationToken cancellationToken) =>
         {
-            if (CurrentUserId(principal) is not { } userId)
+            if (Viewer.From(principal) is not { } viewer)
             {
                 return Results.Unauthorized();
             }
 
-            var detail = await query.GetSessionAsync(userId, new PlaybackSessionId(id), cancellationToken);
+            var detail = await query.GetSessionAsync(viewer, new PlaybackSessionId(id), cancellationToken);
             return detail is null ? Results.NotFound() : Results.Ok(ToDetailDto(detail));
         });
 
@@ -167,12 +167,12 @@ public static class PlaybackEndpoints
             IPlaybackQuery query,
             CancellationToken cancellationToken) =>
         {
-            if (CurrentUserId(principal) is not { } userId)
+            if (Viewer.From(principal) is not { } viewer)
             {
                 return Results.Unauthorized();
             }
 
-            var progress = await query.GetProgressAsync(userId, assetId, cancellationToken);
+            var progress = await query.GetProgressAsync(viewer, assetId, cancellationToken);
             return progress is null ? Results.NoContent() : Results.Ok(progress);
         });
 
@@ -184,7 +184,7 @@ public static class PlaybackEndpoints
             IPlaybackQuery query,
             CancellationToken cancellationToken) =>
         {
-            if (CurrentUserId(principal) is not { } userId)
+            if (Viewer.From(principal) is not { } viewer)
             {
                 return Results.Unauthorized();
             }
@@ -196,7 +196,7 @@ public static class PlaybackEndpoints
                     new { error = $"At most {MaxProgressAssetsPerRequest} assets may be requested at once." });
             }
 
-            var progress = await query.GetProgressForAssetsAsync(userId, requested, cancellationToken);
+            var progress = await query.GetProgressForAssetsAsync(viewer, requested, cancellationToken);
             return Results.Ok(progress);
         });
 

@@ -72,8 +72,9 @@ public static class LibraryEndpoints
         versions = detail.Versions.Select(v => new
         {
             id = v.Id.ToString(),
-            relativePath = v.RelativePath,
-            // Where the file lives on the server says nothing to a viewer and everything to an attacker.
+            // Where the file lives on the server says nothing to a viewer and everything to an attacker,
+            // and the path inside the library names the file as it is stored: both are the operator's.
+            relativePath = isAdministrator ? v.RelativePath : null,
             fullPath = isAdministrator ? v.FullPath : null,
             size = v.Size,
             releaseGroup = v.ReleaseGroup,

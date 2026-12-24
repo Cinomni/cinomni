@@ -101,7 +101,7 @@ public sealed class PreparedCopyTests : IAsyncLifetime, IDisposable
         Assert.Contains("0.50x real time", copy.Reason, StringComparison.Ordinal);
 
         await using var scope = _provider.CreateAsyncScope();
-        var failure = (await scope.ServiceProvider.GetRequiredService<IPlaybackQuery>().GetSessionAsync(viewer, ticket.SessionId))!
+        var failure = (await scope.ServiceProvider.GetRequiredService<IPlaybackQuery>().GetSessionAsync(new Viewer(viewer, IsAdministrator: true), ticket.SessionId))!
             .Session.Failure!;
         Assert.Equal("playback.too_slow", failure.Code);
         Assert.Contains("preparing a copy that plays everywhere", failure.Message, StringComparison.Ordinal);
