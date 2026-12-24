@@ -44,7 +44,7 @@ Replace the “Resume here” block at each handoff. Include the active ID, file
 
 | Date / revision | Milestone | Change and proof IDs | Remaining work / next command |
 |---|---|---|---|
-| — | M5 | Planning baseline only | `/cinomni-beta start` |
+| — | M5 | Planning baseline only | Integrate the open pull requests |
 | 2026-12-24, `1f8f897` | M5 | #89 integrated whole. From #90: history numbering, WireGuard drill, Dolby Vision colour, crop, prepared copies. Left out: Usenet repair and unpacking (`28524d8`, Q02) and its roadmap text. EV-001 to EV-006 | Recovery drill (G01), upgrade and restore drill (G02) |
 | 2026-12-24, `2185b99` | M9 | Work package D merged after independent review and one correction round: next episode, reconnection, watched state, history, playback preferences, library address state. EV-007 and EV-008 for M5 | Full suite on the integrated tree together with packages A and B |
 | 2026-12-24, `d8b03ed` | M6, M7, M9, M10 | Packages A, B, D and E merged, each after two independent reviews and one correction round. EV-009 to EV-011 | Product pass in a browser on the integrated build; package C, then F and G |
