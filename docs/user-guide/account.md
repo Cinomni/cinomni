@@ -34,6 +34,22 @@ access to the server; see
 **Two-factor authentication → Turn off** asks for your password and a current code. Afterwards the
 password alone signs the account in, and every other session of the account is signed out.
 
+## Playback
+
+**Your account → Playback** sets how you like to watch, on every device: the **audio language**, whether
+**subtitles** are off, only for dialogue in another language, or always (and in which language), and
+whether the **next episode plays automatically**. They apply to a title you have not picked a track for.
+A track you pick in the player is remembered for that series and wins over them. Until you press **Save**,
+each file plays with its own defaults. The quality you pick in the player is remembered only on that
+device, per account.
+
+## Watch history
+
+**Watch history** (in the side bar, and under **Your account**) lists what you have watched, newest first,
+with the episode named, how far you got and how many times you finished it. **Play** opens it; the bin
+removes the entry after you confirm, which also forgets where you stopped and that you watched it. Nobody
+else's history is touched.
+
 ## Passwords
 
 Your first password is set by whoever created your account. Change it under **Your account →

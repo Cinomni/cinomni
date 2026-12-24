@@ -45,6 +45,26 @@ under the rules in *Versioning* below.
   as such before any session or conversion starts. Playback adds columns to `playback.playback_progress`
   and two small tables; the migration runs on the first start and changes no existing row.
 
+- **Everyday viewing in the player and the pages around it.** At the end of an episode a card offers the
+  next one with a ten-second countdown, **Play now** and **Cancel**; cancelling means it never starts by
+  itself for that episode, and starting it afterwards opens it exactly once. A film or the last episode
+  gets an honest end with **Play again**. Series have previous and next episode buttons (**P**, **N**) and a
+  **Next episode** button in the last minute and a half. The position is also sent when a seek settles,
+  when the tab goes to the background and when the page is left, so a closed tab loses nothing; reports are
+  numbered so a late one cannot undo a newer one. A dropped connection, a restarted server or a closed
+  session shows **Reconnecting…** and resumes at the same place with the same tracks, with bounded, spread
+  waits and an immediate try when the network returns; only then does the failure screen with **Retry**
+  appear. The server's `previous-before` answer (`GET /api/playback/previous-before/{assetId}`) feeds the
+  previous button. A 4K video held to a lower height says so in one dismissible line.
+- **Marking, starting over and history in the interface.** Every account can mark a film, an episode or a
+  season watched or unwatched, start a title from the beginning (**Start from the beginning** next to
+  **Resume**), and see **Play again** and a **Watched** tick where it applies; Continue watching tiles
+  show **S02E03 · Resume at 12:10** or **Next: S02E04**. **Your account → Playback** holds the audio
+  language, subtitles and autoplay defaults; **Watch history** lists and removes entries. The quality
+  picked in the player is remembered on that device, per account.
+- **The library keeps its view in the address.** Search, kind, availability, genre, collection and sort
+  are in the URL; Back and reload bring them back with the pages loaded and the scroll position.
+
 - **The VPN drop drill can be run without a VPN subscription, and it has passed.**
   `scripts/vpn-drill/` builds, next to the stack from your checkout, a WireGuard peer hosted on the same
   machine, a household router that a leak would really take, and a local tracker and seeder. Nothing

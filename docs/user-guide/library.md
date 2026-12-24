@@ -11,10 +11,20 @@ The side bar (a bottom bar on a phone) has the pages every account uses:
 | **Series** | The same for series. |
 | **Upcoming** | A calendar of episodes and releases that are due. |
 | **Requests** | What you asked for and where each request stands. See [Requests](requests.md). |
-| **Your account** | Your sign-in security. See [Your account](account.md). |
+| **Watch history** | What you watched, newest first, with removal. See [Your account](account.md). |
+| **Your account** | Your sign-in security and how you like to watch. See [Your account](account.md). |
 
 Administrators also see **Activity** (what is being searched, downloaded and imported) and
 **Administration** (the console). See [The console](../administration/console.md).
+
+## Filters, search and sort stay put
+
+The search box, the kind, availability, genre and collection filters and the sort order are kept in the
+page's address. Open a title and press **Back** and the library is as you left it: same filters, the pages
+you had loaded, and the scroll position. Reloading keeps them, and a copied link opens the same view.
+Changing a filter replaces the address instead of adding a step, so **Back** goes to where you came from,
+not through every filter you tried. A film you have finished shows a tick on its poster, and one you are
+part way through a thin line along the bottom.
 
 ## Search
 
@@ -32,7 +42,8 @@ with their resolution, codecs and audio tracks, and a **Play** button once a fil
 Administrators also see monitoring, the search history and why each release was chosen or rejected.
 
 A series' page lists its seasons and episodes. Each episode shows whether it is available, missing or
-not yet aired, and can be played on its own.
+not yet aired, and can be played on its own. The **⋯** menu of every episode, and of every season's header, marks it
+watched or unwatched, and an episode part way through can be started from the beginning.
 
 ## What you can see
 
