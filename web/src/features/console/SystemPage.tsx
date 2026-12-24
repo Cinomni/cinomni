@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { downloadsApi, healthApi, systemApi } from '@/api/endpoints'
+import { administrationApi, downloadsApi, healthApi, systemApi } from '@/api/endpoints'
 import type { HealthStatus, TunnelEgressStatus } from '@/api/types'
 import { systemInfoQueryKey } from '@/components/BuildFooter'
 import { errorMessage } from '@/lib/api'
@@ -11,12 +11,12 @@ import { Badge, type Tone } from '@/ui/Badge'
 import { Card } from '@/ui/Card'
 import { ErrorState } from '@/ui/ErrorState'
 import { LoadingBlock } from '@/ui/LoadingBlock'
-import { Disclosure } from '@/ui/Disclosure'
+import { Fold } from './Fold'
 import { CHECK_ADVICE, checkLabel } from './adminText'
 import { BackupCard } from './BackupCard'
 import { DiagnosticsCard } from './DiagnosticsCard'
 import { PendingWorkCard } from './PendingWorkCard'
-import { SetupChecklistCard } from './SetupChecklistCard'
+import { SetupChecklistCard, setupQueryKey } from './SetupChecklistCard'
 import { StorageCard } from './StorageCard'
 
 /** Readiness reports Degraded as a 200 on purpose, so the tone carries the distinction the status code does not. */
@@ -145,7 +145,7 @@ function BuildPanel() {
             )}
           </dl>
 
-          <Disclosure title="Upgrading by hand" hint="Back up first, then pull the new version">
+          <Fold title="Upgrading by hand" hint="Back up first, then pull the new version">
             <ol className="list-decimal space-y-1.5 pl-5 text-sm text-muted">
               <li>Read the release notes for every version between this one and the new one.</li>
               <li>Take a backup with Back up now, check it, and copy the backup folder off this machine.</li>
@@ -163,7 +163,7 @@ function BuildPanel() {
               There is no way back to an older version once the database has been upgraded; the way back is the
               backup. Cinomni does not update itself.
             </p>
-          </Disclosure>
+          </Fold>
 
           {build.data.commit === null && (
             <p className="text-xs text-faint">
@@ -193,6 +193,10 @@ export function SystemPage() {
     queryFn: ({ signal }) => healthApi.ready(signal),
     refetchInterval: 15_000,
   })
+
+  // The checklist is read by its own card under the same key; here it only says whether an engine exists.
+  const setup = useQuery({ queryKey: setupQueryKey, queryFn: administrationApi.setup, refetchInterval: 30_000 })
+  const noEngine = setup.data?.steps.some((step) => step.id === 'engine' && step.reason === 'downloads.not_configured') ?? false
 
   const tunnel = useQuery({
     queryKey: ['downloads', 'tunnel'],
@@ -255,7 +259,18 @@ export function SystemPage() {
 
       <BuildPanel />
 
-      {tunnel.isPending ? (
+      {noEngine ? (
+        <Card as="section" className="space-y-2">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-medium text-fg">Torrent egress</h2>
+            <Badge tone="neutral">No download engine</Badge>
+          </div>
+          <p className="text-sm text-muted">
+            This installation is set up to play the media it already has: no download engine is installed, so there is
+            no torrent traffic to report on.
+          </p>
+        </Card>
+      ) : tunnel.isPending ? (
         <LoadingBlock size="sm" label="Reading egress status" />
       ) : tunnel.isError ? (
         <ErrorState

@@ -49,7 +49,7 @@ export function PendingWorkCard() {
             </div>
           </dl>
           {queue.data.outboxPending > 0 && (
-            <p className="text-meta text-muted">{queue.data.outboxPending.toLocaleString()} messages are waiting to be delivered.</p>
+            <p className="text-meta text-muted">{queue.data.outboxPending === 1 ? '1 message is' : `${queue.data.outboxPending.toLocaleString()} messages are`} waiting to be delivered.</p>
           )}
         </>
       )}

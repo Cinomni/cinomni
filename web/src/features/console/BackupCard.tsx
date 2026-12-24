@@ -8,7 +8,7 @@ import { Alert } from '@/ui/Alert'
 import { Badge, type Tone } from '@/ui/Badge'
 import { Button } from '@/ui/Button'
 import { Card } from '@/ui/Card'
-import { Disclosure } from '@/ui/Disclosure'
+import { Fold } from './Fold'
 import { ErrorState } from '@/ui/ErrorState'
 import { LoadingBlock } from '@/ui/LoadingBlock'
 import { backupReasonText } from './adminText'
@@ -179,7 +179,7 @@ function Body({ status }: { status: BackupStatus }) {
       </div>
 
       {status.recentRuns.length > 0 && (
-        <Disclosure title="Recent attempts">
+        <Fold title="Recent attempts">
           <ul className="divide-y divide-line text-sm">
             {status.recentRuns.map((run) => (
               <li key={`${run.startedAt}-${run.trigger}`} className="flex flex-wrap justify-between gap-2 py-1.5">
@@ -192,10 +192,10 @@ function Body({ status }: { status: BackupStatus }) {
               </li>
             ))}
           </ul>
-        </Disclosure>
+        </Fold>
       )}
 
-      <Disclosure title="What is not covered, and how to restore">
+      <Fold title="What is not covered, and how to restore">
         <div className="space-y-2 text-sm text-muted">
           <p>
             A backup is a copy of the database only: accounts, the library index, progress, requests and decisions. It is
@@ -212,7 +212,7 @@ function Body({ status }: { status: BackupStatus }) {
             DEPLOYMENT.md, under Restoring.
           </p>
         </div>
-      </Disclosure>
+      </Fold>
     </>
   )
 }

@@ -200,3 +200,21 @@ describe('SystemPage readiness', () => {
     expect(screen.queryByText(/The database does not answer/)).not.toBeInTheDocument()
   })
 })
+
+describe('SystemPage playback only', () => {
+  it('SystemPage_does_not_describe_torrent_traffic_when_no_download_engine_is_installed', async () => {
+    // Arrange
+    vi.mocked(administrationApi.setup).mockResolvedValue({
+      playbackOnly: false,
+      complete: false,
+      steps: [{ id: 'engine', state: 'todo', reason: 'downloads.not_configured', link: '/console', group: 'acquisition', skippable: true }],
+    })
+
+    // Act
+    renderWithProviders(<SystemPage />)
+
+    // Assert
+    expect(await screen.findByText('No download engine')).toBeInTheDocument()
+    expect(screen.queryByText(/Torrent traffic leaves over the ordinary network connection/)).not.toBeInTheDocument()
+  })
+})
