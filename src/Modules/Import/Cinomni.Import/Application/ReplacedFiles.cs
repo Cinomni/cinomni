@@ -27,6 +27,7 @@ public sealed class ReplacedFiles(
     ImportDbContext dbContext,
     ILibraryQuery library,
     LibraryPathHolders holders,
+    LandedFiles landed,
     IAdoptedFiles adopted,
     IManagedLibrary managedLibrary,
     IImportFileSystem fileSystem,
@@ -228,7 +229,9 @@ public sealed class ReplacedFiles(
             return "somebody else has a use for it";
         }
 
-        if (!await IsWhatAnImportLandedAsync(file.FullPath, cancellationToken))
+        // Somebody can have put another file under the same name, and no scan have noticed yet.
+        var fingerprint = await fileSystem.ComputeFingerprintAsync(file.FullPath, cancellationToken);
+        if (await landed.IsLandedAsync(file.FullPath, [file.AssetId], file.WorkId, fingerprint, cancellationToken) != true)
         {
             return "it is not the file that was imported any more";
         }
@@ -250,15 +253,5 @@ public sealed class ReplacedFiles(
         return realRoot is null
             || !string.Equals(
                 PathGuard.RealPath(path), Path.Combine(realRoot, Path.GetRelativePath(root, path)), PathGuard.Comparison);
-    }
-
-    /// <summary>Somebody can have put another file under the same name, and no scan have noticed yet.</summary>
-    private async Task<bool> IsWhatAnImportLandedAsync(string path, CancellationToken cancellationToken)
-    {
-        var size = fileSystem.GetSize(path);
-        var fingerprint = await fileSystem.ComputeFingerprintAsync(path, cancellationToken);
-        return await dbContext.Matches.AsNoTracking().AnyAsync(
-            match => match.State == ImportFileMatchState.Registered && match.Size == size && match.Hash == fingerprint,
-            cancellationToken);
     }
 }
