@@ -74,8 +74,9 @@ git clone https://github.com/cinomni/cinomni.git
 cd cinomni
 
 cp .env.example .env
-# Open .env and set POSTGRES_PASSWORD and CINOMNI_TORRENT_EGRESS.
-# Nothing starts until both are set — see the box in section 1 for what the second one means.
+# Open .env and set POSTGRES_PASSWORD, CINOMNI_TORRENT_EGRESS and CINOMNI_SIDECAR_CONTROL_TOKEN
+# (openssl rand -hex 32). Nothing starts until all three are set — see the box in section 1 for what
+# the second one means.
 ```
 
 Or let `scripts/init-env.sh` write it: it generates `POSTGRES_PASSWORD`, `CINOMNI_SIDECAR_CONTROL_TOKEN` and
@@ -87,13 +88,26 @@ scripts/init-env.sh --playback-only                  # no downloads: see "Playba
 scripts/init-env.sh --acquisition --egress direct    # or vpn; there is no default for this one
 ```
 
+Add `--media <folder>` to read a folder of films and series you already have, where it is, read-only
+(`docker-compose.media.yml`). The folder must exist, and must not be, hold or sit inside the data folder.
+Without a clone, download `docker-compose.yml`, `init-env.sh`, `env.example` and the overlays you use from the
+release into one folder and run `sh ./init-env.sh` there.
+
+**Overlays go in `COMPOSE_FILE`, in `.env`**, so that a plain `docker compose up -d` is always right
+(`;` separates them on Windows). `scripts/init-env.sh` writes the line for what it knows; add the others
+yourself, for example
+`COMPOSE_FILE=docker-compose.yml:docker-compose.playback-only.yml:docker-compose.media.yml:docker-compose.hwaccel.yml`.
+**A `-f` on the command line replaces `COMPOSE_FILE`; it does not add to it.** With `-f`, name every file,
+or an overlay you left out silently stops applying: without the playback-only one, the torrent sidecar,
+FlareSolverr and the egress guard start.
+
 ### Playback only
 
 An installation that only plays media it already has can leave out the torrent sidecar, the indexer
 egress guard and FlareSolverr:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.playback-only.yml up -d
+COMPOSE_FILE=docker-compose.yml:docker-compose.playback-only.yml     # in .env
 ```
 
 The overlay sets `Downloads__Engine=None`, so the application is healthy without a sidecar, never polls one
@@ -105,10 +119,14 @@ before it merges them, so the two variables the base file requires (`CINOMNI_TOR
 what it was. The checklist on Console → System has **I only want to play my own media**, which leaves the
 acquisition steps out of it.
 
-Then create the media directory and give it to the account the containers run as:
+### The data folders
+
+Skip this if you used `scripts/init-env.sh`: it created the folders, owned by the account it wrote to `.env`,
+and running the `chown` below afterwards would give them to an account `.env` does not name. By hand, create
+the folders and give them to the account the containers run as:
 
 ```bash
-mkdir -p data/library data/downloads
+mkdir -p data/library data/downloads data/prepared
 sudo chown -R 1654:1654 data
 ```
 
@@ -150,7 +168,7 @@ is the committed template and holds no real values.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CINOMNI_SECRET_KEY` | *(empty)* | The key stored secrets are encrypted with: today, an indexer's credential (its API key, or the password for a definition-backed login) and a metadata provider key entered under Settings. 32 bytes, base64: `openssl rand -base64 32`. |
+| `CINOMNI_SECRET_KEY` | *(empty)* | The key stored secrets are encrypted with: an indexer's credential (its API key, or the password for a definition-backed login), a metadata provider key entered under Settings, and the authenticator secret of two-factor sign-in. Without the key nobody can turn two-factor on. 32 bytes, base64: `openssl rand -base64 32`. |
 
 Empty is a supported state, not a broken one: the installation starts, logs once that the variable is
 unset, and **refuses to store a credential** rather than saving one in plaintext. The attempt fails
@@ -284,7 +302,7 @@ list.
 | `CINOMNI_TUNNEL_LOSS_POLICY` | `block` | `block`, `pause-and-alert` or `ignore`. Read by both the sidecar and the application, which accept the same three words in any casing. A value that is not one of the three becomes `block`. |
 | `CINOMNI_TUNNEL_DEVICE` | `tun0` | The interface the tunnel creates, libtorrent binds to and Cinomni verifies: one name for all three. |
 | `CINOMNI_TUNNEL_POLL_INTERVAL` | `00:00:30` | How often the application re-checks. The sidecar stops its own traffic on the first failed observation regardless. |
-| `CINOMNI_VPN_IMAGE` | pinned gluetun | A different tunnel image. Section 7 states the contract it has to satisfy. |
+| `CINOMNI_VPN_IMAGE` | pinned gluetun | A different tunnel image. Section 8 states the contract it has to satisfy. |
 | `CINOMNI_SIDECAR_LISTEN` | `0.0.0.0:50051` | Where the control port binds inside the tunnel namespace. |
 | `CINOMNI_VPN_OUTBOUND_SUBNETS` | empty | Only if Cinomni's own network is on a subnet the tunnel container does not treat as local. |
 
@@ -418,7 +436,7 @@ What lives where:
 | Path | Contents | Backup? |
 |---|---|---|
 | `/data/library` | Your media, organised and renamed. | Yes, **and it is your job**, not Cinomni's. Section 6. |
-| `/data/library/.recycle` | Where a superseded file is set aside when a better release replaces it. **Nothing ever empties it**: deleting a household's only copy of something is not a decision Cinomni automates. Review it yourself. Nothing in it is ever overwritten: a second copy of the same name set aside at the same moment gets a numbered name. | It is your safety net. |
+| `/data/library/.recycle` | Where a superseded file is set aside when a better release replaces it. By default nothing empties it: deleting a household's only copy of something is not a decision Cinomni takes for you. An administrator can empty it from Console → System → Storage, or set **Recycle folder retention (days)** in Settings → Storage to age it out (0, the default, keeps everything). Nothing in it is ever overwritten: a second copy of the same name set aside at the same moment gets a numbered name. | It is your safety net. |
 | `/data/downloads` | Torrent staging. Files stay here while seeding. | No. |
 | `/data/transcodes` | Just-in-time HLS output, on its own volume to keep the churn off the media disk. A stream's directory goes when the stream ends; after a restart, a conversion that had finished is picked up again and anything half-done is removed. | No, it is scratch. |
 | `/data/prepared` | Prepared copies: a file this machine cannot convert as fast as it plays, converted ahead of time (section 9, "HDR and Dolby Vision"). Inside the data mount, so on the media disk; bounded by `playback.preparedCopySpaceGb`. | No. A lost copy is prepared again the next time it is needed. |
@@ -441,7 +459,7 @@ Registry (`ghcr.io/cinomni/...`). To build from a checkout of the source instead
 
 The first start is the slow one: the application applies every module's migrations before it serves
 anything, and only then recovers interrupted work. The container's health probe allows two minutes for
-this; if your hardware needs more, raise `--start-period` in the `HEALTHCHECK` line of the Dockerfile.
+this; if your hardware needs more, add `healthcheck: {start_period: 5m}` to the `cinomni` service of your compose override.
 
 Then open `http://127.0.0.1:8080/`. The first screen is the administrator setup: the first account
 you create is the operator. After that, **Console → System** opens with a setup checklist computed from the
@@ -497,7 +515,7 @@ Reproducible (losing it costs time, not information):
 | `/data/downloads` | Torrent staging. Re-downloadable. |
 | `/data/transcodes` | HLS cache. Pure scratch. |
 | `/data/prepared` | Prepared copies. Made again when they are next needed. |
-| Provider API keys | They are in your `.env`, never in the database. Back that file up separately, and treat it as the secret it is. |
+| Provider API keys and every stored credential | Keys set in `.env` are only there. Keys entered in the console and indexer credentials are in the database, encrypted with `CINOMNI_SECRET_KEY` (in `.env`). A dump is unusable for those without the same key: back up `.env` with the dump, and treat it as the secret it is. |
 
 **The media is your job.** Cinomni will not copy tens of terabytes anywhere, and pretending otherwise
 would be the most dangerous sentence in this document. Back up `CINOMNI_DATA_DIR/library`, including
@@ -524,8 +542,8 @@ that runs one command at a time, and an hours-long dump on it would hold up ever
 installation had queued, the download checkpoints included.
 
 **Every attempt is recorded**, whether or not it produced anything, in `operations.backup_run`. That
-is how you answer "when did this actually last back itself up", and it is the only place the answer
-lives, because there is no HTTP surface for backups:
+is how you answer "when did this actually last back itself up". The same answer is on Console → System →
+Backups and in `GET /api/operations/backup`; there is deliberately no way to download one:
 
 ```bash
 docker compose exec postgres psql -U cinomni -d cinomni -c \
@@ -600,7 +618,9 @@ docker run --rm -v cinomni_cinomni-backups:/backups -v "$PWD:/out" alpine \
 ### Restoring
 
 Restoring is not a button, and that is deliberate: it replaces the entire database, so the application
-must be stopped, and a "replace my installation" endpoint is not a risk worth carrying.
+must be stopped, and a "replace my installation" endpoint is not a risk worth carrying. Restore with the
+same `CINOMNI_SECRET_KEY` in `.env`. To go back after an upgrade, follow
+[Going back](docs/administration/upgrading.md#going-back): it adds the version change around this procedure.
 
 **It runs inside the application container, not on the host.** The database publishes no port and sits
 on an internal network (`docker-compose.yml`), so nothing on the host can reach it, and the host has
@@ -761,8 +781,9 @@ inspect, and a database that does not exist yet is one of those.
 
 ## 7. Upgrading
 
-Take a backup first (`backup create`, section 6). Then point `CINOMNI_IMAGE_TAG` in `.env` at the new
-version, or use the `docker-compose.yml` attached to its GitHub release, which already names it, and:
+Take a backup first (`backup create`, section 6), write down its timestamp and copy it off the machine.
+Then point `CINOMNI_IMAGE_TAG` in `.env` at the new version (it governs every image, the `-hwaccel` one
+included; if you replace compose files instead, replace every overlay you use too), and:
 
 ```bash
 docker compose pull
@@ -772,8 +793,10 @@ docker compose up -d
 Read the version's release notes before you do: an alpha, beta or rc can need a step of its own, and
 the notes say so (*Versioning* in CHANGELOG.md). Migrations run automatically, before the application serves any traffic. **Rolling back to an older
 image after an upgrade is not supported**: the database has already moved forward and the previous
-build does not know its shape. Take a backup before every upgrade (`backup create`, section 6) and
-restore that if you need to go back.
+build does not know its shape. To go back, restore the backup you took before the upgrade, with the
+older image. The order matters (stop, re-pin the tag, pull, check, restore with `--recreate`, start) and
+is written out in [Going back](docs/administration/upgrading.md#going-back). A backup taken after the
+upgrade cannot be restored by the older version: `backup check` refuses it.
 
 Console → System → Build repeats these steps, short. Cinomni does not check for or install updates by
 itself. Check the backup you just took (System → Backups → Check this set) before pulling.
@@ -783,7 +806,7 @@ itself. Check the backup you just took (System → Backups → Check this set) b
 Console → System → Storage reports free space, the floor and what Cinomni itself holds in each of the
 library, downloads, transcodes, prepared copies and backups, per volume (a hard link between a download and
 its library copy is counted once). A volume below `storage.minFreeBytes` (Settings → Storage; the readiness
-floor) is reported low, and downloads, imports and backups to it wait (conversions do not check it yet); it
+floor) is reported low, and downloads, imports and backups to it wait (a new conversion and a new prepared copy are refused too, with `503` `playback.storage_low`; Direct Play and conversions already running are not affected); it
 counts as recovered only after a margin above the floor, and then everything goes on by itself. The recycle folder can be
 emptied there, or aged out with `storage.recycleRetentionDays` (default 0, keep for ever). To rehearse a full
 disk without filling one, set `Storage__AllowSimulation=true` and `Storage__SimulatedFreeBytes`; it is a
@@ -830,7 +853,7 @@ date. That is honest rather than broken (the
 build genuinely does not know which revision it came from), and it is what every development build
 looks like. Nothing depends on the stamp; it exists so that two images can be told apart.
 
-Stamping is three build arguments. `.github/workflows/release.yml` passes all of them for every
+Stamping is four build arguments. `.github/workflows/release.yml` passes all of them for every
 published image; to stamp one by hand:
 
 ```bash
@@ -863,10 +886,13 @@ starts; that one is unstamped and is never published.
 ## 8. The VPN overlay (opt-in)
 
 `docker-compose.vpn.yml` puts the torrent sidecar inside a tunnel container's network namespace and
-makes Cinomni stop downloading when that arrangement stops verifiably holding:
+makes Cinomni stop downloading when that arrangement stops verifiably holding. List it in `COMPOSE_FILE`
+in `.env` (`scripts/init-env.sh --acquisition --egress vpn` writes the line; a `-f` on the command line
+replaces it):
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.vpn.yml up -d
+COMPOSE_FILE=docker-compose.yml:docker-compose.vpn.yml
+docker compose up -d
 ```
 
 Set `CINOMNI_TORRENT_EGRESS=vpn` in `.env` when you use it, and fill in the VPN block of `.env`.
@@ -1125,7 +1151,7 @@ your data, before you trust it, and again after any change to the overlay or the
    binding do not depend on Cinomni's policy. With only the route gone they kept moving through the
    tunnel, because libtorrent is bound to the device and not to a route.
 6. **The way out.** Once, drop the tunnel under `block`, confirm the downloads are held, then restart
-   without the overlay (`docker compose -f docker-compose.yml up -d`, which leaves
+   without the overlay (`docker compose -f docker-compose.yml up -d`; the `-f` replaces `COMPOSE_FILE`, so this leaves
    `Downloads__Tunnel__Device` unset), which is the documented route back to a direct connection. Within one
    poll every held download must return to transferring on its own, and `GET /api/downloads/tunnel`
    must report `configured: false`. Nothing should need repairing by hand: a hold that only the
@@ -1160,14 +1186,17 @@ $ docker compose exec vpn ip6tables -S INPUT
 ## 9. Transcoding and hardware acceleration
 
 The base image transcodes in software only. Two opt-in overlays add a hardware encoder backend on
-Linux, and neither is applied by default:
+Linux, and neither is applied by default. Add the one you want to `COMPOSE_FILE` in `.env`, keeping every
+overlay you already use in the line (a playback-only installation keeps `docker-compose.playback-only.yml`),
+then run a plain `docker compose up -d`. A `-f` on the command line replaces `COMPOSE_FILE`: with `-f`, name
+every file.
 
 ```bash
 # Intel/AMD, via VAAPI and QSV — /dev/dri, no external toolkit (uses the -hwaccel image)
-docker compose -f docker-compose.yml -f docker-compose.hwaccel.yml up -d
+COMPOSE_FILE=docker-compose.yml:docker-compose.hwaccel.yml
 
 # NVIDIA, via NVENC — needs nvidia-container-toolkit already installed on the host
-docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d
+COMPOSE_FILE=docker-compose.yml:docker-compose.nvidia.yml
 ```
 
 Applying an overlay makes a hardware backend *possible*; it does not make it used. What actually
@@ -1315,8 +1344,8 @@ start.
 
 ### `docker-compose.hwaccel.yml`: VAAPI and QSV
 
-Builds the `runtime-hwaccel` target (the base image plus `mesa-va-drivers`,
-`intel-media-va-driver-non-free` and `libmfx-gen1.2`) instead of the base `runtime` one, and passes
+Uses the `-hwaccel` image (the base image plus `mesa-va-drivers`,
+`intel-media-va-driver-non-free` and `libmfx-gen1.2`), published beside the base one and following `CINOMNI_IMAGE_TAG`, instead of the base image, and passes
 `/dev/dri` through as a device. Two things it needs from you that it cannot default safely:
 
 - **`CINOMNI_RENDER_GID`**, in `.env`, no default. The container runs as a fixed non-root uid
@@ -1597,7 +1626,7 @@ string.
 ```
 
 Checks are `postgres`, `sidecar`, `library-storage` and `transcode-storage`. A storage root reports
-`Degraded` below 5 GiB free and `Unhealthy` if it has vanished, which is what a missing mount looks
+`Degraded` below the free-space floor (5 GiB by default) and `Unhealthy` if it has vanished, which is what a missing mount looks
 like; a root that stops answering at all (the usual sign of a stale NAS mount) reports `Degraded`
 within a minute. The free space is read on a timer inside the application and never while a probe is
 being answered, so a wedged mount can never stop `/health` from replying.
@@ -1678,7 +1707,7 @@ docker compose logs -f torrent-sidecar
 | `Torrent egress: bound to tunnel device 'tun0' under the PauseAndAlert policy, which is weaker than the Block default` | You chose a weaker policy. It is a warning at every start on purpose: an installation running below the default must never look like one that is not. |
 | The sidecar exits with `tunnel egress cannot be verified on device tun0 ... SIDECAR_TUNNEL_POLICY is 'block'` | The tunnel is not there and the policy says do not run without it. Usually the tunnel container failing its own health probe; read its log first. This is the intended behaviour, not a bug: a sidecar that started here would download over your own connection. |
 | `Downloads are on hold: the VPN tunnel is not carrying their traffic` | The guard did what it is for. `GET /api/downloads/tunnel` carries the observed reason; the table below is the whole vocabulary. Transfers resume by themselves. |
-| `The sidecar could not report its egress path (Unimplemented)` | A sidecar image older than the application. Rebuild both (`docker compose build`) and start the sidecar first. Under `block` this holds the downloads, deliberately: an old sidecar is also one that never learned to bind to the tunnel. |
+| `The sidecar could not report its egress path (Unimplemented)` | A sidecar image older than the application. Pull both (`docker compose pull`) and start the sidecar first. Under `block` this holds the downloads, deliberately: an old sidecar is also one that never learned to bind to the tunnel. |
 | `409 downloads.network_held` when resuming a download | Under `block` a held download is released by the tunnel coming back and by nothing else. Under `pause-and-alert` you may override it with `POST /api/downloads/{id}/resume?force=true`, and the override is written to the task's history. |
 
 **Every egress reason**, as `GET /api/downloads/tunnel` reports it. This is the whole vocabulary: a
@@ -1706,7 +1735,8 @@ Stopping is graceful: the application gets 60 seconds to finish in-flight work b
 
 ```bash
 docker compose down          # stop, keep the data
-docker compose down -v       # stop and delete the database volume as well
+docker compose down -v       # stop and DELETE the database, the transcode scratch and the backups volume
+                             # (with the default CINOMNI_BACKUP_DIR that is every backup you have: copy them out first)
 ```
 
 ---
