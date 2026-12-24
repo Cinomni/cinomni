@@ -33,11 +33,22 @@ bash tests/scripts/restore-guard-tests.sh
 
 For sidecar changes run `docker build --target test ./sidecar/torrent` from the root. Follow the workflow for schema checks, migration safety, double application, drift, upgrade from base and repeated Host boot. Do not copy migration commands into a live database shell. The reference CI uses PostgreSQL 16 clients and `CINOMNI_REQUIRE_BACKUP_DRILL=1`. A skipped local restore is a gap.
 
-Check the integrated SHA for `web`, `gates`, `backend-integration` and `migrations`, plus any newly required jobs. Record the CI URL, failed and skipped cases. Keep the 15 existing MVP scenarios and their matching recovery catalogue intact.
+The browser journeys run against `tests/Cinomni.E2E.Host`, the real modules with a scripted provider, indexer and transfer engine. [Their guide](../../tests/e2e/README.md) has the options.
+
+```bash
+(cd web && npm ci && npm run build)
+dotnet build tests/Cinomni.E2E.Host
+cd tests/e2e && npm ci
+bash scripts/e2e-up.sh
+npx playwright test
+bash scripts/e2e-down.sh
+```
+
+Check the integrated SHA for `web`, `gates`, `backend-integration`, `migrations` and `e2e`, plus any newly required jobs. Record the CI URL, failed and skipped cases. Keep the 15 existing MVP scenarios and their matching recovery catalogue intact.
 
 ## Product journeys
 
-Use two restricted viewers, an administrator, owned test media, controlled provider responses and an isolated local download fixture. Use browser tests for user actions and assert persisted state through appropriate integration checks. Record which layers were actually exercised. A service-only test cannot prove a browser workflow.
+Use two restricted viewers, an administrator, owned test media, controlled provider responses and an isolated local download fixture. Use browser tests for user actions and assert persisted state through appropriate integration checks. Record which layers were actually exercised. A service-only test cannot prove a browser workflow. [`tests/BETA-JOURNEYS.md`](../../tests/BETA-JOURNEYS.md) says which tests prove each case, in which layer, and what they leave out; a test of the build keeps it honest.
 
 | ID | Action | Observable pass condition |
 |---|---|---|
@@ -70,7 +81,8 @@ Use two restricted viewers, an administrator, owned test media, controlled provi
 ## Manual and operational drills
 
 - **R1 — Playback.** Capture build, client, OS, source codec, HDR type, audio and subtitle formats, selected method, resource limits and observed result per row. Cover Direct Play, remux and HLS where supported. Test a real film, a series episode, 4K HDR, audio and quality switches, text and image subtitles. Check full screen and PiP. Separate Chrome, Firefox, Edge, Safari, Chrome Android and Safari iOS. Mark physical hardware versus emulation. Test CPU and available VAAPI, QSV or NVENC hardware on the candidate image.
-- **R2 — Upgrade.** Follow `docs/administration/upgrading.md` and `docs/administration/backup-and-restore.md`. Record consecutive alpha tags, backup time before upgrade, verification, first boot and retained data. Preserve database backup, media and environment secrets separately. Restore the backup with the older matching image in an isolated installation. Never point an older build at an upgraded database. Use an authorized real installation record for O04. Synthetic runs alone prove G02 at most.
+  The combinations of codecs that need no device were played in Chromium with generated files: EV-013 and EV-017.
+- **R2 — Upgrade.** The isolated half is scripted: `scripts/recovery-drill/README.md`. Follow `docs/administration/upgrading.md` and `docs/administration/backup-and-restore.md`. Record consecutive alpha tags, backup time before upgrade, verification, first boot and retained data. Preserve database backup, media and environment secrets separately. Restore the backup with the older matching image in an isolated installation. Never point an older build at an upgraded database. Use an authorized real installation record for O04. Synthetic runs alone prove G02 at most.
 - **R3 — Egress and recovery.** Use the documented `DEPLOYMENT.md` drill in an isolated authorized setup. Observe blocked traffic while verification is absent, controlled recovery after reconnection and no unintended refetch. Identify local peer versus provider. No live tunnel available means mark that part pending.
 - **R4 — Administration.** Force a controlled backup failure and a storage warning. Confirm reason and next action, then recover. Confirm relevant administrative actions have attributable, persistent audit records with no secret values. Inspect diagnostics with test-only sentinel values to ensure secrets, raw paths and private identifiers are excluded.
 - **R5 — Household.** Exercise 2FA recovery with disposable accounts. Compare list, search, artwork, episode, request and playback visibility before and after logout and account switching. Verify API behavior along with the UI.
@@ -80,6 +92,6 @@ Use two restricted viewers, an administrator, owned test media, controlled provi
 
 **L1 — Manifest.** Build a deterministic corpus of 1,000 media entries. Include 600 unambiguous movies, 300 ordinary episode files, 40 multi-episode files, 20 alternate editions, 20 duplicate copies and 20 intentionally ambiguous names. Record expected IDs per file. Use small valid fixtures for probing and playback. Compare path, size and digest before and after. Keep logical unit counts distinct from file counts. Stop the worker halfway, resume, scan again and check for zero unexpected writes, duplicate registrations or silently accepted ambiguities. Simulate an unavailable root separately.
 
-**L2 — Load.** Use a fixed catalogue with 1,000 films, 100 series and 5,000 episodes. Compare one, two and three concurrent sessions while scanning. Separate Direct Play from conversion. Record host, image, limits, warm-up, sample size, median and p95 where meaningful. Include cold boot, queries, scan throughput, first frame, CPU, peak memory, disk and post-run worker counts. Establish limits from repeatable measurements. Investigate sustained growth or orphaned processes.
+**L2 — Load.** The tool is `tests/Cinomni.Perf` and its README has the commands; the results are in `docs/administration/performance.md`. Use a fixed catalogue with 1,000 films, 100 series and 5,000 episodes. Compare one, two and three concurrent sessions while scanning. Separate Direct Play from conversion. Record host, image, limits, warm-up, sample size, median and p95 where meaningful. Include cold boot, queries, scan throughput, first frame, CPU, peak memory, disk and post-run worker counts. Establish limits from repeatable measurements. Investigate sustained growth or orphaned processes.
 
 **L3 — Endurance.** Keep a daily record for seven consecutive observed days. Capture start/end time, build, restarts, errors, memory, disk, queue depth, playback and acquisition failures, plus any operator intervention. Identify observation gaps. If a fix changes the candidate, restart the observation window for that candidate. Do not infer elapsed days from a short stress test.

@@ -8,6 +8,20 @@ This is a proposed product plan. The root `ROADMAP.md` owns public scope and rel
 
 **Order.** Start M5 first. M6 and M7 can proceed independently once storage contracts are understood. M8 consumes their failure states. M9 and M10 cover viewer workflows. Add M11 tests as each feature lands. Measure the baseline for M12 before changing performance-sensitive paths. Run M13 on the integrated candidate. Do not wait on hardware to implement independent work.
 
+## Status
+
+| Milestone | State on the candidate | Proof |
+|---|---|---|
+| M5 — Preserve data across change | Done | EV-024, EV-025 |
+| M6 — Adopt an existing library | Done | EV-011, EV-012 |
+| M7 — First run, backups and storage | Done | EV-012, EV-017, EV-018 |
+| M8 — Recover without guesswork | Done | EV-015, EV-024, EV-030 |
+| M9 — Everyday viewing | Done for G08. Personal lists, cast and related titles were left out | EV-013, EV-014, EV-030 |
+| M10 — Household access | Done | EV-010, EV-030 |
+| M11 — Reproducible product journeys | Done. The new CI job has not run on GitHub yet | EV-026, EV-030 |
+| M12 — Performance and operating limits | Done on one machine | EV-022 |
+| M13 — Candidate validation | Done as far as this repository allows. O01, O04, P01 and P02 need people, devices and time | [Decision](BETA-READINESS-REPORT.md) |
+
 ## M5 — Preserve data across change
 
 **First task.** Reconcile the current branch with PRs [#89](https://github.com/Cinomni/cinomni/pull/89) and [#90](https://github.com/Cinomni/cinomni/pull/90). Identify merged, superseded and missing behavior per change. Check application and sidecar versions together. Never merge an entire PR as a shortcut.

@@ -347,6 +347,9 @@ under the rules in *Versioning* below.
   does not turn the answer into a failure.
 - A dialog opened from inside another (discarding an import, calling off an attempt) is the only one that
   answers Escape and Tab; Escape used to close the one underneath as well.
+- When the server does not answer, a page says so and that it reads again by itself, instead of showing the
+  browser's own error; a library folder that is still being read no longer says it has no files.
+- The title page names the languages of every audio track of a file, not only of the main one.
 - Imports lists its state and what happens next without scrolling the table sideways, Wanted names the
   series an episode belongs to, and an indexer that failed a search is described in words rather than by its
   code.

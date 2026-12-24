@@ -34,7 +34,7 @@ async function expectNoClippedControls(page: Page): Promise<void> {
 
 test('T25 pages fit the width, dialogs hand focus back, and back and reload keep where the viewer was @mobile', async ({ page, admin }, testInfo) => {
   const touch = testInfo.project.name === 'mobile'
-  const { work } = await ensureMovie(admin, 'Glass Meridian', 2021, '90002', 'glass-1080')
+  const { work, asset } = await ensureMovie(admin, 'Glass Meridian', 2021, '90002', 'glass-1080')
   await openSignedIn(page, admin.token!, '/')
 
   // No page overflows sideways or clips a control, wherever the viewer goes.
@@ -80,6 +80,44 @@ test('T25 pages fit the width, dialogs hand focus back, and back and reload keep
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
   await expect(search).toBeFocused()
+
+  if (!touch) {
+    // The search shortcut finds a title and opens it without the mouse.
+    await page.goto('/movies')
+    await expect(page.getByRole('main')).toBeVisible()
+    await page.keyboard.press('Control+k')
+    await expect(page.getByRole('combobox', { name: 'Search titles and pages' })).toBeFocused()
+    await page.keyboard.type('glass')
+    await expect(page.getByRole('option', { name: /Glass Meridian/ }).first()).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(new RegExp(`/works/${work.id}`))
+
+    // The player's controls are reached with Tab as soon as it plays, and bring themselves back once they have faded.
+    await page.goto(`/watch/${asset.id}`)
+    const video = page.locator('video')
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime > 0 && !v.paused), { timeout: 45_000 }).toBe(true)
+    const pause = page.getByRole('button', { name: 'Pause' })
+    const tabToPause = async () => {
+      // Once round the page at most: the controls, the header and the footer.
+      for (let presses = 0; presses < 20; presses++) {
+        await page.keyboard.press('Tab')
+        if (await pause.evaluate((button) => button === document.activeElement)) return
+      }
+      throw new Error('Tab never reached the pause button')
+    }
+    const opacity = () => pause.evaluate((button) => {
+      let least = 1
+      for (let el: Element | null = button; el; el = el.parentElement) least = Math.min(least, Number(getComputedStyle(el).opacity))
+      return least
+    })
+    await tabToPause()
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+    await expect.poll(opacity, { message: 'the controls to fade', timeout: 15_000 }).toBe(0)
+    await tabToPause()
+    await expect.poll(opacity, { message: 'the controls to come back' }).toBe(1)
+    await page.keyboard.press('Enter')
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true)
+  }
 
   // Context: a filter typed in the library is part of the address, survives going to a title and coming back, and a reload.
   await page.goto('/movies')

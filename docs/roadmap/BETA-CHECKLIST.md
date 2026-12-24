@@ -6,14 +6,14 @@ Use `PENDING`, `IN_PROGRESS`, `IMPLEMENTED`, `VERIFIED`, `BLOCKED` or `DEFERRED`
 
 ## Official criteria from the root roadmap
 
-Reconcile this snapshot with the current root `ROADMAP.md` before making a decision. O02 and O03 were recorded there as delivered in alpha.3. Recheck them on the proposed candidate.
+Reconcile this snapshot with the current root `ROADMAP.md` before making a decision. O02 and O03 were recorded there as delivered in alpha.3 and were checked again on the candidate. `BLOCKED` in this register means that what is missing cannot be produced from this repository.
 
 | ID | Observable result | Cases | State | Proof or gap |
 |---|---|---|---|---|
-| O01 | Manual web player pass on a real movie, series and 4K HDR source with audio, quality, text and picture subtitles | T09, T11, R1 | PENDING | Needs manual record |
-| O02 | A member can change their own password and sign in with the new one | T16 | IMPLEMENTED | EV-010 (`IdentityPasswordHttpTests`, `HouseholdRecoveryHttpTests`). Browser journey pending |
-| O03 | At default limits 4K plays or the UI explains the limitation and what to change | T09, R1 | IMPLEMENTED | Roadmap claim, recheck |
-| O04 | A real installation was backed up before moving between consecutive alphas | T18, T20, R2 | PENDING | Record both tags and backup order |
+| O01 | Manual web player pass on a real movie, series and 4K HDR source with audio, quality, text and picture subtitles | T09, T11, R1 | BLOCKED | External: needs a person, real titles and a real 4K HDR source. Generated media only so far: EV-012, EV-013, EV-016, EV-017, EV-023 |
+| O02 | A member can change their own password and sign in with the new one | T16 | VERIFIED | EV-010, EV-030 (browser, computer and phone) |
+| O03 | At default limits 4K plays or the UI explains the limitation and what to change | T09, R1 | VERIFIED | EV-012, EV-022, EV-030, with a generated 4K HDR10 source. A real source belongs to O01 |
+| O04 | A real installation was backed up before moving between consecutive alphas | T18, T20, R2 | BLOCKED | External: needs a real installation and its operator. The same path passes in isolation, EV-025 |
 
 ## Proposed closed beta checks
 
@@ -21,26 +21,26 @@ These are additional acceptance decisions for this plan. Keep them distinct from
 
 | ID | Milestone | Passing condition | Cases | State | Proof |
 |---|---|---|---|---|---|
-| G01 | M5 | Restart preserves active transfers and eligible seeding. No duplicate or unwanted download | T07, T19, R3 | IN_PROGRESS | EV-007, on `1f8f897`. Run again on the candidate |
-| G02 | M5 | Isolated upgrade and restore retain accounts, progress, settings and library | T18, T20, T21 | IN_PROGRESS | EV-008, on `a58cdda`, changed setting not exercised. Run again on the candidate |
-| G03 | M6 | 1,000-file adoption and repeat scan preserve files and stable identities | T03, T19, L1 | IN_PROGRESS | EV-011 on `d8b03ed`. Repeat on the candidate |
-| G04 | M6 | Ambiguities can be reviewed and corrected without implicit acquisition | T22, L1 | IN_PROGRESS | EV-010, EV-011. Browser pass on the candidate pending |
-| G05 | M7 | Fresh install reaches playback without mandatory acquisition setup | T01, T02, T09 | IN_PROGRESS | EV-010. Browser and image pass on the candidate pending |
-| G06 | M7 | Backup status, storage guard and redacted diagnosis are usable from administration | T18, T24, R4 | IN_PROGRESS | EV-010. Browser and image pass on the candidate pending |
-| G07 | M8 | Interrupted operations recover or give a bounded, actionable resolution | T06, T08, T19, T23, T24 | PENDING | — |
-| G08 | M9 | Movie and episode progress survive reload, next episode and cancellation work | T09–T12, T25 | IN_PROGRESS | EV-009, EV-010. Browser journeys on the candidate pending |
-| G09 | M10 | Requests, access, recovery and progress respect each viewer | T13–T17, R5 | IN_PROGRESS | EV-010. Browser journeys on the candidate pending |
-| G10 | M11 | Repeatable critical paths and applicable CI jobs pass on the integrated revision | T01–T25, C1 | PENDING | — |
-| G11 | M12 | Repeatable load, measured limits and cleanup recorded | L2 | PENDING | — |
-| G12 | M13 | Candidate reviewed, all blocking issues closed, limits and recovery documented | R6 | PENDING | — |
+| G01 | M5 | Restart preserves active transfers and eligible seeding. No duplicate or unwanted download | T07, T19, R3 | VERIFIED | EV-024 |
+| G02 | M5 | Isolated upgrade and restore retain accounts, progress, settings and library | T18, T20, T21 | VERIFIED | EV-025. Isolated installations only; it does not stand for O04 |
+| G03 | M6 | 1,000-file adoption and repeat scan preserve files and stable identities | T03, T19, L1 | VERIFIED | EV-011, EV-029, EV-030 (T03, T19) |
+| G04 | M6 | Ambiguities can be reviewed and corrected without implicit acquisition | T22, L1 | VERIFIED | EV-012, EV-029, EV-030 (T22) |
+| G05 | M7 | Fresh install reaches playback without mandatory acquisition setup | T01, T02, T09 | VERIFIED | EV-017 (image), EV-030 (T01, T02, T09) |
+| G06 | M7 | Backup status, storage guard and redacted diagnosis are usable from administration | T18, T24, R4 | VERIFIED | EV-012, EV-029 (failed backup, audit and redaction tests), EV-030 (T18, T24) |
+| G07 | M8 | Interrupted operations recover or give a bounded, actionable resolution | T06, T08, T19, T23, T24 | VERIFIED | EV-024, EV-030 (T06, T08, T19, T23, T24) |
+| G08 | M9 | Movie and episode progress survive reload, next episode and cancellation work | T09–T12, T25 | VERIFIED | EV-013, EV-030 (T09 to T12, T25). Chromium only |
+| G09 | M10 | Requests, access, recovery and progress respect each viewer | T13–T17, R5 | VERIFIED | EV-029, EV-030 (T13 to T17) |
+| G10 | M11 | Repeatable critical paths and applicable CI jobs pass on the integrated revision | T01–T25, C1 | VERIFIED | EV-026, EV-029, EV-030. The jobs were reproduced locally; they have not run on GitHub for this branch |
+| G11 | M12 | Repeatable load, measured limits and cleanup recorded | L2 | VERIFIED | EV-022, `docs/administration/performance.md` |
+| G12 | M13 | Candidate reviewed, all blocking issues closed, limits and recovery documented | R6 | VERIFIED | EV-027, EV-028. No S0 or S1 open; limits in the user documentation and in the release notes |
 
 ## Additional public checks and optional scope
 
 | ID | Scope | Passing condition | Cases | State | Proof |
 |---|---|---|---|---|---|
-| P01 | Public | Seven consecutive observed days without unresolved critical incidents or manual database repair | L3 | PENDING | — |
-| P02 | Public | Supported client and hardware claims match the observed matrix. Untested claims are withdrawn or bounded explicitly | R1, R3, R6 | PENDING | — |
-| E01 | Optional | Personal discovery and library improvements selected for this release are tested | T10, T12, T25 | DEFERRED | Select before freeze |
-| E02 | Optional | Optional session controls and personal preferences tested when included | T13, T17, R5 | DEFERRED | Select before freeze |
+| P01 | Public | Seven consecutive observed days without unresolved critical incidents or manual database repair | L3 | BLOCKED | External: seven real days have not passed. Nothing shorter stands for them |
+| P02 | Public | Supported client and hardware claims match the observed matrix. Untested claims are withdrawn or bounded explicitly | R1, R3, R6 | BLOCKED | External: no physical device, GPU, Safari or Firefox was tried on this candidate. The documentation says so |
+| E01 | Optional | Personal discovery and library improvements selected for this release are tested | T10, T12, T25 | VERIFIED | Shipped: next episode, history, watched state, filters kept on the way back. EV-030 (T10, T12, T25). Personal lists, cast and related titles are not in this release |
+| E02 | Optional | Optional session controls and personal preferences tested when included | T13, T17, R5 | VERIFIED | Shipped: sessions of an account and playback preferences. EV-029, EV-030 (T13, T16, T17) |
 
 If an optional item ships, verify its advertised behavior or remove the claim. A release-critical defect in any shipped function still blocks the decision.
