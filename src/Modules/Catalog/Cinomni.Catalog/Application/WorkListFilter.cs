@@ -62,8 +62,12 @@ internal static class WorkListFilter
         || (w.Kind == WorkKind.Series && w.EpisodeCount > 0 && w.AvailableEpisodeCount <= 0));
 
     /// <summary>Every order ends on the id, so equal keys never let a work sit on two pages or on none.</summary>
-    public static IOrderedQueryable<Work> Order(IQueryable<Work> works, WorkSort sort) => sort switch
+    public static IOrderedQueryable<Work> Order(IQueryable<Work> works, WorkListQuery query) => query.Sort switch
     {
+        WorkSort.Relevance when Literal(query.Term) is { } term => works
+            .OrderBy(w => EF.Functions.ILike(w.Title, term + "%", @"\") ? 0 : 1)
+            .ThenBy(w => w.SortTitle)
+            .ThenBy(w => w.Id),
         WorkSort.Year => works
             .OrderBy(w => w.Year == null)
             .ThenByDescending(w => w.Year)
@@ -77,7 +81,9 @@ internal static class WorkListFilter
     /// A contains-pattern for <c>ILIKE</c> with the caller's text taken literally: <c>%</c>, <c>_</c> and the
     /// escape character itself are escaped, so "100%" finds "100%" and not everything. Null for no search.
     /// </summary>
-    internal static string? Pattern(string? term)
+    internal static string? Pattern(string? term) => Literal(term) is { } literal ? $"%{literal}%" : null;
+
+    private static string? Literal(string? term)
     {
         var trimmed = term?.Trim();
         if (string.IsNullOrEmpty(trimmed))
@@ -90,7 +96,6 @@ internal static class WorkListFilter
             trimmed = trimmed[..MaxTermLength];
         }
 
-        var escaped = trimmed.Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_");
-        return $"%{escaped}%";
+        return trimmed.Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_");
     }
 }

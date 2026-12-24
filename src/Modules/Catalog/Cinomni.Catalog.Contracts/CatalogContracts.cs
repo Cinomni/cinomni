@@ -121,6 +121,18 @@ public sealed record WorkSummary(
 /// </summary>
 public sealed record WorkPage(IReadOnlyList<WorkSummary> Items, int Total, int Offset, int Limit);
 
+/// <summary>What it takes to draw a work on a tile and link to it, for a caller that only has its id.</summary>
+/// <param name="PosterSmallUrl">The poster at the size a tile draws it, if the work has one.</param>
+/// <param name="BackdropSmallUrl">The backdrop at the size a tile draws it, if the work has one.</param>
+public sealed record WorkCard(WorkId Id, WorkKind Kind, string Title, string? PosterSmallUrl, string? BackdropSmallUrl);
+
+/// <summary>
+/// The newest works a viewer may see, and the one to open on. <see cref="Featured"/> is the newest that can be
+/// watched now and has a backdrop, or else the newest with a backdrop, or else simply the newest; it is null only
+/// when there is nothing to see, and it need not be one of <see cref="Items"/>.
+/// </summary>
+public sealed record RecentWorks(WorkSummary? Featured, IReadOnlyList<WorkSummary> Items);
+
 /// <summary>
 /// Where a work stands in the library, from its rollups: a movie (or a series whose structure has not
 /// synced, with no episodes counted) is complete or absent by its asset flag; a series is complete when
@@ -150,6 +162,9 @@ public enum WorkSort
 
     /// <summary>Most recently added first.</summary>
     Added = 3,
+
+    /// <summary>For a search: titles that begin with the term first, then the rest, each A to Z. Without a term, by title.</summary>
+    Relevance = 4,
 }
 
 /// <summary>
@@ -192,6 +207,15 @@ public static class CatalogPaging
         > MaxPageSize => MaxPageSize,
         _ => limit,
     };
+
+    /// <summary>How many of the newest works a caller gets when it does not say.</summary>
+    public const int DefaultRecent = 20;
+
+    /// <summary>The most of the newest works one read answers; a longer list is a page of the catalog.</summary>
+    public const int MaxRecent = 50;
+
+    /// <summary>The most works one read by id answers.</summary>
+    public const int MaxIds = 100;
 }
 
 /// <summary>Minimal projection of a season of a series.</summary>

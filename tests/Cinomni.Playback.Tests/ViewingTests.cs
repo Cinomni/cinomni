@@ -447,6 +447,8 @@ public sealed class ViewingTests : IAsyncLifetime
         Assert.Equal((1, 2), (tile.SeasonNumber, tile.EpisodeNumber));
         Assert.Equal("Two", tile.EpisodeTitle);
         Assert.Equal(0, tile.PositionTicks);
+        Assert.Equal("Series", tile.Work.Kind);
+        Assert.False(string.IsNullOrEmpty(tile.Work.Title));
 
         await WatchAsync(viewer, assets[1], 300);
         tile = Assert.Single(await Query(q => q.GetContinueWatchingAsync(viewer, 10)));
@@ -468,6 +470,7 @@ public sealed class ViewingTests : IAsyncLifetime
         var tile = Assert.Single(tiles);
         Assert.Equal(unfinished, tile.AssetId);
         Assert.Null(tile.SeasonNumber);
+        Assert.Equal(("Movie", "Half"), (tile.Work.Kind, tile.Work.Title));
     }
 
     [Fact]

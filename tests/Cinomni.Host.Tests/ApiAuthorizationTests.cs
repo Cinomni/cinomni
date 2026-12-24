@@ -68,6 +68,10 @@ public sealed class ApiAuthorizationTests
         "GET /api/catalog/works",
         // The paged twin of the list, answered through the same collection filter.
         "GET /api/catalog/works/page",
+        // The newest of them, and the ones a page already has the ids of: both through the same filter, and an id
+        // the caller may not see is left out like one that does not exist.
+        "GET /api/catalog/works/recent",
+        "GET /api/catalog/works/by-ids",
         // ...and the counts its filter controls show, over the same visible set.
         "GET /api/catalog/works/facets",
         // Collections: which shelves you may browse. Creating them and granting them is operator-only.
@@ -90,6 +94,8 @@ public sealed class ApiAuthorizationTests
         // filter, which is why the Monitoring integration tests pin it.
         "GET /api/monitoring/targets",
         "GET /api/monitoring/targets/missing",
+        // The same narrowing for targets asked for by id: one of a hidden work is left out.
+        "GET /api/monitoring/targets/by-ids",
         // Reading whether a title is watched, given its own id, is scoped the same way: a work in a
         // collection the caller was never granted answers 404, indistinguishable from a work that does
         // not exist. This test cannot see that either — it is what the Monitoring integration tests pin.

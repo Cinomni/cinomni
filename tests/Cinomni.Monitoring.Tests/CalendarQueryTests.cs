@@ -120,6 +120,70 @@ public sealed class CalendarQueryTests : IAsyncLifetime
         Assert.All(entries, entry => Assert.Equal("Family Show", entry.WorkTitle));
     }
 
+    [Fact]
+    public async Task A_member_who_wants_a_few_airings_finds_them_behind_as_many_hidden_ones()
+    {
+        // Arrange — more hidden airings than the short first read holds, then five the member may see.
+        var member = new Viewer(Guid.NewGuid(), IsAdministrator: false);
+        var today = new DateOnly(2026, 9, 22);
+        await using (var scope = _host.CreateAsyncScope())
+        {
+            var catalog = scope.ServiceProvider.GetRequiredService<ICatalogCommands>();
+            var hiddenWork = (await catalog.AddSeriesAsync("Grown-up Show", 2020, [])).Value.Value;
+            var openWork = (await catalog.AddSeriesAsync("Family Show", 2021, [])).Value.Value;
+            var collections = scope.ServiceProvider.GetRequiredService<ICollectionAdministration>();
+            var shelf = await collections.CreateAsync("Grown-ups", CollectionKind.Series, CollectionAccessMode.Restricted);
+            Assert.True((await collections.MoveWorkAsync(new WorkId(hiddenWork), shelf.Value)).IsSuccess);
+
+            var db = scope.ServiceProvider.GetRequiredService<MonitoringDbContext>();
+            db.MonitoredTargets.AddRange(Enumerable.Range(1, 250).Select(episode => Target(today, episode, hiddenWork)));
+            db.MonitoredTargets.AddRange(
+                Enumerable.Range(1, 5).Select(day => Target(today.AddDays(day), day, openWork)));
+            await db.SaveChangesAsync();
+        }
+
+        // Act
+        await using var read = _host.CreateAsyncScope();
+        var calendar = read.ServiceProvider.GetRequiredService<CalendarReader>();
+        var few = await calendar.ListAsync(member, today, today.AddDays(6), limit: 3);
+        var all = await calendar.ListAsync(member, today, today.AddDays(6));
+        var administrator = await calendar.ListAsync(
+            new Viewer(Guid.NewGuid(), IsAdministrator: true), today, today.AddDays(6), limit: 3);
+
+        // Assert — the soonest three, which are the first three of the whole answer.
+        Assert.Equal(["Family Show", "Family Show", "Family Show"], few.Select(entry => entry.WorkTitle));
+        Assert.Equal(all.Take(3).Select(entry => entry.TargetId), few.Select(entry => entry.TargetId));
+        Assert.Equal(5, all.Count);
+        Assert.Equal(3, administrator.Count);
+    }
+
+    [Fact]
+    public async Task An_airing_carries_the_poster_a_tile_draws()
+    {
+        var today = new DateOnly(2026, 9, 22);
+        await using (var scope = _host.CreateAsyncScope())
+        {
+            var catalog = scope.ServiceProvider.GetRequiredService<ICatalogCommands>();
+            var pictured = (await catalog.AddSeriesAsync("Family Show", 2021, [])).Value.Value;
+            await catalog.AttachMetadataSnapshotAsync(
+                pictured, Guid.NewGuid(), "Family Show", originalLanguage: "en", year: 2021, runtimeMinutes: null,
+                posterUrl: "https://image.tmdb.org/t/p/original/poster.jpg", backdropUrl: null, genres: [], overview: null);
+            var bare = (await catalog.AddSeriesAsync("Bare Show", 2022, [])).Value.Value;
+
+            var db = scope.ServiceProvider.GetRequiredService<MonitoringDbContext>();
+            db.MonitoredTargets.Add(Target(today, 1, pictured));
+            db.MonitoredTargets.Add(Target(today.AddDays(1), 1, bare));
+            await db.SaveChangesAsync();
+        }
+
+        await using var read = _host.CreateAsyncScope();
+        var entries = await read.ServiceProvider.GetRequiredService<CalendarReader>()
+            .ListAsync(new Viewer(Guid.NewGuid(), IsAdministrator: false), today, today.AddDays(6));
+
+        Assert.StartsWith("https://image.tmdb.org/t/p/w", entries[0].PosterSmallUrl, StringComparison.Ordinal);
+        Assert.Null(entries[1].PosterSmallUrl);
+    }
+
     private static MonitoredTarget Target(DateOnly airDate, int episode, Guid? workId = null) => new()
     {
         Id = Guid.NewGuid(),

@@ -20,7 +20,7 @@ namespace Cinomni.Monitoring.Api;
 /// (administrators only). Every route hangs off the group that calls <c>RequireAuthorization()</c>, and a
 /// route added outside it would be anonymous with no build signal.
 /// <para>
-/// The two global listings (<c>/targets</c>, <c>/targets/missing</c>) are scoped to the caller through
+/// The global listings (<c>/targets</c>, <c>/targets/missing</c>) and <c>/targets/by-ids</c> are scoped to the caller through
 /// <see cref="MonitoringBrowse"/>: a title in a collection the caller was never granted must not be
 /// enumerable through its target row, so both bind the viewer and narrow through Catalog's content-access
 /// authority before paging. The per-work routes below are scoped the same way, one level down: knowing a
@@ -91,9 +91,32 @@ public static class MonitoringEndpoints
             return Results.Ok(targets.Select(ToDto));
         });
 
+        // The targets a page of goals names, which can be anywhere in a listing of thousands.
+        group.MapGet("/targets/by-ids", async (
+            Guid[]? ids,
+            ClaimsPrincipal principal,
+            MonitoringBrowse browse,
+            CancellationToken cancellationToken) =>
+        {
+            if (Viewer.From(principal) is not { } viewer)
+            {
+                return Results.Unauthorized();
+            }
+
+            var requested = ids ?? [];
+            return requested.Length > MonitoringPaging.MaxIds
+                ? Results.UnprocessableEntity(new
+                {
+                    error = "monitoring.too_many",
+                    message = $"At most {MonitoringPaging.MaxIds} targets may be asked for at once.",
+                })
+                : Results.Ok((await browse.GetByIdsAsync(viewer, requested, cancellationToken)).Select(ToDto));
+        });
+
         group.MapGet("/calendar", async (
             DateOnly? from,
             DateOnly? to,
+            int? limit,
             ClaimsPrincipal principal,
             CalendarReader calendar,
             CancellationToken cancellationToken) =>
@@ -110,7 +133,8 @@ public static class MonitoringEndpoints
                     statusCode: StatusCodes.Status400BadRequest);
             }
 
-            var entries = await calendar.ListAsync(viewer, start, end, cancellationToken);
+            var entries = await calendar.ListAsync(
+                viewer, start, end, MonitoringPaging.Clamp(limit ?? MonitoringPaging.MaxPageSize), cancellationToken);
             return Results.Ok(entries.Select(ToCalendar));
         });
 
@@ -290,6 +314,7 @@ public static class MonitoringEndpoints
         airDateTime = entry.AirsAt,
         monitored = entry.Monitored,
         isMissing = entry.IsMissing,
+        posterSmallUrl = entry.PosterSmallUrl,
     };
 
     private static object ToDto(MonitoredTargetSummary target) => new

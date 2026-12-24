@@ -174,6 +174,18 @@ public interface ICatalogQuery
 
         return works;
     }
+
+    /// <summary>
+    /// What it takes to draw the works a caller holds the ids of, without their external ids, genres or synopsis.
+    /// Unknown ids are absent. The caller has already decided who may see them.
+    /// </summary>
+    async Task<IReadOnlyList<WorkCard>> GetCardsAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default) =>
+        [
+            .. (await GetByIdsAsync(ids, cancellationToken))
+                .Select(work => new WorkCard(work.Id, work.Kind, work.Title, work.PosterUrl, work.BackdropUrl)),
+        ];
 }
 
 /// <summary>

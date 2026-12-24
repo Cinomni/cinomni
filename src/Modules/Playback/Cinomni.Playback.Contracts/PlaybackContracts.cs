@@ -415,7 +415,7 @@ public sealed record PlaybackSettingsView(
 /// they just finished one of (<see cref="IsNextUp"/>). One per work. <see cref="SeasonNumber"/>,
 /// <see cref="EpisodeNumber"/> and <see cref="EpisodeTitle"/> are set for a series. <see cref="PositionTicks"/>
 /// is where it resumes, 0 for a next-up episode not yet started; <see cref="UpdatedAt"/> is when the viewer
-/// last watched anything of the work.
+/// last watched anything of the work. <see cref="Work"/> is what the tile shows, so a client needs no other read.
 /// </summary>
 public sealed record ContinueWatchingView(
     Guid WorkId,
@@ -427,7 +427,12 @@ public sealed record ContinueWatchingView(
     long PositionTicks,
     long DurationTicks,
     bool IsNextUp,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    ContinueWatchingWork Work);
+
+/// <summary>The title of a "continue watching" tile, with its artwork at the size a tile draws it.</summary>
+/// <param name="Kind"><c>Movie</c> or <c>Series</c>.</param>
+public sealed record ContinueWatchingWork(string Kind, string Title, string? PosterSmallUrl, string? BackdropSmallUrl);
 
 /// <summary>One watched title in a viewer's history, with the episode it was when it is one.</summary>
 public sealed record HistoryEntryView(

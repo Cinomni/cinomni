@@ -4,7 +4,7 @@ using Cinomni.Monitoring.Contracts;
 
 namespace Cinomni.Monitoring.Application;
 
-/// <summary>One airing the calendar shows. The work title comes from Catalog; Monitoring does not store it.</summary>
+/// <summary>One airing the calendar shows. The work's title and poster come from Catalog; Monitoring does not store them.</summary>
 public sealed record CalendarEntry(
     Guid TargetId,
     Guid WorkId,
@@ -16,7 +16,8 @@ public sealed record CalendarEntry(
     DateOnly AirDate,
     DateTimeOffset? AirsAt,
     bool Monitored,
-    bool IsMissing);
+    bool IsMissing,
+    string? PosterSmallUrl = null);
 
 /// <summary>
 /// The calendar as one person sees it. Monitoring owns the dates; Catalog owns which works that person
@@ -31,34 +32,49 @@ public sealed class CalendarReader(IMonitoringQuery query, IContentAccess access
     /// </summary>
     private const int MaxPagesPerRead = 5;
 
+    /// <summary>
+    /// The first of those pages when a caller wants only a few airings. Usually it holds them; when it does not,
+    /// the pages after it are full ones, so a few are found wherever a whole page would have found them.
+    /// </summary>
+    private const int FirstPageOfAFew = 100;
+
+    /// <param name="viewer">Who is asking.</param>
+    /// <param name="from">The first day.</param>
+    /// <param name="to">The last day.</param>
+    /// <param name="limit">How many airings to answer at most, the soonest first.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
     public async Task<IReadOnlyList<CalendarEntry>> ListAsync(
         Viewer viewer,
         DateOnly from,
         DateOnly to,
+        int limit = MonitoringPaging.MaxPageSize,
         CancellationToken cancellationToken = default)
     {
-        var airing = await VisibleAiringAsync(viewer, from, to, cancellationToken);
-        var titles = await TitlesAsync(airing, cancellationToken);
-        return airing.Select(target => ToEntry(target, titles)).ToList();
+        var airing = await VisibleAiringAsync(viewer, from, to, limit, cancellationToken);
+        var works = await WorksAsync(airing, cancellationToken);
+        return airing.Select(target => ToEntry(target, works)).ToList();
     }
 
     /// <summary>
-    /// Up to a page of airings the viewer may see. Filtered page by page rather than after one capped
-    /// read: cutting at the page size first and filtering second showed a member fewer rows than there
+    /// Up to <paramref name="limit"/> airings the viewer may see. Filtered page by page rather than after one
+    /// capped read: cutting at the page size first and filtering second showed a member fewer rows than there
     /// were, with nothing to say so — the client only warns when the page comes back full.
     /// </summary>
     private async Task<List<MonitoredTargetSummary>> VisibleAiringAsync(
-        Viewer viewer, DateOnly from, DateOnly to, CancellationToken cancellationToken)
+        Viewer viewer, DateOnly from, DateOnly to, int limit, CancellationToken cancellationToken)
     {
-        const int pageSize = MonitoringPaging.MaxPageSize;
-        var result = new List<MonitoredTargetSummary>();
-        for (var page = 0; page < MaxPagesPerRead && result.Count < pageSize; page++)
+        if (viewer.IsAdministrator)
         {
-            var raw = await query.ListAiringAsync(from, to, pageSize, page * pageSize, cancellationToken);
-            if (viewer.IsAdministrator)
-            {
-                return [.. raw];
-            }
+            return [.. await query.ListAiringAsync(from, to, limit, 0, cancellationToken)];
+        }
+
+        var result = new List<MonitoredTargetSummary>();
+        var pageSize = limit <= FirstPageOfAFew ? FirstPageOfAFew : MonitoringPaging.MaxPageSize;
+        var offset = 0;
+        var pages = pageSize == MonitoringPaging.MaxPageSize ? MaxPagesPerRead : MaxPagesPerRead + 1;
+        for (var page = 0; page < pages && result.Count < limit; page++)
+        {
+            var raw = await query.ListAiringAsync(from, to, pageSize, offset, cancellationToken);
 
             if (raw.Count > 0)
             {
@@ -71,30 +87,33 @@ public sealed class CalendarReader(IMonitoringQuery query, IContentAccess access
             {
                 break;
             }
+
+            offset += pageSize;
+            pageSize = MonitoringPaging.MaxPageSize;
         }
 
-        return result.Count > pageSize ? result[..pageSize] : result;
+        return result.Count > limit ? result[..limit] : result;
     }
 
-    /// <summary>Every title on the page in one read of Catalog, not one per work.</summary>
-    private async Task<Dictionary<Guid, string>> TitlesAsync(
+    /// <summary>Every work on the page in one read of Catalog, not one per work.</summary>
+    private async Task<Dictionary<Guid, WorkCard>> WorksAsync(
         IReadOnlyList<MonitoredTargetSummary> airing,
         CancellationToken cancellationToken)
     {
         var ids = airing.Select(t => t.WorkId.Value).Distinct().ToList();
-        var works = await catalog.GetByIdsAsync(ids, cancellationToken);
-        return works.ToDictionary(work => work.Id.Value, work => work.Title);
+        var works = await catalog.GetCardsAsync(ids, cancellationToken);
+        return works.ToDictionary(work => work.Id.Value);
     }
 
-    private static CalendarEntry ToEntry(MonitoredTargetSummary target, Dictionary<Guid, string> titles)
+    private static CalendarEntry ToEntry(MonitoredTargetSummary target, Dictionary<Guid, WorkCard> works)
     {
         var published = target.PublishedAirDate
             ?? (target.AirDate is { } airsAt ? DateOnly.FromDateTime(airsAt.UtcDateTime) : DateOnly.MinValue);
-        titles.TryGetValue(target.WorkId.Value, out var title);
+        works.TryGetValue(target.WorkId.Value, out var work);
         return new CalendarEntry(
             target.Id.Value,
             target.WorkId.Value,
-            string.IsNullOrWhiteSpace(title) ? target.Title ?? "Untitled" : title,
+            string.IsNullOrWhiteSpace(work?.Title) ? target.Title ?? "Untitled" : work.Title,
             target.Kind,
             target.SeasonNumber,
             target.EpisodeNumber,
@@ -102,6 +121,7 @@ public sealed class CalendarReader(IMonitoringQuery query, IContentAccess access
             published,
             target.AirDate,
             target.Monitored,
-            target.IsMissing);
+            target.IsMissing,
+            work?.PosterSmallUrl);
     }
 }

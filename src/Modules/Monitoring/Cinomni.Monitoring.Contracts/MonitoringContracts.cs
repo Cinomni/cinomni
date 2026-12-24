@@ -77,6 +77,9 @@ public static class MonitoringPaging
     /// <summary>Hard ceiling: a caller asking for more gets this. A series has thousands of targets.</summary>
     public const int MaxPageSize = 500;
 
+    /// <summary>The most targets one read by id answers.</summary>
+    public const int MaxIds = 100;
+
     /// <summary>Clamps a requested page size into <c>[1, <see cref="MaxPageSize"/>]</c>.</summary>
     public static int Clamp(int limit) => limit switch
     {

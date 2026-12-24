@@ -90,6 +90,30 @@ public sealed class MonitoringBrowseTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_target_asked_for_by_id_is_left_out_when_its_title_is_hidden_like_one_that_does_not_exist()
+    {
+        var openWorkId = await _driver.AddMovieAsync("Heat");
+        await _driver.AddMovieAsync("Not asked for");
+        var shelf = await _driver.CreateRestrictedCollectionAsync("Grown-ups");
+        var restrictedWorkId = await _driver.AddMovieAsync("Alien", collection: shelf);
+        await _driver.DrainAsync();
+        var all = await ListAsync(Administrator);
+        var ids = new[]
+        {
+            all.Single(t => t.WorkId == restrictedWorkId).Id.Value,
+            Guid.NewGuid(),
+            all.Single(t => t.WorkId == openWorkId).Id.Value,
+        };
+
+        Assert.Equal([openWorkId], (await ByIdsAsync(Member, ids)).Select(t => t.WorkId));
+        Assert.Equal([openWorkId, restrictedWorkId], (await ByIdsAsync(Administrator, ids)).Select(t => t.WorkId));
+        Assert.Empty(await ByIdsAsync(Member, []));
+
+        await _driver.GrantCollectionAsync(shelf, Member.UserId, Administrator.UserId);
+        Assert.Equal(2, (await ByIdsAsync(Member, ids)).Count);
+    }
+
+    [Fact]
     public async Task Paging_stays_honest_when_a_restricted_title_sits_in_the_middle_of_the_page()
     {
         // Three open movies, a restricted one in the middle of creation order, then three more open
@@ -127,6 +151,12 @@ public sealed class MonitoringBrowseTests : IAsyncLifetime
     {
         await using var scope = _host.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<MonitoringBrowse>().ListAsync(viewer, limit, offset);
+    }
+
+    private async Task<IReadOnlyList<MonitoredTargetSummary>> ByIdsAsync(Viewer viewer, IReadOnlyCollection<Guid> ids)
+    {
+        await using var scope = _host.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<MonitoringBrowse>().GetByIdsAsync(viewer, ids);
     }
 
     private async Task<IReadOnlyList<MonitoredTargetSummary>> ListMissingAsync(

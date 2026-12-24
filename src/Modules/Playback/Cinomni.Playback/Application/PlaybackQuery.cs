@@ -260,7 +260,7 @@ public sealed class PlaybackQuery(
             return [];
         }
 
-        var works = (await catalog.GetByIdsAsync(workIds, cancellationToken)).ToDictionary(w => w.Id.Value);
+        var works = (await catalog.GetCardsAsync(workIds, cancellationToken)).ToDictionary(w => w.Id.Value);
         var latest = rows.GroupBy(r => r.WorkId!.Value).ToDictionary(g => g.Key, g => g.First());
         var items = new List<ContinueWatchingView>();
 
@@ -281,20 +281,24 @@ public sealed class PlaybackQuery(
             else if (latest[id] is { Resumable: true } film)
             {
                 items.Add(new ContinueWatchingView(
-                    id, film.AssetId, film.UnitId ?? id, null, null, null, film.PositionTicks, film.DurationTicks, false, film.UpdatedAt));
+                    id, film.AssetId, film.UnitId ?? id, null, null, null, film.PositionTicks, film.DurationTicks, false, film.UpdatedAt,
+                    ToTile(work)));
             }
         }
 
         if (seriesIds.Count > 0)
         {
-            items.AddRange(await ContinueSeriesAsync(viewer.UserId, seriesIds, cancellationToken));
+            items.AddRange(await ContinueSeriesAsync(viewer.UserId, seriesIds, works, cancellationToken));
         }
 
         return items.OrderByDescending(i => i.UpdatedAt).ToList();
     }
 
+    private static ContinueWatchingWork ToTile(WorkCard work) =>
+        new(work.Kind.ToString(), work.Title, work.PosterSmallUrl, work.BackdropSmallUrl);
+
     private async Task<List<ContinueWatchingView>> ContinueSeriesAsync(
-        Guid userId, IReadOnlyList<Guid> seriesIds, CancellationToken cancellationToken)
+        Guid userId, IReadOnlyList<Guid> seriesIds, Dictionary<Guid, WorkCard> works, CancellationToken cancellationToken)
     {
         var orderedBySeries = new Dictionary<Guid, IReadOnlyList<EpisodeSummary>>();
         var specialsBySeries = new Dictionary<Guid, IReadOnlyList<EpisodeSummary>>();
@@ -337,7 +341,8 @@ public sealed class PlaybackQuery(
             progress.TryGetValue(choice.AssetId, out var row);
             items.Add(new ContinueWatchingView(
                 id, choice.AssetId, choice.Episode.Id.Value, choice.Episode.SeasonNumber, choice.Episode.Number,
-                choice.Episode.Title, choice.ResumePositionTicks, row?.DurationTicks ?? 0, choice.IsNextUp, lastAt));
+                choice.Episode.Title, choice.ResumePositionTicks, row?.DurationTicks ?? 0, choice.IsNextUp, lastAt,
+                ToTile(works[id])));
         }
 
         return items;
