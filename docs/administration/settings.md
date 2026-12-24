@@ -127,6 +127,12 @@ The same page has the **Transcoding hardware** panel; see
 | Free space floor (bytes) | 5 GiB (5368709120) | Below this much free space a volume is reported low, and what writes to it waits. See [Storage and cleanup](storage-and-cleanup.md). |
 | Recycle folder retention (days) | 0 | Files set aside when a better copy replaces them are removed after this many days. 0 keeps them until an administrator empties the folder. |
 
+## Updates
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Check for new releases | Off | Off: Cinomni asks nobody. **Stable**, **Beta** or **Alpha**: once a day it asks GitHub which releases of Cinomni exist and shows the newest of that channel in **System → New releases**. It never installs anything. See [Hearing about new releases](upgrading.md#hearing-about-new-releases). |
+
 ## Operations
 
 Retention of internal records: the outbox of processed events, completed and failed commands, the

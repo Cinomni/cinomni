@@ -798,8 +798,10 @@ older image. The order matters (stop, re-pin the tag, pull, check, restore with 
 is written out in [Going back](docs/administration/upgrading.md#going-back). A backup taken after the
 upgrade cannot be restored by the older version: `backup check` refuses it.
 
-Console → System → Build repeats these steps, short. Cinomni does not check for or install updates by
-itself. Check the backup you just took (System → Backups → Check this set) before pulling.
+Console → System → Build repeats these steps, short. Cinomni never installs an update by itself, and it
+looks for new releases only if an administrator turns that on; see
+[Hearing about new releases](docs/administration/upgrading.md#hearing-about-new-releases). Check the
+backup you just took (System → Backups → Check this set) before pulling.
 
 ### Storage, free space and cleanup
 

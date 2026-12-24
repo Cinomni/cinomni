@@ -39,7 +39,43 @@ after a large upgrade; the health check allows for it.
 
 **Console → System → Build**, and the footer of every page, show the version, commit and build date.
 
-Cinomni does not update itself and does not check for new releases: you decide when.
+## Hearing about new releases
+
+Cinomni never updates itself: you decide when, and you do it with the steps above. It can tell you that
+there is something to upgrade to, if you ask it to. **The check is off by default, and while it is off
+Cinomni asks nobody.** An administrator turns it on by choosing a channel in
+**Console → Settings → Updates → Check for new releases**:
+
+| Channel | Which releases it counts |
+|---|---|
+| Off (default) | None. No request is made. |
+| Stable | Finished releases only (`1.2.0`). |
+| Beta | Stable, plus `beta` and `rc` prereleases (`1.2.0-beta.1`, `1.2.0-rc.1`). |
+| Alpha | Every published release, prereleases of any kind included. |
+
+While Cinomni is in alpha there may be nothing in Stable or Beta, and the console says so.
+
+**Console → System → New releases** then shows the version you run, the newest one in the channel, when the
+last check worked, why the last one did not if it failed, and a link to the release notes. Versions are
+compared by [Semantic Versioning](https://semver.org/) precedence: `alpha.10` is newer than `alpha.9`, and
+`0.1.0` is newer than `0.1.0-rc.1`. A build of your own that is ahead of the channel is told so, not told to
+upgrade.
+
+What the check does, and does not do:
+
+- It asks `https://api.github.com/repos/Cinomni/cinomni/releases`, and nothing else, once a day; the
+  first time, within a quarter of an hour of turning it on. The address is part of the program and cannot be
+  changed by a setting. **Check now** asks at once, at most every five minutes.
+- It sends nothing about your installation: not the version you run, no identifier. GitHub sees the address
+  the request came from, as any site does.
+- After a failure it waits an hour before trying again, and twice as long each time up to a day. When GitHub
+  asks for a longer wait, it respects that too, for a day at most.
+- The last answer is kept in the database, so it is still there after a restart or without a connection.
+  Nothing in Cinomni waits for the check or needs it.
+- It never downloads or installs anything and has no access to Docker.
+
+To fix the choice for the installation, set `Updates__Channel` to `off`, `stable`, `beta` or `alpha` in the
+environment of the `cinomni` container; the console then shows it and cannot change it.
 
 ## Going back
 

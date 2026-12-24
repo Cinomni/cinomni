@@ -70,9 +70,14 @@ Yes: with a content ceiling (an age rating limit) and with restricted collection
 ### Is my data sent anywhere?
 
 Cinomni contacts only what you configure: metadata and subtitle providers, your indexers, notification
-channels, and the torrent swarm. Telemetry is off unless you point `CINOMNI_OTLP_ENDPOINT` at your
-own collector, and even then paths, titles, addresses and keys are never exported.
+channels, and the torrent swarm; every destination is listed in
+[What Cinomni connects to](administration/networking.md#what-cinomni-connects-to). The
+[check for new releases](administration/upgrading.md#hearing-about-new-releases) is off until an
+administrator turns it on, and sends nothing about the installation when it is. Telemetry is off unless you
+point `CINOMNI_OTLP_ENDPOINT` at your own collector, and even then paths, titles, addresses and keys are
+never exported.
 
 ### How do I know which version I am running?
 
-**Console → System → Build**, or the footer of any page.
+**Console → System → Build**, or the footer of any page. To be told when there is a newer one, see
+[Hearing about new releases](administration/upgrading.md#hearing-about-new-releases).

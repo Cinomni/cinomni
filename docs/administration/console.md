@@ -10,7 +10,7 @@ says *Page not found*, repeats the address and offers links to go on.
 
 | Page | What it is for |
 |---|---|
-| **System** | Where you land. The *setup checklist* while something is left; *Readiness* with a line of cause and next action for anything not healthy; *Storage*; *Backups*; *Pending work*; the *Build* with the steps to upgrade by hand; *Torrent egress*; and *Diagnostics*. Start here when something looks wrong. |
+| **System** | Where you land. The *setup checklist* while something is left; *Readiness* with a line of cause and next action for anything not healthy; *Storage*; *Backups*; *Pending work*; the *Build* with the steps to upgrade by hand; *New releases*, which is off until you turn it on (see [Hearing about new releases](upgrading.md#hearing-about-new-releases)); *Torrent egress*; and *Diagnostics*. Start here when something looks wrong. |
 | **Operations** | The machinery behind automation: the *Backlog* of queued work, *Failed commands* (with **Retry**), *Scheduled jobs* and when they last ran, and the *Retention* policy that purges old records. |
 | **Activity** | The activity log: who changed accounts, settings, indexers, channels, access, backups and cleanups, newest first. See [Diagnostics](diagnostics.md#the-activity-log). |
 | **Settings** | Every setting that can be changed while Cinomni runs. See the [settings reference](settings.md). |

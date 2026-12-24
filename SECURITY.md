@@ -41,6 +41,14 @@ traversal**, **command/argument injection** into external processes, **XXE** in 
   `IndexerDefinitionParser` with strict selectors, and no `session` login block. An invalid manifest
   is rejected entirely and the previous snapshot is kept. Refresh outcomes carry fixed messages and
   status codes, never the response body; the fetch exception goes to the operator log only.
+- The check for new releases (`Cinomni.Host/Updates`) is **off by default and then makes no request at
+  all**. Turned on by an administrator, it makes one GET to a constant address, this project's releases on
+  `api.github.com`, on `SsrfSafeHttpHandler`: no redirect, proxy or cookie, 15 s for headers and body
+  together, 4 MiB counted while reading. It sends a generic `User-Agent` and nothing about the
+  installation. The answer is hostile input: a release counts only when its tag is exactly a semantic
+  version that agrees with its prerelease flag, and only the version and date are kept. The link the
+  console shows is written from that version, never taken from the answer, and the notes are not shown.
+  Never make the address configurable, and never let this path download or install anything.
 - FlareSolverr is a separate hostile-content boundary. In production it has only the internal
   `indexer-control` network and explicitly uses `indexer-egress` for each browser request. The guard
   rejects non-public IPv4 and IPv6 DNS answers and opens the outbound socket to the validated numeric
