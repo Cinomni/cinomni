@@ -12,16 +12,17 @@ import { RealtimeContext } from './context'
  */
 const INVALIDATED_BY: Record<string, readonly (readonly string[])[]> = {
   downloads: [['downloads']],
-  activity: [['intents']],
+  // What needs a person changes with a goal, a notice and an import, so the badge is re-read with them.
+  activity: [['intents'], ['attention']],
   // An import changes the library, the assets under a work (a movie's and every series' subtree, which
   // holds its seasons, episodes and files), whether a target is still missing, the calendar's "have it"
   // marks, the operator's import list, and the subtitles an import brought along. Each entry must be the
   // first element of a key some query really uses — a prefix nothing starts with invalidates nothing,
   // silently.
   library: [
-    ['works'], ['work'], ['assets'], ['asset'], ['target'], ['series'], ['monitoring'], ['imports'], ['subtitles'],
+    ['works'], ['work'], ['assets'], ['asset'], ['target'], ['series'], ['monitoring'], ['imports'], ['subtitles'], ['attention'],
   ],
-  notifications: [['notifications']],
+  notifications: [['notifications'], ['attention']],
   requests: [['requests']],
 }
 

@@ -10,7 +10,7 @@ vi.mock('@/api/endpoints', () => ({
   healthApi: { ready: vi.fn() },
   downloadsApi: { tunnel: vi.fn() },
   systemApi: { info: vi.fn() },
-  operationsApi: { queue: vi.fn() },
+  operationsApi: { queue: vi.fn(), attention: vi.fn() },
   administrationApi: {
     setup: vi.fn(),
     storage: vi.fn(),
@@ -47,6 +47,7 @@ beforeEach(() => {
   vi.mocked(healthApi.ready).mockResolvedValue({ status: 'Healthy', checks: [] })
   vi.mocked(downloadsApi.tunnel).mockResolvedValue(aTunnel())
   vi.mocked(systemApi.info).mockResolvedValue(aBuild())
+  vi.mocked(operationsApi.attention).mockResolvedValue({ generatedAt: '2026-07-30T10:00:00Z', count: 0, counts: {}, items: [] })
   vi.mocked(operationsApi.queue).mockResolvedValue({ outboxPending: 0, oldestOutboxAgeSeconds: 0, commandsByState: {} })
   vi.mocked(administrationApi.setup).mockResolvedValue({ playbackOnly: false, playbackOnlyByConfiguration: false, complete: true, steps: [] })
   vi.mocked(administrationApi.storage).mockResolvedValue({

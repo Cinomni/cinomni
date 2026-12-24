@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { operationsApi } from '@/api/endpoints'
 import type { CommandState, FailedCommand, QueueSnapshot, RetentionWindows, ScheduledJob } from '@/api/types'
 import { errorMessage } from '@/lib/api'
@@ -8,6 +8,7 @@ import { formatDateTime, formatRelative } from '@/lib/format'
 import { useFallbackRefetchInterval } from '@/realtime/useRealtimeStatus'
 import { Alert } from '@/ui/Alert'
 import { Badge, type Tone } from '@/ui/Badge'
+import { Button } from '@/ui/Button'
 import { Card } from '@/ui/Card'
 import { DataTable, type Column } from '@/ui/DataTable'
 import { EmptyState } from '@/ui/EmptyState'
@@ -193,7 +194,46 @@ const FAILED_COMMAND_COLUMNS: Column<FailedCommand>[] = [
       <p className="max-w-md whitespace-pre-wrap break-words text-fg">{row.error ?? 'No error recorded.'}</p>
     ),
   },
+  {
+    key: 'retry',
+    header: 'Retry',
+    srOnlyHeader: true,
+    render: (row) => <RetryCommandButton command={row} />,
+  },
 ]
+
+/**
+ * Gives a command that ran out of attempts a fresh set, once whatever made it fail has been put right.
+ * The server audits it and refuses (409) a command that is no longer failed, which is said as it is.
+ */
+function RetryCommandButton({ command }: { command: FailedCommand }) {
+  const queryClient = useQueryClient()
+  const retry = useMutation({
+    mutationFn: () => operationsApi.retryCommand(command.id),
+    onSettled: () => {
+      for (const key of [['operations'], ['attention']]) void queryClient.invalidateQueries({ queryKey: key })
+    },
+  })
+  return (
+    <div className="space-y-1">
+      <Button
+        size="sm"
+        variant="subtle"
+        loading={retry.isPending}
+        disabled={retry.isSuccess}
+        aria-label={`${retry.isSuccess ? 'Queued' : 'Retry'} ${command.commandType}`}
+        onClick={() => retry.mutate()}
+      >
+        {retry.isSuccess ? 'Queued' : 'Retry'}
+      </Button>
+      {retry.isError && (
+        <p role="alert" className="max-w-48 whitespace-normal text-meta text-danger">
+          {errorMessage(retry.error, 'It could not be retried.')}
+        </p>
+      )}
+    </div>
+  )
+}
 
 function FailedCommandsSection() {
   const [limit, setLimit] = useState<FailedCommandLimit>(FAILED_COMMAND_LIMIT_STEPS[0])
@@ -226,7 +266,7 @@ function FailedCommandsSection() {
       ) : failedCommands.data.length === 0 ? (
         <EmptyState
           title="No failed commands"
-          description="Nothing on the queue has exhausted its retry attempts."
+          description="Nothing on the queue has exhausted its retry attempts. A command that does is listed here and in the System page's attention list, and can be retried once its cause is put right."
         />
       ) : (
         <>

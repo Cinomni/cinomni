@@ -5,6 +5,7 @@ import { requestsApi } from '@/api/endpoints'
 import { useAuth } from '@/auth/useAuth'
 import { cn } from '@/lib/cn'
 import { BuildFooter } from '@/components/BuildFooter'
+import { useAttention } from '@/features/console/useAttention'
 import { NotificationBell } from '@/features/notifications/NotificationBell'
 import { SearchOverlay } from '@/features/search/SearchOverlay'
 import { useFallbackRefetchInterval } from '@/realtime/useRealtimeStatus'
@@ -110,8 +111,17 @@ export function AppLayout() {
   })
   const pendingCount = isAdmin ? (pending?.count ?? 0) : 0
 
+  // What needs a person (a goal that gave up, an import to decide, a stuck download...). A read that
+  // fails shows no badge rather than a wrong one: the System page says why it could not be read.
+  const attention = useAttention(isAdmin)
+  const attentionCount = isAdmin ? (attention.data?.count ?? 0) : 0
+
   const accessibleLabel = (entry: NavEntry) =>
-    entry.to === '/requests' && pendingCount > 0 ? `${entry.label}, ${pendingCount} pending` : entry.label
+    entry.to === '/requests' && pendingCount > 0
+      ? `${entry.label}, ${pendingCount} pending`
+      : entry.to === '/console' && attentionCount > 0
+        ? `${entry.label}, ${attentionCount} ${attentionCount === 1 ? 'thing needs' : 'things need'} attention`
+        : entry.label
 
   const renderSidebarEntry = (entry: NavEntry) => (
     <li key={entry.to}>
@@ -121,6 +131,14 @@ export function AppLayout() {
         {entry.to === '/requests' && pendingCount > 0 && (
           <span aria-hidden="true" className="ml-auto text-meta tabular-nums text-accent">
             {pendingCount > 99 ? '99+' : pendingCount}
+          </span>
+        )}
+        {entry.to === '/console' && attentionCount > 0 && (
+          <span
+            aria-hidden="true"
+            className="ml-auto rounded-full bg-warning/15 px-1.5 text-meta tabular-nums text-warning"
+          >
+            {attentionCount > 99 ? '99+' : attentionCount}
           </span>
         )}
       </NavLink>
@@ -251,12 +269,21 @@ export function AppLayout() {
             <button
               type="button"
               onClick={() => setMoreOpen(true)}
-              aria-label={pendingCount > 0 ? `More, ${pendingCount} pending requests` : 'More'}
+              aria-label={
+                pendingCount > 0
+                  ? `More, ${pendingCount} pending requests`
+                  : attentionCount > 0
+                    ? `More, ${attentionCount} ${attentionCount === 1 ? 'thing needs' : 'things need'} attention`
+                    : 'More'
+              }
               className="relative flex h-16 w-full flex-col items-center justify-center gap-1 text-label normal-case tracking-normal text-faint"
             >
               <MoreIcon className="size-5" />
               More
               {pendingCount > 0 && <span aria-hidden="true" className="absolute right-1/3 top-3 size-2 rounded-full bg-accent" />}
+              {pendingCount === 0 && attentionCount > 0 && (
+                <span aria-hidden="true" className="absolute right-1/3 top-3 size-2 rounded-full bg-warning" />
+              )}
             </button>
           </li>
         </ul>
@@ -283,6 +310,11 @@ export function AppLayout() {
                 {entry.to === '/requests' && pendingCount > 0 && (
                   <span aria-hidden="true" className="ml-auto text-meta tabular-nums text-accent">
                     {pendingCount}
+                  </span>
+                )}
+                {entry.to === '/console' && attentionCount > 0 && (
+                  <span aria-hidden="true" className="ml-auto text-meta tabular-nums text-warning">
+                    {attentionCount}
                   </span>
                 )}
               </NavLink>

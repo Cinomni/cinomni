@@ -13,6 +13,7 @@ import { ErrorState } from '@/ui/ErrorState'
 import { LoadingBlock } from '@/ui/LoadingBlock'
 import { Fold } from './Fold'
 import { CHECK_ADVICE, checkLabel } from './adminText'
+import { AttentionPanel } from './AttentionPanel'
 import { BackupCard } from './BackupCard'
 import { DiagnosticsCard } from './DiagnosticsCard'
 import { PendingWorkCard } from './PendingWorkCard'
@@ -207,6 +208,8 @@ export function SystemPage() {
   return (
     <div className="space-y-4">
       <SetupChecklistCard />
+
+      <AttentionPanel />
 
       <Card as="section" className="space-y-3">
         <div className="flex items-center justify-between gap-3">
