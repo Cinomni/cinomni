@@ -413,6 +413,37 @@ public sealed class ReleaseCheckHttpTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_old_answer_is_not_taken_for_being_up_to_date()
+    {
+        _github.AnswerWith(() => ScriptedGitHub.Releases(ScriptedGitHub.Release("0.1.0-alpha.5")));
+        await ChooseAsync("alpha");
+        Assert.Equal("UpToDate", (await CheckAsync()).Status.GetProperty("state").GetString());
+
+        // Off for months, or a backup from then was restored: nobody has been asked since.
+        await ChooseAsync("off", version: 1);
+        _clock.Advance(TimeSpan.FromDays(90));
+        await ChooseAsync("alpha", version: 2);
+
+        var status = await StatusAsync();
+        Assert.Equal("AnswerIsOld", status.GetProperty("state").GetString());
+        Assert.Equal("0.1.0-alpha.5", NewestOf(status));
+        await RunScheduledJobAsync();
+        Assert.Equal("UpToDate", (await StatusAsync()).GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task A_newer_release_is_still_newer_when_the_answer_is_old()
+    {
+        _github.AnswerWith(() => ScriptedGitHub.Releases(ScriptedGitHub.Release("0.1.0-alpha.6")));
+        await ChooseAsync("alpha");
+        await CheckAsync();
+
+        _clock.Advance(TimeSpan.FromDays(90));
+
+        Assert.Equal("UpdateAvailable", (await StatusAsync()).GetProperty("state").GetString());
+    }
+
+    [Fact]
     public async Task A_clock_that_was_far_ahead_does_not_block_the_check_for_ever()
     {
         await ChooseAsync("alpha");

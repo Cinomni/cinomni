@@ -99,6 +99,7 @@ describe('ReleaseCheckCard', () => {
     ['UpToDate', 'Up to date', /runs the newest release of its channel/],
     ['InstalledIsNewer', 'Ahead of this channel', /newer than anything in this channel/],
     ['InstalledIsUnknown', 'Cannot compare', /does not say which version it is/],
+    ['AnswerIsOld', 'Not checked lately', /too long ago to say/],
   ] as const)('ReleaseCheckCard_explains_%s_and_shows_no_upgrade_steps', async (state, badge, text) => {
     show(aStatus({ state }))
 

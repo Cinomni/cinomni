@@ -26,6 +26,7 @@ const BADGE: Record<ReleaseCheckState, { tone: Tone; label: string }> = {
   UpdateAvailable: { tone: 'info', label: 'New release' },
   InstalledIsNewer: { tone: 'neutral', label: 'Ahead of this channel' },
   InstalledIsUnknown: { tone: 'neutral', label: 'Cannot compare' },
+  AnswerIsOld: { tone: 'neutral', label: 'Not checked lately' },
 }
 
 const CHANNEL_TEXT: Record<ReleaseCheckStatus['channel'], string> = {
@@ -44,6 +45,8 @@ const STATE_TEXT: Record<Exclude<ReleaseCheckState, 'Off'>, string> = {
   InstalledIsNewer:
     'What runs here is newer than anything in this channel: a build from source, or a prerelease while the channel offers only calmer ones. There is nothing to do.',
   InstalledIsUnknown: 'This build does not say which version it is, so it cannot be compared with the newest release.',
+  AnswerIsOld:
+    'The last check that worked was too long ago to say whether there is a newer release. It is tried again by itself, or press Check now.',
 }
 
 const FIRST_CHECK = 'Nobody has been asked yet. The first check runs by itself within a quarter of an hour, or press Check now.'

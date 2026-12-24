@@ -26,6 +26,9 @@ internal enum UpdateState
 
     /// <summary>This build does not carry a version that can be compared.</summary>
     InstalledIsUnknown,
+
+    /// <summary>Nothing newer is known, and that was learned too long ago to say that there is nothing.</summary>
+    AnswerIsOld,
 }
 
 /// <summary>What the console shows about new releases.</summary>
@@ -74,6 +77,9 @@ internal sealed class ReleaseCheck(
     /// <summary>How often it is checked by itself.</summary>
     public static readonly TimeSpan Cadence = TimeSpan.FromDays(1);
 
+    /// <summary>How long an answer stands for "there is nothing newer": a missed check or two, and no more.</summary>
+    public static readonly TimeSpan GoodFor = 3 * Cadence;
+
     /// <summary>The wait after a first failure. It doubles with each one that follows, up to <see cref="Cadence"/>.</summary>
     public static readonly TimeSpan FirstRetry = TimeSpan.FromHours(1);
 
@@ -112,7 +118,7 @@ internal sealed class ReleaseCheck(
 
         return new UpdateStatus(
             channel,
-            StateOf(channel, releases is not null, newest),
+            Dated(StateOf(channel, releases is not null, newest), record?.LastSuccessAt),
             build.InformationalVersion,
             newest,
             record?.LastAttemptAt,
@@ -128,6 +134,16 @@ internal sealed class ReleaseCheck(
         var wait = (await ReadAsync(cancellationToken))?.NotBefore - clock.GetUtcNow();
         return wait > TimeSpan.Zero ? wait.Value : TimeSpan.Zero;
     }
+
+    /// <summary>
+    /// An old answer can still say that there is something newer. It cannot say that there is not: the check may have
+    /// been off for months, or a backup from then restored.
+    /// </summary>
+    private UpdateState Dated(UpdateState state, DateTimeOffset? learnedAt) =>
+        state is UpdateState.UpToDate or UpdateState.NothingInChannel or UpdateState.InstalledIsNewer
+        && clock.GetUtcNow() - learnedAt > GoodFor
+            ? UpdateState.AnswerIsOld
+            : state;
 
     private UpdateState StateOf(ReleaseChannel channel, bool isKnown, PublishedRelease? newest)
     {

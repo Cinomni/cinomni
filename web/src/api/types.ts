@@ -2056,6 +2056,7 @@ export type ReleaseCheckState =
   | 'UpdateAvailable'
   | 'InstalledIsNewer'
   | 'InstalledIsUnknown'
+  | 'AnswerIsOld'
 export interface ReleaseCheckFailure {
   /** A code the console has words for, never shown raw. */
   reason: string
