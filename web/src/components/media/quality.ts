@@ -53,7 +53,8 @@ function languageName(code: string | null): string | null {
   // "und" is a file that does not say, and the runtime calls it "root".
   if (!code || code === 'und') return null
   try {
-    return new Intl.DisplayNames(undefined, { type: 'language' }).of(code) ?? code
+    // In the language of the interface, like the player's own menus, and not in the browser's.
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code
   } catch {
     // Not a BCP 47 tag the runtime knows (three-letter ISO 639-2 codes often are not): show it as-is.
     return code
