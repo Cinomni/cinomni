@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import { operationsApi, playbackApi } from '@/api/endpoints'
 import type { HardwareReport, OperationsSetting } from '@/api/types'
 import { ApiError } from '@/lib/api'
-import { renderWithProviders } from '@/test/render'
+import { renderWithProviders, testQueryClient } from '@/test/render'
 import { SettingsPage } from './SettingsPage'
 
 vi.mock('@/api/endpoints', () => ({
@@ -502,5 +504,28 @@ describe('SettingsPage', () => {
     expect(input).toBeDisabled()
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
     expect(screen.getByText('Fixed by the environment or command line; not editable here.')).toBeInTheDocument()
+  })
+
+  it('SettingsPage_brings_the_section_a_link_named_into_view_once_it_is_there', async () => {
+    // Arrange — another page links to one section. It does not exist until the settings have loaded, so
+    // the browser finds nothing to scroll to by itself. jsdom has no layout, hence the stand-in.
+    const scrolled: string[] = []
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.id)
+    }
+    vi.mocked(operationsApi.settings).mockResolvedValue(ELEVEN_SETTINGS)
+
+    // Act
+    render(
+      <QueryClientProvider client={testQueryClient()}>
+        <MemoryRouter initialEntries={['/console/settings#settings-operations']}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    // Assert
+    await screen.findByLabelText('Backups to keep')
+    expect(scrolled).toEqual(['settings-operations'])
   })
 })

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useLocation } from 'react-router'
 import { operationsApi } from '@/api/endpoints'
 import type { OperationsSetting, SettingSource } from '@/api/types'
 import { ApiError, errorMessage } from '@/lib/api'
@@ -320,6 +321,7 @@ export function SettingsPage() {
     queryKey: SETTINGS_QUERY_KEY,
     queryFn: operationsApi.settings,
   })
+  useLinkedSection(data !== undefined)
 
   return (
     <section className="space-y-4">
@@ -365,6 +367,17 @@ export function SettingsPage() {
       )}
     </section>
   )
+}
+
+/**
+ * Brings the section named in the address into view. Other pages link to one, and the browser has
+ * nothing to scroll to on arrival: the sections only exist once the settings have loaded.
+ */
+function useLinkedSection(isLoaded: boolean) {
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (isLoaded && hash) document.getElementById(hash.slice(1))?.scrollIntoView()
+  }, [isLoaded, hash])
 }
 
 function sectionAnchor(section: SettingsSection): string {
