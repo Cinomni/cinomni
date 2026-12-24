@@ -16,6 +16,7 @@ vi.mock('@/api/endpoints', () => ({
     disableTwoFactor: vi.fn(),
     changePassword: vi.fn(),
   },
+  playbackApi: { settings: vi.fn(), saveSettings: vi.fn() },
 }))
 
 function signedIn(twoFactorEnabled: boolean, refreshUser = vi.fn()) {

@@ -7,6 +7,7 @@ import { ErrorState } from './ui/ErrorState'
 import { ApertureMark } from './ui/Brand'
 import { AuthPage } from './features/auth/AuthPage'
 import { AccountPage } from './features/account/AccountPage'
+import { HistoryPage } from './features/history/HistoryPage'
 import { CalendarPage } from './features/calendar/CalendarPage'
 import { HomePage } from './features/home/HomePage'
 import { LibraryPage } from './features/library/LibraryPage'
@@ -87,6 +88,7 @@ export function App() {
             <Route path="/add/series" element={<AddSeriesPage />} />
             <Route path="/requests" element={<RequestsPage />} />
             <Route path="/account" element={<AccountPage />} />
+            <Route path="/history" element={<HistoryPage />} />
             {/* Transfers live under the titles they serve now; an old bookmark lands there. */}
             {isAdmin && <Route path="/downloads" element={<Navigate to="/activity" replace />} />}
             {isAdmin && <Route path="/activity" element={<ActivityPage />} />}

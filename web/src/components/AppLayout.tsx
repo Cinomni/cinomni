@@ -12,6 +12,7 @@ import { Brand } from '@/ui/Brand'
 import {
   ActivityIcon,
   CalendarIcon,
+  ClockIcon,
   FilmIcon,
   HomeIcon,
   InboxIcon,
@@ -32,6 +33,7 @@ interface NavEntry {
 }
 
 const REQUESTS: NavEntry = { to: '/requests', label: 'Requests', icon: InboxIcon }
+const HISTORY: NavEntry = { to: '/history', label: 'Watch history', icon: ClockIcon }
 const ACCOUNT: NavEntry = { to: '/account', label: 'Your account', icon: UserIcon }
 
 /** Watching: what every account is here for. */
@@ -41,6 +43,7 @@ const WATCH: readonly NavEntry[] = [
   { to: '/series', label: 'Series', icon: TvIcon },
   { to: '/calendar', label: 'Upcoming', icon: CalendarIcon },
   REQUESTS,
+  HISTORY,
 ]
 
 /**
@@ -53,7 +56,7 @@ const MANAGE: readonly NavEntry[] = [
 ]
 
 /** What the phone's bottom bar carries; everything else is one tap away under "More". */
-const MOBILE_TABS: readonly NavEntry[] = WATCH.filter((entry) => entry !== REQUESTS)
+const MOBILE_TABS: readonly NavEntry[] = WATCH.filter((entry) => entry !== REQUESTS && entry !== HISTORY)
 
 /** Target of the skip link; `<main>` takes it so the jump lands on the content landmark itself. */
 const MAIN_CONTENT_ID = 'main-content'
@@ -261,7 +264,7 @@ export function AppLayout() {
 
       <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title="More">
         <ul className="-mx-2 flex flex-col">
-          {[REQUESTS, ...(isAdmin ? MANAGE : []), ACCOUNT].map((entry) => (
+          {[REQUESTS, HISTORY, ...(isAdmin ? MANAGE : []), ACCOUNT].map((entry) => (
             <li key={entry.to}>
               <NavLink
                 to={entry.to}

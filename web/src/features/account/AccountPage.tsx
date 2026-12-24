@@ -1,8 +1,10 @@
 import { useAuth } from '@/auth/useAuth'
 import { PageHeader } from '@/components/PageHeader'
 import { Badge } from '@/ui/Badge'
+import { ButtonLink } from '@/ui/Button'
 import { Card } from '@/ui/Card'
 import { PasswordSection } from './PasswordSection'
+import { PlaybackSection } from './PlaybackSection'
 import { TwoFactorSection } from './TwoFactorSection'
 
 /**
@@ -86,6 +88,16 @@ export function AccountPage() {
         <Card as="section" className="space-y-2">
           <h2 className="font-medium text-fg">What you can watch</h2>
           <p className="text-sm text-muted">{ceilingSentence(user?.permissions)}</p>
+        </Card>
+
+        <PlaybackSection />
+
+        <Card as="section" className="space-y-2">
+          <h2 className="font-medium text-fg">Watch history</h2>
+          <p className="text-sm text-muted">What you have watched, most recent first. You can remove entries you do not want kept.</p>
+          <ButtonLink to="/history" variant="subtle">
+            Open watch history
+          </ButtonLink>
         </Card>
 
         <PasswordSection />

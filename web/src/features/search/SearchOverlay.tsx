@@ -45,6 +45,7 @@ const PAGES: readonly Page[] = [
   { label: 'Series', href: '/series' },
   { label: 'Upcoming', href: '/calendar' },
   { label: 'Requests', href: '/requests' },
+  { label: 'Watch history', href: '/history' },
   { label: 'Your account', href: '/account' },
   { label: 'Activity', href: '/activity', adminOnly: true },
   // Kept as a search alias: someone typing "downloads" is looking for the transfers, which Activity shows.
