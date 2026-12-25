@@ -149,6 +149,10 @@ On a new machine, put the set you restore into the new backup folder first. The 
 folder; with an empty one, its first backup is refused
 [until you confirm it](#when-the-backup-folder-is-not-the-one-it-knows).
 
+Put the media back before the first start as well, with their dates (`rsync -a`, `cp -a` or `tar`) and with the file
+`.cinomni-library`. Without them, imports wait until you
+[say that the folder is the library](import-and-storage.md#when-the-librarys-disk-is-not-there).
+
 Afterwards, sign everyone out if the backup is old, and re-import anything acquired after it was
 taken; the files are still on disk.
 

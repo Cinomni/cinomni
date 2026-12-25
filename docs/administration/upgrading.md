@@ -34,6 +34,9 @@ version once the database has been upgraded. Take the steps below every time.
    docker compose ps      # wait for "healthy"
    ```
 
+Keep the library's disk mounted during the first start: Cinomni marks the library folder then. If the disk is
+away, imports wait until it is back.
+
 The database is upgraded automatically before the application starts serving. This can take a while
 after a large upgrade; the health check allows for it.
 

@@ -30,6 +30,7 @@ bash .github/scripts/check-module-boundaries.sh
 bash .github/scripts/check-solution-completeness.sh
 bash tests/scripts/restore-guard-tests.sh
 bash tests/scripts/init-env-tests.sh
+bash tests/scripts/disposable-folder-tests.sh
 python3 tests/scripts/recovery_drill_tests.py
 ```
 

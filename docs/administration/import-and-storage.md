@@ -71,7 +71,7 @@ stays there until its title is upgraded again; you can delete it yourself.
 asks for a number of days, shows how many files and bytes that would remove and which, and removes them only
 when you confirm. It deletes inside `.recycle` and nowhere else, never follows a link out of it, and is
 recorded in the activity log. To have it done for you, set **Recycle folder retention (days)** under Settings →
-Storage; `0`, the default, keeps everything for ever. See [Storage and cleanup](storage-and-cleanup.md).
+Storage; `0`, the default, keeps everything for ever. The days count from when the file was moved there. See [Storage and cleanup](storage-and-cleanup.md).
 
 ## Symbolic links
 
@@ -110,12 +110,13 @@ recycle folder stays there. These files are never deleted, even if they are at a
 - a file you put there yourself, wrote over an imported one or moved back out of the recycle folder;
 - a file in a folder you [adopted](adopt-an-existing-library.md).
 
-There is one exception. A file of yours that was written over an imported one **before 0.1.0-alpha.6**, or while its
-import was interrupted, cannot be told from the imported one, and is deleted with it. If you did that, leave the file
-out in **Console → Library folders**, or move it to a folder of your own, before you remove the title.
+In doubt a file stays. Cinomni deletes one only if it is still what an import wrote down when it landed it: the same
+beginning, the same size and the same date. A file that was edited, or copied back without its date, does not count
+as that any more.
 
-Keeping one of these is not an error: the deletion counts as done, and the server's log names the file and the
-reason. If you renamed or moved an imported file by hand and no scan has passed since, Cinomni does not find it and
+Keeping one of these is not an error: the deletion counts as done, the [activity log](diagnostics.md#the-activity-log)
+says how many files stayed, and **Console → Library folders** lists each with the reason. Delete by hand those you do
+not want. If you renamed or moved an imported file by hand and no scan has passed since, Cinomni does not find it and
 it stays: choose **Scan now** before you remove the title, or delete it yourself.
 
 Cinomni looks at each file again at the moment it deletes it, so this also holds when the deletion had to wait.
@@ -126,6 +127,20 @@ listed as left out in **Console → Library folders**, and the title does not co
 An empty library folder looks the same as a disk that is not mounted, so nothing counts as deleted while it is
 empty.
 
+## When the library's disk is not there
+
+Cinomni puts a small file named `.cinomni-library` in the library folder and remembers what is in it. Leave it there.
+Before it writes, it looks for that file. When the folder does not have it, and does not have most of the files on
+record either, it is not taken for the library: that is how a mount point looks while its disk is away. Nothing is
+imported, moved, renamed or deleted until the disk is back, and then everything goes on by itself within ten minutes.
+This does not depend on having titles in the library, and a restart does not change it. A new installation takes the
+folder it finds at its first start; mount the disk before that, or confirm it afterwards.
+
+If the folder is the library from now on, because the disk was replaced or you start again somewhere else, make the
+folder if it is not there, open **Console → Library folders** and choose **Use the configured folder as the
+library**. Imports go there from then on. Titles whose files are not in it show as missing after the next scan; no file is deleted. The confirmation is in the
+activity log.
+
 ## Move the library
 
 `Import:LibraryRoot` (`Import__LibraryRoot` as an environment variable) says where the library is. The packaged
@@ -133,7 +148,11 @@ installation fixes it at `/data/library` and moves with `CINOMNI_DATA_DIR`, whic
 see. Where the path itself changes:
 
 1. Stop Cinomni.
-2. Move the whole folder, keeping what is inside it as it is.
+2. Move the whole folder, keeping what is inside it as it is, `.cinomni-library` included. If you have to copy it,
+   keep the dates: `cp -a` or `rsync -a`. A copy with other dates plays, but nothing shows any more that Cinomni put
+   the files there, so an upgrade or a removal leaves them for you to delete. When a new disk is mounted over the old
+   folder, leave nothing in that one, `.cinomni-library` least of all: with it, the folder still looks like the library
+   when the disk is away.
 3. Point `Import:LibraryRoot` at the new place and start.
 
 Cinomni scans the library after the start, unless you paused its scan; then choose **Scan now**. Each file it
@@ -150,8 +169,11 @@ they are yours, and otherwise the deletion ends under **Console → System → N
 Cinomni never writes to a folder you [adopted](adopt-an-existing-library.md). If the configured library is one,
 is inside one or holds one, also through a link, nothing is written to it: no import, no upgrade, no path repair,
 no emptying of the recycle folder and no deletion. The rest of Cinomni works, and what is in the library plays. The
-same folder of the server mounted into the container twice, under two names, is not recognised: keep the two apart
-in `.env`.
+same folder of the server mounted into the container twice, under two names, is recognised by `.cinomni-library` when
+you add it, up to two folders deep. Keep the two apart in `.env` all the same.
+
+The folders for downloads, converted video, prepared copies and backups may not be in an adopted folder either.
+If the configuration puts one there, nothing new is written to it, and **Needs attention** says which.
 
 **Console → System → Needs attention** and **Console → Library folders** name the folder in the way. Do one of
 these:
@@ -178,15 +200,16 @@ touching the disk; confirm to rename them.
 An import that cannot run now is not a failure. It waits, says for what, and is tried again after a minute,
 then after longer, up to once an hour. No restart is needed. It waits when:
 
-- the library or the downloads folder cannot be reached, or is empty when it should not be, which is how a
-  folder looks when its disk is not mounted;
+- the library or the downloads folder cannot be reached, or the downloads folder is empty when it should not be,
+  which is how a folder looks when its disk is not mounted;
+- the library folder [is not the one Cinomni has been using](#when-the-librarys-disk-is-not-there);
 - the library disk is below the free-space floor, or a copy would take it below;
 - ffprobe could not be run, or did not finish in time;
 - a file could not be linked or copied;
 - the configured library [overlaps an adopted folder](#a-library-that-overlaps-an-adopted-folder).
 
-After about a week of waiting it stops, tells its title why, and is left for you. Only the last of these is
-waited for without a limit.
+After about a week of waiting it stops, tells its title why, and is left for you. Only a library folder that is not
+recognised, or that overlaps an adopted one, is waited for without a limit.
 
 The title waits with it. Nothing already in the library is moved or deleted meanwhile.
 

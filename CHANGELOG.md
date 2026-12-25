@@ -23,20 +23,16 @@ and starts where you left it. Still an alpha: read *Versioning* for what that pr
 - It was tested with generated films. Nobody has yet sat through a real film, a real series and a real 4K HDR
   source with it.
 - In a browser it is tested in full with Chromium, on a computer and at the size of a phone. The same journeys were
-  run in the Linux build of WebKit, the engine behind Safari, and the playback ones in Firefox. In both, the first
-  picture of a resumed film can stand still for about a second. No physical phone, television or Safari has been
-  tried.
+  run in the Linux build of WebKit, the engine behind Safari, and the playback ones in Firefox. No physical phone,
+  television or Safari has been tried.
 - The upgrade from 0.1.0-alpha.5, and the way back, were rehearsed on isolated installations, not yet on one in use.
 - The results on real GPUs were measured on the previous image and have not been repeated on this one.
 - The VPN drill passed against a tunnel built for it on the same machine, not against a commercial provider.
 - Usenet downloads only an NZB that is already a video file. Nothing is repaired or unpacked.
 - In Safari and Firefox, picture-in-picture of a film played as it is, or repackaged, still shows the bars the file
   carries: neither lets a page put anything but the bare video in its window. A converted stream shows none.
-- A file of yours that was written over an imported one before this version cannot be told from the imported one. A
-  better version sends it to the recycle folder, and removing the title with its files deletes it. Leave it out in
-  Console → Library folders first, or move it to a folder of your own.
-- Changing the transfer, conversion, prepared copies or backup folder by hand to one inside a folder you adopted is
-  not refused. Keep them apart, as the packaged compose files do.
+- When nothing proves that Cinomni put a file in the library, it stays there as an extra copy for you to delete. That
+  includes an imported file that was copied or restored without its date.
 
 ### Upgrade notes
 
@@ -63,7 +59,15 @@ and starts where you left it. Still an alpha: read *Versioning* for what that pr
   at boot) is tried again within fifteen minutes.
 - **The recycle folder receives more.** A better version now sends the imported file it replaces there also when the
   two have different names. It keeps everything by default; if you have set *Recycle folder retention (days)*, those
-  files are deleted after that time too.
+  files are deleted after that time too, counted from the day they were moved there.
+- **The library folder is marked.** Cinomni puts a small file, `.cinomni-library`, in it on the first start, and writes
+  nothing to a folder that has neither the mark nor the files on record. Keep the library's disk mounted during that
+  start. After moving the library to a new, empty disk, confirm it in Console → Library folders.
+- **A file is deleted or set aside only if it still is what an import landed.** One that was edited, or copied back
+  without its date, stays. Copy a library with its dates (`cp -a`, `rsync -a`).
+- **A backup is refused when its folder holds none of the backups made before**, which is how it looks when its drive
+  is not mounted. If the folder was changed or emptied since the last backup, accept it on the backup card before you
+  rely on `backup create`, which has no option for it.
 - The first start compares what the catalogue says is available with what the library can play. An episode that an
   earlier version left without a file stops being shown as available.
 - An import that was waiting for an administrator after five restarts stays as it is. One that was still pending
@@ -97,7 +101,7 @@ and starts where you left it. Still an alpha: read *Versioning* for what that pr
 
 **The database**
 
-- Eighteen migrations run on the first start, before the application serves anything. They add tables and
+- Twenty-two migrations run on the first start, before the application serves anything. They add tables and
   columns and remove nothing. Two write to rows that were already there: a title you had finished gets the time of
   its last report as the time it was finished, and a download that is no longer transferring stops showing the last
   speed it had. After the start, resume points written before they recorded their title are stamped with it, so
@@ -400,6 +404,36 @@ and starts where you left it. Still an alpha: read *Versioning* for what that pr
 
 ### Fixed
 
+- **A file of yours is no longer taken for an imported one.** A file written over an imported one, or put in its place
+  while an import was interrupted, could be sent to the recycle folder by an upgrade, or deleted with its title. Each
+  import now writes down what it lands, and only that is ever set aside or deleted. What stays for lack of proof is
+  listed under Console → Library folders, and the activity log says so.
+- **Nothing is written to a library whose disk is not there**, also when no title is left in it. Imports wait, say so,
+  and land once when the disk is back. A folder that is the library from now on is confirmed in Console → Library
+  folders.
+- **A replaced file stays in the recycle folder for as long as you set.** One that was set aside by an import that had
+  waited for days counted as that old, and the next clean-up could take it.
+- **An upgrade that is cut short no longer leaves the title without a file.** If the server stopped after the older file
+  was set aside and the better one never landed, the older one stayed in the recycle folder. It is now put back.
+- A file you take out of the recycle folder is yours, also when it had been renamed before it was set aside.
+- **When two versions of a title finish within seconds of each other**, the one that landed last plays and the older one
+  goes to the recycle folder, whichever the library hears of first.
+- A film that had lost its file and was downloaded again plays after a restart that interrupted the import, instead of
+  saying *File missing* until the next scan.
+- The folders for downloads, converted video, prepared copies and backups are not written to while they are inside a
+  folder you adopted, and *Needs attention* says which. The same server folder mounted twice is recognised when you add
+  it as a library folder.
+- The start no longer creates a missing downloads folder while downloads are in progress in it: they wait for its disk.
+- **With your own qBittorrent, a torrent you added is never taken over or removed.** Cinomni takes only one that saves
+  into the folder it made for that download. Removing a title or a download no longer deletes by torrent hash alone:
+  if the torrent now saves elsewhere, or another download uses it, it stays and the history says why.
+- **A downloaded subtitle no longer overwrites one you keep beside a video.** A text subtitle under the usual name
+  (`Film (2020).en.srt`) now counts for its language: it plays, no provider is asked, and it is never changed. A
+  synchronized copy that somebody edited is not deleted either.
+- **Two installations that write to one backup folder no longer remove each other's backups.** The number to keep covers
+  the backups this installation made. Others stay, are listed, and are yours to delete.
+- **A backup is no longer written to the system disk when the backup drive is not mounted.** It is refused, shown on the
+  backup card and tried again.
 - Stopping the server while a browser is open no longer waits out the full shutdown timeout and then gets
   killed: the live-update stream of each open page now ends when the application is stopping.
 - **The torrent sidecar stops when it is asked to.** Every stop, restart and upgrade waited 30 seconds for it and
@@ -471,8 +505,11 @@ and starts where you left it. Still an alpha: read *Versioning* for what that pr
   out to be good enough is no longer searched for every week.
 - **A release is not downloaded again for being better than itself.** One whose name promises more than its picture
   has, such as a 1080p that is really 720p, looked better than the file it had left, and was downloaded and imported
-  again each time something better was looked for. A release that was already imported is now passed over while its
-  file is there, and the search says why. You can still choose it by hand.
+  again each time something better was looked for. A release that was imported before is now judged by the file it
+  left: it is passed over while that file is no better than the one there now, and the search says why. The same
+  release from another indexer is recognised by its exact name. You can still choose any release by hand.
+- **Only what landed counts as imported.** When a title arrived another way while its own release was waiting to be
+  imported, that release was recorded as imported. It now says that the title arrived another way.
 - **Adding a title that is already there changes nothing.** A search page left open went on offering **Add** for a
   title added since from elsewhere, and using it set what is monitored back to everything. It now says the title
   is in the library and links to it. Two people adding the same title at the same moment both get it, instead of

@@ -47,7 +47,7 @@ the recycle folder and nowhere else, and never follows a link out of it. The act
 [activity log](diagnostics.md#the-activity-log).
 
 To have it done for you, set **Recycle folder retention (days)** in Settings → Storage. `0`, the
-default, keeps everything until you empty it.
+default, keeps everything until you empty it. The days count from the moment a file was moved into the folder.
 
 ## Prepared copies
 
