@@ -82,6 +82,7 @@ public static class SubtitlesModule
         // Synchronization: the pass, the queue it drains and the administrator's re-sync and revert. The
         // worker that drives the queue and the FFmpeg speech source are adapters (AddSubtitleAdapters).
         services.AddScoped<SubtitleSyncAnalyzer>();
+        services.AddScoped<SyncedCopies>();
         services.AddScoped<SubtitleSyncProcessor>();
         services.AddScoped<SubtitleSyncCommands>();
 

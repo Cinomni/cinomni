@@ -156,12 +156,12 @@ public sealed class SubtitleSearch
     }
 
     /// <summary>
-    /// Requested/NotFound → Available with a subtitle nobody downloaded: the file was already beside the
-    /// video.
+    /// Requested/NotFound/Downloading → Available with a subtitle nobody downloaded: the file was already
+    /// beside the video, or somebody put it there while one was fetched.
     /// </summary>
     public void MarkStored(Guid subtitleAssetId, DateTimeOffset now)
     {
-        Require(SubtitleSearchState.Requested, SubtitleSearchState.NotFound);
+        Require(SubtitleSearchState.Requested, SubtitleSearchState.NotFound, SubtitleSearchState.Downloading);
         SubtitleAssetId = subtitleAssetId;
         Transition(SubtitleSearchState.Available, now);
     }

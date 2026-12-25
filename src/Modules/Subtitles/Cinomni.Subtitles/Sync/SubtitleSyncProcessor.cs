@@ -30,6 +30,7 @@ public sealed class SubtitleSyncProcessor(
     IUnitOfWork unitOfWork,
     SubtitleSyncAnalyzer analyzer,
     ISubtitleFileStore fileStore,
+    SyncedCopies copies,
     SubtitleSyncOptions options,
     ILogger<SubtitleSyncProcessor> logger)
 {
@@ -187,6 +188,12 @@ public sealed class SubtitleSyncProcessor(
 
         var (verdict, shifted) = await AnalyzeAsync(work, subtitle, cancellationToken);
 
+        // Asked again here, not only before the pass: decoding takes long enough for a folder to be adopted.
+        if (shifted is not null && await copies.WhyNotWrittenAsync(subtitle, cancellationToken) is { } refused)
+        {
+            (verdict, shifted) = (SyncVerdict.Unmeasured(SubtitleSyncOutcome.Failed, refused), null);
+        }
+
         string? syncedPath = null;
         if (verdict.Outcome == SubtitleSyncOutcome.Applied && shifted is not null)
         {
@@ -214,11 +221,10 @@ public sealed class SubtitleSyncProcessor(
         finally
         {
             // A copy the commit did not take — the video moved, somebody else completed first, or the
-            // commit failed — is played by nothing. Its name is this pass's alone, so removing it can
-            // touch nothing else.
+            // commit failed — is played by nothing.
             if (syncedPath is not null && !adopted)
             {
-                await DeleteQuietlyAsync(syncedPath, subtitle.OriginalPath);
+                await copies.RemoveAsync(syncedPath, subtitle.OriginalPath, shifted!);
             }
         }
     }
@@ -263,7 +269,7 @@ public sealed class SubtitleSyncProcessor(
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        (string Path, string Beside)? orphan = null;
+        (string Path, string Beside, SubtitleFormat Format, SubtitleSyncDecision? Applied)? orphan = null;
         var completed = false;
         var adopted = false;
         await unitOfWork.ExecuteAsync(async token =>
@@ -289,6 +295,7 @@ public sealed class SubtitleSyncProcessor(
             if (subtitle is not null)
             {
                 var playing = subtitle.Path;
+                var applied = subtitle.IsSynced ? await copies.LastAppliedAsync(subtitle.Id, token) : null;
                 // Checked under the lock: Import moves the files before it tells this module, so an
                 // original no longer on disk is a move whose relocation has not arrived yet.
                 var originalStillThere = analyzedOriginal is null || fileStore.Exists(analyzedOriginal);
@@ -302,7 +309,7 @@ public sealed class SubtitleSyncProcessor(
                 // The copy played until now, if no longer played, goes once this commits.
                 if (subtitle.Path != playing && SyncedSidecar.IsSyncedName(Path.GetFileName(playing)))
                 {
-                    orphan = (playing, subtitle.OriginalPath);
+                    orphan = (playing, subtitle.OriginalPath, subtitle.Format, applied);
                 }
             }
 
@@ -313,7 +320,7 @@ public sealed class SubtitleSyncProcessor(
 
         if (orphan is { } stale)
         {
-            await DeleteQuietlyAsync(stale.Path, stale.Beside);
+            await copies.RemoveAsync(stale.Path, stale.Beside, stale.Format, stale.Applied);
         }
 
         return (completed, completed && adopted);
@@ -352,19 +359,5 @@ public sealed class SubtitleSyncProcessor(
         }
 
         return verdict;
-    }
-
-    /// <summary>Not cancellable: it tidies up after a commit, or after a pass that is already on its way out.</summary>
-    private async Task DeleteQuietlyAsync(string path, string beside)
-    {
-        try
-        {
-            await fileStore.DeleteSyncedAsync(path, beside, CancellationToken.None);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // A leftover copy is untidy, not wrong: nothing points at it any more.
-            logger.LogWarning(ex, "A synchronized subtitle copy no longer used could not be removed.");
-        }
     }
 }

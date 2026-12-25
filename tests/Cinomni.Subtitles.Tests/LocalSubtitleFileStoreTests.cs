@@ -1,12 +1,13 @@
 using System.Text;
+using Cinomni.Subtitles.Contracts;
 using Cinomni.Subtitles.Files;
 
 namespace Cinomni.Subtitles.Tests;
 
 /// <summary>
-/// The production file store against a real directory, for the guarantees a fake cannot show: a
-/// synchronized copy never lands on a file that is already there, and removing one never reaches a file
-/// this module did not write or one in another directory.
+/// The production file store against a real directory, for the guarantees a fake cannot show: neither a
+/// download nor a synchronized copy ever lands on a file that is already there, and removing a copy never
+/// reaches a file this module did not write or one in another directory.
 /// </summary>
 public sealed class LocalSubtitleFileStoreTests : IDisposable
 {
@@ -21,6 +22,69 @@ public sealed class LocalSubtitleFileStoreTests : IDisposable
         {
             Directory.Delete(_root, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task A_download_lands_whole_under_the_name_of_its_video_and_language()
+    {
+        var landed = await DownloadAsync("downloaded");
+
+        Assert.Equal(Path.Combine(_root, "Movie.en.srt"), landed);
+        Assert.Equal("downloaded", File.ReadAllText(landed!));
+        Assert.Equal([landed], Directory.EnumerateFiles(_root));
+    }
+
+    [Fact]
+    public async Task A_download_leaves_a_file_that_has_its_name_exactly_as_it_was()
+    {
+        // Arrange
+        var theirs = Write("Movie.en.srt", "corrected by hand");
+        var written = File.GetLastWriteTimeUtc(theirs);
+
+        // Act
+        var landed = await DownloadAsync("downloaded");
+
+        // Assert
+        Assert.Null(landed);
+        Assert.Equal("corrected by hand", File.ReadAllText(theirs));
+        Assert.Equal(written, File.GetLastWriteTimeUtc(theirs));
+        Assert.Equal([theirs], Directory.EnumerateFiles(_root));
+    }
+
+    [Fact]
+    public async Task A_download_is_already_there_only_when_the_file_holds_exactly_that()
+    {
+        // Arrange — written, and the process stopped before anything was recorded.
+        var first = await DownloadAsync("downloaded");
+
+        // Act
+        var again = await DownloadAsync("downloaded");
+        var longer = await DownloadAsync("downloaded, and more");
+
+        // Assert
+        Assert.Equal(first, again);
+        Assert.Null(longer);
+        Assert.Equal("downloaded", File.ReadAllText(first!));
+    }
+
+    [Fact]
+    public async Task A_download_is_never_written_through_a_link()
+    {
+        // Arrange — one that leads somewhere, and one that leads nowhere yet.
+        var target = Write("elsewhere.txt", "not a subtitle");
+        File.CreateSymbolicLink(Path.Combine(_root, "Movie.en.srt"), target);
+        var missing = Path.Combine(_root, "missing.txt");
+        File.CreateSymbolicLink(Path.Combine(_root, "Movie.es.srt"), missing);
+
+        // Act
+        var english = await DownloadAsync("not a subtitle");
+        var spanish = await DownloadAsync("downloaded", "es");
+
+        // Assert
+        Assert.Null(english);
+        Assert.Null(spanish);
+        Assert.Equal("not a subtitle", File.ReadAllText(target));
+        Assert.False(File.Exists(missing));
     }
 
     [Fact]
@@ -80,6 +144,10 @@ public sealed class LocalSubtitleFileStoreTests : IDisposable
         Assert.Null(await _store.ReadAsync(big));
         Assert.Null(await _store.ReadAsync(Path.Combine(_root, "Missing.en.srt")));
     }
+
+    private Task<string?> DownloadAsync(string content, string language = "en") => _store.WriteAsync(
+        Path.Combine(_root, "Movie.mkv"), language, forced: false, hearingImpaired: false,
+        SubtitleFormat.Srt, Encoding.UTF8.GetBytes(content))!;
 
     private string Write(string name, string content)
     {

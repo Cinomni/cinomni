@@ -80,7 +80,7 @@ Behind a reverse proxy the "client" is only right if the proxy is declared; see
 
 | Setting | Meaning |
 |---|---|
-| Wanted languages | Two-letter codes in search order, for example `en, es`. Also applies to titles already in the library. |
+| Wanted languages | Two-letter codes in search order, for example `en, es`. Also applies to titles already in the library. A subtitle you keep beside a video under the usual name (`Film (2020).en.srt`) counts for its language and is never replaced. |
 | Hearing-impaired only | Only a hearing-impaired subtitle satisfies a language (off: such a subtitle does not). |
 | Forced only | Only a forced subtitle satisfies a language (off: a forced one does not). |
 

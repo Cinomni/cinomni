@@ -138,11 +138,17 @@ traversal**, **command/argument injection** into external processes, **XXE** in 
   timestamp past 48 hours or minutes or seconds past 59 is left as it was, and an inverted cue is left
   out of the analysis. The rewrite changes only the timing lines, clamps a cue moved before zero to
   zero, and never writes to the original.
+- A downloaded subtitle lands the same way as a synchronized copy: whole under a temporary name, then a
+  rename that refuses to replace anything. A file, link or directory that already has the name is the
+  household's and stays, and the download is dropped with the reason on record; a file there is taken
+  for the download only when it holds exactly the same bytes. Whether the video is still on the disk and
+  its folder is not one Cinomni only reads is asked again right before each of these writes.
 - A synchronized copy is written beside the original under a name no file has yet
   (`<name>.<lang>.synced-<12 hex>.<ext>`), through a temporary file and a rename that refuses to replace
   anything, so it can never overwrite the copy being played or a file the household keeps under a
-  `.synced` name of its own. Only a file named exactly that way, and sitting beside the subtitle's
-  original, is ever removed by this module. Every change to which file a subtitle plays — a pass
+  `.synced` name of its own. Only a file named exactly that way, sitting beside the subtitle's
+  original, outside every adopted folder and still holding exactly what the pass wrote, is ever removed
+  by this module. Every change to which file a subtitle plays — a pass
   recording its verdict, Import's relocation, a revert, a re-sync — locks the subtitle's row first, and
   a pass re-checks under that lock that the original is still where it analyzed it, so a video moved
   mid-pass can never leave the row pointing at a copy that was not moved with it.

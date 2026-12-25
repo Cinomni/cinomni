@@ -1,5 +1,6 @@
 using System.Text;
 using Cinomni.Catalog.Contracts;
+using Cinomni.Import.Contracts;
 using Cinomni.Kernel.Identifiers;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Library.Contracts;
@@ -33,6 +34,7 @@ public sealed class SubtitleSyncFlowTests : IAsyncLifetime
     private readonly FakeSubtitleFileStore _fileStore = new();
     private readonly FakeSpeechActivitySource _speech = new();
     private readonly SubtitleSyncOptions _options = new();
+    private readonly AdoptedFolders _adopted = new();
     private readonly SyntheticDialogue _dialogue = new(seed: 31, TimeSpan.FromHours(1));
     private ServiceProvider _host = null!;
 
@@ -48,6 +50,7 @@ public sealed class SubtitleSyncFlowTests : IAsyncLifetime
             {
                 services.AddSingleton(_options);
                 services.AddSingleton<ISpeechActivitySource>(_speech);
+                services.AddSingleton<IAdoptedFiles>(_adopted);
             });
     }
 
@@ -541,6 +544,74 @@ public sealed class SubtitleSyncFlowTests : IAsyncLifetime
         Assert.Equal(applied.Path, subtitle.Path);
         Assert.Equal(SubtitleSyncOutcome.Failed, subtitle.Sync!.Outcome);
         Assert.Equal("Kept the current synchronized copy because synchronization is turned off.", subtitle.Sync.Reason);
+    }
+
+    [Fact]
+    public async Task A_copy_somebody_edited_since_is_theirs_and_stays_when_nothing_plays_it_any_more()
+    {
+        // Arrange — synchronized, corrected by hand, and then one goes by a revert and one by another pass.
+        var assetId = await RegisterAssetAsync();
+        await DrainAsync();
+        await ProcessNextAsync();
+        var first = Assert.Single(await QueryAsync(q => q.ListObtainedAsync(assetId)));
+        var theirs = Encoding.UTF8.GetBytes("corrected by hand");
+        _fileStore.Files[first.Path] = theirs;
+
+        // Act
+        await CommandAsync(c => c.RevertAsync(first.Id));
+        await CommandAsync(c => c.ResyncAsync(first.Id));
+        await ProcessNextAsync();
+        var second = Assert.Single(await QueryAsync(q => q.ListObtainedAsync(assetId)));
+        _fileStore.Files[second.Path] = theirs;
+        await CommandAsync(c => c.ResyncAsync(first.Id));
+        await ProcessNextAsync();
+
+        // Assert
+        var third = Assert.Single(await QueryAsync(q => q.ListObtainedAsync(assetId)));
+        Assert.Equal(3, new[] { first.Path, second.Path, third.Path }.Distinct().Count());
+        Assert.Equal(theirs, _fileStore.Files[first.Path]);
+        Assert.Equal(theirs, _fileStore.Files[second.Path]);
+    }
+
+    [Fact]
+    public async Task A_copy_is_not_written_into_a_folder_adopted_while_the_pass_ran()
+    {
+        // Arrange
+        var assetId = await RegisterAssetAsync();
+        await DrainAsync();
+        _speech.Speech = (start, length) =>
+        {
+            _adopted.Folder = Path.GetDirectoryName(MoviePath);
+            return _dialogue.Speech(start, length, SpokenLateMs);
+        };
+
+        // Act
+        await ProcessNextAsync();
+
+        // Assert
+        Assert.Empty(SyncedCopies());
+        var subtitle = Assert.Single(await QueryAsync(q => q.ListObtainedAsync(assetId)));
+        Assert.Equal(OriginalPath, subtitle.Path);
+        Assert.Equal("Kept the original because Cinomni only reads the folder of this video.", subtitle.Sync!.Reason);
+    }
+
+    [Fact]
+    public async Task A_copy_in_a_folder_adopted_since_is_not_removed_from_it()
+    {
+        // Arrange
+        var assetId = await RegisterAssetAsync();
+        await DrainAsync();
+        await ProcessNextAsync();
+        var applied = Assert.Single(await QueryAsync(q => q.ListObtainedAsync(assetId)));
+        _adopted.Folder = Path.GetDirectoryName(MoviePath);
+
+        // Act
+        var reverted = await CommandAsync(c => c.RevertAsync(applied.Id));
+
+        // Assert
+        Assert.True(reverted.IsSuccess);
+        Assert.Equal(OriginalPath, Assert.Single(await QueryAsync(q => q.ListObtainedAsync(assetId))).Path);
+        Assert.Equal([applied.Path], SyncedCopies());
     }
 
     private static readonly string MovedOriginal = "/data/library/Movie (2024)/Movie (2024).en.srt";

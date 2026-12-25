@@ -4,10 +4,8 @@ using Cinomni.Library.Contracts;
 using Cinomni.Operations.Transactions;
 using Cinomni.Subtitles.Application;
 using Cinomni.Subtitles.Contracts;
-using Cinomni.Subtitles.Files;
 using Cinomni.Subtitles.Persistence;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
 
 namespace Cinomni.Subtitles.Sync;
 
@@ -19,9 +17,8 @@ namespace Cinomni.Subtitles.Sync;
 public sealed class SubtitleSyncCommands(
     SubtitlesDbContext dbContext,
     IUnitOfWork unitOfWork,
-    ISubtitleFileStore fileStore,
+    SyncedCopies copies,
     ILibraryQuery library,
-    ILogger<SubtitleSyncCommands> logger,
     SubtitleSyncOptions? options = null,
     IAdoptedFiles? adopted = null)
 {
@@ -122,7 +119,7 @@ public sealed class SubtitleSyncCommands(
     {
         var now = DateTimeOffset.UtcNow;
         var result = Result.Failure(NotFound);
-        (string Path, string Beside)? released = null;
+        (string Path, string Beside, SubtitleFormat Format, SubtitleSyncDecision? Applied)? released = null;
         await unitOfWork.ExecuteAsync(async token =>
         {
             // Checked and changed under the subtitle's lock. Outside it, a re-sync could queue between the
@@ -149,7 +146,7 @@ public sealed class SubtitleSyncCommands(
                 return;
             }
 
-            released = (subtitle.Path, subtitle.OriginalPath);
+            released = (subtitle.Path, subtitle.OriginalPath, subtitle.Format, await copies.LastAppliedAsync(subtitle.Id, token));
             subtitle.UseOriginal();
             dbContext.SyncDecisions.Add(SubtitleSyncDecision.Unmeasured(
                 subtitle.Id, SubtitleSyncOutcome.Reverted, "Reverted to the downloaded file by an administrator.", now));
@@ -159,17 +156,9 @@ public sealed class SubtitleSyncCommands(
 
         if (released is { } copy)
         {
-            try
-            {
-                // Every pass writes under a name of its own, so this is the copy that was being played
-                // and never one a later pass has written since.
-                await fileStore.DeleteSyncedAsync(copy.Path, copy.Beside, CancellationToken.None);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Nothing points at it any more; a leftover copy is untidy, not wrong.
-                logger.LogWarning(ex, "The synchronized copy of subtitle {SubtitleId} could not be removed.", id.Value);
-            }
+            // Every pass writes under a name of its own, so this is the copy that was being played
+            // and never one a later pass has written since.
+            await copies.RemoveAsync(copy.Path, copy.Beside, copy.Format, copy.Applied);
         }
 
         return result;

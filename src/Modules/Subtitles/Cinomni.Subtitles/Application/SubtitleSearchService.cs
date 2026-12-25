@@ -21,6 +21,10 @@ namespace Cinomni.Subtitles.Application;
 /// <c>SubtitleAvailable</c> event in one unit of work (with the pending synchronization row, when the
 /// subtitle is to be synchronized). Idempotent per (asset, language,
 /// forced, hi): a redelivered trigger reuses the existing search.
+/// <para>
+/// A subtitle the household keeps beside the video counts as the one wanted: it is recorded and plays, no
+/// provider is asked, and no download ever takes its place.
+/// </para>
 /// </summary>
 public sealed class SubtitleSearchService(
     SubtitlesDbContext dbContext,
@@ -78,7 +82,13 @@ public sealed class SubtitleSearchService(
                 continue;
             }
 
-            await SearchLanguageAsync(assetId, version.FullPath, release, language, episode, wanted, cancellationToken);
+            if (FindStored(version.FullPath, language, wanted) is { } stored)
+            {
+                await RecordStoredAsync(assetId, language, stored, cancellationToken);
+                continue;
+            }
+
+            await SearchLanguageAsync(assetId, version, release, language, episode, wanted, cancellationToken);
         }
     }
 
@@ -128,9 +138,57 @@ public sealed class SubtitleSearchService(
         }
     }
 
+    /// <summary>The household's own file for this language and these flags beside the video, if there is one.</summary>
+    private StoredSidecar? FindStored(string videoPath, string language, SubtitlePreference wanted) =>
+        fileStore.ListBeside(videoPath)
+            .Select(path => StoredSidecar.Read(videoPath, path, language))
+            .OfType<StoredSidecar>()
+            .Where(sidecar => LanguageCodes.SameLanguage(language, sidecar.Language)
+                && sidecar.Forced == wanted.Forced && sidecar.HearingImpaired == wanted.HearingImpaired)
+            .OrderBy(sidecar => sidecar.Path, StringComparer.Ordinal)
+            .FirstOrDefault();
+
+    /// <summary>
+    /// Records the household's file as the subtitle for this language, so it plays and the language is
+    /// covered. A search that already landed one is left alone.
+    /// </summary>
+    private async Task RecordStoredAsync(
+        Guid assetId, string language, StoredSidecar stored, CancellationToken cancellationToken)
+    {
+        var existing = await dbContext.Searches.FirstOrDefaultAsync(
+            s => s.AssetId == assetId && s.Language == language && s.Forced == stored.Forced && s.HearingImpaired == stored.HearingImpaired,
+            cancellationToken);
+        if (existing is { State: SubtitleSearchState.Available or SubtitleSearchState.Syncing })
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var search = existing ?? SubtitleSearch.Create(assetId, language, stored.Forced, stored.HearingImpaired, now);
+        await LandStoredAsync(search, stored, isNew: existing is null, added: [], events: [], now, cancellationToken);
+    }
+
+    private async Task LandStoredAsync(
+        SubtitleSearch search,
+        StoredSidecar stored,
+        bool isNew,
+        IReadOnlyList<SubtitleCandidate> added,
+        IReadOnlyList<IDomainEvent> events,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var subtitle = SubtitleAsset.Create(
+            search.AssetId, search.Id, search.Language, search.Forced, search.HearingImpaired,
+            stored.Format, stored.Path, StoredSubtitles.Provider, score: 0, now);
+        search.MarkStored(subtitle.Id, now);
+        var available = new SubtitleAvailable(
+            subtitle.Id, search.AssetId, search.Language, search.Forced, search.HearingImpaired, subtitle.Path);
+        await PersistAsync(search, isNew, added, subtitle, [.. events, available], cancellationToken);
+    }
+
     private async Task SearchLanguageAsync(
         Guid assetId,
-        string videoPath,
+        MediaVersionSummary version,
         string release,
         string language,
         EpisodeContext episode,
@@ -150,19 +208,19 @@ public sealed class SubtitleSearchService(
             if ((existing.State is SubtitleSearchState.NotFound or SubtitleSearchState.Downloading)
                 && SubtitleRetry.IsDue(existing.Attempts, existing.UpdatedAt, now))
             {
-                await ContinueAsync(existing, videoPath, release, language, episode, wanted, isNew: false, now, cancellationToken);
+                await ContinueAsync(existing, version, release, language, episode, wanted, isNew: false, now, cancellationToken);
             }
 
             return;
         }
 
         var search = SubtitleSearch.Create(assetId, language, wanted.Forced, wanted.HearingImpaired, now);
-        await ContinueAsync(search, videoPath, release, language, episode, wanted, isNew: true, now, cancellationToken);
+        await ContinueAsync(search, version, release, language, episode, wanted, isNew: true, now, cancellationToken);
     }
 
     private async Task ContinueAsync(
         SubtitleSearch search,
-        string videoPath,
+        MediaVersionSummary version,
         string release,
         string language,
         EpisodeContext episode,
@@ -184,6 +242,7 @@ public sealed class SubtitleSearchService(
         // Best first, and more than one: a file can turn out not to be what it was labelled, or fail to
         // download, and the next good candidate is a better outcome than waiting hours to search again.
         var ranked = scored
+            .Zip(added, (offer, recorded) => (offer.Provider, offer.Candidate, Recorded: recorded))
             .Where(s => s.Candidate.Score >= options.MinScore)
             .Where(s => s.Candidate.HearingImpaired == wanted.HearingImpaired && s.Candidate.Forced == wanted.Forced)
             .OrderByDescending(s => s.Candidate.Score)
@@ -211,8 +270,22 @@ public sealed class SubtitleSearchService(
                     continue;
                 }
 
-                var path = await fileStore.WriteAsync(
-                    videoPath, language, wanted.Forced, wanted.HearingImpaired, download.Format, download.Content, cancellationToken);
+                // Asked again here, not only before the search: the providers take their time to answer.
+                var refused = await adopted.WhyNothingIsWrittenBesideAsync(version, fileStore, cancellationToken);
+                var path = refused is not null
+                    ? null
+                    : await fileStore.WriteAsync(
+                        version.FullPath, language, wanted.Forced, wanted.HearingImpaired, download.Format, download.Content, cancellationToken);
+                if (path is null)
+                {
+                    // Nothing about this candidate, so another would meet the same: no more quota is spent.
+                    refused ??= "a file Cinomni did not write has its name";
+                    logger.LogInformation(
+                        "The {Language} subtitle downloaded for asset {AssetId} was dropped because {Reason}.",
+                        language, search.AssetId, refused);
+                    choice.Recorded.MarkDropped(refused);
+                    break;
+                }
 
                 var subtitleAsset = SubtitleAsset.Create(
                     search.AssetId, search.Id, language, wanted.Forced, wanted.HearingImpaired,
@@ -226,6 +299,13 @@ public sealed class SubtitleSearchService(
             {
                 logger.LogWarning(ex, "Subtitle download/write failed for asset {AssetId} ({Language}).", search.AssetId, language);
             }
+        }
+
+        // The household may have put its own there while one was fetched: that is the subtitle, then.
+        if (FindStored(version.FullPath, language, wanted) is { } stored)
+        {
+            await LandStoredAsync(search, stored, isNew, added, events, now, cancellationToken);
+            return;
         }
 
         // Nothing landed. Record NotFound so the same backoff that reopens an empty search reopens this

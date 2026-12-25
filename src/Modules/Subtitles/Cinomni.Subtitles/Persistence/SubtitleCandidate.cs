@@ -24,8 +24,18 @@ public sealed class SubtitleCandidate
 
     public required string DownloadRef { get; init; }
 
-    /// <summary>Why the candidate scored what it did, in a sentence (<c>SubtitleCandidateScorer</c>).</summary>
-    public string Reason { get; init; } = string.Empty;
+    /// <summary>
+    /// Why the candidate scored what it did, in a sentence (<c>SubtitleCandidateScorer</c>), after why its
+    /// download was dropped when it was.
+    /// </summary>
+    public string Reason { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// Records that this one was downloaded and dropped, and why (<paramref name="because"/> ends the
+    /// sentence). It goes before the score's own reason, which is what a long text loses the end of.
+    /// </summary>
+    public void MarkDropped(string because) =>
+        Reason = Text.Truncate($"Downloaded, and not kept because {because}. {Reason}".TrimEnd(), ReasonMaxLength)!;
 
     public static SubtitleCandidate Create(
         Guid searchId, int seq, string provider, string release, int score, bool hearingImpaired, string downloadRef, string reason = "") => new()

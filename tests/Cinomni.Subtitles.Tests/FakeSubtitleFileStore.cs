@@ -18,7 +18,7 @@ internal sealed class FakeSubtitleFileStore : ISubtitleFileStore
 
     public ConcurrentBag<string> Deleted { get; } = [];
 
-    public Task<string> WriteAsync(
+    public Task<string?> WriteAsync(
         string videoPath,
         string language,
         bool forced,
@@ -32,7 +32,7 @@ internal sealed class FakeSubtitleFileStore : ISubtitleFileStore
         var stem = Path.GetFileNameWithoutExtension(videoPath);
         var path = Path.Combine(directory!, $"{stem}.{language}.srt");
         Files[path] = content;
-        return Task.FromResult(path);
+        return Task.FromResult<string?>(path);
     }
 
     public Task<byte[]?> ReadAsync(string path, CancellationToken cancellationToken = default) =>
@@ -45,6 +45,9 @@ internal sealed class FakeSubtitleFileStore : ISubtitleFileStore
     public Func<Task>? BeforeWriteSynced { get; set; }
 
     public bool Exists(string path) => Files.ContainsKey(path);
+
+    /// <summary>The videos these tests name are on no disk.</summary>
+    public bool HasVideo(string videoPath) => true;
 
     public IReadOnlyList<string> ListBeside(string videoPath) =>
         Files.Keys

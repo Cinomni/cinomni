@@ -252,13 +252,4 @@ public sealed class AdoptedFileSubtitleTests : IAsyncLifetime
         }
         while (handled > 0);
     }
-
-    /// <summary>The library folders, as Import knows them: one that a test adopts when it wants to.</summary>
-    private sealed class AdoptedFolders : IAdoptedFiles
-    {
-        public string? Folder { get; set; }
-
-        public Task<bool> IsProtectedAsync(string fullPath, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Folder is not null && Path.GetDirectoryName(fullPath) == Folder);
-    }
 }

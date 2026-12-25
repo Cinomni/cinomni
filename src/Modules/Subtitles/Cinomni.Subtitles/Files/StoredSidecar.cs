@@ -15,7 +15,8 @@ public sealed record StoredSidecar(string Path, string Language, bool Forced, bo
     /// subtitle, or its name carries a part that means nothing here: that part is most likely the rest of
     /// another video's name.
     /// </summary>
-    public static StoredSidecar? Read(string videoPath, string path)
+    /// <param name="wanted">A language somebody asks for, understood by its own code even when no list knows it.</param>
+    public static StoredSidecar? Read(string videoPath, string path, string? wanted = null)
     {
         var name = System.IO.Path.GetFileName(path);
         var stem = System.IO.Path.GetFileNameWithoutExtension(videoPath);
@@ -55,12 +56,14 @@ public sealed record StoredSidecar(string Path, string Language, bool Forced, bo
                 case "default" or "full":
                     break;
                 default:
-                    if (language is not null || LanguageCodes.TwoLetter(part) is not { } known)
+                    var stated = LanguageCodes.TwoLetter(part)
+                        ?? (string.Equals(part, wanted, StringComparison.OrdinalIgnoreCase) ? wanted : null);
+                    if (language is not null || stated is null)
                     {
                         return null;
                     }
 
-                    language = known;
+                    language = stated;
                     break;
             }
         }

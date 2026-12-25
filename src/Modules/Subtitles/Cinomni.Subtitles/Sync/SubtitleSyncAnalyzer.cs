@@ -104,6 +104,15 @@ public sealed class SubtitleSyncAnalyzer(
     }
 
     /// <summary>
+    /// What a pass over <paramref name="original"/> writes for a verdict, or null when it cannot be parsed. It
+    /// depends on nothing else, so it also tells whether a copy still holds what was written to it.
+    /// </summary>
+    public static byte[]? Rewrite(byte[] original, SubtitleFormat format, long offsetMs, double ratio) =>
+        SubtitleTimingDocument.TryParse(SubtitleTextDecoder.Decode(original), format, out var document, out _)
+            ? Encode(document!.Shift(offsetMs, ratio), original)
+            : null;
+
+    /// <summary>
     /// The copy is always UTF-8, whatever the download was decoded from — every player reads it, and a
     /// legacy code page cannot hold every character a decoded file may contain. A download that started
     /// with a UTF-8 byte order mark gets one back, because some players only take UTF-8 when it is marked.
