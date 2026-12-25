@@ -6,7 +6,7 @@ Run only in an authorized test environment. Use dedicated database volumes and g
 
 ## C1 — Build and integration baseline
 
-Check the current `.github/workflows/ci.yml` and `CONTRIBUTING.md` first. The following commands mirror the reference checkout. Use Bash for shell gates. Run from the repository root unless a block changes directory.
+Check the current `.github/workflows/ci.yml` and `CONTRIBUTING.md` first. The following commands mirror it. Use Bash for shell gates. Run from the repository root unless a block changes directory.
 
 ```bash
 docker compose -f docker-compose.dev.yml up -d --wait
@@ -29,9 +29,11 @@ npm run build
 bash .github/scripts/check-module-boundaries.sh
 bash .github/scripts/check-solution-completeness.sh
 bash tests/scripts/restore-guard-tests.sh
+bash tests/scripts/init-env-tests.sh
+python3 tests/scripts/recovery_drill_tests.py
 ```
 
-For sidecar changes run `docker build --target test ./sidecar/torrent` from the root. Follow the workflow for schema checks, migration safety, double application, drift, upgrade from base and repeated Host boot. Do not copy migration commands into a live database shell. The reference CI uses PostgreSQL 16 clients and `CINOMNI_REQUIRE_BACKUP_DRILL=1`. A skipped local restore is a gap.
+For sidecar changes run `docker build --target test ./sidecar/torrent` from the root. Follow the workflow for schema checks, migration safety, double application, drift, upgrade from base and repeated Host boot, always against a disposable database. The reference CI uses PostgreSQL 16 clients and `CINOMNI_REQUIRE_BACKUP_DRILL=1`. A skipped local restore is a gap.
 
 The browser journeys run against `tests/Cinomni.E2E.Host`, the real modules with a scripted provider, indexer and transfer engine. [Their guide](../../tests/e2e/README.md) has the options.
 
@@ -82,11 +84,11 @@ Use two restricted viewers, an administrator, owned test media, controlled provi
 
 - **R1 — Playback.** Capture build, client, OS, source codec, HDR type, audio and subtitle formats, selected method, resource limits and observed result per row. Cover Direct Play, remux and HLS where supported. Test a real film, a series episode, 4K HDR, audio and quality switches, text and image subtitles. Check full screen and PiP. Separate Chrome, Firefox, Edge, Safari, Chrome Android and Safari iOS. Mark physical hardware versus emulation. Test CPU and available VAAPI, QSV or NVENC hardware on the candidate image.
   The combinations of codecs that need no device were played in Chromium with generated files: EV-013 and EV-017.
-- **R2 — Upgrade.** The isolated half is scripted: `scripts/recovery-drill/README.md`. Follow `docs/administration/upgrading.md` and `docs/administration/backup-and-restore.md`. Record consecutive alpha tags, backup time before upgrade, verification, first boot and retained data. Preserve database backup, media and environment secrets separately. Restore the backup with the older matching image in an isolated installation. Never point an older build at an upgraded database. Use an authorized real installation record for O04. Synthetic runs alone prove G02 at most.
+- **R2 — Upgrade.** The isolated half is scripted: `scripts/recovery-drill/README.md`. Its snapshots only read, `tests/scripts/recovery_drill_tests.py` proves it, and a difference stays a failure whatever its cause. Follow `docs/administration/upgrading.md` and `docs/administration/backup-and-restore.md`. Record consecutive alpha tags, backup time before upgrade, verification, first boot and retained data. Preserve database backup, media and environment secrets separately. Restore the backup with the older matching image in an isolated installation. Never point an older build at an upgraded database. Use an authorized real installation record for O04. Synthetic runs alone prove G02 at most.
 - **R3 — Egress and recovery.** Use the documented `DEPLOYMENT.md` drill in an isolated authorized setup. Observe blocked traffic while verification is absent, controlled recovery after reconnection and no unintended refetch. Identify local peer versus provider. No live tunnel available means mark that part pending.
 - **R4 — Administration.** Force a controlled backup failure and a storage warning. Confirm reason and next action, then recover. Confirm relevant administrative actions have attributable, persistent audit records with no secret values. Inspect diagnostics with test-only sentinel values to ensure secrets, raw paths and private identifiers are excluded.
 - **R5 — Household.** Exercise 2FA recovery with disposable accounts. Compare list, search, artwork, episode, request and playback visibility before and after logout and account switching. Verify API behavior along with the UI.
-- **R6 — Release review.** Reconcile each claim with the exact branch, image and evidence. Review installation, recovery docs, change notes, missing external checks and open defects. Record a separate reviewer’s findings when available.
+- **R6 — Release review.** Reconcile each claim with the exact branch, image and evidence. Review installation, recovery docs, change notes, missing external checks and open defects. Record who reviewed it, and whether that was a person or an automated check.
 
 ## Library, load and endurance
 

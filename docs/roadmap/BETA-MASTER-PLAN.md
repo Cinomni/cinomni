@@ -2,9 +2,9 @@
 
 A household should be able to set up a Linux amd64 server, keep its existing media, acquire a permitted title, watch it and recover from a restart without repairing database rows by hand.
 
-This is a proposed product plan. The root `ROADMAP.md` owns public scope and release history. Preserve M0–M4 and the existing MVP catalogue. M5–M13 are local planning IDs, independent of tags. Before the official feature freeze, choose which proposed capabilities ship. Once frozen, restrict the release branch to fixes and validation.
+This is a proposed product plan. The root `ROADMAP.md` owns public scope and release history. Preserve M0–M4 and the existing MVP catalogue. M5–M13 are planning identifiers, independent of tags. Before the official feature freeze, choose which proposed capabilities ship. Once frozen, restrict the release branch to fixes and validation.
 
-[Checklist](BETA-CHECKLIST.md) · [Current handoff](BETA-STATUS.md) · [Test matrix](TEST-MATRIX.md) · [Issues](KNOWN-ISSUES.md) · [Verdict](BETA-READINESS-REPORT.md)
+[Checklist](BETA-CHECKLIST.md) · [Status and evidence](BETA-STATUS.md) · [Test matrix](TEST-MATRIX.md) · [Issues](KNOWN-ISSUES.md) · [Verdict](BETA-READINESS-REPORT.md)
 
 **Order.** Start M5 first. M6 and M7 can proceed independently once storage contracts are understood. M8 consumes their failure states. M9 and M10 cover viewer workflows. Add M11 tests as each feature lands. Measure the baseline for M12 before changing performance-sensitive paths. Run M13 on the integrated candidate. Do not wait on hardware to implement independent work.
 
@@ -12,7 +12,7 @@ This is a proposed product plan. The root `ROADMAP.md` owns public scope and rel
 
 | Milestone | State on the candidate | Proof |
 |---|---|---|
-| M5 — Preserve data across change | Done | EV-024, EV-025 |
+| M5 — Preserve data across change | Done | EV-024, EV-032, EV-033 |
 | M6 — Adopt an existing library | Done | EV-011, EV-012 |
 | M7 — First run, backups and storage | Done | EV-012, EV-017, EV-018 |
 | M8 — Recover without guesswork | Done | EV-015, EV-024, EV-030 |
@@ -24,11 +24,11 @@ This is a proposed product plan. The root `ROADMAP.md` owns public scope and rel
 
 ## M5 — Preserve data across change
 
-**First task.** Reconcile the current branch with PRs [#89](https://github.com/Cinomni/cinomni/pull/89) and [#90](https://github.com/Cinomni/cinomni/pull/90). Identify merged, superseded and missing behavior per change. Check application and sidecar versions together. Never merge an entire PR as a shortcut.
+**Starting point.** Seeding after the sidecar is recreated ([#89](https://github.com/Cinomni/cinomni/pull/89)) and the playback changes of [#90](https://github.com/Cinomni/cinomni/pull/90) are integrated. The application and the sidecar are always checked at the same version.
 
 - Recreate the sidecar with an active download and a complete seeded transfer. Preserve totals and identity. Missing staging files must produce an explained state without fetching deleted data. A VPN-only job waits for verified egress and resumes exactly once.
 - Exercise Direct Play, remux and HLS against the shipped image. Confirm audio, quality, subtitles, progress, cleanup and an actionable 4K outcome at default limits. Validate prepared copies or tone mapping only where implemented.
-- Keep the single-video NZB contract. For a branch with broader Usenet behavior, document the scope conflict and isolate unrelated work. Do not add repair, unpacking or advertised support without a separate decision.
+- Keep the single-video NZB contract. Repair and unpacking need a separate decision.
 - Prove backup, upgrade and restore with disposable data. Keep evidence of the official real installation upgrade separate.
 
 **Exit** — G01, G02, O02 and O03. Schedule O01 and O04 for M13 if real evidence is unavailable.
@@ -37,7 +37,7 @@ This is a proposed product plan. The root `ROADMAP.md` owns public scope and rel
 
 **User outcome.** An administrator can adopt files in place, preview matches, correct mistakes, then play the media with the original tree untouched.
 
-- Verify FR-LIB-2 against current code first. Reconcile registered assets with missing, changed and newly discovered files without deleting records on a temporary mount failure. Treat guided adoption as an extension.
+- Reconcile registered assets with missing, changed and newly discovered files without deleting records on a temporary mount failure. Treat guided adoption as an extension.
 - Support multiple explicit roots, permissions, overlap checks and ignored internal folders. Start read-only. Distinguish an unavailable mount from mass deletion. Avoid repeated traversal of aliases, links and duplicates.
 - Support initial, incremental, scheduled and manual scans with bounded work, cancellation, restart, progress and history. Reprobe changes only. Preserve stable identities when the match is unchanged.
 - Prefer verified IDs. Resolve title/year, season, episode, specials, multi-episode files and editions. Queue doubtful matches for review. Allow preview, reassignment and retry. Never start acquisition or reorganization implicitly.
@@ -94,7 +94,7 @@ Measure a fixed workload on an identified host. Capture cold start, list/search 
 
 ## M13 — Candidate validation
 
-Run the four official checks and controlled recovery tests on identifiable builds. For a public recommendation add the seven-day observation, device coverage and an independent review of open risks. Log unavailable hardware and provider checks explicitly. Use the [report](BETA-READINESS-REPORT.md) to name the highest defensible release stage. Never publish from this task.
+Run the four official checks and controlled recovery tests on identifiable builds. For a public recommendation add the seven-day observation, device coverage and an independent review of open risks. Log unavailable hardware and provider checks explicitly. Use the [report](BETA-READINESS-REPORT.md) to name the highest defensible release stage.
 
 **Exit** — O01–O04, G12 and the applicable public checks. No feature additions during stabilization.
 
