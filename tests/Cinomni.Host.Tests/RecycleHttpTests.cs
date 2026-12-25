@@ -1,9 +1,13 @@
 using System.Net;
 using System.Text.Json;
 using Cinomni.Identity.Contracts;
+using Cinomni.Import;
+using Cinomni.Import.Application;
 using Cinomni.Import.Messaging;
 using Cinomni.Kernel.Messaging;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Cinomni.Host.Tests;
 
@@ -35,7 +39,15 @@ public sealed class RecycleHttpTests : IAsyncLifetime
         Put(".recycle/Sub/99990101000000-Not Yet.mkv", 7);
         Put("Movies/Keep (2020)/Keep (2020).mkv", 50);
 
-        _host = await InstallationTestHost.StartAsync(Database, root: _root);
+        _host = await InstallationTestHost.StartAsync(
+            Database,
+            // The files were put there a moment ago, which is what the disk would say. Their names tell the age here.
+            services => services.Replace(ServiceDescriptor.Singleton(sp => new RecycleFolder(
+                sp.GetRequiredService<ImportOptions>(), TimeProvider.System, NullLogger<RecycleFolder>.Instance)
+            {
+                ChangedAt = _ => null,
+            })),
+            root: _root);
         _admin = (await _host.SignInAsync("operator", UserRole.Administrator)).Token;
         _member = (await _host.SignInAsync("household-member", UserRole.Member)).Token;
     }

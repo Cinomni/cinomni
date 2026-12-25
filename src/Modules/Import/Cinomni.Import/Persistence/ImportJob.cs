@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations.Schema;
 using Cinomni.Import.Contracts;
+using Cinomni.Import.Files;
 using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Identifiers;
 using Fault = Cinomni.Kernel.Failures.FailureClass;
@@ -322,10 +323,10 @@ public sealed class ImportJob
     /// Plans setting aside the file at <paramref name="libraryPath"/>, where one of the download is about to
     /// land, at the moment it is done.
     /// </summary>
-    public FileOperation PlanSettingAside(string libraryPath, string recyclePath, DateTimeOffset now)
+    public FileOperation PlanSettingAside(string libraryPath, string recyclePath, FileContent content, DateTimeOffset now)
     {
         RequireState(ImportJobState.Operating, ImportJobState.Probing);
-        var operation = FileOperation.PlanRecycling(Id, Operations.Count, libraryPath, recyclePath, now);
+        var operation = FileOperation.PlanRecycling(Id, Operations.Count, libraryPath, recyclePath, content, now);
         Operations.Add(operation);
         return operation;
     }
@@ -421,14 +422,26 @@ public sealed class ImportJob
     /// Plans setting aside a file that one this job landed has replaced from a path of its own. Unlike what
     /// <see cref="PlanOperation"/> plans, it comes after the landing and moves no file of the download.
     /// </summary>
-    public FileOperation PlanRecycling(string replacedPath, string recyclePath, DateTimeOffset now)
+    public FileOperation PlanRecycling(string replacedPath, string recyclePath, FileContent content, DateTimeOffset now)
     {
         if (!Matches.Any(match => match.State == ImportFileMatchState.Registered))
         {
             throw new InvalidOperationException($"Job {Id} has registered nothing that could have replaced a file.");
         }
 
-        var operation = FileOperation.PlanRecycling(Id, Operations.Count, replacedPath, recyclePath, now);
+        var operation = FileOperation.PlanRecycling(Id, Operations.Count, replacedPath, recyclePath, content, now);
+        Operations.Add(operation);
+        return operation;
+    }
+
+    /// <summary>
+    /// Writes down that a run which was cut short had set a file aside, and that it stays so. The job may have
+    /// ended since: what happened to a file of the library is told whatever became of the import.
+    /// </summary>
+    public FileOperation RecordSetAside(string libraryPath, string recyclePath, FileContent content, DateTimeOffset at)
+    {
+        var operation = FileOperation.PlanRecycling(Id, Operations.Count, libraryPath, recyclePath, content, at);
+        operation.MarkVerified();
         Operations.Add(operation);
         return operation;
     }

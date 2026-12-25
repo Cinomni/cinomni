@@ -102,18 +102,25 @@ public sealed class ReplacedFiles(
         {
             if (fileSystem.Glance(file.FullPath) is not { } judged)
             {
+                // Gone, or its disk went away since the library was looked at: that is one to try again.
+                if (await managedLibrary.FindProblemAsync(cancellationToken) is not null)
+                {
+                    return false;
+                }
+
                 await SettleAsync(interrupted, cancellationToken);
                 return true;
             }
 
-            if (await WhyItStaysAsync(job, file, cancellationToken) is { } reason)
+            var content = await fileSystem.ReadContentAsync(file.FullPath, cancellationToken);
+            if (await WhyItStaysAsync(job, file, content, cancellationToken) is { } reason)
             {
                 logger.LogInformation(
                     "The file of replaced asset {AssetId} stays where it is in the library: {Reason}.", file.AssetId, reason);
                 return true;
             }
 
-            return await MoveAsync(job, file, judged, interrupted, cancellationToken);
+            return await MoveAsync(job, file, judged, content!, interrupted, cancellationToken);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -146,11 +153,16 @@ public sealed class ReplacedFiles(
     }
 
     private async Task<bool> MoveAsync(
-        ImportJob job, TrackedMediaFile file, FileGlance judged, FileOperation? interrupted, CancellationToken cancellationToken)
+        ImportJob job,
+        TrackedMediaFile file,
+        FileGlance judged,
+        FileContent content,
+        FileOperation? interrupted,
+        CancellationToken cancellationToken)
     {
         // An earlier run planned it and did not get to it. It is planned again, because the file ages in the
         // recycle folder from when it gets there; a run that was days ago would have it expire at once.
-        var operation = Plan(job, file.FullPath, interrupted);
+        var operation = Plan(job, file.FullPath, content, interrupted);
         if (operation is null)
         {
             logger.LogWarning("The file of replaced asset {AssetId} stays in the library: the recycle folder has no name for it.", file.AssetId);
@@ -189,7 +201,7 @@ public sealed class ReplacedFiles(
         return isMoved;
     }
 
-    private FileOperation? Plan(ImportJob job, string path, FileOperation? interrupted)
+    private FileOperation? Plan(ImportJob job, string path, FileContent content, FileOperation? interrupted)
     {
         var now = clock.GetUtcNow();
         if (organizer.FreeRecyclePath(path, now, fileSystem.FileExists) is not { } recyclePath)
@@ -199,18 +211,19 @@ public sealed class ReplacedFiles(
 
         if (interrupted is not null)
         {
-            interrupted.PlanRecyclingAgain(recyclePath, now);
+            interrupted.PlanRecyclingAgain(recyclePath, content, now);
             return interrupted;
         }
 
         // A child with a key of its own: without being added it would be taken for a row that exists.
-        var operation = job.PlanRecycling(path, recyclePath, now);
+        var operation = job.PlanRecycling(path, recyclePath, content, now);
         dbContext.Operations.Add(operation);
         return operation;
     }
 
     /// <summary>What speaks against setting the file aside, or null when nothing does.</summary>
-    private async Task<string?> WhyItStaysAsync(ImportJob job, TrackedMediaFile file, CancellationToken cancellationToken)
+    private async Task<string?> WhyItStaysAsync(
+        ImportJob job, TrackedMediaFile file, FileContent? content, CancellationToken cancellationToken)
     {
         if (PathGuard.Confine(options.LibraryRoot, file.FullPath) is null || IsBehindALink(file.FullPath))
         {
@@ -228,7 +241,7 @@ public sealed class ReplacedFiles(
         }
 
         // Somebody can have put another file under the same name, and no scan have noticed yet.
-        if (await fileSystem.ReadContentAsync(file.FullPath, cancellationToken) is not { } content
+        if (content is null
             || !await landed.IsLandedAsync(file.FullPath, [file.AssetId], content, file.AssetId, cancellationToken))
         {
             return "it is not the file that was imported any more";

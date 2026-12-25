@@ -33,6 +33,15 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("seq");
 
+                    b.Property<DateTimeOffset?>("ContentWrittenAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("content_written_at");
+
+                    b.Property<string>("Fingerprint")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("fingerprint");
+
                     b.Property<string>("FromPath")
                         .IsRequired()
                         .HasMaxLength(2048)

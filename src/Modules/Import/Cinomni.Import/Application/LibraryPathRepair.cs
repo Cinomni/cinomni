@@ -194,6 +194,18 @@ public sealed class LibraryPathRepair(
                     Path.GetDirectoryName(stored.ToPath)!, cancellationToken);
                 try
                 {
+                    // Asked again, and of the very file that is moved: a pass over a large library takes long
+                    // enough for somebody to have put another one in its place.
+                    var judged = fileSystem.Glance(stored.FromPath);
+                    if (await adopted.IsProtectedAsync(stored.FromPath, cancellationToken) || fileSystem.Glance(stored.FromPath) != judged)
+                    {
+                        logger.LogWarning(
+                            "A library path was not repaired: nothing proves any more that Cinomni put the file there. Asset {AssetId}.",
+                            stored.AssetId);
+                        return new PathRepairEntry(
+                            stored.AssetId, stored.FromPath, stored.ToPath, PathRepairOutcome.Blocked, sidecars.Count);
+                    }
+
                     await fileSystem.MoveAsync(stored.FromPath, stored.ToPath, cancellationToken);
                 }
                 catch (IOException)

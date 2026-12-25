@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Cinomni.Import.Tests" />
+    <InternalsVisibleTo Include="Cinomni.Host.Tests" />
     <InternalsVisibleTo Include="Cinomni.LibraryAdoption.Tests" />
   </ItemGroup>
 

@@ -37,6 +37,11 @@ public sealed record LandedFile(
 /// <param name="At">When the import landed that replaced it, which is before it was set aside.</param>
 public sealed record SetAsideFile(string Path, DateTimeOffset At);
 
+/// <param name="Content">What was moved to the recycle folder.</param>
+/// <param name="WorkId">The title it was set aside for.</param>
+/// <param name="At">When it was moved.</param>
+public sealed record SetAsideContent(FileContent Content, Guid WorkId, DateTimeOffset At);
+
 /// <summary>
 /// What imports have put in the library, by their own account of each landing. It is what tells a file that
 /// Cinomni put somewhere from another one that took its place since: the two have the same path, and only the
@@ -49,7 +54,7 @@ public sealed record SetAsideFile(string Path, DateTimeOffset At);
 public sealed class LandedFiles(ImportDbContext dbContext)
 {
     /// <summary>The states of an import that may have landed a file and not have written it down yet.</summary>
-    private static readonly ImportJobState[] UnderWay =
+    internal static readonly ImportJobState[] UnderWay =
     [
         ImportJobState.Pending, ImportJobState.Matching, ImportJobState.Deciding, ImportJobState.Operating, ImportJobState.Probing,
     ];
@@ -83,7 +88,10 @@ public sealed class LandedFiles(ImportDbContext dbContext)
                 (match, job) => new LandedFile(
                     match.TargetPath!, match.AssetId, match.Hash!, job.WorkId, match.LandedAt ?? job.CreatedAt, match.LandedContentWrittenAt))
             .ToListAsync(cancellationToken);
-        return new LandedRecord(landings, await ReadSetAsideAsync(places, cancellationToken));
+        return new LandedRecord(
+            landings,
+            await ReadSetAsideAsync(places, cancellationToken),
+            await ReadSetAsideContentsAsync(landings, cancellationToken));
     }
 
     /// <summary>
@@ -127,6 +135,29 @@ public sealed class LandedFiles(ImportDbContext dbContext)
             .ToListAsync(cancellationToken)).ToHashSet(StringComparer.Ordinal);
 
     /// <summary>
+    /// The moves to the recycle folder of anything that one of <paramref name="landings"/> put in the library,
+    /// whatever name the file had by then and has now.
+    /// </summary>
+    private async Task<List<SetAsideContent>> ReadSetAsideContentsAsync(
+        List<LandedFile> landings, CancellationToken cancellationToken)
+    {
+        var fingerprints = landings.Select(landing => landing.Fingerprint).Distinct().ToList();
+        return fingerprints.Count == 0
+            ? []
+            : await dbContext.Operations.AsNoTracking()
+                .Where(operation => operation.Type == FileOperationType.Recycle && operation.Verified
+                    && operation.RecycledAt != null && operation.ContentWrittenAt != null
+                    && operation.Fingerprint != null && fingerprints.Contains(operation.Fingerprint))
+                .Join(
+                    dbContext.Jobs,
+                    operation => operation.ImportJobId,
+                    job => job.Id,
+                    (operation, job) => new SetAsideContent(
+                        new FileContent(operation.Fingerprint!, operation.ContentWrittenAt!.Value), job.WorkId, operation.RecycledAt!.Value))
+                .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
     /// The files moved to the recycle folder from one of <paramref name="paths"/> because a better one had
     /// landed under another name. One set aside to make room for a landing on its own path is not among them:
     /// there the landing itself says that whatever was there before is gone.
@@ -155,7 +186,8 @@ public sealed class LandedFiles(ImportDbContext dbContext)
 }
 
 /// <summary>The landings <see cref="LandedFiles"/> found, and what they say about one file.</summary>
-public sealed class LandedRecord(IReadOnlyList<LandedFile> landings, IReadOnlyList<SetAsideFile> setAside)
+public sealed class LandedRecord(
+    IReadOnlyList<LandedFile> landings, IReadOnlyList<SetAsideFile> setAside, IReadOnlyList<SetAsideContent>? setAsideContents = null)
 {
     public IReadOnlyList<LandedFile> Landings => landings;
 
@@ -174,11 +206,17 @@ public sealed class LandedRecord(IReadOnlyList<LandedFile> landings, IReadOnlyLi
             .Where(landing => landing.Path == path || assetIds.Contains(landing.AssetId))
             .Any(landing => landing.Is(content)
                 && (IsTheLastThere(landing) || (landing.AssetId == playedUntilNow && landing.Path != path))
+                && !HasLandedSinceAt(path, landing)
                 && !WasSetAside(landing, path));
 
     private bool IsTheLastThere(LandedFile landing) =>
         !landings.Any(other => other.Path == landing.Path && other.At > landing.At);
 
+    /// <summary>Whatever a later import put where the file is now, the older one was not there any more by then.</summary>
+    private bool HasLandedSinceAt(string path, LandedFile landing) =>
+        landings.Any(other => other.Path == path && other.At > landing.At);
+
     private bool WasSetAside(LandedFile landing, string path) =>
-        setAside.Any(file => (file.Path == landing.Path || file.Path == path) && file.At >= landing.At);
+        setAside.Any(file => (file.Path == landing.Path || file.Path == path) && file.At >= landing.At)
+        || (setAsideContents ?? []).Any(file => file.WorkId == landing.WorkId && file.At > landing.At && landing.Is(file.Content));
 }

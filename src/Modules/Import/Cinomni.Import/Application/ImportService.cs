@@ -70,6 +70,7 @@ public sealed class ImportService(
     RegisteredContent registeredContent,
     LibraryPathHolders holders,
     OperationsUnderWay underWay,
+    InterruptedReplacements interrupted,
     ImportGoals goals,
     IStorageGuard storage,
     TimeProvider clock,
@@ -169,6 +170,9 @@ public sealed class ImportService(
         var now = clock.GetUtcNow();
         var job = existing ?? await OpenJobAsync(
             downloadTaskId, intentId, attemptId, workId, targetId, contentPath, unitIds, now, cancellationToken);
+
+        // First of all, whatever comes of this run: the title has nothing to play while its copy is set aside.
+        var isPutBack = await interrupted.PutBackAsync(job, isOver: false, cancellationToken);
         var drive = new ImportDrive(job);
 
         // Asked before anything else, the disk included: a goal that moved on does not wait for a mount.
@@ -201,6 +205,12 @@ public sealed class ImportService(
             }
 
             job.Defer(obstacle, now);
+            return await EndAsync(drive, ImportMetrics.Outcomes.Deferred, cancellationToken);
+        }
+
+        if (!isPutBack)
+        {
+            job.Defer(NotPutBack, now);
             return await EndAsync(drive, ImportMetrics.Outcomes.Deferred, cancellationToken);
         }
 
@@ -275,6 +285,11 @@ public sealed class ImportService(
             job.State is ImportJobState.Registered ? ImportMetrics.Outcomes.Registered : ImportMetrics.Outcomes.Deferred,
             cancellationToken);
     }
+
+    private static readonly Failure NotPutBack = new(
+        "The older copy, set aside by a run that was cut short, could not be put back in its place.",
+        FailureClass.Environment,
+        ImportReasons.FileOperationFailed);
 
     private static readonly Failure StagedFilesUnreadable = new(
         "The downloaded files could not be read.", FailureClass.Environment, ImportReasons.FileOperationFailed);
@@ -719,7 +734,7 @@ public sealed class ImportService(
         }
 
         await underWay.BeginAsync(job.Id, FileOperationType.Recycle, target, recyclePath, existing, now, cancellationToken);
-        var operation = job.PlanSettingAside(target, recyclePath, now);
+        var operation = job.PlanSettingAside(target, recyclePath, existing, now);
         try
         {
             operation.MarkExecuting();
@@ -784,9 +799,11 @@ public sealed class ImportService(
             drive.Finished.Add(earlier.ToPath);
             if (fileSystem.FileExists(earlier.ToPath) && !drive.Job.Operations.Any(operation => operation.ToPath == earlier.ToPath))
             {
-                var operation = drive.Job.PlanSettingAside(earlier.FromPath, earlier.ToPath, earlier.StartedAt);
-                operation.MarkVerified();
-                recovered[earlier.FromPath] = operation;
+                recovered[earlier.FromPath] = drive.Job.RecordSetAside(
+                    earlier.FromPath,
+                    earlier.ToPath,
+                    new FileContent(earlier.Fingerprint, earlier.ContentWrittenAt),
+                    earlier.StartedAt);
             }
         }
 
@@ -854,6 +871,7 @@ public sealed class ImportService(
             drive.Postpone(landing.Match, failure.Code!, failure.Reason);
         }
 
+        KeepWhatIsToGoBack(drive);
         if (copied)
         {
             WarnFilesWereCopied(job);
@@ -864,6 +882,16 @@ public sealed class ImportService(
             WarnLandingCouldNotBeIdentified(job);
         }
     }
+
+    /// <summary>
+    /// A copy whose place is still free was set aside for nothing and could not be put back. It stays written
+    /// down as under way, so that <see cref="InterruptedReplacements"/> tries again.
+    /// </summary>
+    private void KeepWhatIsToGoBack(ImportDrive drive) =>
+        drive.Finished.ExceptWith(drive.Job.Operations
+            .Skip(drive.OperationsBefore)
+            .Where(operation => operation is { Type: FileOperationType.Recycle, Verified: true } && !fileSystem.FileExists(operation.FromPath))
+            .Select(operation => operation.ToPath));
 
     /// <summary>
     /// Returns a copy that was set aside to its place, because its replacement did not land. The import may

@@ -39,6 +39,7 @@ public sealed class ImportRecovery(
     ImportDbContext dbContext,
     IUnitOfWork unitOfWork,
     ICommandQueue commandQueue,
+    InterruptedReplacements interrupted,
     IEventBus eventBus,
     TimeProvider clock,
     ILogger<ImportRecovery> logger)
@@ -125,6 +126,7 @@ public sealed class ImportRecovery(
     public async Task<int> RedriveDueAsync(CancellationToken cancellationToken = default)
     {
         StartClean();
+        await interrupted.PutBackAsync(cancellationToken);
         var now = clock.GetUtcNow();
         var due = await dbContext.Jobs
             .AsNoTracking()

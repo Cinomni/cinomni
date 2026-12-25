@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Cinomni.Identity.Application;
 using Cinomni.Import.Messaging;
+using Cinomni.Import.Persistence;
 using Cinomni.Library.Contracts;
 using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Persistence;
@@ -84,6 +85,10 @@ public sealed class ImportPathRepairHttpTests : IAsyncLifetime
                 UnitIds: [Guid.NewGuid()]));
 
         _files.Seed(DamagedVideo, 2_000_000);
+        var imports = scope.ServiceProvider.GetRequiredService<ImportDbContext>();
+        imports.Jobs.Add(LandedImports.Of(
+            DamagedVideo, 2_000_000, PathRepairFileSystem.FingerprintOf(2_000_000), DateTimeOffset.UnixEpoch));
+        await imports.SaveChangesAsync();
         _files.Seed(DamagedSubtitle, 4_000);
     }
 

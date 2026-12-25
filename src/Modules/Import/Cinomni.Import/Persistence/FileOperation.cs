@@ -1,4 +1,5 @@
 using Cinomni.Import.Contracts;
+using Cinomni.Import.Files;
 
 namespace Cinomni.Import.Persistence;
 
@@ -39,9 +40,18 @@ public sealed class FileOperation
     /// </summary>
     public DateTimeOffset? RecycledAt { get; private set; }
 
+    /// <summary>
+    /// The content of a file that goes to the recycle folder. By it the file is known again when somebody takes
+    /// it out and puts it back in the library, under whatever name. Null like <see cref="RecycledAt"/>.
+    /// </summary>
+    public string? Fingerprint { get; private set; }
+
+    /// <summary>When that content had been written.</summary>
+    public DateTimeOffset? ContentWrittenAt { get; private set; }
+
     /// <summary>A move to the recycle folder that is made now, and not when its import was opened.</summary>
     public static FileOperation PlanRecycling(
-        Guid importJobId, int seq, string fromPath, string toPath, DateTimeOffset now) =>
+        Guid importJobId, int seq, string fromPath, string toPath, FileContent content, DateTimeOffset now) =>
         new()
         {
             ImportJobId = importJobId,
@@ -49,14 +59,16 @@ public sealed class FileOperation
             Type = FileOperationType.Recycle,
             FromPath = Text.Truncate(fromPath, PathMaxLength)!,
             ToPath = Text.Truncate(toPath, PathMaxLength)!,
-            RecycledAt = now,
+            RecycledAt = now.ToUniversalTime(),
+            Fingerprint = content.Fingerprint,
+            ContentWrittenAt = content.WrittenAt.ToUniversalTime(),
         };
 
     /// <summary>
     /// Plans a move to the recycle folder again that was never made. The file starts to age there when it gets
     /// there, and not when somebody first tried.
     /// </summary>
-    public void PlanRecyclingAgain(string toPath, DateTimeOffset now)
+    public void PlanRecyclingAgain(string toPath, FileContent content, DateTimeOffset now)
     {
         if (Type is not FileOperationType.Recycle || Verified)
         {
@@ -64,7 +76,9 @@ public sealed class FileOperation
         }
 
         ToPath = Text.Truncate(toPath, PathMaxLength)!;
-        RecycledAt = now;
+        RecycledAt = now.ToUniversalTime();
+        Fingerprint = content.Fingerprint;
+        ContentWrittenAt = content.WrittenAt.ToUniversalTime();
         State = FileOperationState.Planned;
     }
 

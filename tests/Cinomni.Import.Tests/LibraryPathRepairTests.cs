@@ -119,6 +119,29 @@ public sealed class LibraryPathRepairTests
         Assert.Empty(events.Published);
     }
 
+    /// <summary>Cinomni's when it is first asked about, and somebody's by the time its turn comes.</summary>
+    private sealed class ReplacedMeanwhile(string path) : IAdoptedFiles
+    {
+        private int _asked;
+
+        public Task<bool> IsProtectedAsync(string fullPath, CancellationToken cancellationToken = default) =>
+            Task.FromResult(fullPath == path && _asked++ > 0);
+    }
+
+    [Fact]
+    public async Task A_file_replaced_by_hand_during_the_pass_keeps_its_name()
+    {
+        var path = Under("Aliens: Cut", "Aliens: Cut.mkv");
+        var (repair, files, events) = Build(new ReplacedMeanwhile(path), new MediaVersionPath(Guid.NewGuid(), Guid.NewGuid(), path));
+        files.SeedContent(Path.GetDirectoryName(path)!, new ImportFileEntry(path, 1000));
+
+        var entry = Assert.Single((await repair.RepairAsync()).Entries);
+
+        Assert.Equal(PathRepairOutcome.Blocked, entry.Outcome);
+        Assert.Empty(files.Moved);
+        Assert.Empty(events.Published);
+    }
+
     [Fact]
     public async Task Nothing_is_renamed_while_the_library_may_not_be_written_to()
     {

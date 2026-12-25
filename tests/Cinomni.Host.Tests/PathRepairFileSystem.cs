@@ -78,7 +78,9 @@ internal sealed class PathRepairFileSystem : IImportFileSystem
     }
 
     public Task<string> ComputeFingerprintAsync(string path, CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException("A repair pass does not fingerprint files.");
+        Task.FromResult(FingerprintOf(GetSize(path)));
+
+    public static string FingerprintOf(long size) => $"size-{size}";
 
     public Task<FileOperationType> HardlinkOrCopyAsync(
         string fromPath,

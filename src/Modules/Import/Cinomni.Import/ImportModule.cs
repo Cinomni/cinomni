@@ -113,6 +113,7 @@ public static class ImportModule
         services.AddScoped<LibraryPathRepair>();
         services.AddScoped<LandedFiles>();
         services.AddScoped<OperationsUnderWay>();
+        services.AddScoped<InterruptedReplacements>();
         services.AddScoped<WorkFileRemoval>();
         services.AddScoped<ReplacedFiles>();
         services.AddScoped<ReleaseQualityReader>();

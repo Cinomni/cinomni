@@ -91,6 +91,7 @@ public sealed class ImportDbContext(DbContextOptions<ImportDbContext> options)
         operation.Property(x => x.State).HasConversion<string>().HasMaxLength(20);
         operation.Property(x => x.FromPath).HasMaxLength(2048);
         operation.Property(x => x.ToPath).HasMaxLength(2048);
+        operation.Property(x => x.Fingerprint).HasMaxLength(128);
 
         var underWay = modelBuilder.Entity<OperationUnderWay>();
         underWay.ToTable("operations_under_way");
