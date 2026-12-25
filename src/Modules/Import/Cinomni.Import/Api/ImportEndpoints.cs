@@ -98,6 +98,7 @@ public static class ImportEndpoints
             ClaimsPrincipal principal,
             [FromServices] RecycleFolder recycle,
             [FromServices] IManagedLibrary library,
+            [FromServices] InterruptedReplacements interrupted,
             [FromServices] IAdminAudit audit,
             CancellationToken cancellationToken) =>
         {
@@ -111,7 +112,7 @@ public static class ImportEndpoints
                 return LibraryRefused(problem);
             }
 
-            var result = recycle.Purge(days, cancellationToken);
+            var result = recycle.Purge(days, await interrupted.ListWaitingAsync(cancellationToken), cancellationToken);
             await audit.RecordAsync(
                 new AdminAuditEntry(
                     Viewer.From(principal)?.UserId,

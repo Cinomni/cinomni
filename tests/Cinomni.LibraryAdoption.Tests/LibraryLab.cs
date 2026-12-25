@@ -90,6 +90,9 @@ internal sealed class LibraryLab : IAsyncDisposable
     /// <summary>After how many days the recycle folder is emptied by itself. Zero never does, as in a real installation.</summary>
     public int RecycleRetentionDays { get; set; }
 
+    /// <summary>Called with the name and the arguments of every file operation, before it is carried out.</summary>
+    public Action<string, object?[]>? BeforeFile { get; set; }
+
     public LabTitles Films { get; } = new("tmdb", MetadataMediaKind.Movie);
 
     public LabTitles Shows { get; } = new("tvdb", MetadataMediaKind.Series);
@@ -230,7 +233,7 @@ internal sealed class LibraryLab : IAsyncDisposable
 
         // The videos here are a few hundred bytes long; the floors are for real ones.
         services.AddSingleton(new ImportOptions { LibraryRoot = libraryRoot, MinVideoBytes = 100, MinEpisodeBytes = 100 });
-        services.AddSingleton<IImportFileSystem, LocalImportFileSystem>();
+        services.AddSingleton(HookedFiles.With(this));
         services.AddSingleton<RecycleFolder>();
         services.AddLiveOptions(_ => new RecycleOptions { RetentionDays = RecycleRetentionDays });
         services.AddSingleton<IMediaProbe>(Probe);

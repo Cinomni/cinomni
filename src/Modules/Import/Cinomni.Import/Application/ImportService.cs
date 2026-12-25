@@ -797,11 +797,12 @@ public sealed class ImportService(
             }
 
             drive.Finished.Add(earlier.ToPath);
-            if (fileSystem.FileExists(earlier.ToPath) && !drive.Job.Operations.Any(operation => operation.ToPath == earlier.ToPath))
+            var (from, to) = interrupted.PlaceOf(earlier);
+            if (fileSystem.FileExists(to) && !drive.Job.Operations.Any(operation => operation.ToPath == to))
             {
-                recovered[earlier.FromPath] = drive.Job.RecordSetAside(
-                    earlier.FromPath,
-                    earlier.ToPath,
+                recovered[from] = drive.Job.RecordSetAside(
+                    from,
+                    to,
                     new FileContent(earlier.Fingerprint, earlier.ContentWrittenAt),
                     earlier.StartedAt);
             }
@@ -903,7 +904,15 @@ public sealed class ImportService(
         try
         {
             await fileSystem.MoveAsync(setAside.ToPath, libraryPath, cancellationToken);
-            setAside.MarkRolledBack();
+            if (fileSystem.FileExists(libraryPath))
+            {
+                setAside.MarkRolledBack();
+                return;
+            }
+
+            // A move of what is not there does nothing: the disk went away in the middle of the landing.
+            logger.LogError(
+                "Import job {JobId} could not put back the copy it had set aside: the library is not there.", job.Id);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

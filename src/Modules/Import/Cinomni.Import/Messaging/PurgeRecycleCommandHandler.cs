@@ -16,6 +16,7 @@ namespace Cinomni.Import.Messaging;
 public sealed class PurgeRecycleCommandHandler(
     RecycleFolder recycle,
     IManagedLibrary managedLibrary,
+    InterruptedReplacements interrupted,
     ILiveOptions<RecycleOptions> options,
     IAdminAudit audit,
     ILogger<PurgeRecycleCommandHandler> logger) : ICommandHandler<PurgeRecycleCommand>
@@ -34,7 +35,7 @@ public sealed class PurgeRecycleCommandHandler(
             return Result.Success();
         }
 
-        var result = recycle.Purge(days, cancellationToken);
+        var result = recycle.Purge(days, await interrupted.ListWaitingAsync(cancellationToken), cancellationToken);
         if (result.Removed == 0 && result.Failed == 0)
         {
             return Result.Success();

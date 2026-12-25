@@ -132,7 +132,9 @@ public sealed partial class RecycleFolder(ImportOptions options, TimeProvider cl
     }
 
     /// <summary>Removes every file set aside more than <paramref name="olderThanDays"/> days ago. Idempotent.</summary>
-    public RecyclePurgeResult Purge(int olderThanDays, CancellationToken cancellationToken = default)
+    /// <param name="keep">Files that stay whatever their age, because they may still go back to the library.</param>
+    public RecyclePurgeResult Purge(
+        int olderThanDays, IReadOnlyCollection<string>? keep = null, CancellationToken cancellationToken = default)
     {
         if (Root() is not { } root)
         {
@@ -151,6 +153,11 @@ public sealed partial class RecycleFolder(ImportOptions options, TimeProvider cl
             if (PathGuard.Confine(root, Path.Combine(root, file.Name)) is not { } path || IsLink(path))
             {
                 failed++;
+                continue;
+            }
+
+            if (keep?.Any(kept => string.Equals(Path.GetFullPath(kept), path, PathGuard.Comparison)) == true)
+            {
                 continue;
             }
 
