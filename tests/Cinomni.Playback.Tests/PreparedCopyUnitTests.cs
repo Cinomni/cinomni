@@ -257,6 +257,7 @@ public sealed class PreparedCopyUnitTests
         Assert.Equal("aac", After(args, "-c:a"));
         Assert.Equal("192k", After(args, "-b:a"));
         Assert.Equal("6", After(args, "-ac"));
+        Assert.Equal(FfmpegCommand.AacLayoutFilter, After(args, "-af"));
         Assert.Equal("+faststart", After(args, "-movflags"));
         Assert.Equal("/data/prepared/id/copy.mp4.part", args[^1]);
     }
