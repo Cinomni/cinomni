@@ -465,6 +465,10 @@ and starts where you left it. Still an alpha: read *Versioning* for what that pr
   (1920x800) was judged by its height and counted as 720p, so each search for something better could take the same
   release again. Files already in the library count right without being scanned or imported again, and one that turns
   out to be good enough is no longer searched for every week.
+- **A release is not downloaded again for being better than itself.** One whose name promises more than its picture
+  has, such as a 1080p that is really 720p, looked better than the file it had left, and was downloaded and imported
+  again each time something better was looked for. A release that was already imported is now passed over while its
+  file is there, and the search says why. You can still choose it by hand.
 - **Adding a title that is already there changes nothing.** A search page left open went on offering **Add** for a
   title added since from elsewhere, and using it set what is monitored back to everything. It now says the title
   is in the library and links to it. Two people adding the same title at the same moment both get it, instead of

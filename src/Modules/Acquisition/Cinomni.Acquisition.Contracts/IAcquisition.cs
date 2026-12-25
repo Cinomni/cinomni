@@ -194,6 +194,14 @@ public interface IAcquisitionQuery
     Task<AcquisitionIntentSummary?> GetByTargetAsync(Guid targetId, CancellationToken cancellationToken = default);
 
     Task<AcquisitionIntentDetail?> GetAsync(Guid intentId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The guids of the releases that were downloaded and imported for any of these units, whichever goal they
+    /// were for. A release that is offered again as something better is still the same file.
+    /// </summary>
+    Task<IReadOnlySet<string>> ListImportedReleasesAsync(
+        IReadOnlyCollection<Guid> unitIds,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>

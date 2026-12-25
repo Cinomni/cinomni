@@ -51,8 +51,9 @@ The **cutoff rank** is the quality at which a title is *good enough*. The defaul
 - Below the cutoff, Cinomni keeps looking, and a new release must beat what is on disk.
 - What is on disk counts by its picture, not by its name. Either side of it is enough: a wide film stored
   without its black bars (1920x800) is 1080p, and so is a 4:3 one (1440x1080). A file smaller than its name
-  says counts as what it is, so a later search can take a release with that name again; block the release
-  if it keeps coming back.
+  says counts as what it is, so a later search can take another release with that name.
+- A release that was already imported for the title is not taken again while its file is there. You can still
+  choose it by hand.
 - Once the file on disk reaches the cutoff, the title is no longer searched for.
 - The cutoff stops the *search*; it does not cap the quality. If the first acceptable release a
   search finds is 2160p, it is taken.

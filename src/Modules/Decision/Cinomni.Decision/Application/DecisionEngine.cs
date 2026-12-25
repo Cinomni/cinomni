@@ -1,3 +1,4 @@
+using Cinomni.Acquisition.Contracts;
 using Cinomni.Catalog.Contracts;
 using Cinomni.Decision.Contracts;
 using Cinomni.Decision.Evaluation;
@@ -32,10 +33,14 @@ public sealed class DecisionEngine(
     IReleaseParser parser,
     ICatalogSeriesQuery seriesQuery,
     CurrentQualityResolver currentQuality,
+    IAcquisitionQuery acquisition,
     ILogger<DecisionEngine> logger)
 {
     /// <summary>The reason a release is passed over for the goal it already failed.</summary>
     internal const string FailedForTargetRule = "FailedForTarget";
+
+    /// <summary>The reason a release is passed over when a better one is looked for: it is the one that is there.</summary>
+    internal const string NotImportedBeforeRule = "NotImportedBefore";
 
     private readonly ReleaseEvaluator _evaluator = new();
 
@@ -138,12 +143,18 @@ public sealed class DecisionEngine(
         var blocks = await LoadBlocksAsync(cancellationToken);
         var exclusions = await LoadExclusionsAsync(targetId, cancellationToken);
 
+        // A release may promise more than its picture has. Measured against the file it left, its name would look
+        // better at every search, and it would be downloaded again each time. With nothing on disk it is welcome.
+        IReadOnlySet<string> imported = current is null
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : await acquisition.ListImportedReleasesAsync(requestedUnitIds, cancellationToken);
+
         var evaluations = new List<Evaluated>(candidates.Count);
         foreach (var candidate in candidates)
         {
             evaluations.Add(await EvaluateCandidateAsync(
                 candidate, profile, searchId, targetId, request, context?.WorkId, requestedUnitIds, coverage,
-                current, blocks, exclusions, cancellationToken));
+                current, blocks, exclusions, imported, cancellationToken));
         }
 
         // The search was made because the file was once found wanting. What a file counts as can change without
@@ -266,6 +277,7 @@ public sealed class DecisionEngine(
         CurrentRelease? current,
         IReadOnlyDictionary<string, BlockedRelease> blocks,
         IReadOnlyDictionary<string, string> exclusions,
+        IReadOnlySet<string> imported,
         CancellationToken cancellationToken)
     {
         var id = DeterministicId.From(searchId, candidate.Guid);
@@ -317,10 +329,19 @@ public sealed class DecisionEngine(
             };
         }
 
-        // Both lines are permanent failures, so the verdict says what they say. Stored as Accepted, a
+        var isImported = imported.Contains(Truncate(candidate.Guid, 500)!);
+        if (isImported)
+        {
+            outcome = outcome with
+            {
+                Reasons = [.. outcome.Reasons, ImportedReason],
+            };
+        }
+
+        // These lines are permanent failures, so the verdict says what they say. Stored as Accepted, a
         // release the sweep could never take counted as one it may have acted on: retention kept it
         // forever, and the interactive list offered it among the acceptable ones.
-        if (block is not null || exclusion is not null)
+        if (block is not null || exclusion is not null || isImported)
         {
             outcome = outcome with { Verdict = Verdict.RejectedPermanent };
         }
@@ -465,6 +486,14 @@ public sealed class DecisionEngine(
         "releaseGuid",
         "not failed for this goal",
         Truncate(reason, 200),
+        ReasonOutcome.Fail,
+        RejectionKind.Permanent);
+
+    private static EvaluationReason ImportedReason => new(
+        NotImportedBeforeRule,
+        "release",
+        "another one",
+        "the library already has it",
         ReasonOutcome.Fail,
         RejectionKind.Permanent);
 

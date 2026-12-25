@@ -96,6 +96,23 @@ public sealed class SeasonPackFanInTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_pack_counts_as_imported_for_each_episode_it_had_and_only_once_it_was()
+    {
+        var (_, seasonTargetId, _, episodeUnits) = await ArrangeSeasonAsync();
+        await SelectReleaseAsync(Uuid7.New(), seasonTargetId, episodeUnits);
+        await DrainCommandsAsync();
+        var intentId = (await QueryAsync(q => q.GetByTargetAsync(seasonTargetId)))!.Id.Value;
+        Assert.Empty(await QueryAsync(q => q.ListImportedReleasesAsync([episodeUnits[0]])));
+
+        await MarkDownloadCompletedAsync(intentId);
+        await CompleteImportAsync(intentId, Uuid7.New(), episodeUnits);
+        await DrainCommandsAsync();
+
+        Assert.Equal(["pack"], await QueryAsync(q => q.ListImportedReleasesAsync([episodeUnits[0]])));
+        Assert.Empty(await QueryAsync(q => q.ListImportedReleasesAsync([Uuid7.New()])));
+    }
+
+    [Fact]
     public async Task Every_covered_goal_becomes_available_on_import()
     {
         // Arrange — one pack downloaded and imported for the whole season.

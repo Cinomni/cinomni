@@ -107,6 +107,19 @@ public sealed class AcquisitionIntentQuery(AcquisitionDbContext dbContext) : IAc
         return new AcquisitionIntentDetail(ToSummary(intent), attempts, history);
     }
 
+    public async Task<IReadOnlySet<string>> ListImportedReleasesAsync(
+        IReadOnlyCollection<Guid> unitIds,
+        CancellationToken cancellationToken = default)
+    {
+        var guids = await dbContext.Attempts
+            .AsNoTracking()
+            .Where(a => a.State == AttemptState.Imported && a.Units.Any(u => unitIds.Contains(u.UnitId)))
+            .Select(a => a.ReleaseGuid)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        return guids.ToHashSet(StringComparer.Ordinal);
+    }
+
     internal static AcquisitionIntentSummary ToSummary(AcquisitionIntent intent) => new(
         new AcquisitionIntentId(intent.Id),
         intent.TargetId,
