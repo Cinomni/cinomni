@@ -1,6 +1,6 @@
 import { test as base, expect, type Browser, type BrowserContext, type Page, type TestInfo } from '@playwright/test'
 import { Api, control } from './api'
-import { baseURL } from './env'
+import { baseURL, scalar } from './env'
 
 const TOKEN_KEY = 'cinomni.session.token'
 
@@ -85,7 +85,12 @@ export const test = base.extend<Fixtures & { consoleWatch: void }>({
 async function leave(page: Page, testInfo: TestInfo): Promise<void> {
   if (page.isClosed()) return
   if (testInfo.status !== testInfo.expectedStatus) await photograph(page, testInfo).catch(() => undefined)
+  const asset = /\/watch\/([0-9a-f-]{36})/.exec(page.url())?.[1]
+  const open = () => Number(scalar(`select count(*) from playback.playback_sessions where asset_id = '${asset}' and state not in ('Completed', 'Failed')`))
+  const before = asset ? open() : 0
   await page.goto('about:blank').catch(() => undefined)
+  // The page says that it goes in a request that outlives it, but not the browser context, which is closed next.
+  if (before > 0) await expect.poll(open, { timeout: 5_000 }).toBeLessThan(before).catch(() => undefined)
 }
 
 /**
