@@ -87,27 +87,22 @@ public sealed class UpgradeReplacementTests : IAsyncLifetime
         Assert.Contains(".recycle", recycle.ToPath);
     }
 
-    /// <summary>
-    /// The crash window: an earlier attempt at the upgrade set the previous copy aside, landed the
-    /// better file and died before recording either. The library path already holds the better file.
-    /// Treating it as a copy to replace used to move it into the bin on top of the previous copy —
-    /// destroying the one file the bin existed to keep.
-    /// </summary>
     [Fact]
-    public async Task A_relaunched_upgrade_finds_its_own_landing_and_leaves_the_bin_alone()
+    public async Task The_same_content_that_nobody_wrote_down_is_the_households_and_stays()
     {
+        // Somebody linked the download into the library themselves, over the older copy.
         var workId = Uuid7.New();
         await ImportAsync(workId, FirstContent, FirstFile, size: 1000);
         var target = Assert.Single(_fileSystem.Linked).To;
-
         _fileSystem.SetFingerprint(BetterFile, "fp-better");
         _fileSystem.SeedFile(target, 4000, fingerprint: "fp-better");
 
         await ImportAsync(workId, BetterContent, BetterFile, size: 4000);
 
-        Assert.DoesNotContain(_fileSystem.Moved, move => move.From == target);
+        Assert.Empty(_fileSystem.Moved);
+        Assert.Empty(_fileSystem.Deleted);
         Assert.Equal(4000, _fileSystem.GetSize(target));
-        Assert.Equal(workId, (await OccupantAsync(target))!.WorkId);
+        Assert.NotEqual(target, _fileSystem.Linked[^1].To);
     }
 
     /// <summary>
@@ -282,7 +277,7 @@ public sealed class UpgradeReplacementTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_file_that_cannot_be_read_at_the_library_path_fails_that_file_and_nothing_else()
+    public async Task A_file_that_cannot_be_read_at_the_library_path_stays_and_the_new_one_lands_beside_it()
     {
         var workId = Uuid7.New();
         await ImportAsync(workId, FirstContent, FirstFile, size: 1000);
@@ -292,7 +287,8 @@ public sealed class UpgradeReplacementTests : IAsyncLifetime
         var task = await ImportAsync(workId, BetterContent, BetterFile, size: 4000);
 
         var match = Assert.Single((await JobAsync(task)).Matches);
-        Assert.Equal(ImportFileMatchState.Failed, match.State);
+        Assert.Equal(ImportFileMatchState.Registered, match.State);
+        Assert.NotEqual(target, match.TargetPath);
         Assert.Empty(_fileSystem.Moved);
         Assert.Equal(1000, _fileSystem.GetSize(target));
     }

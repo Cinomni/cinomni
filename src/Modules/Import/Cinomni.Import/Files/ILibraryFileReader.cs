@@ -13,7 +13,10 @@ public enum LibraryFolderStatus
 
 /// <param name="IsEmpty">Nothing in it, or only what the filesystem itself puts there.</param>
 /// <param name="Device">The filesystem it is on, in the form a file's identity starts with.</param>
-public sealed record LibraryFolderSight(LibraryFolderStatus Status, bool IsEmpty = false, string? Device = null);
+/// <param name="Identity">Device and inode of the folder itself, or null where the filesystem numbers none.</param>
+/// <param name="Mark">The mark of a library Cinomni imports into, when the folder carries one.</param>
+public sealed record LibraryFolderSight(
+    LibraryFolderStatus Status, bool IsEmpty = false, string? Device = null, string? Identity = null, Guid? Mark = null);
 
 /// <summary>Whether a file the library knows is still where it was.</summary>
 public enum LibraryFileStatus

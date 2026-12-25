@@ -36,9 +36,6 @@ public sealed class ReplacedFiles(
     TimeProvider clock,
     ILogger<ReplacedFiles> logger)
 {
-    private static readonly Error LibraryUnavailable = new(
-        ImportReasons.LibraryUnavailable, "The library folder cannot be reached. Its disk may not be mounted.");
-
     private static readonly Error NotMoved = new(
         ImportReasons.FileOperationFailed, "A file that was replaced could not be moved to the recycle folder.");
 
@@ -57,11 +54,6 @@ public sealed class ReplacedFiles(
         if (await managedLibrary.FindProblemAsync(cancellationToken) is { } problem)
         {
             return Result.Failure(new Error(problem.Code!, problem.Reason));
-        }
-
-        if (!fileSystem.RootAccessible(options.LibraryRoot))
-        {
-            return Result.Failure(LibraryUnavailable);
         }
 
         var isDone = true;
@@ -108,7 +100,7 @@ public sealed class ReplacedFiles(
             .MaxBy(operation => operation.Seq);
         try
         {
-            if (!fileSystem.FileExists(file.FullPath))
+            if (fileSystem.Glance(file.FullPath) is not { } judged)
             {
                 await SettleAsync(interrupted, cancellationToken);
                 return true;
@@ -121,7 +113,7 @@ public sealed class ReplacedFiles(
                 return true;
             }
 
-            return await MoveAsync(job, file, interrupted, cancellationToken);
+            return await MoveAsync(job, file, judged, interrupted, cancellationToken);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -154,16 +146,11 @@ public sealed class ReplacedFiles(
     }
 
     private async Task<bool> MoveAsync(
-        ImportJob job, TrackedMediaFile file, FileOperation? interrupted, CancellationToken cancellationToken)
+        ImportJob job, TrackedMediaFile file, FileGlance judged, FileOperation? interrupted, CancellationToken cancellationToken)
     {
-        // Taken by another file since it was planned: that move ends there, and this one gets a name of its own.
-        if (interrupted is not null && fileSystem.FileExists(interrupted.ToPath))
-        {
-            interrupted.MarkFailed();
-            interrupted = null;
-        }
-
-        var operation = interrupted ?? Plan(job, file.FullPath);
+        // An earlier run planned it and did not get to it. It is planned again, because the file ages in the
+        // recycle folder from when it gets there; a run that was days ago would have it expire at once.
+        var operation = Plan(job, file.FullPath, interrupted);
         if (operation is null)
         {
             logger.LogWarning("The file of replaced asset {AssetId} stays in the library: the recycle folder has no name for it.", file.AssetId);
@@ -174,7 +161,11 @@ public sealed class ReplacedFiles(
         await dbContext.SaveChangesAsync(cancellationToken);
         try
         {
-            await fileSystem.MoveAsync(file.FullPath, operation.ToPath, cancellationToken);
+            // What was judged has to be what is moved: somebody may have put another file there since.
+            if (fileSystem.Glance(file.FullPath) == judged)
+            {
+                await fileSystem.MoveAsync(file.FullPath, operation.ToPath, cancellationToken);
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -198,15 +189,22 @@ public sealed class ReplacedFiles(
         return isMoved;
     }
 
-    private FileOperation? Plan(ImportJob job, string path)
+    private FileOperation? Plan(ImportJob job, string path, FileOperation? interrupted)
     {
-        if (organizer.FreeRecyclePath(path, clock.GetUtcNow(), fileSystem.FileExists) is not { } recyclePath)
+        var now = clock.GetUtcNow();
+        if (organizer.FreeRecyclePath(path, now, fileSystem.FileExists) is not { } recyclePath)
         {
             return null;
         }
 
+        if (interrupted is not null)
+        {
+            interrupted.PlanRecyclingAgain(recyclePath, now);
+            return interrupted;
+        }
+
         // A child with a key of its own: without being added it would be taken for a row that exists.
-        var operation = job.PlanRecycling(path, recyclePath);
+        var operation = job.PlanRecycling(path, recyclePath, now);
         dbContext.Operations.Add(operation);
         return operation;
     }
@@ -230,8 +228,8 @@ public sealed class ReplacedFiles(
         }
 
         // Somebody can have put another file under the same name, and no scan have noticed yet.
-        var fingerprint = await fileSystem.ComputeFingerprintAsync(file.FullPath, cancellationToken);
-        if (await landed.IsLandedAsync(file.FullPath, [file.AssetId], file.WorkId, fingerprint, file.AssetId, cancellationToken) != true)
+        if (await fileSystem.ReadContentAsync(file.FullPath, cancellationToken) is not { } content
+            || !await landed.IsLandedAsync(file.FullPath, [file.AssetId], content, file.AssetId, cancellationToken))
         {
             return "it is not the file that was imported any more";
         }

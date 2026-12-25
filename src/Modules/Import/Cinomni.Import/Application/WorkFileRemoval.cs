@@ -2,6 +2,7 @@ using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Files;
 using Cinomni.Import.Persistence;
+using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Results;
 using Cinomni.Library.Contracts;
 using Cinomni.Operations.Transactions;
@@ -18,8 +19,13 @@ namespace Cinomni.Import.Application;
 /// <para>
 /// It may run hours after it was asked for, and again when somebody repeats it, so nothing that was true then
 /// is believed now. Every file is decided on and deleted while its row is locked: it goes only if it lies
-/// inside the library root with symbolic links resolved, nobody else has it, and it still holds what an
-/// import put there. A copy in the recycle folder is the household's to empty.
+/// inside the library root with symbolic links resolved, nobody else has it, and an import's own record proves
+/// that it is the very file it put there. A copy in the recycle folder is the household's to empty.
+/// </para>
+/// <para>
+/// A file without that proof stays, as somebody's own. It is listed among the files of the library folder that
+/// were left out, with the reason and with what to do about it, because whoever asked for the removal expects
+/// it to be gone.
 /// </para>
 /// <para>
 /// Idempotent: a file already gone is not an error, so a redelivered command deletes what is left. A file
@@ -37,12 +43,14 @@ public sealed class WorkFileRemoval(
     LandedFiles landed,
     IManagedLibrary managedLibrary,
     ImportOptions options,
+    IAdminAudit audit,
     TimeProvider clock,
     ILogger<WorkFileRemoval> logger)
 {
-    private static readonly Error Unavailable = new(
-        ImportReasons.LibraryUnavailable,
-        "The library folder is missing or empty, as it is while its disk is not mounted. Its files are deleted once it is back.");
+    /// <summary>What an administrator reads beside a file that stayed.</summary>
+    internal const string KeptDetail =
+        "Its title was removed together with its files, and this one was kept: nothing on record proves that Cinomni put this very "
+        + "file here. It may be your own, or have changed since it was imported. If nobody needs it, delete it from the folder by hand.";
 
     public async Task<Result> RemoveAsync(Guid workId, CancellationToken cancellationToken = default)
     {
@@ -59,11 +67,6 @@ public sealed class WorkFileRemoval(
             return Result.Success();
         }
 
-        if (IsLibraryAway())
-        {
-            return Result.Failure(Unavailable);
-        }
-
         var outcomes = new List<Outcome>(imported.Count);
         foreach (var (path, assets) in imported)
         {
@@ -71,11 +74,12 @@ public sealed class WorkFileRemoval(
         }
 
         var failed = outcomes.Count(outcome => outcome == Outcome.Failed);
+        await TellAboutKeptAsync(workId, outcomes.Count(outcome => outcome == Outcome.KeptWithoutProof), cancellationToken);
         logger.LogInformation(
             "Deleted {Count} library files of removed work {WorkId}; {Left} were left where they are and {Failed} could not be deleted.",
             outcomes.Count(outcome => outcome == Outcome.Deleted),
             workId,
-            outcomes.Count(outcome => outcome == Outcome.Kept),
+            outcomes.Count(outcome => outcome is Outcome.Kept or Outcome.KeptWithoutProof),
             failed);
         return failed == 0
             ? Result.Success()
@@ -91,6 +95,9 @@ public sealed class WorkFileRemoval(
         /// <summary>It is there and stays: it is not, or no longer, the title's to take along.</summary>
         Kept,
 
+        /// <summary>It is there and stays, because nothing proves that it is Cinomni's to delete.</summary>
+        KeptWithoutProof,
+
         Gone,
 
         /// <summary>It has to go and is still there, or nobody can tell.</summary>
@@ -103,7 +110,26 @@ public sealed class WorkFileRemoval(
     /// <param name="Folder">The folder the library is, or null when no scan ever had one to look in.</param>
     private sealed record Candidate(Guid WorkId, string Path, IReadOnlyList<Guid> Assets, LibraryRoot? Folder);
 
-    private bool IsLibraryAway() => !fileSystem.RootAccessible(options.LibraryRoot) || fileSystem.RootIsEmpty(options.LibraryRoot);
+    /// <summary>Why a file stays, and whether that is for want of proof and not because it is known to be somebody's.</summary>
+    private sealed record ReasonToKeep(string Text, bool IsWithoutProof = false);
+
+    /// <summary>
+    /// For the trail an administrator reads: whoever asked for the files to go has no other way to hear that
+    /// some did not.
+    /// </summary>
+    private Task TellAboutKeptAsync(Guid workId, int kept, CancellationToken cancellationToken) =>
+        kept == 0
+            ? Task.CompletedTask
+            : audit.RecordAsync(
+                new AdminAuditEntry(
+                    ActorId: null,
+                    Action: "library.files_kept",
+                    SubjectType: "work",
+                    SubjectId: workId.ToString(),
+                    Detail: $"kept={kept}; nothing on record proves that Cinomni put them there. "
+                        + "They are listed as left out under Library folders, to be deleted by hand if nobody needs them.",
+                    Outcome: AdminAuditOutcome.Succeeded),
+                cancellationToken);
 
     /// <summary>
     /// Every path at which Library ever had a file that Import landed for the title, and every one that is on
@@ -210,11 +236,17 @@ public sealed class WorkFileRemoval(
     private async Task<string?> FindMovedAsync(Candidate candidate, CancellationToken cancellationToken)
     {
         var record = await landed.ReadAsync([], candidate.Assets, cancellationToken);
+        if (record.Landings.Count == 0)
+        {
+            return null;
+        }
+
         for (var at = candidate.Path.IndexOf('/', 1); at > 0; at = candidate.Path.IndexOf('/', at + 1))
         {
             if (PathGuard.Confine(options.LibraryRoot, options.LibraryRoot.TrimEnd('/') + candidate.Path[at..]) is { } path
                 && reader.LookAtFile(path).Status == LibraryFileStatus.Present
-                && record.Holds(path, candidate.Assets, await fileSystem.ComputeFingerprintAsync(path, cancellationToken)) == true)
+                && await fileSystem.ReadContentAsync(path, cancellationToken) is { } content
+                && record.Holds(path, candidate.Assets, content))
             {
                 return path;
             }
@@ -250,7 +282,11 @@ public sealed class WorkFileRemoval(
         var (file, isOnRecord) = await dbContext.LockFileAsync(
             folder.Id, folder.RelativePathOf(candidate.Path), clock.GetUtcNow(), cancellationToken);
         var outcome = await DecideAndRemoveAsync(candidate, isOnRecord ? file : null, cancellationToken);
-        if (!isOnRecord || outcome == Outcome.Deleted || (outcome == Outcome.Gone && file.IsImportOf(candidate.WorkId)))
+        if (outcome == Outcome.KeptWithoutProof)
+        {
+            await ExplainAsync(candidate, file, cancellationToken);
+        }
+        else if (!isOnRecord || outcome == Outcome.Deleted || (outcome == Outcome.Gone && file.IsImportOf(candidate.WorkId)))
         {
             dbContext.LibraryFiles.Remove(file);
             await dbContext.SaveChangesAsync(cancellationToken);
@@ -259,22 +295,47 @@ public sealed class WorkFileRemoval(
         return outcome;
     }
 
+    /// <summary>
+    /// Leaves the reason with the file, where an administrator looks for it. A path no scan had met gets a row
+    /// for it: without one, the next scan would propose the file as new and bring the title back.
+    /// </summary>
+    private async Task ExplainAsync(Candidate candidate, LibraryFile file, CancellationToken cancellationToken)
+    {
+        if (fileSystem.Glance(candidate.Path) is { } glance)
+        {
+            var sight = reader.LookAtFile(candidate.Path);
+            file.Observe(glance.Size, glance.WrittenAt, fingerprint: null, sight.Identity, clock.GetUtcNow());
+        }
+
+        file.KeepWithoutProof(KeptDetail);
+        await dbContext.SaveChangesAsync(cancellationToken);
+    }
+
     private async Task<Outcome> DecideAndRemoveAsync(Candidate candidate, LibraryFile? file, CancellationToken cancellationToken)
     {
-        switch (reader.LookAtFile(candidate.Path).Status)
+        // What is judged has to be what is deleted. Somebody may put another file there in between.
+        var judged = reader.LookAtFile(candidate.Path);
+        switch (judged.Status)
         {
             case LibraryFileStatus.Unknown:
                 throw new IOException("Nobody can tell whether the file is there. Check its folder's permissions, and its disk.");
             case LibraryFileStatus.Gone:
                 // The disk may have gone since the first look, and with it everything on it.
-                return IsLibraryAway() ? throw new IOException(Unavailable.Message) : Outcome.Gone;
+                return await managedLibrary.FindProblemAsync(cancellationToken) is { } problem
+                    ? throw new IOException(problem.Reason)
+                    : Outcome.Gone;
         }
 
         if (await FindReasonToKeepAsync(candidate, file, cancellationToken) is { } reason)
         {
             logger.LogInformation(
-                "Left {Path} where it is when work {WorkId} was removed with its files: {Reason}.", candidate.Path, candidate.WorkId, reason);
-            return Outcome.Kept;
+                "Left {Path} where it is when work {WorkId} was removed with its files: {Reason}.", candidate.Path, candidate.WorkId, reason.Text);
+            return reason.IsWithoutProof ? Outcome.KeptWithoutProof : Outcome.Kept;
+        }
+
+        if (reader.LookAtFile(candidate.Path) != judged)
+        {
+            throw new IOException("The file changed while it was being decided on.");
         }
 
         await fileSystem.DeleteAsync(candidate.Path, cancellationToken);
@@ -282,35 +343,36 @@ public sealed class WorkFileRemoval(
     }
 
     /// <summary>Why the file is not the removed title's to take along, by everything that is on record about it now.</summary>
-    private async Task<string?> FindReasonToKeepAsync(Candidate candidate, LibraryFile? file, CancellationToken cancellationToken)
+    private async Task<ReasonToKeep?> FindReasonToKeepAsync(Candidate candidate, LibraryFile? file, CancellationToken cancellationToken)
     {
         if (file is { Origin: LibraryFileOrigin.Imported } && !file.IsImportOf(candidate.WorkId))
         {
-            return "it belongs to another title, was left out, or is waiting for somebody to say whose it is";
+            return new("it belongs to another title, was left out, or is waiting for somebody to say whose it is");
         }
 
         // Whoever Library had there last, unless somebody gave the file to this title since.
         var held = (await library.FindFilesAsync([candidate.Path], cancellationToken)).FirstOrDefault();
         if (held is not null && held.WorkId != candidate.WorkId && !(file is { MatchLocked: true } && IsLetGo(held)))
         {
-            return "the library has it for another title";
+            return new("the library has it for another title");
         }
 
         if (await IsLandingOfAnotherTitleAsync(candidate, cancellationToken))
         {
-            return "another title was imported there, and the library has not heard of it yet";
+            return new("another title was imported there, and the library has not heard of it yet");
         }
 
-        if (await adopted.IsProtectedAsync(candidate.Path, cancellationToken))
+        if (await adopted.IsProtectedAsync(candidate.Path, candidate.Assets, cancellationToken))
         {
-            return "Cinomni did not put it there";
+            // Known as the household's by its own row, that is what the console says about it already.
+            return new("nothing proves that Cinomni put it there", IsWithoutProof: file is not { Origin: LibraryFileOrigin.Adopted });
         }
 
-        // What the imports wrote down goes before what a scan read: that may have been another file already.
-        var fingerprint = await fileSystem.ComputeFingerprintAsync(candidate.Path, cancellationToken);
-        var isLanded = await landed.IsLandedAsync(candidate.Path, candidate.Assets, candidate.WorkId, fingerprint, cancellationToken: cancellationToken)
-            ?? (file is { Origin: LibraryFileOrigin.Imported } && file.Fingerprint == fingerprint);
-        return isLanded ? null : "it is not the file that was imported";
+        // Only what an import wrote down proves whose it is. What a scan read may have been another file already.
+        return await fileSystem.ReadContentAsync(candidate.Path, cancellationToken) is { } content
+            && await landed.IsLandedAsync(candidate.Path, candidate.Assets, content, cancellationToken: cancellationToken)
+                ? null
+                : new("it is not the file that was imported", IsWithoutProof: true);
     }
 
     private static bool IsLetGo(TrackedMediaFile held) => held.State is MediaAssetState.Upgraded or MediaAssetState.Removed;

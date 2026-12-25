@@ -174,14 +174,18 @@ public sealed class ReplacedByHandTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_same_file_with_another_date_is_the_same_import()
+    public async Task A_file_with_another_date_is_not_known_to_be_the_import_any_more_and_stays()
     {
         await _lab.ScanAsync(_managed);
         File.SetLastWriteTimeUtc(_lab.Managed.PathOf(Copper), new DateTime(2024, 2, 3, 4, 5, 6, DateTimeKind.Utc));
 
         await _lab.ScanAsync(_managed);
 
-        await AssertPlaysAsync(Copper, MediaFileOrigin.Imported, height: 1080);
+        // The date is all that says whether something was written behind the beginning. It plays as before, and
+        // from now on it is the household's.
+        await AssertPlaysAsync(Copper, MediaFileOrigin.Adopted, height: 1080);
+        await _lab.RemoveWorkAsync(_copper, deleteFiles: true);
+        Assert.True(File.Exists(_lab.Managed.PathOf(Copper)));
     }
 
     private async Task AssertPlaysAsync(string relativePath, MediaFileOrigin origin, int height)
@@ -211,7 +215,9 @@ public sealed class ReplacedByHandTests : IAsyncLifetime
                 download.DownloadTaskId, download.IntentId, download.AttemptId, _copper, _copper, staged, _lab.Clock.GetUtcNow(), [_copper]));
             await database.SaveChangesAsync();
         });
+        await _lab.WriteDownAsync(staged, FileOperationType.Recycle, _lab.Managed.PathOf(Copper), _lab.Managed.PathOf($".recycle/{Release}.mkv"));
         _lab.Managed.Move(Copper, $".recycle/{Release}.mkv");
+        await _lab.WriteDownAsync(staged, FileOperationType.Hardlink, staged, _lab.Managed.PathOf(Copper));
         File.Copy(staged, _lab.Managed.PathOf(Copper));
         return download;
     }

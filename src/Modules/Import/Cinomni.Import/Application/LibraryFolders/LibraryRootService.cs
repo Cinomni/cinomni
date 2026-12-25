@@ -1,6 +1,7 @@
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Files;
 using Cinomni.Import.Persistence;
+using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Results;
 using Cinomni.Operations.Transactions;
 using Microsoft.EntityFrameworkCore;
@@ -19,6 +20,7 @@ public sealed class LibraryRootService(
     LibraryScanService scans,
     LibraryFolderOptions options,
     ILibraryFileReader reader,
+    IAdminAudit audit,
     TimeProvider clock)
 {
     private const string ManagedName = "Cinomni library";
@@ -36,8 +38,9 @@ public sealed class LibraryRootService(
     /// The paths of its files are relative, so a library mounted somewhere else is still the same one.
     /// </summary>
     /// <returns>
-    /// False when it could not, above all because the configuration names an adopted folder, one inside it or
-    /// one that holds it. The record is then left as it was: it still says which library was the last good one.
+    /// False when it could not: the configuration names an adopted folder, one inside it or one that holds it,
+    /// or another folder than before without anything of the library in it. The record is then left as it was: it
+    /// still says which library was the last good one.
     /// </returns>
     public async Task<bool> EnsureManagedAsync(CancellationToken cancellationToken = default)
     {
@@ -48,6 +51,24 @@ public sealed class LibraryRootService(
             {
                 library.Report(conflict);
                 return false;
+            }
+
+            var onRecord = folders.Find(folder => folder.Kind == LibraryRootKind.Managed);
+            Guid? mark = null;
+            if (onRecord is not null && !library.IsConfigured(onRecord))
+            {
+                if (await library.FindReasonNotToMoveAsync(onRecord, cancellationToken) is { } reason)
+                {
+                    library.Report(reason);
+                    return false;
+                }
+
+                // Before its path is on record: what shows that it is the library is where its files are compared
+                // with the folder they were in before, and nobody knows that one any more afterwards.
+                if (!library.TryClaim(out mark))
+                {
+                    return false;
+                }
             }
 
             LibraryRoot? moved = null;
@@ -65,6 +86,10 @@ public sealed class LibraryRootService(
                     else if (managed.FollowConfiguration(library.ConfiguredPath, now))
                     {
                         moved = managed;
+                        if (mark is { } claimed)
+                        {
+                            managed.Recognise(claimed, now);
+                        }
                     }
                 },
                 cancellationToken);
@@ -73,7 +98,8 @@ public sealed class LibraryRootService(
                 continue;
             }
 
-            library.Report(null);
+            // Marks it the first time, and says so when its disk is away. It is the one on record either way.
+            await library.FindProblemAsync(cancellationToken);
             if (moved is { Enabled: true })
             {
                 // Whoever plays its files still has them where they were, and a scan is what corrects that.
@@ -81,6 +107,75 @@ public sealed class LibraryRootService(
             }
 
             return true;
+        }
+    }
+
+    /// <summary>
+    /// Takes the configured folder for the library from now on, whatever is in it, because an administrator says
+    /// so: the disk was replaced, or the library starts again somewhere else. The titles on record stay as they
+    /// are; the scan this asks for finds out which of their files are gone, and asks before it believes it.
+    /// </summary>
+    /// <param name="actorId">Who said so.</param>
+    public async Task<Result> ConfirmManagedAsync(Guid? actorId, CancellationToken cancellationToken = default)
+    {
+        // It may be the library without anybody saying so by now: an adopted folder it lay in was forgotten, or
+        // nothing was imported yet.
+        await EnsureManagedAsync(cancellationToken);
+        while (true)
+        {
+            if (await library.FindProblemAsync(cancellationToken) is not { } problem)
+            {
+                // The disk came back while they were reading, and nothing has to change.
+                return Result.Success();
+            }
+
+            if (problem.Code != ImportReasons.LibraryNotRecognised)
+            {
+                return Result.Failure(new Error(problem.Code!, problem.Reason));
+            }
+
+            var folders = await dbContext.LibraryRoots.AsNoTracking().ToListAsync(cancellationToken);
+            Guid mark;
+            try
+            {
+                mark = library.Claim();
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return Result.Failure(LibraryFolderErrors.LibraryNotWritable);
+            }
+
+            LibraryRoot? managed = null;
+            var isRecorded = await TryChangeAsync(
+                folders,
+                async token =>
+                {
+                    var now = clock.GetUtcNow();
+                    managed = await dbContext.LibraryRoots.FirstOrDefaultAsync(root => root.Kind == LibraryRootKind.Managed, token);
+                    if (managed is null)
+                    {
+                        managed = LibraryRoot.Create(LibraryRootKind.Managed, ManagedName, library.ConfiguredPath, autoAdopt: false, now);
+                        dbContext.LibraryRoots.Add(managed);
+                    }
+
+                    managed.FollowConfiguration(library.ConfiguredPath, now);
+                    managed.Recognise(mark, now);
+                    await audit.RecordAsync(
+                        new AdminAuditEntry(actorId, "library.confirmed", "library_root", managed.Id.ToString(), managed.Name), token);
+                },
+                cancellationToken);
+            if (!isRecorded)
+            {
+                continue;
+            }
+
+            await library.FindProblemAsync(cancellationToken);
+            if (managed is { Enabled: true })
+            {
+                await scans.RequestAsync(managed.Id, LibraryScanTrigger.Scheduled, requestedBy: null, cancellationToken);
+            }
+
+            return Result.Success();
         }
     }
 

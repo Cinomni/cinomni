@@ -12,6 +12,7 @@ public sealed class RecycleFolderTests : IDisposable
 {
     private static readonly DateTimeOffset Now = new(2026, 6, 15, 12, 0, 0, TimeSpan.Zero);
 
+    private readonly Dictionary<string, DateTimeOffset?> _movedAt = [];
     private readonly DirectoryInfo _sandbox = Directory.CreateTempSubdirectory("cinomni-recycle-");
 
     private string Library => Path.Combine(_sandbox.FullName, "library");
@@ -187,7 +188,11 @@ public sealed class RecycleFolderTests : IDisposable
     private RecycleFolder Create() => new(
         new ImportOptions { LibraryRoot = Library },
         new FixedClock(Now),
-        NullLogger<RecycleFolder>.Instance);
+        NullLogger<RecycleFolder>.Instance)
+    {
+        // The disk says that the files of a test were put there now, whatever their name says.
+        ChangedAt = _movedAt.GetValueOrDefault,
+    };
 
     private string Put(string relative, int bytes)
     {

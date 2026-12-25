@@ -2,6 +2,7 @@ using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Messaging;
 using Cinomni.Import.Persistence;
+using Cinomni.Kernel.Identifiers;
 using Cinomni.Operations.Messaging;
 using Microsoft.EntityFrameworkCore;
 
@@ -131,15 +132,23 @@ public sealed class OccupiedPathTests : IAsyncLifetime
         await CorrectAsync(First, 2);
         const string Release = "Northern.Line.S01E01.1080p.BluRay.x264-GRP.mkv";
         var beside = $"Northern Line (2010) [{_line.ToString("N")[^8..]}]/Season 01/Northern Line - S01E01 - Part 1.mkv";
-        _lab.Managed.Video(beside, content: Release);
-        File.WriteAllText(
-            _lab.Managed.PathOf(beside), File.ReadAllText(new MediaTree(_lab.PathOf("staging")).Video($"copy/{Release}", content: Release)));
+        var staged = new MediaTree(_lab.PathOf("staging")).Video(Release);
+        await _lab.WithAsync<ImportDbContext>(async database =>
+        {
+            database.Jobs.Add(ImportJob.Create(
+                Uuid7.New(), Uuid7.New(), Uuid7.New(), _line, _parts[0], staged, _lab.Clock.GetUtcNow(), [_parts[0]]));
+            await database.SaveChangesAsync();
+        });
+        await _lab.WriteDownAsync(staged, FileOperationType.Copy, staged, _lab.Managed.PathOf(beside));
+        Directory.CreateDirectory(Path.GetDirectoryName(_lab.Managed.PathOf(beside))!);
+        File.Copy(staged, _lab.Managed.PathOf(beside));
 
-        await _lab.FinishEpisodesAsync(_line, [_parts[0]], Release);
+        await _lab.RestartAsync();
+        await _lab.SettleAsync();
 
         Assert.Equal((beside, First), (await _lab.PlayedForAsync(_parts[0]), await _lab.PlayedForAsync(_parts[1])));
         AssertNothingWasSetAside();
-        Assert.Equal(2, Directory.EnumerateFiles(_lab.Managed.Root, "*", SearchOption.AllDirectories).Count());
+        Assert.Equal(2, Directory.EnumerateFiles(_lab.Managed.Root, "*.mkv", SearchOption.AllDirectories).Count());
         await _lab.AssertCatalogueAgreesWithLibraryAsync();
         await _lab.AssertNothingWasDownloadedAsync();
     }

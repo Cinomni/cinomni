@@ -2,6 +2,7 @@ using Cinomni.Acquisition;
 using Cinomni.Acquisition.Persistence;
 using Cinomni.Catalog.Contracts;
 using Cinomni.Import.Application;
+using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Files;
 using Cinomni.Import.Persistence;
 using Cinomni.Import.Probe;
@@ -76,6 +77,8 @@ internal static class ImportTestHost
         await scope.ServiceProvider.GetRequiredService<ImportDbContext>().Database.MigrateAsync();
         await scope.ServiceProvider.GetRequiredService<LibraryDbContext>().Database.MigrateAsync();
 
+        // As the start does: the library is on record, and marked, before anything looks for it.
+        await scope.ServiceProvider.GetRequiredService<LibraryRootService>().EnsureManagedAsync();
         return provider;
     }
 }

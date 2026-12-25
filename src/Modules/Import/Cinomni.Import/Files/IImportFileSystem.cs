@@ -32,8 +32,23 @@ public interface IImportFileSystem
     /// </summary>
     bool RootIsEmpty(string root) => false;
 
+    /// <summary>
+    /// What the library folder is marked with (<see cref="LibraryMark"/>), or null when it is not marked. An
+    /// <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/> when nobody can tell.
+    /// </summary>
+    Guid? ReadLibraryMark(string root);
+
+    /// <summary>Marks the library folder. False when it has a mark already, which is left as it is.</summary>
+    bool WriteLibraryMark(string root, Guid mark);
+
     /// <summary>Size of a file in bytes (used to verify an operation landed intact).</summary>
     long GetSize(string path);
+
+    /// <summary>
+    /// What the disk says about a file without reading it, or null when nothing is there. An
+    /// <see cref="IOException"/> when nobody can tell, which must never be read as "nothing".
+    /// </summary>
+    FileGlance? Glance(string path);
 
     /// <summary>
     /// Enumerates the files to consider: the content path itself if it is a single file, otherwise
@@ -86,11 +101,16 @@ public interface IImportFileSystem
     /// Asked with the size of the file, and only once a hardlink turned out to be impossible: a hardlink
     /// takes no room. An answer of no is a <see cref="LibraryFullException"/>. Null asks nobody.
     /// </param>
+    /// <param name="mustBeNew">
+    /// The caller knows of no file of its own at the destination, so one that is there is somebody else's
+    /// whatever it holds, and an <see cref="IOException"/>.
+    /// </param>
     /// <exception cref="LibraryFullException">The library disk has no room for a copy.</exception>
     Task<FileOperationType> HardlinkOrCopyAsync(
         string fromPath,
         string toPath,
         Func<long, bool>? hasRoomForCopy = null,
+        bool mustBeNew = false,
         CancellationToken cancellationToken = default);
 
     /// <summary>Removes a path (used to roll a partial operation back). Idempotent.</summary>

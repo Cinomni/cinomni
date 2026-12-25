@@ -136,6 +136,7 @@ public sealed class RemovalAfterAMoveTests : IAsyncLifetime
         _moved = new MediaTree(_lab.PathOf("another disk"));
         _moved.Video("Paper Harbor (2003)/Paper Harbor (2003).mkv");
         await _lab.RestartAsync(_moved.Root);
+        await _lab.ConfirmLibraryAsync();
         var adopted = await _lab.WithAsync<Import.Application.LibraryFolders.LibraryRootService, Kernel.Results.Result<LibraryRoot>>(
             roots => roots.AddAsync("The old library", _lab.Managed.Root, autoAdopt: false));
         Assert.True(adopted.IsSuccess);

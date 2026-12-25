@@ -14,6 +14,8 @@ internal sealed class FakeSliceFileSystem : IImportFileSystem
 {
     private readonly ConcurrentDictionary<string, long> _files = new();
     private readonly ConcurrentDictionary<string, List<ImportFileEntry>> _contents = new();
+    private readonly ConcurrentDictionary<string, string> _fingerprints = new();
+    private readonly ConcurrentDictionary<string, Guid> _marks = new();
 
     /// <summary>Every (source, destination) pair the import linked, in order.</summary>
     public List<(string From, string To)> Linked { get; } = [];
@@ -37,6 +39,13 @@ internal sealed class FakeSliceFileSystem : IImportFileSystem
         Task.FromResult(_files.TryGetValue(first, out var a) && _files.TryGetValue(second, out var b) && a == b);
 
     public bool RootAccessible(string root) => true;
+
+    public Guid? ReadLibraryMark(string root) => _marks.TryGetValue(root, out var mark) ? mark : null;
+
+    public bool WriteLibraryMark(string root, Guid mark) => _marks.TryAdd(root, mark);
+
+    public FileGlance? Glance(string path) =>
+        _files.TryGetValue(path, out var size) ? new FileGlance(size, DateTimeOffset.UnixEpoch, Identity: null) : null;
 
     public long GetSize(string path) => _files.TryGetValue(path, out var size) ? size : 0;
 
@@ -103,7 +112,13 @@ internal sealed class FakeSliceFileSystem : IImportFileSystem
     }
 
     public Task<string> ComputeFingerprintAsync(string path, CancellationToken cancellationToken = default) =>
-        Task.FromResult($"fp-{path}");
+        Task.FromResult(Fingerprint(path));
+
+    /// <summary>What landed is the same content under another name.</summary>
+    private string Fingerprint(string path) => _fingerprints.TryGetValue(path, out var landed) ? landed : FingerprintOf(path);
+
+    /// <summary>As short as a real one: what is on record of it has a limit.</summary>
+    private static string FingerprintOf(string path) => $"fp-{Path.GetFileName(path)}";
 
     public Task EnsureDirectoryAsync(string directory, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
@@ -112,10 +127,12 @@ internal sealed class FakeSliceFileSystem : IImportFileSystem
         string fromPath,
         string toPath,
         Func<long, bool>? hasRoomForCopy = null,
+        bool mustBeNew = false,
         CancellationToken cancellationToken = default)
     {
         Linked.Add((fromPath, toPath));
         _files[toPath] = _files.TryGetValue(fromPath, out var size) ? size : 0;
+        _fingerprints[toPath] = Fingerprint(fromPath);
         // The slice runs on the storage contract holding, which is what a hardlink reports.
         return Task.FromResult(FileOperationType.Hardlink);
     }
@@ -131,6 +148,7 @@ internal sealed class FakeSliceFileSystem : IImportFileSystem
         if (_files.TryRemove(fromPath, out var size))
         {
             _files[toPath] = size;
+            _fingerprints[toPath] = _fingerprints.TryRemove(fromPath, out var landed) ? landed : FingerprintOf(fromPath);
         }
 
         return Task.CompletedTask;

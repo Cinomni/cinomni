@@ -4,6 +4,8 @@ using Cinomni.Import.Files;
 using Cinomni.Import.Persistence;
 using Cinomni.Kernel.Results;
 using Cinomni.Library.Contracts;
+using Cinomni.Operations.Persistence;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Cinomni.Import.Tests;
@@ -122,17 +124,14 @@ public sealed class WorkFileRemovalTests : IAsyncLifetime
         Assert.Empty(_files.Deleted);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_library_that_is_away_is_not_one_without_the_files(bool leavesAnEmptyFolder)
+    [Fact]
+    public async Task A_library_that_is_away_is_not_one_without_the_files()
     {
         await LandAsync(MediaAssetState.Removed, Film);
-        var absent = leavesAnEmptyFolder ? _files.EmptyRoots : _files.MissingRoots;
-        absent.Add(LibraryRoot);
-        Assert.Equal(ImportReasons.LibraryUnavailable, (await RemoveAsync()).Error.Code);
+        _files.EmptyRoots.Add(LibraryRoot);
+        Assert.Equal(ImportReasons.LibraryNotRecognised, (await RemoveAsync(isAway: true)).Error.Code);
 
-        absent.Clear();
+        _files.EmptyRoots.Clear();
 
         Assert.True((await RemoveAsync()).IsSuccess);
         Assert.Equal([Film], _files.Deleted);
@@ -207,33 +206,98 @@ public sealed class WorkFileRemovalTests : IAsyncLifetime
         Assert.Empty(_files.Deleted);
     }
 
-    [Fact]
-    public async Task What_an_import_landed_there_and_had_no_time_to_write_down_is_deleted()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_an_import_landed_there_and_was_cut_short_goes_only_if_it_had_said_what_it_was_about_to_do(bool isWrittenDown)
     {
         const string download = "/data/staging/Film.2013.2160p.mkv";
         await LandAsync(MediaAssetState.Removed, Film);
         await using (var scope = _provider.CreateAsyncScope())
         {
             var database = scope.ServiceProvider.GetRequiredService<ImportDbContext>();
-            database.Jobs.Add(NewJob(WorkId, download));
+            var job = NewJob(WorkId, download);
+            database.Jobs.Add(job);
             await database.SaveChangesAsync();
+            if (isWrittenDown)
+            {
+                await scope.ServiceProvider.GetRequiredService<OperationsUnderWay>().BeginAsync(
+                    job.Id, FileOperationType.Hardlink, download, Film,
+                    new FileContent("the better copy", FakeImportFileSystem.LongAgo), DateTimeOffset.UnixEpoch);
+            }
         }
 
+        // The same content is in the downloads folder either way, and proves nothing: anybody can have linked it.
         _files.SeedFile(download, 9_999, "the better copy");
         _files.SeedFile(Film, 9_999, "the better copy");
 
         await RemoveAsync();
 
-        Assert.Equal([Film], _files.Deleted);
+        Assert.Equal(isWrittenDown ? [Film] : [], _files.Deleted);
+    }
+
+    [Theory]
+    [InlineData("no import on record")]
+    [InlineData("other content")]
+    [InlineData("the same beginning, written at another time")]
+    public async Task A_file_nothing_proves_to_be_an_import_stays_and_the_console_says_why(string what)
+    {
+        if (what == "no import on record")
+        {
+            _files.SeedFile(Film, 1_000, "whatever a scan read last");
+            _library.Assets.Add(Asset(MediaAssetState.Removed, Film));
+        }
+        else
+        {
+            await LandAsync(MediaAssetState.Removed, Film);
+            _files.SeedFile(
+                Film, 1_000, what == "other content" ? "another film" : $"fp-{Film}", FakeImportFileSystem.LongAgo.AddDays(400));
+        }
+
+        Assert.True((await RemoveAsync()).IsSuccess);
+
+        Assert.Empty(_files.Deleted);
+        await using var scope = _provider.CreateAsyncScope();
+        var file = Assert.Single(await scope.ServiceProvider.GetRequiredService<ImportDbContext>().LibraryFiles.ToListAsync());
+        Assert.Equal(
+            (LibraryFileState.Ignored, LibraryReasons.KeptWithoutProof, LibraryFileOrigin.Adopted), (file.State, file.Reason, file.Origin));
+        Assert.Equal("Film (2013)/Film (2013).mkv", file.RelativePath);
+        Assert.Equal(WorkFileRemoval.KeptDetail, file.Detail);
+        var entry = Assert.Single(await scope.ServiceProvider.GetRequiredService<OperationsDbContext>().AdminAudit.ToListAsync());
+        Assert.Equal(("library.files_kept", WorkId.ToString()), (entry.Action, entry.SubjectId));
+
+        // Asked again, it is on record as the household's, and there is nothing new to say.
+        Assert.True((await RemoveAsync()).IsSuccess);
+        Assert.Empty(_files.Deleted);
+    }
+
+    [Fact]
+    public async Task A_file_that_is_swapped_while_it_is_looked_at_is_not_deleted()
+    {
+        await LandAsync(MediaAssetState.Removed, Film);
+        _files.AfterFingerprint = path =>
+        {
+            _files.AfterFingerprint = null;
+            _files.SeedFile(path, 9_999, "somebody's own", FakeImportFileSystem.LongAgo.AddDays(400));
+        };
+
+        var result = await RemoveAsync();
+
+        Assert.Equal(ImportReasons.FileOperationFailed, result.Error.Code);
+        Assert.Empty(_files.Deleted);
+
+        // Looked at again, it is somebody else's.
+        Assert.True((await RemoveAsync()).IsSuccess);
+        Assert.Empty(_files.Deleted);
     }
 
     // -- helpers ----------------------------------------------------------------------------------
 
-    private async Task<Result> RemoveAsync(bool isConflicting = false, params string[] adopted)
+    private async Task<Result> RemoveAsync(bool isConflicting = false, bool isAway = false, params string[] adopted)
     {
         await using var scope = _provider.CreateAsyncScope();
         return await ActivatorUtilities.CreateInstance<WorkFileRemoval>(
-            scope.ServiceProvider, new FakeAdoptedFiles(adopted), new FakeManagedLibrary(isConflicting)).RemoveAsync(WorkId);
+            scope.ServiceProvider, new FakeAdoptedFiles(adopted), new FakeManagedLibrary(isConflicting, isAway)).RemoveAsync(WorkId);
     }
 
     /// <summary>A file an import landed for the work, on the disk, on record and in the library.</summary>
@@ -252,7 +316,7 @@ public sealed class WorkFileRemovalTests : IAsyncLifetime
         var job = NewJob(workId, "/data/staging/gone.mkv");
         job.BeginMatching(DateTimeOffset.UnixEpoch);
         var match = job.RecordMatch(job.SourcePath, 1_000, fingerprint, DateTimeOffset.UnixEpoch);
-        match.MarkOperated(fullPath);
+        match.MarkOperated(fullPath, FakeImportFileSystem.LongAgo);
         database.Jobs.Add(job);
         await database.SaveChangesAsync();
         return match.AssetId;
@@ -274,10 +338,10 @@ public sealed class WorkFileRemovalTests : IAsyncLifetime
     /// <summary>Looks at the same files as the import does. Those in <paramref name="hidden"/> are in a folder nobody may read.</summary>
     private sealed class FakeReader(FakeImportFileSystem files, HashSet<string> hidden) : ILibraryFileReader
     {
-        public LibraryFileSight LookAtFile(string fullPath) => new(
-            hidden.Contains(fullPath) ? LibraryFileStatus.Unknown
-            : files.FileExists(fullPath) ? LibraryFileStatus.Present
-            : LibraryFileStatus.Gone);
+        public LibraryFileSight LookAtFile(string fullPath) =>
+            hidden.Contains(fullPath) ? new(LibraryFileStatus.Unknown)
+            : files.Glance(fullPath) is { } glance ? new(LibraryFileStatus.Present, glance.Size, glance.WrittenAt)
+            : new(LibraryFileStatus.Gone);
 
         public LibraryFolderSight LookAtFolder(string path) => throw new NotSupportedException();
 
@@ -318,7 +382,7 @@ public sealed class WorkFileRemovalTests : IAsyncLifetime
             asset.Asset.Id.Value, asset.Asset.WorkId, asset.Asset.State, asset.Versions[0].FullPath, asset.Versions[0].Origin, [], 1);
 
         public Task<IReadOnlyList<MediaVersionPath>> ListActiveVersionPathsAsync(CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+            Task.FromResult<IReadOnlyList<MediaVersionPath>>([]);
 
         public Task<IReadOnlyList<MediaAssetSummary>> ListAsync(CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();

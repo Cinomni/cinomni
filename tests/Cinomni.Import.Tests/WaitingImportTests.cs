@@ -28,7 +28,6 @@ public sealed class WaitingImportTests : IAsyncLifetime
     public static TheoryData<string, string> Disks => new()
     {
         { "library away", ImportReasons.LibraryUnavailable },
-        { "library not mounted, its empty mount point showing", ImportReasons.LibraryUnavailable },
         { "library known to be away by the guard", ImportReasons.LibraryUnavailable },
         { "staging away", ImportReasons.StagingUnavailable },
         { "staging not mounted, its empty mount point showing", ImportReasons.StagingUnavailable },
@@ -76,6 +75,41 @@ public sealed class WaitingImportTests : IAsyncLifetime
         Assert.Null(done.NextAttemptAt);
         Assert.Equal(IntentState.Available, await _scenario.GoalStateAsync(download));
         Assert.Single(_scenario.Events<MediaAvailable>(), m => m.WorkId == download.WorkId);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_empty_mount_point_is_never_taken_for_the_library_however_long_it_shows(bool isAskedForByHand)
+    {
+        // Nothing was ever imported, and there is no title: only the library's mark says that it is not there.
+        var download = await _scenario.FilmArrivesAsync();
+        Break("library not mounted, its empty mount point showing");
+        await _scenario.FinishAsync(download);
+
+        for (var round = 0; round < ImportJob.MaxDeferrals + 5; round++)
+        {
+            await _scenario.PassAsync(TimeSpan.FromHours(1));
+        }
+
+        if (isAskedForByHand)
+        {
+            var id = (await _scenario.JobAsync(download)).Id;
+            await _scenario.AskAsync(actions => actions.RequestRetryAsync(id, Guid.NewGuid()));
+            await _scenario.DrainAsync();
+        }
+
+        var waiting = await _scenario.JobAsync(download);
+        Assert.Equal((ImportJobState.Pending, ImportReasons.LibraryNotRecognised, 0), (waiting.State, waiting.ReasonCode, waiting.Deferrals));
+        Assert.Empty(_scenario.Files.Linked);
+        Assert.Empty(_scenario.Events<ImportFailed>());
+
+        Repair();
+        await _scenario.PassAsync(TimeSpan.FromMinutes(10));
+
+        Assert.Equal(ImportJobState.Registered, (await _scenario.JobAsync(download)).State);
+        Assert.Single(_scenario.Files.Linked);
+        Assert.Single(_scenario.Events<MediaAvailable>());
     }
 
     [Fact]

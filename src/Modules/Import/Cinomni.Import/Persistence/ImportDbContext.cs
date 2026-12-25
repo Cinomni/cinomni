@@ -20,6 +20,8 @@ public sealed class ImportDbContext(DbContextOptions<ImportDbContext> options)
 
     public DbSet<FileOperation> Operations => Set<FileOperation>();
 
+    public DbSet<OperationUnderWay> OperationsUnderWay => Set<OperationUnderWay>();
+
     public DbSet<ImportHistoryRecord> History => Set<ImportHistoryRecord>();
 
     public DbSet<StoodDownAttempt> StoodDownAttempts => Set<StoodDownAttempt>();
@@ -89,6 +91,17 @@ public sealed class ImportDbContext(DbContextOptions<ImportDbContext> options)
         operation.Property(x => x.State).HasConversion<string>().HasMaxLength(20);
         operation.Property(x => x.FromPath).HasMaxLength(2048);
         operation.Property(x => x.ToPath).HasMaxLength(2048);
+
+        var underWay = modelBuilder.Entity<OperationUnderWay>();
+        underWay.ToTable("operations_under_way");
+        underWay.HasKey(x => x.Id);
+        underWay.Property(x => x.Id).ValueGeneratedNever();
+        underWay.Property(x => x.Type).HasConversion<string>().HasMaxLength(20);
+        underWay.Property(x => x.FromPath).HasMaxLength(2048);
+        underWay.Property(x => x.ToPath).HasMaxLength(2048);
+        underWay.Property(x => x.Fingerprint).HasMaxLength(128);
+        underWay.HasIndex(x => x.ImportJobId).HasDatabaseName("ix_operations_under_way_import_job_id");
+        underWay.HasOne<ImportJob>().WithMany().HasForeignKey(x => x.ImportJobId).OnDelete(DeleteBehavior.Cascade);
 
         var history = modelBuilder.Entity<ImportHistoryRecord>();
         history.ToTable("import_history");

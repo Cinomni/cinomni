@@ -33,7 +33,13 @@ internal sealed class CopyingImportFileSystem(LocalImportFileSystem inner, CopyS
 
     public bool RootIsEmpty(string root) => inner.RootIsEmpty(root);
 
+    public Guid? ReadLibraryMark(string root) => inner.ReadLibraryMark(root);
+
+    public bool WriteLibraryMark(string root, Guid mark) => inner.WriteLibraryMark(root, mark);
+
     public long GetSize(string path) => inner.GetSize(path);
+
+    public FileGlance? Glance(string path) => inner.Glance(path);
 
     public IReadOnlyList<ImportFileEntry> EnumerateFiles(string contentPath) => inner.EnumerateFiles(contentPath);
 
@@ -50,9 +56,10 @@ internal sealed class CopyingImportFileSystem(LocalImportFileSystem inner, CopyS
         string fromPath,
         string toPath,
         Func<long, bool>? hasRoomForCopy = null,
+        bool mustBeNew = false,
         CancellationToken cancellationToken = default)
     {
-        var performed = await LandAsync(fromPath, toPath, hasRoomForCopy, cancellationToken);
+        var performed = await LandAsync(fromPath, toPath, hasRoomForCopy, mustBeNew, cancellationToken);
         if (landings.Stalled)
         {
             await landings.HoldWhileStalledAsync(cancellationToken);
@@ -62,11 +69,11 @@ internal sealed class CopyingImportFileSystem(LocalImportFileSystem inner, CopyS
     }
 
     private Task<FileOperationType> LandAsync(
-        string fromPath, string toPath, Func<long, bool>? hasRoomForCopy, CancellationToken cancellationToken)
+        string fromPath, string toPath, Func<long, bool>? hasRoomForCopy, bool mustBeNew, CancellationToken cancellationToken)
     {
         if (!copies.CopyOnly || File.Exists(toPath))
         {
-            return inner.HardlinkOrCopyAsync(fromPath, toPath, hasRoomForCopy, cancellationToken);
+            return inner.HardlinkOrCopyAsync(fromPath, toPath, hasRoomForCopy, mustBeNew, cancellationToken);
         }
 
         if (hasRoomForCopy?.Invoke(new FileInfo(fromPath).Length) == false)

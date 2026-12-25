@@ -79,6 +79,16 @@ public static class LibraryFolderEndpoints
             return updated.IsFailure ? Failure(updated.Error) : Results.Ok(ToRootDto((await query.GetRootAsync(id, cancellationToken))!));
         });
 
+        // For when the library's folder is there and nothing in it says that it is the library.
+        group.MapPost("/confirm", async (
+            ClaimsPrincipal principal, LibraryRootService roots, LibraryFolderQuery query, CancellationToken cancellationToken) =>
+        {
+            var confirmed = await roots.ConfirmManagedAsync(Viewer.From(principal)?.UserId, cancellationToken);
+            return confirmed.IsFailure
+                ? Failure(confirmed.Error)
+                : Results.Ok((await query.ListRootsAsync(cancellationToken)).Select(ToRootDto));
+        });
+
         // Accepted: its files leave the library in batches. It never deletes one from the disk.
         group.MapDelete("/roots/{id:guid}", async (Guid id, LibraryRootService roots, CancellationToken cancellationToken) =>
         {
@@ -235,7 +245,9 @@ public static class LibraryFolderEndpoints
         readOnly = overview.Root.Kind == LibraryRootKind.Adopted,
         removing = overview.Root.RemovalRequestedAt is not null,
         // Why nothing is written to the library now. Its path is then the last good one, not the configured one.
-        problem = overview.Problem is { } problem ? new { error = problem.Code, message = problem.Reason } : null,
+        problem = overview.Problem is { } problem
+            ? new { error = problem.Code, message = problem.Reason, canConfirm = problem.Code == ImportReasons.LibraryNotRecognised }
+            : null,
         createdAt = overview.Root.CreatedAt,
         lastScan = overview.LastScan is null ? null : ToScanDto(overview.LastScan),
         counts = Enum.GetValues<LibraryFileState>().ToDictionary(

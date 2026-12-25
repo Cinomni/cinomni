@@ -21,6 +21,7 @@ public sealed class LibraryScanBatch(
     LibraryFileEvents events,
     LibraryRivals rivals,
     ILibraryQuery library,
+    LandedFiles landed,
     ImportOptions importOptions,
     LibraryFolderOptions options,
     TimeProvider clock)
@@ -143,7 +144,9 @@ public sealed class LibraryScanBatch(
                 .SelectMany(job => job.Matches)
                 .Where(match => match.TargetPath != null && paths.Contains(match.TargetPath))
                 .Select(match => match.TargetPath!)
-                .ToListAsync(cancellationToken)).ToHashSet(StringComparer.Ordinal)
+                .ToListAsync(cancellationToken))
+                .Concat((await landed.FindLandingsUnderWayAsync(paths, cancellationToken)).Select(landing => landing.Path))
+                .ToHashSet(StringComparer.Ordinal)
             : [];
 
         var roots = await dbContext.LibraryRoots.AsNoTracking().ToDictionaryAsync(row => row.Id, cancellationToken);

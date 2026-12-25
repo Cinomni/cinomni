@@ -165,7 +165,7 @@ public sealed class ImportFlowTests : IAsyncLifetime
         // Operation failure returns the job to Pending (rollback), and the operation trail explains it.
         Assert.Equal(ImportJobState.Pending, job!.State);
         Assert.Equal(FileOperationState.RolledBack, job.Operations[0].State);
-        Assert.NotEmpty(_fileSystem.Deleted); // the partial result was rolled back
+        Assert.Empty(_fileSystem.Deleted); // nothing landed, so there is nothing of the import's to take back
 
         // The release did nothing wrong, so the goal is not sent looking for another one: the import is
         // still being worked on, and says when it tries again.

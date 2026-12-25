@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Cinomni.Import.Contracts;
@@ -36,7 +37,23 @@ public sealed class LocalImportFileSystem : IImportFileSystem
         }
     }
 
+    public Guid? ReadLibraryMark(string root) => LibraryMark.Read(root);
+
+    public bool WriteLibraryMark(string root, Guid mark) => LibraryMark.Write(root, mark);
+
     public long GetSize(string path) => new FileInfo(path).Length;
+
+    public FileGlance? Glance(string path) => FileStats.TryRead(path, followLinks: true, out var stat) switch
+    {
+        FileStatOutcome.Found when stat.Kind == FileStatKind.File => new FileGlance(
+            stat.Size,
+            stat.ModifiedAt,
+            stat.Number is { } number
+                ? string.Create(CultureInfo.InvariantCulture, $"{stat.Device}:{number}")
+                : null),
+        FileStatOutcome.Gone => null,
+        _ => throw new IOException("The file could not be looked at."),
+    };
 
     public IReadOnlyList<ImportFileEntry> EnumerateFiles(string contentPath)
     {
@@ -125,6 +142,7 @@ public sealed class LocalImportFileSystem : IImportFileSystem
         string fromPath,
         string toPath,
         Func<long, bool>? hasRoomForCopy = null,
+        bool mustBeNew = false,
         CancellationToken cancellationToken = default)
     {
         // Idempotent: an intact destination already in place is a no-op (recoverability, case #15). The
@@ -132,7 +150,7 @@ public sealed class LocalImportFileSystem : IImportFileSystem
         // against a file that changed since.
         if (File.Exists(toPath))
         {
-            if (new FileInfo(toPath).Length == new FileInfo(fromPath).Length)
+            if (!mustBeNew && new FileInfo(toPath).Length == new FileInfo(fromPath).Length)
             {
                 return Task.FromResult(WhateverPutItThere(fromPath, toPath));
             }
@@ -179,6 +197,12 @@ public sealed class LocalImportFileSystem : IImportFileSystem
         try
         {
             File.Copy(fromPath, partial, overwrite: false);
+            if (new FileInfo(partial).Length != new FileInfo(fromPath).Length)
+            {
+                // Checked while it still has a name of its own, which is the last moment at which it certainly
+                // is this copy and nothing else.
+                throw new IOException("The copy is not as long as the file it was made from.");
+            }
 
             // Never over a file: one that appeared since the caller looked is not this copy's to replace.
             File.Move(partial, toPath, overwrite: false);

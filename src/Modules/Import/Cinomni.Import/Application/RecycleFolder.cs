@@ -9,7 +9,10 @@ namespace Cinomni.Import.Application;
 /// <summary>One file in the recycle folder, named relative to it. Never an absolute path.</summary>
 /// <param name="Name">The file's path inside the recycle folder.</param>
 /// <param name="Bytes">Its size.</param>
-/// <param name="RecycledAt">When it was set aside: the stamp in its name, or its modification time when it has none.</param>
+/// <param name="RecycledAt">
+/// When it was set aside: the stamp in its name, or its modification time when it has none, and never before the
+/// disk last saw the file change its place.
+/// </param>
 public sealed record RecycleFile(string Name, long Bytes, DateTimeOffset RecycledAt);
 
 /// <summary>What the recycle folder holds.</summary>
@@ -50,7 +53,11 @@ public sealed record RecyclePurgeResult(int Removed, long RemovedBytes, int Fail
 /// </para>
 /// <para>
 /// Age is when a file was set aside. <see cref="LibraryOrganizer.BuildRecyclePath"/> puts that moment in
-/// the name, and it is read from there; a file with no such stamp is aged by its modification time.
+/// the name, and it is read from there; a file with no such stamp is aged by its modification time. Neither
+/// is believed when it says longer ago than the file has been where it is: a name can carry the time an
+/// import was opened, and a file somebody moves in keeps the date of its content. The disk knows when the
+/// file was last moved, and the later of the two counts. That can only keep a file for longer, as when its
+/// other name in the downloads goes, or the folder is copied to another disk.
 /// </para>
 /// </summary>
 public sealed partial class RecycleFolder(ImportOptions options, TimeProvider clock, ILogger<RecycleFolder> logger)
@@ -60,6 +67,13 @@ public sealed partial class RecycleFolder(ImportOptions options, TimeProvider cl
 
     /// <summary>The oldest age a caller may ask about: a hundred years, far inside every date calculation.</summary>
     public const int MaxDays = 36_500;
+
+    /// <summary>
+    /// When the disk last recorded a change to the file itself: its place, its names, its owner or its content.
+    /// Null where the platform does not say.
+    /// </summary>
+    internal Func<string, DateTimeOffset?> ChangedAt { get; init; } = static path =>
+        FileStats.TryRead(path, followLinks: false, out var stat) == FileStatOutcome.Found ? stat.ChangedAt : null;
 
     /// <summary>
     /// Where the folder is, for the code that has to walk it. It is a private layout, so it never goes
@@ -197,7 +211,7 @@ public sealed partial class RecycleFolder(ImportOptions options, TimeProvider cl
         return root is null || IsLink(root) ? null : root;
     }
 
-    private static IEnumerable<RecycleFile> Enumerate(string root, CancellationToken cancellationToken)
+    private IEnumerable<RecycleFile> Enumerate(string root, CancellationToken cancellationToken)
     {
         var enumeration = new EnumerationOptions
         {
@@ -223,7 +237,13 @@ public sealed partial class RecycleFolder(ImportOptions options, TimeProvider cl
         }
     }
 
-    private static DateTimeOffset RecycledAt(FileInfo file)
+    private DateTimeOffset RecycledAt(FileInfo file)
+    {
+        var claimed = ClaimedAt(file);
+        return ChangedAt(file.FullName) is { } changed && changed > claimed ? changed : claimed;
+    }
+
+    private static DateTimeOffset ClaimedAt(FileInfo file)
     {
         var match = StampedName().Match(file.Name);
         return match.Success

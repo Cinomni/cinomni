@@ -205,6 +205,7 @@ public sealed class SupersededFileTests : IAsyncLifetime
         await _lab.FinishDownloadAsync(_film, $"{OldRelease}.mkv", height: 720);
         Directory.CreateDirectory(_lab.PathOf("another"));
         await _lab.RestartAsync(_lab.PathOf("another"));
+        await _lab.ConfirmLibraryAsync();
 
         await _lab.FinishDownloadAsync(_film, $"{NewRelease}.mkv");
 

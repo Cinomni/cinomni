@@ -1,4 +1,5 @@
 using Cinomni.Import.Application;
+using Cinomni.Import.Files;
 
 namespace Cinomni.Import.Tests;
 
@@ -14,18 +15,18 @@ public sealed class LandedRecordTests
     private static readonly Guid Unknown = Guid.NewGuid();
 
     [Fact]
-    public void Nothing_on_record_says_nothing()
+    public void Nothing_on_record_proves_nothing()
     {
-        Assert.Null(Record().Holds(Here, [First], "one"));
-        Assert.Null(Record(Landing(Elsewhere, First, "one", 1)).Holds(Here, [Unknown], "one"));
+        Assert.False(Record().Holds(Here, [First], Content("one")));
+        Assert.False(Record(Landing(Elsewhere, First, "one", 1)).Holds(Here, [Unknown], Content("one")));
     }
 
     [Fact]
     public void What_landed_is_an_imports_wherever_the_file_is_now()
     {
-        Assert.True(Record(Landing(Here, First, "one", 1)).Holds(Here, [], "one"));
-        Assert.True(Record(Landing(Elsewhere, First, "one", 1)).Holds(Here, [First], "one"));
-        Assert.False(Record(Landing(Here, First, "one", 1)).Holds(Here, [First], "another"));
+        Assert.True(Record(Landing(Here, First, "one", 1)).Holds(Here, [], Content("one")));
+        Assert.True(Record(Landing(Elsewhere, First, "one", 1)).Holds(Here, [First], Content("one")));
+        Assert.False(Record(Landing(Here, First, "one", 1)).Holds(Here, [First], Content("another")));
     }
 
     [Theory]
@@ -35,9 +36,9 @@ public sealed class LandedRecordTests
     {
         var record = Record(Landing(place, First, "one", 1), Landing(place, Second, "two", 2));
 
-        Assert.True(record.Holds(Here, [First, Second], "two"));
-        Assert.False(record.Holds(Here, [First, Second], "one"));
-        Assert.False(record.Holds(Here, [First], "one") ?? false);
+        Assert.True(record.Holds(Here, [First, Second], Content("two")));
+        Assert.False(record.Holds(Here, [First, Second], Content("one")));
+        Assert.False(record.Holds(Here, [First], Content("one")));
     }
 
     [Fact]
@@ -45,7 +46,7 @@ public sealed class LandedRecordTests
     {
         var record = Record(Landing(Here, First, "one", 1), Landing("/library/film/better.mkv", Second, "two", 2));
 
-        Assert.True(record.Holds(Here, [Second], "one"));
+        Assert.True(record.Holds(Here, [Second], Content("one")));
     }
 
     [Theory]
@@ -55,9 +56,9 @@ public sealed class LandedRecordTests
     {
         var landing = Landing(Elsewhere, First, "one", 1);
 
-        Assert.False(new LandedRecord([landing], [new SetAsideFile(from, Now.AddDays(2))]).Holds(Here, [First], "one"));
+        Assert.False(new LandedRecord([landing], [new SetAsideFile(from, Now.AddDays(2))]).Holds(Here, [First], Content("one")));
         // One that was set aside before it landed was the one that was there before it.
-        Assert.True(new LandedRecord([landing], [new SetAsideFile(from, Now)]).Holds(Here, [First], "one"));
+        Assert.True(new LandedRecord([landing], [new SetAsideFile(from, Now)]).Holds(Here, [First], Content("one")));
     }
 
     [Fact]
@@ -66,12 +67,41 @@ public sealed class LandedRecordTests
         const string Renamed = "/library/film/renamed.mkv";
         LandedFile[] landings = [Landing(Here, First, "one", 1), Landing(Here, Second, "two", 2)];
 
-        Assert.True(Record(landings).Holds(Renamed, [First], "one", playedUntilNow: First));
+        Assert.True(Record(landings).Holds(Renamed, [First], Content("one"), playedUntilNow: First));
         // Only while it is being replaced: not later, nor in the place of the other, nor once it was set aside.
-        Assert.False(Record(landings).Holds(Renamed, [First], "one"));
-        Assert.False(Record(landings).Holds(Here, [First], "one", playedUntilNow: First));
-        Assert.False(new LandedRecord(landings, [new SetAsideFile(Renamed, Now.AddDays(2))]).Holds(Renamed, [First], "one", playedUntilNow: First));
+        Assert.False(Record(landings).Holds(Renamed, [First], Content("one")));
+        Assert.False(Record(landings).Holds(Here, [First], Content("one"), playedUntilNow: First));
+        Assert.False(new LandedRecord(landings, [new SetAsideFile(Renamed, Now.AddDays(2))]).Holds(Renamed, [First], Content("one"), playedUntilNow: First));
     }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(-1, true)]
+    [InlineData(60, false)]
+    [InlineData(-60, false)]
+    public void What_was_written_at_another_time_is_not_what_landed(int seconds, bool isTheSame)
+    {
+        // The fingerprint is of the beginning of the file and its length. Written over behind that, it is another film.
+        var writtenAt = Now.AddDays(-30);
+        var record = Record(Landing(Here, First, "one", 1) with { ContentWrittenAt = writtenAt });
+
+        Assert.Equal(isTheSame, record.Holds(Here, [First], new FileContent("one", writtenAt.AddSeconds(seconds))));
+    }
+
+    [Theory]
+    [InlineData(-30, true)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public void Without_that_time_on_record_what_was_written_after_the_landing_is_not_what_landed(int day, bool isTheSame)
+    {
+        // As every landing of an earlier version is: a link and a copy keep the time the download was written.
+        var record = Record(Landing(Here, First, "one", 1));
+
+        Assert.Equal(isTheSame, record.Holds(Here, [First], new FileContent("one", Now.AddDays(day))));
+    }
+
+    private static FileContent Content(string fingerprint) => new(fingerprint, Now.AddDays(-30));
 
     private static LandedRecord Record(params LandedFile[] landings) => new(landings, []);
 

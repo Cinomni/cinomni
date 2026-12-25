@@ -12,6 +12,7 @@ namespace Cinomni.Host.Tests;
 internal sealed class PathRepairFileSystem : IImportFileSystem
 {
     private readonly ConcurrentDictionary<string, long> _files = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Guid> _marks = new(StringComparer.Ordinal);
 
     /// <summary>Set false to model a library root that is not mounted.</summary>
     public bool RootIsAccessible { get; set; } = true;
@@ -33,6 +34,13 @@ internal sealed class PathRepairFileSystem : IImportFileSystem
         Task.FromResult(_files.TryGetValue(first, out var a) && _files.TryGetValue(second, out var b) && a == b);
 
     public bool RootAccessible(string root) => RootIsAccessible;
+
+    public Guid? ReadLibraryMark(string root) => _marks.TryGetValue(root, out var mark) ? mark : null;
+
+    public bool WriteLibraryMark(string root, Guid mark) => _marks.TryAdd(root, mark);
+
+    public FileGlance? Glance(string path) =>
+        _files.TryGetValue(path, out var size) ? new FileGlance(size, DateTimeOffset.UnixEpoch, Identity: null) : null;
 
     public long GetSize(string path) => _files.TryGetValue(path, out var size) ? size : 0;
 
@@ -76,6 +84,7 @@ internal sealed class PathRepairFileSystem : IImportFileSystem
         string fromPath,
         string toPath,
         Func<long, bool>? hasRoomForCopy = null,
+        bool mustBeNew = false,
         CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("A repair pass moves files; it never links or copies them.");
 

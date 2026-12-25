@@ -3,6 +3,7 @@ using Cinomni.Identity.Persistence;
 using Cinomni.Import;
 using Cinomni.Import.Api;
 using Cinomni.Import.Application;
+using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Files;
 using Cinomni.Import.Persistence;
 using Cinomni.Library;
@@ -71,6 +72,9 @@ internal static class ImportPathRepairHttpTestHost
             await scope.ServiceProvider.GetRequiredService<IdentityDbContext>().Database.MigrateAsync();
             await scope.ServiceProvider.GetRequiredService<ImportDbContext>().Database.MigrateAsync();
             await scope.ServiceProvider.GetRequiredService<LibraryDbContext>().Database.MigrateAsync();
+
+            // As the start does: the library is on record, and marked, before anything looks for it.
+            await scope.ServiceProvider.GetRequiredService<LibraryRootService>().EnsureManagedAsync();
         }
 
         app.UseAuthentication();

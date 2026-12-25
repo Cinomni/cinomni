@@ -11,6 +11,7 @@ using Cinomni.Downloads.Engine;
 using Cinomni.Downloads.Persistence;
 using Cinomni.Import;
 using Cinomni.Import.Application;
+using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Files;
 using Cinomni.Import.Persistence;
 using Cinomni.Import.Probe;
@@ -175,6 +176,9 @@ internal static class SeriesTestHost
             await services.GetRequiredService<DownloadsDbContext>().Database.MigrateAsync();
             await services.GetRequiredService<ImportDbContext>().Database.MigrateAsync();
             await services.GetRequiredService<LibraryDbContext>().Database.MigrateAsync();
+
+            // As the start does: the library is on record, and marked, before anything looks for it.
+            await services.GetRequiredService<LibraryRootService>().EnsureManagedAsync();
         }
 
         // Decision seeds one acquisition profile per content kind, so it goes through its own path.

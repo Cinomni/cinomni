@@ -123,7 +123,10 @@ public sealed class ProtectionTests : IAsyncLifetime
 
         await _lab.FinishDownloadAsync(film.WorkId!.Value, $"{Release}.mkv");
 
-        Assert.Equal(managedBefore, _lab.Managed.Inventory());
+        // It lands beside it, and the other keeps its name, its date and its content.
+        var after = _lab.Managed.Inventory();
+        Assert.All(managedBefore.Where(entry => entry.Contains(".mkv ", StringComparison.Ordinal)), entry => Assert.Contains(entry, after));
+        Assert.Empty(_lab.SetAside());
         Assert.Equal(_before, _lab.Media.Inventory());
     }
 

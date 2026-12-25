@@ -1,5 +1,6 @@
 using Cinomni.Catalog.Contracts;
 using Cinomni.Import.Contracts;
+using Cinomni.Import.Files;
 using Cinomni.Import.Persistence;
 using Cinomni.Library.Contracts;
 
@@ -10,9 +11,10 @@ namespace Cinomni.Import.Application.LibraryFolders;
 /// put another file under the name of an imported one. The content does, compared with what every import wrote
 /// down about what it landed.
 /// <para>
-/// One that no import landed is the household's from then on, and is neither deleted with its title nor set
-/// aside for an upgrade. While an import for its title has not ended there may be a landing it has not written
-/// down yet, so the file waits for the next scan.
+/// One that no import is known to have landed is the household's from then on, and is neither deleted with its
+/// title nor set aside for an upgrade. That is so as well where nothing is on record to compare with: a scan
+/// sees what is there now, which is no proof of who put it there. A file at a place where an import that has
+/// not ended was about to land one waits for the next scan.
 /// </para>
 /// </summary>
 public sealed class LibraryFileOrigins(LandedFiles landed, LibraryFileInspector inspector, ICatalogQuery catalog)
@@ -35,10 +37,13 @@ public sealed class LibraryFileOrigins(LandedFiles landed, LibraryFileInspector 
             return;
         }
 
-        var record = await landed.ReadAsync(
-            [.. questions.Select(finding => finding.FullPath)], [.. questions.SelectMany(AssetsOf).Distinct()], cancellationToken);
-        var underWay = await landed.FindWorksUnderWayAsync(
-            [.. questions.Select(WorkOf).OfType<Guid>().Distinct()], cancellationToken);
+        // In this order: an import that ends in between has then either still written down what it was about to
+        // do, or already what it did.
+        List<string> paths = [.. questions.Select(finding => finding.FullPath)];
+        var underWay = (await landed.FindLandingsUnderWayAsync(paths, cancellationToken))
+            .Select(landing => landing.Path)
+            .ToHashSet(StringComparer.Ordinal);
+        var record = await landed.ReadAsync(paths, [.. questions.SelectMany(AssetsOf).Distinct()], cancellationToken);
         foreach (var finding in questions)
         {
             await DecideAsync(finding, record, underWay, cancellationToken);
@@ -102,53 +107,55 @@ public sealed class LibraryFileOrigins(LandedFiles landed, LibraryFileInspector 
     };
 
     /// <summary>
-    /// A file that an import is on record for, or its row says is one, and whose content is not the one the
-    /// row knows.
+    /// A file that an import is on record for, or its row says is one, and that is not certainly the one the
+    /// row knows. The same beginning and size written at another time may be another film behind it.
     /// </summary>
     private static bool HasOtherContent(LibraryFinding finding) =>
-        finding.Inspection?.Fingerprint is { } fingerprint
-        && !(finding.Row is { Origin: LibraryFileOrigin.Imported } row && row.Fingerprint == fingerprint)
+        ContentOf(finding) is { } content
+        && !(finding.Row is { Origin: LibraryFileOrigin.Imported } row
+            && row.Fingerprint == content.Fingerprint
+            && row.ModifiedAt == content.WrittenAt)
         && finding.Kind switch
         {
             FindingKind.Recognised or FindingKind.New => finding.Held?.Origin == MediaFileOrigin.Imported,
             FindingKind.Changed or FindingKind.Returned => finding.Row?.Origin == LibraryFileOrigin.Imported,
+            FindingKind.Unchanged => finding is { IsMoved: true, Row.Origin: LibraryFileOrigin.Imported },
             _ => false,
         };
+
+    /// <summary>What the scan read, or what it had no reason to read again because nothing about it changed.</summary>
+    private static FileContent? ContentOf(LibraryFinding finding) =>
+        (finding.Inspection?.Fingerprint ?? finding.Row?.Fingerprint) is { } fingerprint
+            ? new FileContent(fingerprint, finding.Entry.ModifiedAt)
+            : null;
 
     private static IReadOnlyList<Guid> AssetsOf(LibraryFinding finding) =>
         [.. new[] { finding.Held?.AssetId, finding.Row?.AssetId }.OfType<Guid>()];
 
-    private static Guid? WorkOf(LibraryFinding finding) => finding.Row?.WorkId ?? finding.Held?.WorkId;
-
     private async Task DecideAsync(
-        LibraryFinding finding, LandedRecord record, IReadOnlySet<Guid> underWay, CancellationToken cancellationToken)
+        LibraryFinding finding, LandedRecord record, IReadOnlySet<string> underWay, CancellationToken cancellationToken)
     {
-        var fingerprint = (finding.Inspection?.Fingerprint ?? finding.Row?.Fingerprint)!;
-        var isLanded = record.Holds(finding.FullPath, AssetsOf(finding), fingerprint);
-        if (isLanded != true && WorkOf(finding) is { } workId)
+        var content = ContentOf(finding)!;
+        var isLanded = record.Holds(finding.FullPath, AssetsOf(finding), content);
+        if (!isLanded && underWay.Contains(finding.FullPath))
         {
-            if (underWay.Contains(workId))
-            {
-                finding.Kind = FindingKind.Settling;
-                return;
-            }
-
-            isLanded = await landed.IsLandedAsync(finding.FullPath, AssetsOf(finding), workId, fingerprint, cancellationToken: cancellationToken);
+            finding.Kind = FindingKind.Settling;
+            return;
         }
 
         if (IsReplaced(finding))
         {
-            finding.Origin = isLanded == false ? LibraryFileOrigin.Adopted : null;
+            finding.Origin = isLanded ? null : LibraryFileOrigin.Adopted;
             return;
         }
 
-        // Nothing on record to compare with: what the library plays from here is still taken for what it was
-        // registered as, and another file than the one the row knows is not.
-        finding.Origin = isLanded ?? finding.Kind == FindingKind.Recognised ? LibraryFileOrigin.Imported : LibraryFileOrigin.Adopted;
-        if (finding is { Kind: FindingKind.Recognised, Origin: LibraryFileOrigin.Adopted })
+        finding.Origin = isLanded ? LibraryFileOrigin.Imported : LibraryFileOrigin.Adopted;
+        if (finding.Origin == LibraryFileOrigin.Adopted
+            && (finding.Kind == FindingKind.Recognised || finding is { Inspection.IsSameContent: true, LeftBehindAt: null }))
         {
-            // Known to the library by the media of the file that was here before.
-            finding.Inspection = await inspector.AnalyseAsync(finding.FullPath, fingerprint, cancellationToken);
+            // Known by the media of the file that was here before, and nothing proves that it still is that one.
+            // A library that was copied to another place is the exception: whoever copied it changed its dates.
+            finding.Inspection = await inspector.AnalyseAsync(finding.FullPath, content.Fingerprint, cancellationToken);
         }
         else if (finding is { Kind: FindingKind.New, Origin: LibraryFileOrigin.Imported, Held: { } held })
         {

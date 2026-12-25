@@ -17,6 +17,13 @@ public static class ImportReasons
     /// </summary>
     public const string LibraryConflict = "import.library_conflict";
 
+    /// <summary>
+    /// The folder at the library's path does not carry the library's mark, and the files on record are not in it:
+    /// its disk is not mounted, or somebody chose another folder. Waited for however long it takes, because it
+    /// ends when the disk is back or when an administrator says that this folder is the library.
+    /// </summary>
+    public const string LibraryNotRecognised = "import.library_not_recognised";
+
     /// <summary>The staging folder the downloads finish in cannot be reached.</summary>
     public const string StagingUnavailable = "import.staging_unavailable";
 

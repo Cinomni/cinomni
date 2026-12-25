@@ -14,7 +14,7 @@ public sealed class LocalLibraryFileReader : ILibraryFileReader
     /// <summary>Folders the filesystem or the appliance puts at the top of an otherwise empty volume.</summary>
     private static readonly HashSet<string> FurnitureOfAnEmptyVolume = new(StringComparer.OrdinalIgnoreCase)
     {
-        "lost+found", "@eaDir", "#recycle", "$RECYCLE.BIN", "System Volume Information", ".Trash-1000", ".DS_Store",
+        "lost+found", "@eaDir", "#recycle", "$RECYCLE.BIN", "System Volume Information", ".Trash-1000", ".DS_Store", LibraryMark.FileName,
     };
 
     public LibraryFolderSight LookAtFolder(string path)
@@ -35,7 +35,7 @@ public sealed class LocalLibraryFileReader : ILibraryFileReader
         try
         {
             var isEmpty = Names(path).All(FurnitureOfAnEmptyVolume.Contains);
-            return new LibraryFolderSight(LibraryFolderStatus.Available, isEmpty, DeviceOf(stat));
+            return new LibraryFolderSight(LibraryFolderStatus.Available, isEmpty, DeviceOf(stat), IdentityOf(stat), LibraryMark.Read(path));
         }
         catch (Exception exception) when (IsExpectedFileFailure(exception))
         {
@@ -251,6 +251,12 @@ public sealed class LocalLibraryFileReader : ILibraryFileReader
             var truncated = false;
             foreach (var name in Names(Path.Combine(walk.Root, relativePath)))
             {
+                if (name == LibraryMark.FileName)
+                {
+                    // Cinomni's own: nobody needs to be told that it was left out.
+                    continue;
+                }
+
                 if (names.Count >= walk.MaxEntriesPerFolder)
                 {
                     truncated = true;

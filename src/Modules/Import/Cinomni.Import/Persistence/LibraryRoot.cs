@@ -21,6 +21,12 @@ public sealed class LibraryRoot
 
     public LibraryRootKind Kind { get; init; }
 
+    /// <summary>
+    /// What the mark in the folder has to say for it to be the library. Only on the library, and null until it
+    /// has been marked. It names the library and not the folder: a library that is moved keeps it.
+    /// </summary>
+    public Guid? MarkId { get; private set; }
+
     /// <summary>Whether the periodic scan includes it. A scan asked for by hand always runs.</summary>
     public bool Enabled { get; private set; } = true;
 
@@ -64,7 +70,10 @@ public sealed class LibraryRoot
         UpdatedAt = now;
     }
 
-    /// <summary>The configured library moved. Only the managed root's path ever changes.</summary>
+    /// <summary>
+    /// The configured library moved. Only the managed root's path ever changes, and the mark it had is that of
+    /// the folder it leaves.
+    /// </summary>
     public bool FollowConfiguration(string path, DateTimeOffset now)
     {
         if (Kind != LibraryRootKind.Managed || Path == path)
@@ -73,8 +82,21 @@ public sealed class LibraryRoot
         }
 
         Path = path;
+        MarkId = null;
         UpdatedAt = now;
         return true;
+    }
+
+    /// <summary>The library is the folder with this mark from now on.</summary>
+    public void Recognise(Guid mark, DateTimeOffset now)
+    {
+        if (Kind != LibraryRootKind.Managed)
+        {
+            throw new InvalidOperationException("Only the library is marked.");
+        }
+
+        MarkId = mark;
+        UpdatedAt = now;
     }
 
     public void RequestRemoval(DateTimeOffset now)

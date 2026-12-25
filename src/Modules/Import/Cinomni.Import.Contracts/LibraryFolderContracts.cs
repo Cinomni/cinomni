@@ -204,4 +204,11 @@ public interface IAdoptedFiles
     /// </summary>
     Task<bool> IsProtectedAsync(string fullPath, Guid playedUntilNow, CancellationToken cancellationToken = default) =>
         IsProtectedAsync(fullPath, cancellationToken);
+
+    /// <summary>
+    /// The same for a file that is about to be deleted. <paramref name="knownAs"/> are the assets it was to the
+    /// library: in a library that was moved, an import's file is where nobody has it on record yet.
+    /// </summary>
+    Task<bool> IsProtectedAsync(string fullPath, IReadOnlyCollection<Guid> knownAs, CancellationToken cancellationToken = default) =>
+        IsProtectedAsync(fullPath, cancellationToken);
 }

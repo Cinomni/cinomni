@@ -2,8 +2,10 @@ using Cinomni.Acquisition.Persistence;
 using Cinomni.Catalog.Contracts;
 using Cinomni.Catalog.Persistence;
 using Cinomni.Downloads.Persistence;
+using Cinomni.Import.Application;
 using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Contracts;
+using Cinomni.Import.Files;
 using Cinomni.Import.Messaging;
 using Cinomni.Import.Persistence;
 using Cinomni.Kernel.Identifiers;
@@ -134,6 +136,26 @@ internal static class LabActions
         await lab.WithAsync<ICommandQueue>(queue => queue.EnqueueAsync(
             new ProcessCompletedDownloadCommand(Uuid7.New(), Uuid7.New(), Uuid7.New(), workId, units[0], path, units),
             idempotencyKey: $"process-completed-download:{release}"));
+        await lab.SettleAsync();
+    }
+
+    /// <summary>
+    /// Writes down what an import is about to do to a file, as it does itself right before: for a test that
+    /// then does it in its place and lets the process end there.
+    /// </summary>
+    public static async Task WriteDownAsync(this LibraryLab lab, string staged, FileOperationType type, string from, string to) =>
+        await lab.WithAsync<ImportDbContext>(async database =>
+        {
+            var content = await lab.WithAsync<IImportFileSystem, FileContent>(async files => new FileContent(
+                await files.ComputeFingerprintAsync(from), new DateTimeOffset(File.GetLastWriteTimeUtc(from), TimeSpan.Zero)));
+            var job = await database.Jobs.AsNoTracking().SingleAsync(job => job.SourcePath == staged);
+            await new OperationsUnderWay(database).BeginAsync(job.Id, type, from, to, content, lab.Clock.GetUtcNow());
+        });
+
+    /// <summary>The administrator says that the configured folder is the library from now on.</summary>
+    public static async Task ConfirmLibraryAsync(this LibraryLab lab)
+    {
+        await lab.WithAsync<LibraryRootService>(async roots => Assert.True((await roots.ConfirmManagedAsync(Uuid7.New())).IsSuccess));
         await lab.SettleAsync();
     }
 

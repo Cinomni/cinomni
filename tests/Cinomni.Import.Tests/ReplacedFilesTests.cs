@@ -48,10 +48,36 @@ public sealed class ReplacedFilesTests : IAsyncLifetime
         Files.BeforeMove = null;
         await TryAgainAsync();
 
+        // The name says when it got there, and not when it was first meant to: that is what its age counts from.
         var (from, to) = Assert.Single(Files.Moved);
-        Assert.Equal((_old, planned.ToPath), (from, to));
+        var done = await RecyclingAsync(download);
+        Assert.Equal((_old, done.ToPath), (from, to));
+        Assert.NotEqual(planned.ToPath, done.ToPath);
+        Assert.Equal(planned.RecycledAt + TimeSpan.FromHours(1), done.RecycledAt);
+        Assert.StartsWith($"{done.RecycledAt:yyyyMMddHHmmss}-", Path.GetFileName(done.ToPath), StringComparison.Ordinal);
         Assert.True(Files.FileExists(New()));
-        Assert.True((await RecyclingAsync(download)).Verified);
+        Assert.True(done.Verified);
+    }
+
+    [Fact]
+    public async Task A_file_that_is_swapped_just_before_the_move_stays()
+    {
+        var download = await ArrivesAsync(NewFile);
+        await RegisterOnlyAsync(download);
+        var reads = 0;
+        Files.AfterFingerprint = path =>
+        {
+            if (path == _old && ++reads == 1)
+            {
+                Files.SeedFile(_old, 5_555, "somebody's own", FakeImportFileSystem.LongAgo.AddDays(400));
+            }
+        };
+
+        await _scenario.DrainAsync();
+        await TryAgainAsync();
+
+        Assert.Empty(Files.Moved);
+        Assert.Equal(5_555, Files.GetSize(_old));
     }
 
     [Fact]
@@ -93,24 +119,17 @@ public sealed class ReplacedFilesTests : IAsyncLifetime
     [Fact]
     public async Task A_name_in_the_recycle_folder_that_was_taken_meanwhile_is_not_written_over()
     {
-        Files.BeforeMove = () => throw new InvalidOperationException("The process stopped.");
         var download = await ArrivesAsync(NewFile);
-        await _scenario.FinishAsync(download);
-        var planned = (await RecyclingAsync(download)).ToPath;
-        Files.SeedFile(planned, 77);
+        await RegisterOnlyAsync(download);
+        var taken = $"{ImportScenario.LibraryRoot}/.recycle/{_scenario.Clock.Now:yyyyMMddHHmmss}-{Path.GetFileName(_old)}";
+        Files.SeedFile(taken, 77);
 
-        Files.BeforeMove = null;
-        await TryAgainAsync();
+        await _scenario.DrainAsync();
 
-        Assert.Equal(77, Files.GetSize(planned));
+        Assert.Equal(77, Files.GetSize(taken));
         var moved = Assert.Single(Files.Moved);
-        Assert.NotEqual(planned, moved.To);
-        Assert.Equal(
-            [(planned, FileOperationState.Failed), (moved.To, FileOperationState.Verified)],
-            (await _scenario.JobAsync(download)).Operations
-                .Where(operation => operation.Type == FileOperationType.Recycle)
-                .OrderBy(operation => operation.Seq)
-                .Select(operation => (operation.ToPath, operation.State)));
+        Assert.NotEqual(taken, moved.To);
+        Assert.Equal((moved.To, true), ((await RecyclingAsync(download)).ToPath, (await RecyclingAsync(download)).Verified));
     }
 
     [Fact]

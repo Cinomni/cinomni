@@ -73,6 +73,24 @@ public sealed class LibraryRootRulesTests
         Assert.True(Check("/media/films 2").IsSuccess);
     }
 
+    [Fact]
+    public void The_library_mounted_a_second_time_is_known_by_its_mark()
+    {
+        // One folder of the server under two names in the container, which nothing in the paths connects.
+        var mark = Guid.NewGuid();
+        var library = LibraryRoot.Create(LibraryRootKind.Managed, "Library", "/library", autoAdopt: false, DateTimeOffset.UnixEpoch);
+        library.Recognise(mark, DateTimeOffset.UnixEpoch);
+        _existing.Add(library);
+        _disk.Marks["/media/disk/films"] = mark;
+        _disk.Marks["/media/another"] = Guid.NewGuid();
+
+        Assert.All(
+            ["/media/disk/films", "/media/disk/films/Kids", "/media/disk", "/media"],
+            path => Assert.Equal("import.library_path_in_library", Check(path).Error.Code));
+        Assert.True(Check("/media/another").IsSuccess);
+        Assert.True(Check("/media/disk/shows").IsSuccess);
+    }
+
     private Kernel.Results.Result<string> Check(string? path) =>
         new LibraryRootRules(new ImportOptions { LibraryRoot = "/library", StagingRoot = "/downloads" }, new LibraryFolderOptions(), new Reserved(), _disk)
             .Check(path, _existing);
@@ -86,7 +104,10 @@ public sealed class LibraryRootRulesTests
     {
         public LibraryFolderStatus Status { get; set; } = LibraryFolderStatus.Available;
 
-        public LibraryFolderSight LookAtFolder(string path) => new(Status);
+        public Dictionary<string, Guid> Marks { get; } = [];
+
+        public LibraryFolderSight LookAtFolder(string path) =>
+            new(Status, Mark: Marks.TryGetValue(path.Replace('\\', '/'), out var mark) ? mark : null);
 
         public IEnumerable<LibraryEntry> Walk(LibraryWalk walk, CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
@@ -97,6 +118,10 @@ public sealed class LibraryRootRulesTests
         public Task<byte[]?> ReadSmallFileAsync(string fullPath, int maxBytes, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public IReadOnlyList<string> ListFolders(string path, int limit) => throw new NotSupportedException();
+        public IReadOnlyList<string> ListFolders(string path, int limit)
+        {
+            var top = path.Replace('\\', '/') + "/";
+            return [.. Marks.Keys.Where(folder => folder.StartsWith(top, StringComparison.Ordinal)).Select(folder => folder[top.Length..].Split('/')[0]).Distinct()];
+        }
     }
 }

@@ -54,6 +54,13 @@ public sealed class ImportFileMatch
     /// </summary>
     public DateTimeOffset? LandedAt { get; private set; }
 
+    /// <summary>
+    /// When the content that landed had been written, as the file in the library said right afterwards. With
+    /// <see cref="Hash"/> it is what tells that file from another one under its name. Null on a row an earlier
+    /// version wrote, and when the disk did not say.
+    /// </summary>
+    public DateTimeOffset? LandedContentWrittenAt { get; private set; }
+
     /// <summary>The <see cref="FileOperation.Seq"/> planned for this file, if one was planned yet.</summary>
     public int? OperationSeq { get; private set; }
 
@@ -171,12 +178,14 @@ public sealed class ImportFileMatch
     internal void DetachOperation() => OperationSeq = null;
 
     /// <summary>Planned → Operated: the hardlink landed and verified at <paramref name="targetPath"/>.</summary>
-    public void MarkOperated(string targetPath)
+    /// <param name="writtenAt">See <see cref="LandedContentWrittenAt"/>.</param>
+    public void MarkOperated(string targetPath, DateTimeOffset? writtenAt = null)
     {
         Require(ImportFileMatchState.Planned, ImportFileMatchState.Operated);
         TargetPath = Text.Truncate(targetPath, PathMaxLength);
         Reason = null;
         ReasonCode = null;
+        LandedContentWrittenAt = writtenAt?.ToUniversalTime();
         State = ImportFileMatchState.Operated;
     }
 

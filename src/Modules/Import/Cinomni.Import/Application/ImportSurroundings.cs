@@ -1,9 +1,7 @@
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Files;
-using Cinomni.Import.Persistence;
 using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Storage;
-using Cinomni.Library.Contracts;
 
 namespace Cinomni.Import.Application;
 
@@ -15,16 +13,11 @@ namespace Cinomni.Import.Application;
 public sealed class ImportSurroundings(
     IImportFileSystem fileSystem,
     IStorageGuard storage,
-    ILibraryQuery library,
     IManagedLibrary managedLibrary,
     ImportOptions options)
 {
     private static readonly Failure LibraryUnavailable = Outside(
         ImportReasons.LibraryUnavailable, "The library folder cannot be reached. Its disk may not be mounted.");
-
-    private static readonly Failure LibraryEmptied = Outside(
-        ImportReasons.LibraryUnavailable,
-        "The library folder is empty although there are titles in the library. Its disk may not be mounted.");
 
     private static readonly Failure StagingUnavailable = Outside(
         ImportReasons.StagingUnavailable, "The folder downloads finish in cannot be reached. Its disk may not be mounted.");
@@ -36,11 +29,11 @@ public sealed class ImportSurroundings(
     internal static readonly Failure StorageLow = Outside(
         ImportReasons.StorageLow, "The library disk does not have enough free space.");
 
-    /// <summary>What keeps <paramref name="job"/> from being imported now, or null when nothing does.</summary>
-    public async Task<Failure?> FindObstacleAsync(
-        ImportJob job, string contentPath, CancellationToken cancellationToken = default)
+    /// <summary>What keeps a download from being imported now, or null when nothing does.</summary>
+    public async Task<Failure?> FindObstacleAsync(string contentPath, CancellationToken cancellationToken = default)
     {
-        // First, and whoever asked for this import: nothing may be written to a library that is not Cinomni's.
+        // First, and whoever asked for this import: nothing may be written to a library that is not Cinomni's,
+        // nor to the empty folder its disk is mounted on.
         if (await managedLibrary.FindProblemAsync(cancellationToken) is { } problem)
         {
             return problem;
@@ -52,12 +45,6 @@ public sealed class ImportSurroundings(
             return LibraryUnavailable;
         }
 
-        // An administrator who asks for this import anyway knows whether the library was really emptied.
-        if (!job.DrivenByHand && await LibraryLooksEmptiedAsync(cancellationToken))
-        {
-            return LibraryEmptied;
-        }
-
         if (FindStagingObstacle(contentPath) is { } obstacle)
         {
             return obstacle;
@@ -67,14 +54,6 @@ public sealed class ImportSurroundings(
         // before it is made.
         return null;
     }
-
-    /// <summary>
-    /// Whether the library has nothing in it while Cinomni knows of titles there. That is how the folder a
-    /// disk is mounted on looks without the disk, and landing there fills the wrong one.
-    /// </summary>
-    private async Task<bool> LibraryLooksEmptiedAsync(CancellationToken cancellationToken) =>
-        fileSystem.RootIsEmpty(options.LibraryRoot)
-        && (await library.FindActiveWorksUnderAsync(Path.GetFullPath(options.LibraryRoot), cancellationToken)).Count > 0;
 
     private Failure? FindStagingObstacle(string contentPath)
     {

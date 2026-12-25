@@ -105,15 +105,9 @@ public sealed class LibraryPathRepair(
     {
         if (await managedLibrary.FindProblemAsync(cancellationToken) is not null)
         {
+            // Among other reasons because its disk is not mounted: every path would look absent, and the pass
+            // would report a clean library while the files sat on a volume nobody could see.
             logger.LogWarning("The configured library may not be written to; no path was repaired.");
-            return new PathRepairReport([]);
-        }
-
-        // A repair may not write into a root that is not mounted: every path would look absent and the
-        // pass would report a clean library while the files sat on an unmounted volume.
-        if (!fileSystem.RootAccessible(options.LibraryRoot))
-        {
-            logger.LogWarning("The library root is not accessible; no path was repaired.");
             return new PathRepairReport([]);
         }
 

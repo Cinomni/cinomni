@@ -292,9 +292,9 @@ public sealed class LibraryPathRepairTests
         // Every path would read as absent on an unmounted volume, and the pass would report a clean
         // library while the files sat on the mount that is missing.
         var from = Under("Movie", "Film: Cut.mkv");
-        var (repair, files, _) = Build(new MediaVersionPath(Guid.NewGuid(), Guid.NewGuid(), from));
+        var (repair, files, _) = Build(
+            new FakeAdoptedFiles(), new FakeManagedLibrary(isAway: true), new MediaVersionPath(Guid.NewGuid(), Guid.NewGuid(), from));
         files.SeedContent(Path.GetDirectoryName(from)!, new ImportFileEntry(from, 1000));
-        files.RootIsAccessible = false;
 
         Assert.Empty((await repair.RepairAsync()).Entries);
         Assert.Empty(files.Moved);

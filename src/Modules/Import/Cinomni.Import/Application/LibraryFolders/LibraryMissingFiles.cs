@@ -25,6 +25,7 @@ public sealed class LibraryMissingFiles(
     IUnitOfWork unitOfWork,
     ILibraryFileReader reader,
     ILibraryQuery library,
+    IManagedLibrary managedLibrary,
     LibraryCopies copies,
     LibraryFileEvents events,
     LibraryFolderOptions options,
@@ -45,6 +46,21 @@ public sealed class LibraryMissingFiles(
                 return "There is a file where the folder should be.";
             case LibraryFolderStatus.Unreadable:
                 return "The folder cannot be read. Check its permissions, and its disk.";
+        }
+
+        if (root.Kind == LibraryRootKind.Managed)
+        {
+            // The library says itself whether it is there. One that is and has nothing in it was emptied.
+            var problem = await managedLibrary.FindProblemAsync(cancellationToken);
+            if (problem?.Code is ImportReasons.LibraryUnavailable or ImportReasons.LibraryNotRecognised)
+            {
+                return problem.Reason;
+            }
+
+            if (problem is null)
+            {
+                return null;
+            }
         }
 
         // An unmounted disk leaves its empty mount point behind.
@@ -75,7 +91,9 @@ public sealed class LibraryMissingFiles(
             return new ReconcileResult(ScanOutcome.Failed, problem);
         }
 
-        if (registeredGone > 0 && registeredGone == registered && await IsOnAnotherDeviceAsync(root, gone, cancellationToken))
+        // The library itself is known by its mark, on whatever disk it is now.
+        if (root.Kind == LibraryRootKind.Adopted
+            && registeredGone > 0 && registeredGone == registered && await IsOnAnotherDeviceAsync(root, gone, cancellationToken))
         {
             return new ReconcileResult(
                 ScanOutcome.Failed,

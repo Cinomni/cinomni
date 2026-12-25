@@ -29,6 +29,15 @@ public static class LibraryFolderErrors
         new("import.library_path_in_library",
             "That folder is, holds or lies inside the library Cinomni manages, which is already scanned. Choose a folder outside it.");
 
+    public static readonly Error CarriesLibraryMark =
+        new("import.library_path_in_library",
+            "That folder is the library Cinomni manages, or holds it: its mark is there. Choose a folder outside it. "
+            + "If it is a copy of the library, delete the file .cinomni-library from the copy first.");
+
+    public static readonly Error LibraryNotWritable =
+        new("import.library_not_writable",
+            "The library folder cannot be written to. Give the account Cinomni runs as permission to write in it, and check its disk.");
+
     public static readonly Error RootNotFound =
         new("import.library_root_not_found", "There is no such library folder.");
 

@@ -63,7 +63,7 @@ public sealed class ConfiguredLibraryTests : IAsyncLifetime
         Assert.Equal(_before, Photograph());
         Assert.Equal(_lab.Managed.Root, await RecordedLibraryAsync());
         Assert.Equal((ImportJobState.Pending, Conflict), (job.State, job.ReasonCode));
-        Assert.Empty(_lab.Managed.Inventory());
+        Assert.DoesNotContain(_lab.Managed.Inventory(), entry => !entry.Contains(".cinomni-library", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -73,6 +73,7 @@ public sealed class ConfiguredLibraryTests : IAsyncLifetime
         Directory.CreateDirectory(library);
 
         await _lab.RestartAsync(library);
+        await _lab.ConfirmLibraryAsync();
         var job = await DownloadAsync();
 
         Assert.Equal(ImportJobState.Registered, job.State);
@@ -144,7 +145,7 @@ public sealed class ConfiguredLibraryTests : IAsyncLifetime
         Assert.Equal(_before, Photograph());
 
         Directory.CreateDirectory(_lab.Media.PathOf("new"));
-        await _lab.WithAsync<LibraryRootService>(roots => roots.EnsureManagedAsync());
+        await _lab.ConfirmLibraryAsync();
         _lab.Clock.Advance(TimeSpan.FromMinutes(10));
         await RedriveAsync();
 
@@ -237,10 +238,9 @@ public sealed class ConfiguredLibraryTests : IAsyncLifetime
         var library = _lab.PathOf("another disk");
         var (before, after) = (Path.Combine(_lab.Managed.Root, name), Path.Combine(library, name));
 
-        // A copy that did not keep the dates, with the old one still there.
+        // With the old one still there.
         Directory.CreateDirectory(Path.GetDirectoryName(after)!);
         File.Copy(before, after);
-        File.SetLastWriteTimeUtc(after, DateTime.UtcNow.AddDays(-3));
         await _lab.RestartAsync(library);
         await _lab.ScanAsync(managed);
         Assert.Equal(before, await PlayedFromAsync(job));
@@ -258,6 +258,43 @@ public sealed class ConfiguredLibraryTests : IAsyncLifetime
         await _lab.RestartAsync(_lab.Managed.Root);
         await _lab.ScanAsync(managed);
         Assert.Equal(before, await PlayedFromAsync(job));
+    }
+
+    [Fact]
+    public async Task A_library_that_was_copied_without_its_dates_plays_from_there_and_its_files_are_the_households()
+    {
+        var job = await DownloadAsync();
+        var managed = await _lab.ManagedFolderAsync();
+        _lab.Clock.Advance(TimeSpan.FromMinutes(10));
+        await _lab.ScanAsync(managed);
+        var name = Assert.Single(await _lab.FilesAsync(managed)).RelativePath;
+        var library = _lab.PathOf("another disk");
+        var copy = Path.Combine(library, name);
+        Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+        File.Copy(Path.Combine(_lab.Managed.Root, name), copy);
+        File.SetLastWriteTimeUtc(copy, DateTime.UtcNow.AddDays(-3));
+
+        await _lab.RestartAsync(library);
+        await _lab.ScanAsync(managed);
+
+        // Nothing proves that it is still what was imported, so no upgrade and no removal of its title takes it.
+        Assert.Equal(copy, await PlayedFromAsync(job));
+        Assert.Equal(LibraryFileOrigin.Adopted, Assert.Single(await _lab.FilesAsync(managed)).Origin);
+    }
+
+    [Fact]
+    public async Task A_library_nothing_was_imported_to_yet_can_be_another_empty_folder_without_asking()
+    {
+        Directory.CreateDirectory(_lab.Managed.Root);
+        await _lab.RestartAsync();
+        var library = _lab.PathOf("another disk");
+        Directory.CreateDirectory(library);
+
+        await _lab.RestartAsync(library);
+        var job = await DownloadAsync();
+
+        Assert.Equal(ImportJobState.Registered, job.State);
+        Assert.StartsWith(library, job.TargetPath, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -318,14 +355,14 @@ public sealed class ConfiguredLibraryTests : IAsyncLifetime
         {
             await using var scope = other.CreateAsyncScope();
             var roots = scope.ServiceProvider.GetRequiredService<LibraryRootService>();
-            Assert.True(await roots.EnsureManagedAsync());
+            Assert.True((await roots.ConfirmManagedAsync(Uuid7.New())).IsSuccess);
             Assert.True((await roots.AddAsync(null, _lab.Managed.Root, autoAdopt: false)).IsSuccess);
         }).GetAwaiter().GetResult();
 
         var job = await DownloadAsync();
 
         Assert.Equal((ImportJobState.Pending, Conflict), (job.State, job.ReasonCode));
-        Assert.Empty(_lab.Managed.Inventory());
+        Assert.DoesNotContain(_lab.Managed.Inventory(), entry => !entry.Contains(".cinomni-library", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -335,7 +372,7 @@ public sealed class ConfiguredLibraryTests : IAsyncLifetime
         Directory.CreateDirectory(elsewhere);
         await using var other = _lab.BuildAnother(elsewhere);
         await using var scope = other.CreateAsyncScope();
-        Assert.True(await scope.ServiceProvider.GetRequiredService<LibraryRootService>().EnsureManagedAsync());
+        Assert.True((await scope.ServiceProvider.GetRequiredService<LibraryRootService>().ConfirmManagedAsync(Uuid7.New())).IsSuccess);
 
         Assert.Null(await scope.ServiceProvider.GetRequiredService<Import.Application.IManagedLibrary>().FindProblemAsync());
         var job = await DownloadAsync();

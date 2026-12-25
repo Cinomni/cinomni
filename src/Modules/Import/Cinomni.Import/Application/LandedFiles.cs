@@ -10,7 +10,28 @@ namespace Cinomni.Import.Application;
 /// <param name="Fingerprint">What was in it.</param>
 /// <param name="WorkId">The title it was imported for.</param>
 /// <param name="At">When it landed, or about when for one that an earlier version wrote down.</param>
-public sealed record LandedFile(string Path, Guid AssetId, string Fingerprint, Guid WorkId, DateTimeOffset At);
+/// <param name="ContentWrittenAt">When what was in it had been written; null when nobody wrote that down.</param>
+public sealed record LandedFile(
+    string Path, Guid AssetId, string Fingerprint, Guid WorkId, DateTimeOffset At, DateTimeOffset? ContentWrittenAt = null)
+{
+    /// <summary>What a filesystem may round a time to, and what the database cuts off it.</summary>
+    internal static readonly TimeSpan TimeTolerance = TimeSpan.FromSeconds(2);
+
+    /// <summary>How far the clock of a file server may be from the one the landing was written down with.</summary>
+    internal static readonly TimeSpan ClockTolerance = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Whether <paramref name="content"/> is what landed. The fingerprint has to be the same, and the time it
+    /// was written too: whoever writes over a film behind its beginning leaves the fingerprint and not the
+    /// time. Where an earlier version did not write that time down, content written after the landing is not
+    /// what landed, because landing keeps the time the download was written.
+    /// </summary>
+    public bool Is(FileContent content) =>
+        Fingerprint == content.Fingerprint
+        && (ContentWrittenAt is { } writtenAt
+            ? (content.WrittenAt - writtenAt).Duration() <= TimeTolerance
+            : content.WrittenAt <= At + ClockTolerance);
+}
 
 /// <param name="Path">Where the file was.</param>
 /// <param name="At">When the import landed that replaced it, which is before it was set aside.</param>
@@ -20,8 +41,12 @@ public sealed record SetAsideFile(string Path, DateTimeOffset At);
 /// What imports have put in the library, by their own account of each landing. It is what tells a file that
 /// Cinomni put somewhere from another one that took its place since: the two have the same path, and only the
 /// content says which of them it is.
+/// <para>
+/// It answers with proof or without. Where nothing is on record nothing is proven, and whoever would delete,
+/// move or write over the file has to leave it: it is somebody else's until an import says otherwise.
+/// </para>
 /// </summary>
-public sealed class LandedFiles(ImportDbContext dbContext, IImportFileSystem fileSystem)
+public sealed class LandedFiles(ImportDbContext dbContext)
 {
     /// <summary>The states of an import that may have landed a file and not have written it down yet.</summary>
     private static readonly ImportJobState[] UnderWay =
@@ -55,29 +80,44 @@ public sealed class LandedFiles(ImportDbContext dbContext, IImportFileSystem fil
                 dbContext.Jobs,
                 match => match.ImportJobId,
                 job => job.Id,
-                (match, job) => new LandedFile(match.TargetPath!, match.AssetId, match.Hash!, job.WorkId, match.LandedAt ?? job.CreatedAt))
+                (match, job) => new LandedFile(
+                    match.TargetPath!, match.AssetId, match.Hash!, job.WorkId, match.LandedAt ?? job.CreatedAt, match.LandedContentWrittenAt))
             .ToListAsync(cancellationToken);
         return new LandedRecord(landings, await ReadSetAsideAsync(places, cancellationToken));
     }
 
     /// <summary>
-    /// Whether an import for <paramref name="workId"/> landed what is at <paramref name="path"/> now, the
-    /// attempts included that ended before they could write it down. Null when no landing is on record for the
-    /// path or for the assets, which says nothing.
+    /// Whether an import certainly landed <paramref name="content"/> at <paramref name="path"/>, or where one of
+    /// <paramref name="assetIds"/> landed. One that was cut short counts, when it had written down that it was
+    /// about to. False says that nothing proves it, and not that somebody else put it there.
     /// </summary>
     /// <param name="playedUntilNow">The asset that was played from there until a better file took over, if one was.</param>
-    public async Task<bool?> IsLandedAsync(
+    public async Task<bool> IsLandedAsync(
         string path,
         IReadOnlyCollection<Guid> assetIds,
-        Guid workId,
-        string fingerprint,
+        FileContent content,
         Guid? playedUntilNow = null,
-        CancellationToken cancellationToken = default)
-    {
-        var record = await ReadAsync([path], assetIds, cancellationToken);
-        var isLanded = record.Holds(path, assetIds, fingerprint, playedUntilNow);
-        return isLanded == true || await IsFromImportUnderWayAsync(path, workId, fingerprint, cancellationToken) ? true : isLanded;
-    }
+        CancellationToken cancellationToken = default) =>
+        (await ReadAsync([path], assetIds, cancellationToken)).Holds(path, assetIds, content, playedUntilNow)
+        || (await FindLandingsUnderWayAsync([path], cancellationToken)).Any(landing => landing.Is(content));
+
+    /// <summary>
+    /// The files that imports which have not ended had written down they were about to put at one of
+    /// <paramref name="paths"/>. An import that ended or was given up has said all it will ever say.
+    /// </summary>
+    public async Task<IReadOnlyList<LandedFile>> FindLandingsUnderWayAsync(
+        IReadOnlyCollection<string> paths, CancellationToken cancellationToken = default) =>
+        paths.Count == 0
+            ? []
+            : await dbContext.OperationsUnderWay.AsNoTracking()
+                .Where(operation => operation.Type != FileOperationType.Recycle && paths.Contains(operation.ToPath))
+                .Join(
+                    dbContext.Jobs.Where(job => UnderWay.Contains(job.State)),
+                    operation => operation.ImportJobId,
+                    job => job.Id,
+                    (operation, job) => new LandedFile(
+                        operation.ToPath, Guid.Empty, operation.Fingerprint, job.WorkId, operation.StartedAt, operation.ContentWrittenAt))
+                .ToListAsync(cancellationToken);
 
     /// <summary>The contents that imports for a title have landed, wherever those files are now.</summary>
     public async Task<IReadOnlySet<string>> FindContentsAsync(Guid workId, CancellationToken cancellationToken = default) =>
@@ -87,21 +127,6 @@ public sealed class LandedFiles(ImportDbContext dbContext, IImportFileSystem fil
             .ToListAsync(cancellationToken)).ToHashSet(StringComparer.Ordinal);
 
     /// <summary>
-    /// Those of <paramref name="workIds"/> with an import that has not ended. It writes down what it landed
-    /// when it ends, so until then a file of such a title may be there without a word about it.
-    /// </summary>
-    public async Task<IReadOnlySet<Guid>> FindWorksUnderWayAsync(
-        IReadOnlyCollection<Guid> workIds, CancellationToken cancellationToken = default) =>
-        workIds.Count == 0
-            ? new HashSet<Guid>()
-            : (await dbContext.Jobs
-                .AsNoTracking()
-                .Where(job => workIds.Contains(job.WorkId) && UnderWay.Contains(job.State))
-                .Select(job => job.WorkId)
-                .Distinct()
-                .ToListAsync(cancellationToken)).ToHashSet();
-
-    /// <summary>
     /// The files moved to the recycle folder from one of <paramref name="paths"/> because a better one had
     /// landed under another name. One set aside to make room for a landing on its own path is not among them:
     /// there the landing itself says that whatever was there before is gone.
@@ -109,7 +134,8 @@ public sealed class LandedFiles(ImportDbContext dbContext, IImportFileSystem fil
     private async Task<List<SetAsideFile>> ReadSetAsideAsync(List<string> paths, CancellationToken cancellationToken)
     {
         var moves = await dbContext.Operations.AsNoTracking()
-            .Where(operation => operation.Type == FileOperationType.Recycle && operation.Verified && paths.Contains(operation.FromPath))
+            .Where(operation => operation.Type == FileOperationType.Recycle && operation.Verified && paths.Contains(operation.FromPath)
+                && !Landed.Any(match => match.ImportJobId == operation.ImportJobId && match.TargetPath == operation.FromPath))
             .Select(operation => new { operation.FromPath, operation.ImportJobId })
             .ToListAsync(cancellationToken);
         if (moves.Count == 0)
@@ -126,60 +152,6 @@ public sealed class LandedFiles(ImportDbContext dbContext, IImportFileSystem fil
         return [.. moves.Where(move => landedAt.Contains(move.ImportJobId))
             .Select(move => new SetAsideFile(move.FromPath, landedAt[move.ImportJobId].Max()))];
     }
-
-    /// <summary>
-    /// Whether the file at <paramref name="path"/> is one of a download that an import for the title is not
-    /// finished with: cut short between putting a file in its place and saying so, it left no other trace. An
-    /// import that ended or was given up has said all it will ever say, and so has one about a file it has
-    /// written down as landed.
-    /// </summary>
-    private async Task<bool> IsFromImportUnderWayAsync(
-        string path, Guid workId, string fingerprint, CancellationToken cancellationToken)
-    {
-        if (workId == Guid.Empty)
-        {
-            return false;
-        }
-
-        var jobs = await dbContext.Jobs
-            .AsNoTracking()
-            .Include(job => job.Matches)
-            .Where(job => job.WorkId == workId && UnderWay.Contains(job.State))
-            .ToListAsync(cancellationToken);
-        foreach (var job in jobs)
-        {
-            if (await HasYetToWriteDownAsync(job, path, fingerprint, cancellationToken))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private async Task<bool> HasYetToWriteDownAsync(ImportJob job, string path, string fingerprint, CancellationToken cancellationToken)
-    {
-        var known = job.Matches.ToDictionary(match => match.SourcePath, StringComparer.Ordinal);
-        try
-        {
-            var size = fileSystem.GetSize(path);
-            foreach (var file in fileSystem.EnumerateFiles(job.SourcePath).Where(file => file.Size == size))
-            {
-                var isOnRecord = known.TryGetValue(file.Path, out var match)
-                    && (match.IsSettled || (match.Hash is not null && match.Hash != fingerprint));
-                if (!isOnRecord && await fileSystem.ComputeFingerprintAsync(file.Path, cancellationToken) == fingerprint)
-                {
-                    return true;
-                }
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // A download that cannot be read proves nothing about the library.
-        }
-
-        return false;
-    }
 }
 
 /// <summary>The landings <see cref="LandedFiles"/> found, and what they say about one file.</summary>
@@ -188,24 +160,21 @@ public sealed class LandedRecord(IReadOnlyList<LandedFile> landings, IReadOnlyLi
     public IReadOnlyList<LandedFile> Landings => landings;
 
     /// <summary>
-    /// Whether <paramref name="fingerprint"/> is the content the last import put at <paramref name="path"/>, or
-    /// where one of <paramref name="assetIds"/> landed, wherever that file is now. An earlier one was replaced
-    /// there, and one that was set aside is not there either: whoever has such a file in the library put it
-    /// back, and it is theirs. Null when no landing is on record for either, which says nothing.
+    /// Whether <paramref name="content"/> is what the last import put at <paramref name="path"/>, or where one
+    /// of <paramref name="assetIds"/> landed, wherever that file is now. An earlier one was replaced there, and
+    /// one that was set aside is not there either: whoever has such a file in the library put it back, and it is
+    /// theirs. False as well when no landing is on record for either: then nothing proves that it is.
     /// </summary>
     /// <param name="playedUntilNow">
     /// The asset that was played from <paramref name="path"/> until a better file took over. Its file had another
     /// name by the time the next one landed where it had been, so that one did not replace it there.
     /// </param>
-    public bool? Holds(string path, IReadOnlyCollection<Guid> assetIds, string fingerprint, Guid? playedUntilNow = null)
-    {
-        var known = landings.Where(landing => landing.Path == path || assetIds.Contains(landing.AssetId)).ToList();
-        return known.Count == 0
-            ? null
-            : known.Any(landing => landing.Fingerprint == fingerprint
+    public bool Holds(string path, IReadOnlyCollection<Guid> assetIds, FileContent content, Guid? playedUntilNow = null) =>
+        landings
+            .Where(landing => landing.Path == path || assetIds.Contains(landing.AssetId))
+            .Any(landing => landing.Is(content)
                 && (IsTheLastThere(landing) || (landing.AssetId == playedUntilNow && landing.Path != path))
                 && !WasSetAside(landing, path));
-    }
 
     private bool IsTheLastThere(LandedFile landing) =>
         !landings.Any(other => other.Path == landing.Path && other.At > landing.At);

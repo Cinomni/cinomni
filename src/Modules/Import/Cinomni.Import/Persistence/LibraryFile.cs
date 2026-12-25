@@ -518,6 +518,18 @@ public sealed class LibraryFile
         UnlinkWork();
     }
 
+    /// <summary>
+    /// The title it belonged to was removed together with its files, and this one stays, because nothing on
+    /// record proves that Cinomni put it there. It is the household's from then on, and theirs to delete.
+    /// </summary>
+    public void KeepWithoutProof(string detail)
+    {
+        Enter(LibraryFileState.Ignored, LibraryReasons.KeptWithoutProof, detail);
+        Origin = LibraryFileOrigin.Adopted;
+        StartNewAsset();
+        UnlinkWork();
+    }
+
     /// <summary>The work it was thought to be is not in the catalogue any more. What it is has not changed.</summary>
     public void UnlinkWork()
     {

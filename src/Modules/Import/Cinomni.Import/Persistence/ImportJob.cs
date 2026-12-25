@@ -188,7 +188,7 @@ public sealed class ImportJob
     /// </summary>
     [NotMapped]
     public bool IsWaitingForStorageOrTools => IsWaiting && ReasonCode is ImportReasons.LibraryUnavailable
-        or ImportReasons.LibraryConflict
+        or ImportReasons.LibraryConflict or ImportReasons.LibraryNotRecognised
         or ImportReasons.StagingUnavailable or ImportReasons.StagedFilesGone
         or ImportReasons.StorageLow or ImportReasons.ProbeUnavailable;
 
@@ -318,6 +318,18 @@ public sealed class ImportJob
         return operation;
     }
 
+    /// <summary>
+    /// Plans setting aside the file at <paramref name="libraryPath"/>, where one of the download is about to
+    /// land, at the moment it is done.
+    /// </summary>
+    public FileOperation PlanSettingAside(string libraryPath, string recyclePath, DateTimeOffset now)
+    {
+        RequireState(ImportJobState.Operating, ImportJobState.Probing);
+        var operation = FileOperation.PlanRecycling(Id, Operations.Count, libraryPath, recyclePath, now);
+        Operations.Add(operation);
+        return operation;
+    }
+
     /// <summary>Deciding → Rejected: import specs rejected the batch (explained, reopenable via ManualImport).</summary>
     public void Reject(string reason, DateTimeOffset now) =>
         Reject(new Failure(reason, Code: ImportReasons.Rejected), now);
@@ -409,14 +421,14 @@ public sealed class ImportJob
     /// Plans setting aside a file that one this job landed has replaced from a path of its own. Unlike what
     /// <see cref="PlanOperation"/> plans, it comes after the landing and moves no file of the download.
     /// </summary>
-    public FileOperation PlanRecycling(string replacedPath, string recyclePath)
+    public FileOperation PlanRecycling(string replacedPath, string recyclePath, DateTimeOffset now)
     {
         if (!Matches.Any(match => match.State == ImportFileMatchState.Registered))
         {
             throw new InvalidOperationException($"Job {Id} has registered nothing that could have replaced a file.");
         }
 
-        var operation = FileOperation.Plan(Id, Operations.Count, FileOperationType.Recycle, replacedPath, recyclePath);
+        var operation = FileOperation.PlanRecycling(Id, Operations.Count, replacedPath, recyclePath, now);
         Operations.Add(operation);
         return operation;
     }
@@ -738,7 +750,7 @@ public sealed class ImportJob
         ReasonCode = Text.Truncate(why.Code, ReasonCodeMaxLength);
         FailureClass = why.Class;
         WaitingSince ??= now;
-        if (why.Code == ImportReasons.LibraryConflict)
+        if (why.Code is ImportReasons.LibraryConflict or ImportReasons.LibraryNotRecognised)
         {
             NextAttemptAt = now + ConfigurationWait;
             return;

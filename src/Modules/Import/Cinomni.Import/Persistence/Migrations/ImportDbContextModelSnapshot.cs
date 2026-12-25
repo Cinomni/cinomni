@@ -39,6 +39,10 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasColumnType("character varying(2048)")
                         .HasColumnName("from_path");
 
+                    b.Property<DateTimeOffset?>("RecycledAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recycled_at");
+
                     b.Property<string>("State")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -98,6 +102,10 @@ namespace Cinomni.Import.Persistence.Migrations
                     b.Property<DateTimeOffset?>("LandedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("landed_at");
+
+                    b.Property<DateTimeOffset?>("LandedContentWrittenAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("landed_content_written_at");
 
                     b.Property<string>("MediaInfoJson")
                         .HasColumnType("jsonb")
@@ -620,6 +628,10 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasColumnType("character varying(20)")
                         .HasColumnName("kind");
 
+                    b.Property<Guid?>("MarkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("mark_id");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -913,6 +925,57 @@ namespace Cinomni.Import.Persistence.Migrations
                     b.ToTable("library_works", "import");
                 });
 
+            modelBuilder.Entity("Cinomni.Import.Persistence.OperationUnderWay", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("ContentWrittenAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("content_written_at");
+
+                    b.Property<string>("Fingerprint")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("fingerprint");
+
+                    b.Property<string>("FromPath")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)")
+                        .HasColumnName("from_path");
+
+                    b.Property<Guid>("ImportJobId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("import_job_id");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("started_at");
+
+                    b.Property<string>("ToPath")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)")
+                        .HasColumnName("to_path");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("type");
+
+                    b.HasKey("Id")
+                        .HasName("pk_operations_under_way");
+
+                    b.HasIndex("ImportJobId")
+                        .HasDatabaseName("ix_operations_under_way_import_job_id");
+
+                    b.ToTable("operations_under_way", "import");
+                });
+
             modelBuilder.Entity("Cinomni.Import.Persistence.StoodDownAttempt", b =>
                 {
                     b.Property<Guid>("AttemptId")
@@ -994,6 +1057,16 @@ namespace Cinomni.Import.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_library_scan_skips_library_scans_scan_id");
+                });
+
+            modelBuilder.Entity("Cinomni.Import.Persistence.OperationUnderWay", b =>
+                {
+                    b.HasOne("Cinomni.Import.Persistence.ImportJob", null)
+                        .WithMany()
+                        .HasForeignKey("ImportJobId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_operations_under_way_import_jobs_import_job_id");
                 });
 
             modelBuilder.Entity("Cinomni.Import.Persistence.ImportJob", b =>

@@ -69,6 +69,7 @@ public sealed class ImportService(
     ImportSurroundings surroundings,
     RegisteredContent registeredContent,
     LibraryPathHolders holders,
+    OperationsUnderWay underWay,
     ImportGoals goals,
     IStorageGuard storage,
     TimeProvider clock,
@@ -190,7 +191,7 @@ public sealed class ImportService(
                 drive, new Failure(ContentPathNotInStaging, Code: ImportReasons.OutsideStaging), cancellationToken);
         }
 
-        if (await surroundings.FindObstacleAsync(job, contentPath, cancellationToken) is { } obstacle)
+        if (await surroundings.FindObstacleAsync(contentPath, cancellationToken) is { } obstacle)
         {
             if (obstacle.Code == ImportReasons.StagedFilesGone
                 && job.ReasonCode == obstacle.Code
@@ -639,138 +640,164 @@ public sealed class ImportService(
     }
 
     /// <summary>
-    /// Whether an import or the library has a record of putting a file at <paramref name="path"/>. The library
-    /// knows where a file is after it was moved, one it has replaced in part included. One it misses, or held for
-    /// a title that was removed, says nothing about a file that is there now.
-    /// </summary>
-    private async Task<bool> IsRecordedAsync(string path, CancellationToken cancellationToken) =>
-        await dbContext.Matches.AsNoTracking().AnyAsync(
-            m => m.TargetPath == path
-                && (m.State == ImportFileMatchState.Operated
-                    || m.State == ImportFileMatchState.Probed
-                    || m.State == ImportFileMatchState.Registered),
-            cancellationToken)
-        || (await library.FindFilesAsync([path], cancellationToken)).Any(file => file.State is MediaAssetState.Active or MediaAssetState.Upgraded);
-
-    /// <summary>
     /// Moves whatever already sits at a landing's target path into the recycle folder, as a recorded,
     /// recoverable operation of its own. The path is clear afterwards when the answer says so — including
     /// the ordinary case of there having been nothing there at all, which sets nothing aside.
     /// <para>
-    /// A file this very job already landed is left alone: that is a re-drive finding its own work, and
-    /// recycling it would file a perfectly good import in the bin — on top of the copy it replaced, which
-    /// is how a relaunched import used to destroy the household's previous file. That holds whether the
-    /// landing was recorded or was interrupted before its row was written. A file another title owns, or one
-    /// that also plays something this landing does not hold, is never recycled either: it is not a copy of
-    /// this one.
+    /// A file an earlier run of this very landing put there is left alone: recycling it would file a perfectly
+    /// good import in the bin — on top of the copy it replaced, which is how a relaunched import used to
+    /// destroy the household's previous file. One that nothing proves to be Cinomni's, one another title owns
+    /// and one that also plays something this landing does not hold are never recycled either: none of them is
+    /// an older copy of this one.
     /// </para>
     /// </summary>
-    private async Task<(bool IsClear, FileOperation? SetAside)> TryRecycleExistingAsync(
-        ImportJob job,
+    private async Task<ClearedPath> TryRecycleExistingAsync(
+        ImportDrive drive,
         PlannedLanding landing,
         CancellationToken cancellationToken)
     {
-        var landedByThisJob = job.Matches.Any(m =>
-            m.IsLanded && m.TargetPath is not null && TargetPathComparer.Equals(m.TargetPath, landing.TargetPath));
-
+        var job = drive.Job;
+        var target = landing.TargetPath;
+        FileGlance judged;
+        FileContent existing;
         string? recyclePath;
+        DateTimeOffset now;
         try
         {
-            // Asked before its content is compared: a file somebody put there is theirs even when it holds
-            // the very bytes this download does, and is neither replaced nor taken for this landing.
-            if (!landedByThisJob
-                && fileSystem.FileExists(landing.TargetPath)
-                && await adopted.IsProtectedAsync(landing.TargetPath, cancellationToken))
+            // What is judged has to be what is moved. Somebody may put another file there in between.
+            if (fileSystem.Glance(target) is not { } there)
             {
-                logger.LogWarning(
-                    "Import job {JobId} refused to replace a file that Cinomni did not put in the library.", job.Id);
-                return (false, null);
+                return ClearedPath.Free;
             }
 
-            // Asked again, because analysing the download took a while and somebody can have said meanwhile
-            // that the file here is another episode.
-            if (!landedByThisJob
-                && fileSystem.FileExists(landing.TargetPath)
-                && await holders.IsHeldForSomethingElseAsync(landing.TargetPath, job.WorkId, landing.Match.UnitIds, cancellationToken))
+            judged = there;
+
+            if (await WhyNotOursToReplaceAsync(job, landing, cancellationToken) is { } reason)
             {
-                logger.LogWarning(
-                    "Import job {JobId} refused to replace a file that something else is played from.", job.Id);
-                return (false, null);
+                logger.LogWarning("Import job {JobId} refused to replace the file at its library path: {Reason}.", job.Id, reason);
+                return ClearedPath.Taken;
             }
 
-            // This landing's own earlier work — interrupted before its row was written — is the same file
-            // or the same bytes as the source, compared whole: a matching size and prefix is not proof.
-            if (!fileSystem.FileExists(landing.TargetPath)
-                || landedByThisJob
-                || await fileSystem.HasSameContentAsync(landing.File.Path, landing.TargetPath, cancellationToken))
+            // An earlier run landed it and was interrupted before its row was written. It is the same file or
+            // the same bytes as the source, compared whole: a matching size and beginning is not proof.
+            if (await fileSystem.HasSameContentAsync(landing.File.Path, target, cancellationToken))
             {
-                return (true, null);
+                return ClearedPath.LandedBefore;
             }
 
-            if (await FileHeldByAnotherWorkAsync(landing.TargetPath, job, cancellationToken))
+            if (await FileHeldByAnotherWorkAsync(target, job, cancellationToken))
             {
-                logger.LogWarning(
-                    "Import job {JobId} refused to replace a file that belongs to another title.", job.Id);
-                return (false, null);
+                logger.LogWarning("Import job {JobId} refused to replace a file that belongs to another title.", job.Id);
+                return ClearedPath.Taken;
             }
 
-            // A file nothing on record put there, and that no scan has noticed yet, is still somebody's: it is
-            // not set aside to make room.
-            if (!await IsRecordedAsync(landing.TargetPath, cancellationToken))
+            if (await fileSystem.ReadContentAsync(target, cancellationToken) is not { } content || fileSystem.Glance(target) != judged)
             {
-                logger.LogWarning(
-                    "Import job {JobId} refused to replace a file that Cinomni has no record of putting in the library.", job.Id);
-                return (false, null);
+                logger.LogWarning("Import job {JobId}: the file at its library path changed while it was being looked at.", job.Id);
+                return ClearedPath.Taken;
             }
 
-            // Stamped from the job, not the clock, so a re-drive composes the same candidates in the same order.
-            recyclePath = organizer.FreeRecyclePath(landing.TargetPath, job.CreatedAt, fileSystem.FileExists);
+            // Stamped with the moment it goes there, not with when the import was opened: that may be weeks
+            // ago, and the file would have outlived the recycle folder before it got into it.
+            existing = content;
+            now = Later(clock.GetUtcNow(), job.CreatedAt);
+            recyclePath = organizer.FreeRecyclePath(target, now, fileSystem.FileExists);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // The file there could not be read: refuse this one landing rather than guess, and let the
             // rest of the download go on.
             logger.LogWarning(ex, "Import job {JobId} could not inspect the file at its library path.", job.Id);
-            return (false, null);
+            return ClearedPath.Taken;
         }
 
         if (recyclePath is null)
         {
             logger.LogWarning(
-                "Import job {JobId} could not compose a recycle path for {Target}; refusing to overwrite it.",
-                job.Id,
-                landing.TargetPath);
-            return (false, null);
+                "Import job {JobId} could not compose a recycle path for {Target}; refusing to overwrite it.", job.Id, target);
+            return ClearedPath.Taken;
         }
 
-        var operation = job.PlanOperation(landing.Match, FileOperationType.Recycle, recyclePath);
+        await underWay.BeginAsync(job.Id, FileOperationType.Recycle, target, recyclePath, existing, now, cancellationToken);
+        var operation = job.PlanSettingAside(target, recyclePath, now);
         try
         {
             operation.MarkExecuting();
-            await fileSystem.MoveAsync(landing.TargetPath, recyclePath, cancellationToken);
+            if (fileSystem.Glance(target) != judged)
+            {
+                logger.LogWarning("Import job {JobId}: the file at its library path was replaced just before it was set aside.", job.Id);
+                operation.MarkFailed();
+                return ClearedPath.Taken;
+            }
 
-            if (fileSystem.FileExists(landing.TargetPath))
+            await fileSystem.MoveAsync(target, recyclePath, cancellationToken);
+            if (fileSystem.FileExists(target))
             {
                 operation.MarkFailed();
-                return (false, null);
+                return ClearedPath.Taken;
             }
 
             operation.MarkVerified();
-            return (true, operation);
+            drive.Finished.Add(recyclePath);
+            return new ClearedPath(IsClear: true, SetAside: operation);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Refuse rather than let the landing delete it: a file the household owns is not something
             // to lose because the bin was unwritable.
-            logger.LogWarning(ex, "Import job {JobId} could not recycle {Target}.", job.Id, landing.TargetPath);
+            logger.LogWarning(ex, "Import job {JobId} could not recycle {Target}.", job.Id, target);
             operation.MarkFailed();
-            return (false, null);
+            return ClearedPath.Taken;
         }
     }
 
     /// <summary>
+    /// Why the file where <paramref name="landing"/> goes is not one to take for an earlier landing or an older
+    /// copy, or null when it is Cinomni's and of the same thing. Asked again although the path was free of such
+    /// a file when it was chosen: analysing the download took a while, and somebody can have put a file there,
+    /// or have said that the one there is another episode.
+    /// </summary>
+    private async Task<string?> WhyNotOursToReplaceAsync(ImportJob job, PlannedLanding landing, CancellationToken cancellationToken) =>
+        await adopted.IsProtectedAsync(landing.TargetPath, cancellationToken)
+            ? "nothing on record proves that Cinomni put it there"
+        : await holders.IsHeldForSomethingElseAsync(landing.TargetPath, job.WorkId, landing.Match.UnitIds, cancellationToken)
+            ? "something else is played from it"
+        : null;
+
+    private static DateTimeOffset Later(DateTimeOffset one, DateTimeOffset other) => one > other ? one : other;
+
+    /// <summary>
+    /// The files an earlier run of this job set aside and was cut short before it could write that down, by the
+    /// path they were at. They are written down now, with the time they were moved: the household reads there
+    /// where its older copy went, and one whose replacement still does not land is put back.
+    /// </summary>
+    private async Task<Dictionary<string, FileOperation>> RecoverSetAsideAsync(ImportDrive drive, CancellationToken cancellationToken)
+    {
+        var recovered = new Dictionary<string, FileOperation>(TargetPathComparer);
+        foreach (var earlier in await underWay.ListAsync(drive.Job.Id, cancellationToken))
+        {
+            if (earlier.Type is not FileOperationType.Recycle)
+            {
+                continue;
+            }
+
+            drive.Finished.Add(earlier.ToPath);
+            if (fileSystem.FileExists(earlier.ToPath) && !drive.Job.Operations.Any(operation => operation.ToPath == earlier.ToPath))
+            {
+                var operation = drive.Job.PlanSettingAside(earlier.FromPath, earlier.ToPath, earlier.StartedAt);
+                operation.MarkVerified();
+                recovered[earlier.FromPath] = operation;
+            }
+        }
+
+        return recovered;
+    }
+
+    /// <summary>
     /// Runs every planned operation. One that fails leaves its file waiting: the release is fine, what is
-    /// wrong is a disk or a permission.
+    /// wrong is a disk or a permission. What is about to be done to a file is written down before it is done
+    /// (<see cref="OperationsUnderWay"/>): this run's own record is saved at its end, and a run that is cut
+    /// short would leave files in the library that nothing says are Cinomni's.
     /// </summary>
     private async Task OperateAsync(
         ImportDrive drive,
@@ -780,6 +807,7 @@ public sealed class ImportService(
         var job = drive.Job;
         var copied = false;
         var unidentified = false;
+        var setAsideBefore = await RecoverSetAsideAsync(drive, cancellationToken);
         foreach (var landing in landings)
         {
             // Asked again for each file: analysing them took a while, and a folder may have been adopted since.
@@ -793,17 +821,19 @@ public sealed class ImportService(
             // upgrade lands on exactly the path the copy being replaced occupies — and the landing
             // itself would delete it to make room. Setting it aside first is what makes the previous
             // copy recoverable; doing it after would be doing it to a file that no longer exists.
-            var (isClear, setAside) = await TryRecycleExistingAsync(job, landing, cancellationToken);
-            if (!isClear)
+            var path = await TryRecycleExistingAsync(drive, landing, cancellationToken);
+            if (!path.IsClear)
             {
                 drive.Postpone(landing.Match, ImportReasons.FileOperationFailed, "The file already in its place could not be set aside.");
                 continue;
             }
 
+            var setAside = path.SetAside ?? setAsideBefore.GetValueOrDefault(landing.TargetPath);
+
             // Planned as the intent; the adapter reports what it managed to do and the operation is
             // corrected to that before anything is persisted.
             var operation = job.PlanOperation(landing.Match, FileOperationType.Hardlink, landing.TargetPath);
-            var failure = await TryOperateAsync(drive, operation, landing.File, landing.TargetPath, cancellationToken);
+            var (failure, writtenAt) = await TryOperateAsync(drive, operation, landing, path.IsLanded, cancellationToken);
             copied |= operation.Type is FileOperationType.Copy;
             // Only for a file that stayed: a landing that failed to verify was rolled back, so there is
             // no file in the library whose provenance the report would be about.
@@ -811,7 +841,8 @@ public sealed class ImportService(
 
             if (failure is null)
             {
-                landing.Match.MarkOperated(landing.TargetPath);
+                landing.Match.MarkOperated(landing.TargetPath, writtenAt);
+                drive.Finished.Add(landing.TargetPath);
                 continue;
             }
 
@@ -1003,20 +1034,36 @@ public sealed class ImportService(
     }
 
     /// <summary>
-    /// Runs the planned operation against the filesystem and verifies it landed intact. Null when it did.
-    /// On any recoverable I/O failure a partial result is rolled back, the operation is marked so the trail
-    /// explains what happened, and the answer is what the file now waits for.
+    /// Runs the planned operation against the filesystem and verifies it landed intact. No failure when it did,
+    /// and when the content that is now in the library had been written. On any recoverable I/O failure what
+    /// this operation itself left behind is removed, the operation is marked so the trail explains what
+    /// happened, and the answer is what the file now waits for.
     /// </summary>
-    private async Task<Failure?> TryOperateAsync(
+    /// <param name="isLanded">
+    /// The file is there already, by an earlier run of this landing. A failure must leave it then, and when it
+    /// is not, a file that is there all the same appeared since the path was looked at and is somebody's.
+    /// </param>
+    private async Task<(Failure? Failure, DateTimeOffset? WrittenAt)> TryOperateAsync(
         ImportDrive drive,
         FileOperation operation,
-        ImportFileEntry source,
-        string targetPath,
+        PlannedLanding landing,
+        bool isLanded,
         CancellationToken cancellationToken)
     {
-        // A file already there is this landing's own earlier work (the recycle step made sure of that):
-        // a failure now must leave it, not delete it. Only what this operation created is rolled back.
-        var existedBefore = fileSystem.FileExists(targetPath);
+        var (match, source, targetPath) = landing;
+
+        // Not written down is not done: without it nobody could tell the file apart from the household's if
+        // this run were cut short.
+        if (await ReadSourceAsync(match, source, cancellationToken) is not { } content)
+        {
+            operation.MarkFailed();
+            return (NotLanded, null);
+        }
+
+        await underWay.BeginAsync(
+            drive.Job.Id, FileOperationType.Hardlink, source.Path, targetPath, content, clock.GetUtcNow(), cancellationToken);
+
+        var isPerformed = false;
         try
         {
             operation.MarkExecuting();
@@ -1033,46 +1080,84 @@ public sealed class ImportService(
                 source.Path,
                 targetPath,
                 bytes => storage.Check(StorageArea.Library, drive.CopiedBytes + bytes).Allowed,
+                mustBeNew: !isLanded,
                 cancellationToken));
+            isPerformed = true;
             if (operation.Type is FileOperationType.Copy)
             {
                 drive.CopiedBytes += source.Size;
             }
 
-            if (!fileSystem.FileExists(targetPath) || fileSystem.GetSize(targetPath) != source.Size)
+            if (fileSystem.Glance(targetPath) is { } landed && landed.Size == source.Size)
             {
-                await RollbackAsync(operation, targetPath, existedBefore, cancellationToken);
-                return NotLanded;
+                operation.MarkVerified();
+                return (null, landed.WrittenAt);
             }
 
-            operation.MarkVerified();
-            return null;
+            await RollbackAsync(drive, operation, source.Path, targetPath, isLanded, cancellationToken);
+            return (NotLanded, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            logger.LogWarning(ex, "Import file operation failed for {Target}; rolling back.", targetPath);
-            await RollbackAsync(operation, targetPath, existedBefore, cancellationToken);
-            return ex is IOException io && LibraryFullException.IsDiskFull(io) ? ImportSurroundings.StorageLow : NotLanded;
+            // Nothing to remove: a link or a copy that fails leaves nothing under this name, so whatever is
+            // there now was put there by somebody else.
+            logger.LogWarning(ex, "Import file operation failed for {Target}.", targetPath);
+            operation.MarkFailed();
+            operation.MarkRolledBack();
+            if (!isLanded && !isPerformed)
+            {
+                drive.Finished.Add(targetPath);
+            }
+
+            return (ex is IOException io && LibraryFullException.IsDiskFull(io) ? ImportSurroundings.StorageLow : NotLanded, null);
+        }
+    }
+
+    /// <summary>What is about to land, or null when it cannot be read or is not what was matched any more.</summary>
+    private async Task<FileContent?> ReadSourceAsync(ImportFileMatch match, ImportFileEntry source, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await fileSystem.ReadContentAsync(source.Path, cancellationToken) is { } content && content.Fingerprint == match.Hash
+                ? content
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "A downloaded file of import job {JobId} could not be read.", match.ImportJobId);
+            return null;
         }
     }
 
     private static readonly Failure NotLanded = new(
         "The file could not be linked or copied into the library.", FailureClass.Environment, ImportReasons.FileOperationFailed);
 
+    /// <summary>
+    /// Takes away what a landing left that is not whole. Only when it certainly is that landing's: it was not
+    /// there before, and it has the content of the source. Anything else appeared meanwhile and is somebody's.
+    /// </summary>
     private async Task RollbackAsync(
-        FileOperation operation, string targetPath, bool existedBefore, CancellationToken cancellationToken)
+        ImportDrive drive,
+        FileOperation operation,
+        string sourcePath,
+        string targetPath,
+        bool isLanded,
+        CancellationToken cancellationToken)
     {
         operation.MarkFailed();
-        if (existedBefore)
-        {
-            // Not this operation's to remove: it found the file there.
-            operation.MarkRolledBack();
-            return;
-        }
-
         try
         {
-            await fileSystem.DeleteAsync(targetPath, cancellationToken);
+            if (!isLanded
+                && fileSystem.FileExists(targetPath)
+                && await fileSystem.HasSameContentAsync(sourcePath, targetPath, cancellationToken))
+            {
+                await fileSystem.DeleteAsync(targetPath, cancellationToken);
+            }
+
+            if (!isLanded && !fileSystem.FileExists(targetPath))
+            {
+                drive.Finished.Add(targetPath);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -1101,6 +1186,7 @@ public sealed class ImportService(
             dbContext.History.AddRange(newHistory);
             dbContext.Operations.AddRange(newOperations);
             await dbContext.SaveChangesAsync(token);
+            await underWay.EndAsync(job.Id, drive.Finished, token);
             foreach (var domainEvent in drive.Events)
             {
                 await eventBus.PublishAsync(domainEvent, token);
@@ -1117,6 +1203,19 @@ public sealed class ImportService(
 
     /// <summary>One file that is a video, resolved to a unit and to a confined path, ready to be hardlinked.</summary>
     private sealed record PlannedLanding(ImportFileMatch Match, ImportFileEntry File, string TargetPath);
+
+    /// <summary>Whether a file may land at a path now, and what was there.</summary>
+    /// <param name="IsLanded">An earlier run of the same landing put the file there already.</param>
+    /// <param name="SetAside">The move that made room, when an older copy was there.</param>
+    private sealed record ClearedPath(bool IsClear, bool IsLanded = false, FileOperation? SetAside = null)
+    {
+        public static ClearedPath Free { get; } = new(IsClear: true);
+
+        public static ClearedPath LandedBefore { get; } = new(IsClear: true, IsLanded: true);
+
+        /// <summary>What is there stays, so nothing lands.</summary>
+        public static ClearedPath Taken { get; } = new(IsClear: false);
+    }
 
     /// <summary>
     /// One run over one job: what it finds out on the way, and how many children the job already held when it
@@ -1143,6 +1242,12 @@ public sealed class ImportService(
         public List<Failure> Waits { get; } = [];
 
         public long CopiedBytes { get; set; }
+
+        /// <summary>
+        /// Where the files went whose operations the job's own record tells from now on, so that what was
+        /// written down before they were carried out is no longer needed.
+        /// </summary>
+        public HashSet<string> Finished { get; } = new(StringComparer.Ordinal);
 
         /// <summary>
         /// True when the job waits for the very thing it was waiting for and this run changed nothing: its

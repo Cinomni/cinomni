@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -14,10 +15,17 @@ public sealed class LibraryScanWorker(
 {
     private static readonly TimeSpan IdleDelay = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// How often the library is looked at when nothing asks for it. The console says whether its disk is there,
+    /// and has to notice both that it went and that it came back.
+    /// </summary>
+    private static readonly TimeSpan LibraryCheckInterval = TimeSpan.FromMinutes(1);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var isPrepared = false;
         var isLibraryRecorded = false;
+        var lastChecked = Stopwatch.GetTimestamp();
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -27,6 +35,12 @@ public sealed class LibraryScanWorker(
                 // And this for as long as the configured library is one Cinomni may not write to: removing the
                 // adopted folder in its way is enough to go on, without another restart.
                 isLibraryRecorded = isLibraryRecorded || await RecordLibraryAsync(stoppingToken);
+                if (Stopwatch.GetElapsedTime(lastChecked) >= LibraryCheckInterval)
+                {
+                    await CheckLibraryAsync(stoppingToken);
+                    lastChecked = Stopwatch.GetTimestamp();
+                }
+
                 if (await ProcessNextAsync(stoppingToken))
                 {
                     continue;
@@ -63,6 +77,12 @@ public sealed class LibraryScanWorker(
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<LibraryRootService>().EnsureManagedAsync(stoppingToken);
+    }
+
+    private async Task CheckLibraryAsync(CancellationToken stoppingToken)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IManagedLibrary>().FindProblemAsync(stoppingToken);
     }
 
     private async Task<bool> ProcessNextAsync(CancellationToken stoppingToken)

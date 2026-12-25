@@ -1,3 +1,4 @@
+using Cinomni.Import.Contracts;
 using Cinomni.Import.Files;
 using Cinomni.Import.Persistence;
 using Cinomni.Kernel.Results;
@@ -26,6 +27,9 @@ public sealed class LibraryRootRules(
 
     /// <summary>Top-level folders that only hold other people's folders: adopting one takes in everything.</summary>
     private static readonly string[] TooBroad = ["/home", "/mnt", "/opt", "/srv", "/tmp"];
+
+    /// <summary>How many of the folders in it are looked into for the library's mark.</summary>
+    private const int MaxFoldersLookedInto = 200;
 
     /// <summary>The canonical path to store, or why the folder cannot be adopted.</summary>
     /// <param name="existing">The folders already known, the managed library included.</param>
@@ -96,8 +100,32 @@ public sealed class LibraryRootRules(
             }
         }
 
-        return Result<string>.Success(canonical);
+        return existing.FirstOrDefault(root => root.Kind == LibraryRootKind.Managed)?.MarkId is { } mark && IsAroundTheLibrary(canonical, mark)
+            ? Refuse(LibraryFolderErrors.CarriesLibraryMark)
+            : Result<string>.Success(canonical);
     }
+
+    /// <summary>
+    /// Whether the folder is the library under another name, lies in it or holds it. The same folder of the
+    /// server mounted twice has two paths that nothing else connects, so the library's mark is looked for: in
+    /// the folder, in those that hold it, and in the first ones on the two levels below it.
+    /// </summary>
+    private bool IsAroundTheLibrary(string folder, Guid mark)
+    {
+        for (var around = folder; around is not null; around = Path.GetDirectoryName(around))
+        {
+            if (reader.LookAtFolder(around).Mark == mark)
+            {
+                return true;
+            }
+        }
+
+        var children = Below(folder);
+        return children.Concat(children.SelectMany(Below)).Take(MaxFoldersLookedInto).Any(inside => reader.LookAtFolder(inside).Mark == mark);
+    }
+
+    private IReadOnlyList<string> Below(string folder) =>
+        [.. reader.ListFolders(folder, MaxFoldersLookedInto).Select(name => Path.Combine(folder, name))];
 
     private static bool IsSystem(string path) =>
         path == Path.GetPathRoot(path)

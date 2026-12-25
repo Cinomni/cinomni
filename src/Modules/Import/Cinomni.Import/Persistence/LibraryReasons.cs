@@ -56,6 +56,12 @@ public static class LibraryReasons
     public const string LeftOut = "left_out";
     public const string WorkRemoved = "work_removed";
 
+    /// <summary>
+    /// Its title was removed together with its files, and this one was kept because nothing proves that Cinomni
+    /// put it there.
+    /// </summary>
+    public const string KeptWithoutProof = "kept_without_proof";
+
     // -- gone -------------------------------------------------------------------------------------
     public const string FileGone = "file_gone";
 

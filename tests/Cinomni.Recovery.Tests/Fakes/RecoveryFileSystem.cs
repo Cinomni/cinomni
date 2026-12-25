@@ -22,6 +22,11 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
     private readonly ConcurrentDictionary<string, bool> _failingTargets = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly ConcurrentDictionary<string, bool> _unmounted = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Guid> _marks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _fingerprints = new(StringComparer.Ordinal);
+
+    /// <summary>When every file here was written. Landing one and moving it keep that time.</summary>
+    private static readonly DateTimeOffset WrittenAt = new(2020, 5, 17, 12, 0, 0, TimeSpan.Zero);
 
     private int _links;
     private int _crashOnLink;
@@ -118,6 +123,12 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
 
     public bool RootAccessible(string root) => RootIsAccessible && !IsAway(root);
 
+    public Guid? ReadLibraryMark(string root) => _marks.TryGetValue(root, out var mark) ? mark : null;
+
+    public bool WriteLibraryMark(string root, Guid mark) => _marks.TryAdd(root, mark);
+
+    public FileGlance? Glance(string path) => FileExists(path) ? new FileGlance(GetSize(path), WrittenAt, Identity: null) : null;
+
     public long GetSize(string path) => !IsAway(path) && _files.TryGetValue(path, out var size) ? size : 0;
 
     /// <summary>The folders the engine fake was told to save into; content only ever lands in one of them.</summary>
@@ -191,7 +202,11 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
     /// "matched by content, not by name" a fact this fake can falsify.
     /// </summary>
     public Task<string> ComputeFingerprintAsync(string path, CancellationToken cancellationToken = default) =>
-        Task.FromResult($"fp-{GetSize(path)}-{Path.GetFileName(path).Length}");
+        Task.FromResult(Fingerprint(path));
+
+    /// <summary>What landed is the same content under another name.</summary>
+    private string Fingerprint(string path) =>
+        _fingerprints.TryGetValue(path, out var landed) ? landed : $"fp-{GetSize(path)}-{Path.GetFileName(path).Length}";
 
     public Task EnsureDirectoryAsync(string directory, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
@@ -203,6 +218,7 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
         string fromPath,
         string toPath,
         Func<long, bool>? hasRoomForCopy = null,
+        bool mustBeNew = false,
         CancellationToken cancellationToken = default)
     {
         // A library on another filesystem than the staging folder: only a copy can land there, and it needs room.
@@ -225,6 +241,7 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
         if (!_failingTargets.ContainsKey(Path.GetFileName(toPath)))
         {
             _files[toPath] = _files.TryGetValue(fromPath, out var size) ? size : 0;
+            _fingerprints[toPath] = Fingerprint(fromPath);
         }
 
         if (DieAfterNextLink)
@@ -253,6 +270,7 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
         }
 
         _files[toPath] = size;
+        _fingerprints[toPath] = _fingerprints.TryRemove(fromPath, out var landed) ? landed : $"fp-{size}-{Path.GetFileName(fromPath).Length}";
         Moved.Enqueue((fromPath, toPath));
         return Task.CompletedTask;
     }
