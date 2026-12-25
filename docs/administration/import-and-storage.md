@@ -110,6 +110,10 @@ recycle folder stays there. These files are never deleted, even if they are at a
 - a file you put there yourself, wrote over an imported one or moved back out of the recycle folder;
 - a file in a folder you [adopted](adopt-an-existing-library.md).
 
+There is one exception. A file of yours that was written over an imported one **before 0.1.0-alpha.6**, or while its
+import was interrupted, cannot be told from the imported one, and is deleted with it. If you did that, leave the file
+out in **Console → Library folders**, or move it to a folder of your own, before you remove the title.
+
 Keeping one of these is not an error: the deletion counts as done, and the server's log names the file and the
 reason. If you renamed or moved an imported file by hand and no scan has passed since, Cinomni does not find it and
 it stays: choose **Scan now** before you remove the title, or delete it yourself.

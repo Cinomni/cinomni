@@ -22,15 +22,19 @@ and starts where you left it. Still an alpha: read *Versioning* for what that pr
 
 - It was tested with generated films. Nobody has yet sat through a real film, a real series and a real 4K HDR
   source with it.
-- In a browser it is tested in full with Chromium, on a computer and at the size of a phone, and the same journeys
-  were run in Firefox and in the Linux build of WebKit, the engine behind Safari. No physical phone, television or
-  Safari has been tried.
+- In a browser it is tested in full with Chromium, on a computer and at the size of a phone. The same journeys were
+  run in the Linux build of WebKit, the engine behind Safari, and the playback ones in Firefox. In both, the first
+  picture of a resumed film can stand still for about a second. No physical phone, television or Safari has been
+  tried.
 - The upgrade from 0.1.0-alpha.5, and the way back, were rehearsed on isolated installations, not yet on one in use.
 - The results on real GPUs were measured on the previous image and have not been repeated on this one.
 - The VPN drill passed against a tunnel built for it on the same machine, not against a commercial provider.
 - Usenet downloads only an NZB that is already a video file. Nothing is repaired or unpacked.
 - In Safari and Firefox, picture-in-picture of a film played as it is, or repackaged, still shows the bars the file
   carries: neither lets a page put anything but the bare video in its window. A converted stream shows none.
+- A file of yours that was written over an imported one before this version cannot be told from the imported one. A
+  better version sends it to the recycle folder, and removing the title with its files deletes it. Leave it out in
+  Console → Library folders first, or move it to a folder of your own.
 - Changing the transfer, conversion, prepared copies or backup folder by hand to one inside a folder you adopted is
   not refused. Keep them apart, as the packaged compose files do.
 
