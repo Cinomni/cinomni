@@ -79,7 +79,7 @@ public sealed class RepeatedDeliveryScenarioTests : IAsyncLifetime
 
         Assert.Equal(ImportJobState.Rejected, (await _installation.ImportOfAsync(releases[discarded])).State);
 
-        // Every command this work package added was in that history.
+        // Every command that this scenario is about was in that history.
         await AssertWasQueuedAsync(
             AcquisitionCommandNames.SuperviseGoals, DownloadCommandNames.CheckStorage, DownloadCommandNames.DiscardFiles,
             ImportCommandNames.RedriveDueImports, ImportCommandNames.StandDownImports, ImportCommandNames.RetryImportByHand,

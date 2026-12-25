@@ -12,7 +12,7 @@ This page answers three separate questions. Whether **0.1.0-alpha.6** can be pub
 |---|---|
 | Version | `0.1.0-alpha.6`. Prepared, not published |
 | Previous version | `0.1.0-alpha.5`, upgraded from its published images and a populated installation |
-| Tested revision | `48dfe1e`. What follows it changes only documents |
+| Tested revision | `48dfe1e`. What follows it changes only documents and one comment in a test |
 | Components | Application, `-hwaccel` variant, torrent sidecar (libtorrent 2.0.8), indexer egress guard and FlareSolverr, all built from the same tree |
 | Environment | Linux amd64, PostgreSQL 16, Docker 29, FFmpeg 8.0.1 in the image and 6.1.1 outside it. Chromium, and the Playwright builds of Firefox and WebKit, with phones emulated. No physical phone, television, Safari or GPU |
 | Review | Automated checks completed. Human review pending |
