@@ -28,6 +28,8 @@ public sealed class LibraryMissingFiles(
     IManagedLibrary managedLibrary,
     LibraryCopies copies,
     LibraryFileEvents events,
+    LibraryMatcher matcher,
+    LibraryNameReader names,
     LibraryFolderOptions options,
     TimeProvider clock,
     ILogger<LibraryMissingFiles> logger)
@@ -79,8 +81,11 @@ public sealed class LibraryMissingFiles(
             return new ReconcileResult(ScanOutcome.Cancelled);
         }
 
-        var (gone, registered, registeredGone) = found;
-        if (gone.Count == 0)
+        var neverMet = await FindNeverMetAsync(root, cancellationToken);
+        var gone = found.Gone;
+        var registered = found.Registered + neverMet.Count;
+        var registeredGone = found.RegisteredGone + neverMet.Count;
+        if (gone.Count == 0 && neverMet.Count == 0)
         {
             return new ReconcileResult(ScanOutcome.Done);
         }
@@ -120,11 +125,73 @@ public sealed class LibraryMissingFiles(
                 return new ReconcileResult(ScanOutcome.Cancelled);
             }
 
-            await MarkAsync(scan.Id, root, ids, cancellationToken);
+            await MarkAsync(token => MarkBatchAsync(scan.Id, root, ids, token), cancellationToken);
+        }
+
+        if (neverMet.Count > 0)
+        {
+            var session = await matcher.OpenAsync(root.Id, cancellationToken);
+            foreach (var ids in neverMet.Chunk(options.BatchSize))
+            {
+                if (await isCancelled(cancellationToken))
+                {
+                    return new ReconcileResult(ScanOutcome.Cancelled);
+                }
+
+                await MarkAsync(token => MarkNeverMetAsync(scan.Id, root, session, ids, token), cancellationToken);
+            }
         }
 
         return new ReconcileResult(ScanOutcome.Done);
     }
+
+    /// <summary>
+    /// The assets the library plays from this folder whose file is gone and was never on record here: a version
+    /// without library folders imported it, and it went before the first scan could meet it. Only an import
+    /// lands a file without a scan, so only its own library can have them.
+    /// </summary>
+    private async Task<List<Guid>> FindNeverMetAsync(LibraryRoot root, CancellationToken cancellationToken)
+    {
+        if (root.Kind != LibraryRootKind.Managed)
+        {
+            return [];
+        }
+
+        var absent = (await library.ListActiveVersionPathsAsync(cancellationToken))
+            .Where(version => IsInside(root, version.FullPath) && IsGone(version.FullPath, reason: null))
+            .ToList();
+        var unknown = new List<Guid>();
+        foreach (var versions in absent.Chunk(LookBatch))
+        {
+            var onRecord = await FindOnRecordAsync(root, [.. versions.Select(version => (version.AssetId, version.FullPath))], cancellationToken);
+            unknown.AddRange(versions.Select(version => version.AssetId).Where(asset => !onRecord.Contains(asset)));
+        }
+
+        return [.. unknown.Distinct()];
+    }
+
+    /// <summary>Which of these assets have a row already, or a path that has one: that row speaks for the file.</summary>
+    private async Task<HashSet<Guid>> FindOnRecordAsync(
+        LibraryRoot root, IReadOnlyList<(Guid AssetId, string FullPath)> files, CancellationToken cancellationToken)
+    {
+        var assets = files.Select(file => file.AssetId).ToList();
+        var keys = files.Select(file => LibraryFile.KeyOf(root.RelativePathOf(file.FullPath))).ToList();
+        var rows = await dbContext.LibraryFiles.AsNoTracking()
+            .Where(row => assets.Contains(row.AssetId) || (row.RootId == root.Id && keys.Contains(row.PathKey)))
+            .Select(row => new { row.AssetId, row.RootId, row.PathKey })
+            .ToListAsync(cancellationToken);
+        var knownAssets = rows.Select(row => row.AssetId).ToHashSet();
+        var knownKeys = rows.Where(row => row.RootId == root.Id).Select(row => row.PathKey).ToHashSet(StringComparer.Ordinal);
+        return
+        [
+            .. files
+                .Where(file => knownAssets.Contains(file.AssetId) || knownKeys.Contains(LibraryFile.KeyOf(root.RelativePathOf(file.FullPath))))
+                .Select(file => file.AssetId),
+        ];
+    }
+
+    private static bool IsInside(LibraryRoot root, string fullPath) =>
+        fullPath.StartsWith(Path.TrimEndingDirectorySeparator(root.Path) + Path.DirectorySeparatorChar, StringComparison.Ordinal);
 
     /// <summary>
     /// Looks at the path of every file on record. A path that could not be looked at does not count as
@@ -200,14 +267,14 @@ public sealed class LibraryMissingFiles(
             && identities.All(identity => !identity.StartsWith(device + ":", StringComparison.Ordinal));
     }
 
-    private async Task MarkAsync(Guid scanId, LibraryRoot root, Guid[] ids, CancellationToken cancellationToken)
+    private async Task MarkAsync(Func<CancellationToken, Task> mark, CancellationToken cancellationToken)
     {
         for (var tries = 1; ; tries++)
         {
             dbContext.ChangeTracker.Clear();
             try
             {
-                await unitOfWork.ExecuteAsync(token => MarkBatchAsync(scanId, root, ids, token), cancellationToken);
+                await unitOfWork.ExecuteAsync(mark, cancellationToken);
                 dbContext.ChangeTracker.Clear();
                 return;
             }
@@ -216,6 +283,48 @@ public sealed class LibraryMissingFiles(
                 // Somebody changed one of these files meanwhile; they are read again.
             }
         }
+    }
+
+    /// <summary>
+    /// Puts files no scan met on record as missing, so that they are treated like any other: a copy takes over,
+    /// the title says that its file is gone, and it is the same file if it comes back.
+    /// </summary>
+    private async Task MarkNeverMetAsync(
+        Guid scanId, LibraryRoot root, LibraryMatchSession session, Guid[] assets, CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow();
+        var tally = new ScanTally();
+        // Asked again, right before saying it: an import may have given the title another file meanwhile.
+        var held = (await library.FindFilesOfAssetsAsync(assets, cancellationToken))
+            .Where(asset => asset.State == MediaAssetState.Active && IsInside(root, asset.FullPath) && IsGone(asset.FullPath, reason: null))
+            .ToList();
+        var onRecord = await FindOnRecordAsync(root, [.. held.Select(asset => (asset.AssetId, asset.FullPath))], cancellationToken);
+        foreach (var asset in held.Where(asset => !onRecord.Contains(asset.AssetId)))
+        {
+            var file = LibraryFile.Create(root.Id, root.RelativePathOf(asset.FullPath), LibraryFileState.Registered, now);
+            file.RecordName(names.Read(file.RelativePath).Name);
+            file.Recognise(
+                asset.AssetId,
+                asset.FileRevision,
+                asset.WorkId,
+                asset.UnitIds,
+                asset.Origin == MediaFileOrigin.Adopted ? LibraryFileOrigin.Adopted : LibraryFileOrigin.Imported,
+                session.FindWork(asset.WorkId) is { } work ? LibraryMatchSession.TargetOf(work) : null);
+            file.MarkMissing(now);
+            dbContext.LibraryFiles.Add(file);
+            tally.Missing++;
+            await dbContext.SaveChangesAsync(cancellationToken);
+            if (!await copies.PromoteAsync(file, cancellationToken))
+            {
+                await events.MissingAsync(root, file, cancellationToken);
+            }
+
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+
+        var scan = await dbContext.LibraryScans.FirstAsync(row => row.Id == scanId, cancellationToken);
+        scan.Advance(tally, cursor: null);
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
 
     private async Task MarkBatchAsync(Guid scanId, LibraryRoot root, Guid[] ids, CancellationToken cancellationToken)
