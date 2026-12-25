@@ -2179,7 +2179,7 @@ export interface LibraryRoot {
   readOnly: boolean
   removing: boolean
   /** On the library itself: why nothing is written to it. Its `path` is then the last good one, not the configured one. */
-  problem: { error: string; message: string } | null
+  problem: { error: string; message: string; canConfirm: boolean } | null
   createdAt: string
   lastScan: LibraryScan | null
   counts: LibraryStateCounts

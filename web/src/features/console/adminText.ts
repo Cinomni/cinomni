@@ -57,6 +57,9 @@ export const SETUP_REASON_TEXT: Record<string, string> = {
   'storage.not_writable': 'A storage folder does not accept writes. Give the account the application runs as write access to it.',
   'import.library_conflict':
     'The configured library shares its folder with a library folder that Cinomni only reads, so nothing is written there. Library folders says which one.',
+  'import.library_not_recognised':
+    'The library folder is not the one Cinomni has been using, so nothing is written there. Mount its disk, or confirm the folder under Library folders.',
+  'import.library_unavailable': 'The library folder cannot be reached or written to. Check that its disk is mounted.',
   'settings.secrets_unavailable': 'This server has no master key, so passwords and API keys cannot be stored. Add one to its .env file, as the installation guide describes, and restart.',
   'metadata.no_provider': 'No metadata provider is usable yet. Add a TMDB or TheTVDB key in Settings.',
   'metadata.series_only': 'Series are identified without a key. Films need a TMDB or TheTVDB key: add one in Settings.',
@@ -92,6 +95,7 @@ export const BACKUP_REASON_TEXT: Record<string, string> = {
   'backup.folder_not_recognized': 'The backup folder holds none of the backups made here.',
   'backup.write_failed': 'The backup could not be written.',
   'backup.storage_low': 'The backup volume is too full.',
+  'backup.folder_in_library': 'The backup folder is in a library folder that Cinomni only reads.',
   'backup.tool_missing': 'The database dump tool is not installed.',
   'backup.tool_failed': 'The database dump tool failed.',
   'backup.dump_failed': 'The database dump failed.',
@@ -173,6 +177,8 @@ export const AUDIT_ACTION_TEXT: Record<string, string> = {
   'setup.step_restored': 'Setup step taken up again',
   'backup.created': 'Backup taken',
   'backup.folder_accepted': 'New or emptied backup folder accepted',
+  'library.confirmed': 'Library folder confirmed',
+  'library.files_kept': 'Files of a removed title left in place',
   'backup.deferred': 'Backup asked for while another was running',
   'backup.verified': 'Backup checked',
   'storage.recycle_purged': 'Recycle folder emptied',

@@ -31,6 +31,14 @@ export function useInvalidateFolders() {
   return () => queryClient.invalidateQueries({ queryKey: FOLDER_KEYS.all })
 }
 
+export function useConfirmLibrary() {
+  const invalidate = useInvalidateFolders()
+  return useMutation({
+    mutationFn: () => libraryFoldersApi.confirmLibrary(),
+    onSettled: () => invalidate(),
+  })
+}
+
 export function useStartScan() {
   const invalidate = useInvalidateFolders()
   return useMutation({

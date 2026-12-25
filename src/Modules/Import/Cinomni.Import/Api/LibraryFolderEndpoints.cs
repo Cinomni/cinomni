@@ -226,6 +226,8 @@ public static class LibraryFolderEndpoints
                 || error == LibraryFolderErrors.ManagedRoot
                 || error == LibraryFolderErrors.RootBeingRemoved
                 || error == LibraryFolderErrors.FileBusy
+                || error == LibraryFolderErrors.LibraryNotWritable
+                || error.Code is ImportReasons.LibraryConflict or ImportReasons.LibraryUnavailable
                 || error == LibraryFolderErrors.NotACopy => Results.Conflict(body),
             _ => Results.BadRequest(body),
         };

@@ -545,6 +545,8 @@ export const libraryFoldersApi = {
     api.post<LibraryRoot>(`${LIBRARY_FOLDERS}/roots`, body),
   updateRoot: (id: string, body: { name?: string; enabled?: boolean; autoAdopt?: boolean }) =>
     api.patch<LibraryRoot>(`${LIBRARY_FOLDERS}/roots/${id}`, body),
+  /** For `problem.canConfirm`: the folder in the server's configuration is the library from now on. */
+  confirmLibrary: () => api.post<LibraryRoot[]>(`${LIBRARY_FOLDERS}/confirm`),
   /** Answers 202: the folder's files leave the library in the background. Nothing is deleted from the disk. */
   removeRoot: (id: string) => api.del<void>(`${LIBRARY_FOLDERS}/roots/${id}`),
   scans: (rootId: string) => api.get<LibraryScan[]>(`${LIBRARY_FOLDERS}/roots/${rootId}/scans`),

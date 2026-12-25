@@ -10,6 +10,7 @@ import { LibraryFoldersPage } from './LibraryFoldersPage'
 vi.mock('@/api/endpoints', () => ({
   libraryFoldersApi: {
     roots: vi.fn(),
+    confirmLibrary: vi.fn(),
     suggestions: vi.fn(),
     addRoot: vi.fn(),
     updateRoot: vi.fn(),
@@ -79,7 +80,7 @@ describe('LibraryFoldersPage', () => {
     const message = 'The configured library is, holds or lies inside the library folder "Films".'
     vi.mocked(libraryFoldersApi.roots).mockResolvedValue([
       aRoot({ id: 'managed', name: 'Cinomni library', path: '/data/library', kind: 'Managed', readOnly: false,
-        problem: { error: 'import.library_conflict', message } }),
+        problem: { error: 'import.library_conflict', message, canConfirm: false } }),
       aRoot({ name: 'Films' }),
     ])
     renderWithProviders(<LibraryFoldersPage />)
@@ -88,6 +89,23 @@ describe('LibraryFoldersPage', () => {
     expect(alert).toHaveTextContent('Nothing is written to the library')
     expect(alert).toHaveTextContent(message)
     expect(alert).toHaveTextContent('/data/library')
+    expect(within(alert).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('takes_the_configured_folder_for_the_library_only_after_a_person_confirms_it', async () => {
+    const user = userEvent.setup()
+    vi.mocked(libraryFoldersApi.confirmLibrary).mockResolvedValue([])
+    vi.mocked(libraryFoldersApi.roots).mockResolvedValue([
+      aRoot({ id: 'managed', name: 'Cinomni library', path: '/data/library', kind: 'Managed', readOnly: false,
+        problem: { error: 'import.library_not_recognised', message: 'Its mark is not in it.', canConfirm: true } }),
+    ])
+    renderWithProviders(<LibraryFoldersPage />)
+
+    await user.click(await screen.findByRole('button', { name: 'Use the configured folder as the library' }))
+    expect(libraryFoldersApi.confirmLibrary).not.toHaveBeenCalled()
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Use this folder' }))
+
+    expect(libraryFoldersApi.confirmLibrary).toHaveBeenCalledOnce()
   })
 
   it('shows_what_a_file_was_understood_as_next_to_its_relative_path', async () => {

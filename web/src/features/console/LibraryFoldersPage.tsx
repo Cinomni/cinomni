@@ -7,10 +7,11 @@ import { Button } from '@/ui/Button'
 import { EmptyState } from '@/ui/EmptyState'
 import { ErrorState } from '@/ui/ErrorState'
 import { LoadingBlock } from '@/ui/LoadingBlock'
+import { Modal } from '@/ui/Modal'
 import { PlusIcon, ServerIcon } from '@/ui/icons'
 import { AddFolderDialog } from './library/AddFolderDialog'
 import { FolderPanel } from './library/FolderPanel'
-import { useLibraryRoots } from './library/folderQueries'
+import { useConfirmLibrary, useLibraryRoots } from './library/folderQueries'
 
 /**
  * Library folders: the media somebody already has. An administrator adds a folder, sees what Cinomni
@@ -57,6 +58,7 @@ export function LibraryFoldersPage() {
                 Imports wait until this is corrected. The last library that was in use is{' '}
                 <span className="break-all font-mono">{blocked.path}</span>.
               </p>
+              {blocked.problem.canConfirm && <ConfirmLibrary />}
             </Alert>
           )}
           {!list.some((root) => root.kind === 'Adopted') && (
@@ -91,5 +93,45 @@ export function LibraryFoldersPage() {
 
       <AddFolderDialog open={adding} onClose={() => setAdding(false)} onAdded={(root) => setSelectedId(root.id)} />
     </div>
+  )
+}
+
+/** For a library whose disk was replaced or that starts again elsewhere: only a person can tell that from a disk that is away. */
+function ConfirmLibrary() {
+  const [asking, setAsking] = useState(false)
+  const confirm = useConfirmLibrary()
+
+  return (
+    <>
+      <Button variant="subtle" className="mt-3" loading={confirm.isPending} onClick={() => setAsking(true)}>
+        Use the configured folder as the library
+      </Button>
+      {confirm.isError && <p className="mt-2">{errorMessage(confirm.error, 'The folder could not be confirmed.')}</p>}
+      <Modal open={asking} onClose={() => setAsking(false)} title="Use the configured folder as the library?">
+        <div className="space-y-4 text-sm text-muted">
+          <p>
+            Only do this if the library really is in the folder of the server’s configuration now. If its disk is just not
+            mounted, mount it instead: imports then go on by themselves.
+          </p>
+          <p>
+            Afterwards new imports go to that folder, and titles whose files are not in it show as missing. No file is
+            deleted.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="ghost" onClick={() => setAsking(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => {
+                setAsking(false)
+                confirm.mutate()
+              }}
+            >
+              Use this folder
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </>
   )
 }

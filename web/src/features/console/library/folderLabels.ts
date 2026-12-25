@@ -74,6 +74,7 @@ const REASON_TEXT: Record<string, string> = {
   replaced: 'Another copy was chosen instead.',
   left_out: 'Left out by an administrator.',
   work_removed: 'Its title was removed from the library.',
+  kept_without_proof: 'Its title was removed. The file was left because nothing shows that Cinomni put it here.',
   file_gone: 'The file is no longer in the folder.',
   not_readable: 'Cinomni may not read this file.',
   not_a_video: 'This is not a video file.',
