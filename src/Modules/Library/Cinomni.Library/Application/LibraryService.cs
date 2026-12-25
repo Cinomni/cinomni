@@ -39,7 +39,7 @@ public sealed class LibraryService(
             request.AssetId, relativePath, request.FullPath, request.Size, quality, releaseGroup: null, request.Streams,
             request.DurationSeconds, request.Bitrate);
 
-        var asset = MediaAsset.Create(request.AssetId, request.WorkId, now);
+        var asset = MediaAsset.Create(request.AssetId, request.WorkId, now, request.LandedAt);
         asset.AddVersion(version);
         foreach (var targetId in request.TargetIds)
         {
@@ -53,6 +53,12 @@ public sealed class LibraryService(
 
         var unitIds = asset.UnitLinks.Select(l => l.UnitId).ToList();
         var superseded = await SupersededAssetsAsync(request.WorkId, unitIds, request.FullPath, cancellationToken);
+        if (superseded.Where(other => other.HasOvertaken(request.FullPath, request.LandedAt)).MaxBy(other => other.LandedAt) is { } later)
+        {
+            await RegisterOvertakenAsync(asset, later.Id, now, cancellationToken);
+            return;
+        }
+
         var lost = await UnitsLeftWithoutAFileAsync(superseded, unitIds, cancellationToken);
 
         await unitOfWork.ExecuteAsync(async token =>
@@ -79,6 +85,24 @@ public sealed class LibraryService(
             await PublishLostAsync(lost, asset.Id, token);
         }, cancellationToken);
     }
+
+    /// <summary>
+    /// Puts an asset on record that was replaced before the library heard of it, the way it would be had the two
+    /// arrived in the order they landed in: retired, and with what only it holds counted as gone. It retires
+    /// nothing itself, since it takes nobody's place.
+    /// </summary>
+    private Task RegisterOvertakenAsync(
+        MediaAsset asset, Guid overtakenBy, DateTimeOffset now, CancellationToken cancellationToken) =>
+        unitOfWork.ExecuteAsync(async token =>
+        {
+            asset.MarkUpgraded(now);
+            dbContext.Assets.Add(asset);
+            await dbContext.SaveChangesAsync(token);
+
+            await eventBus.PublishAsync(new MediaAssetOvertaken(asset.Id, asset.WorkId, overtakenBy), token);
+            // Whoever counts what is available has heard of the file from Import as well, and believes all of it plays.
+            await PublishLostAsync(await UnitsLeftWithoutAFileAsync([asset], [], token), overtakenBy, token);
+        }, cancellationToken);
 
     /// <summary>
     /// Says which units a replaced asset served and nothing plays any more: the other episode of a file with

@@ -248,8 +248,14 @@ public sealed class RenamedAndReplacedTests : IAsyncLifetime
         Assert.Single(_lab.SetAside());
     }
 
-    [Fact]
-    public async Task A_better_film_is_not_set_aside_because_the_library_hears_late_of_an_older_one()
+    /// <summary>
+    /// A registration that an earlier version queued does not say when the file landed. The library then plays
+    /// the last one it heard of, and the better one is still not to go because of that.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_better_film_is_not_set_aside_because_the_library_hears_late_of_an_older_one(bool saysWhenItLanded)
     {
         var staged = new MediaTree(_lab.PathOf("staging")).Video($"{OldRelease}.mkv", height: 720);
         await _lab.WithAsync<ICommandQueue>(queue => queue.EnqueueAsync(
@@ -264,11 +270,18 @@ public sealed class RenamedAndReplacedTests : IAsyncLifetime
         await ImportFilmAsync(NewRelease);
         Assert.Equal(New, await _lab.PlayedForAsync(_film));
 
+        if (!saysWhenItLanded)
+        {
+            await _lab.WithAsync<OperationsDbContext>(database => database.Database.ExecuteSqlAsync(
+                $"UPDATE operations.command SET payload = payload - 'landedAt' WHERE command_type = 'library.register-media-asset'"));
+        }
+
         await PutOffRegistrationsAsync(null);
         await _lab.SettleAsync();
 
-        Assert.Equal([New, Old], Videos());
-        Assert.Empty(_lab.SetAside());
+        Assert.Equal(saysWhenItLanded ? New : Old, await _lab.PlayedForAsync(_film));
+        Assert.Equal(saysWhenItLanded ? [New] : [New, Old], Videos());
+        Assert.Equal(saysWhenItLanded ? 1 : 0, _lab.SetAside().Count);
     }
 
     // -- helpers ----------------------------------------------------------------------------------

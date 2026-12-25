@@ -99,6 +99,11 @@ public sealed record ImportDiscarded(Guid ImportJobId, Guid DownloadTaskId) : Do
 /// The structural quality parsed from the release name. Null when the name did not parse; trailing
 /// optional, so an in-flight row deserializes with it null and the version's source stays unknown.
 /// </param>
+/// <param name="LandedAt">
+/// When the file landed in the library. Two versions of one title can be delivered in another order than they
+/// landed in, and this says which of them is the later one. Trailing optional: without it the last one
+/// delivered counts as the last one landed.
+/// </param>
 public sealed record MediaAvailable(
     Guid AssetId,
     Guid WorkId,
@@ -111,7 +116,8 @@ public sealed record MediaAvailable(
     IReadOnlyList<Guid>? UnitIds = null,
     int? SeasonNumber = null,
     IReadOnlyList<int>? EpisodeNumbers = null,
-    ReleaseQualityInfo? Quality = null) : DomainEvent
+    ReleaseQualityInfo? Quality = null,
+    DateTimeOffset? LandedAt = null) : DomainEvent
 {
     public override string IdempotencyKey => $"media-available:{AssetId}";
 }

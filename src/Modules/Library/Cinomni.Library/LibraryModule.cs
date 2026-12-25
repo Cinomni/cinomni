@@ -27,6 +27,7 @@ public static class LibraryModule
 
         services.AddIntegrationEvent<MediaAssetRegistered>(LibraryEventNames.MediaAssetRegistered);
         services.AddIntegrationEvent<MediaAssetAvailabilityChanged>(LibraryEventNames.MediaAssetAvailabilityChanged);
+        services.AddIntegrationEvent<MediaAssetOvertaken>(LibraryEventNames.MediaAssetOvertaken);
 
         services.AddCommand<RegisterMediaAssetCommand>(LibraryCommandNames.RegisterMediaAsset);
         services.AddCommand<AddExternalSubtitleCommand>(LibraryCommandNames.AddExternalSubtitle);

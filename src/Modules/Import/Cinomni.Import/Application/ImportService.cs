@@ -969,7 +969,8 @@ public sealed class ImportService(
                 EpisodeNumbers: Nullable(match.EpisodeNumbers),
                 // Read from the source name, which only exists at this point: the file has already been
                 // organised, and a series episode's target name no longer says where it came from.
-                Quality: qualityReader.Read(match.SourcePath, job.SourcePath)));
+                Quality: qualityReader.Read(match.SourcePath, job.SourcePath),
+                LandedAt: match.LandedAt));
         }
     }
 

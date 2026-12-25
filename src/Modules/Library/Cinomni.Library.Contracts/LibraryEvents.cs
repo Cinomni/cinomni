@@ -7,6 +7,7 @@ public static class LibraryEventNames
 {
     public const string MediaAssetRegistered = "library.media-asset-registered";
     public const string MediaAssetAvailabilityChanged = "library.media-asset-availability-changed";
+    public const string MediaAssetOvertaken = "library.media-asset-overtaken";
 }
 
 /// <summary>
@@ -36,6 +37,18 @@ public sealed record MediaAssetRegistered(
     bool Adopted = false) : DomainEvent
 {
     public override string IdempotencyKey => $"media-asset-registered:{AssetId}";
+}
+
+/// <summary>
+/// The library heard of an imported file after the one that landed later and replaces it, so it was put on
+/// record as replaced and never played. Raised instead of <see cref="MediaAssetRegistered"/>: nothing is to be
+/// fetched for the file or announced about it. Consumed by Import, which sets it aside. Keyed by the asset.
+/// </summary>
+/// <param name="AssetId">The asset that landed first.</param>
+/// <param name="OvertakenBy">The asset that landed later and has its place.</param>
+public sealed record MediaAssetOvertaken(Guid AssetId, Guid WorkId, Guid OvertakenBy) : DomainEvent
+{
+    public override string IdempotencyKey => $"media-asset-overtaken:{AssetId}";
 }
 
 /// <summary>

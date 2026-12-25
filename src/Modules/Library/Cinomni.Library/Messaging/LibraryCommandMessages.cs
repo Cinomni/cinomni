@@ -45,6 +45,9 @@ public sealed record AddExternalSubtitleCommand(Guid AssetId, string Language, b
 /// a queued row written before this field existed deserializes with it null, and the version it
 /// registers keeps an unknown source rather than a wrong one.
 /// </param>
+/// <param name="LandedAt">
+/// When the file landed. Trailing optional as well: a queued row without it is registered as the latest landing.
+/// </param>
 public sealed record RegisterMediaAssetCommand(
     Guid AssetId,
     Guid WorkId,
@@ -56,7 +59,8 @@ public sealed record RegisterMediaAssetCommand(
     IReadOnlyList<Guid>? UnitIds = null,
     ReleaseQuality? Quality = null,
     double? DurationSeconds = null,
-    long? Bitrate = null) : ICommand;
+    long? Bitrate = null,
+    DateTimeOffset? LandedAt = null) : ICommand;
 
 /// <summary>
 /// Links an existing asset to catalog units discovered after registration. Idempotent per

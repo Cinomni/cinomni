@@ -78,6 +78,10 @@ namespace Cinomni.Library.Persistence.Migrations
                         .HasDefaultValue(0)
                         .HasColumnName("file_revision");
 
+                    b.Property<DateTimeOffset?>("LandedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("landed_at");
+
                     b.Property<Guid?>("PrimaryVersionId")
                         .HasColumnType("uuid")
                         .HasColumnName("primary_version_id");

@@ -26,7 +26,8 @@ public sealed class MediaAvailableHandler(ICommandQueue commandQueue) : IEventHa
                 domainEvent.UnitIds,
                 ImportedMedia.Quality(domainEvent.Quality),
                 ImportedMedia.Duration(domainEvent.MediaInfo),
-                ImportedMedia.Bitrate(domainEvent.MediaInfo)),
+                ImportedMedia.Bitrate(domainEvent.MediaInfo),
+                domainEvent.LandedAt),
             idempotencyKey: $"register-media-asset:{domainEvent.AssetId}",
             cancellationToken);
 }

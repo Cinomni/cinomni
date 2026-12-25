@@ -22,6 +22,12 @@ public sealed class MediaAsset
 
     public DateTimeOffset CreatedAt { get; init; }
 
+    /// <summary>
+    /// When the import that brought the asset landed its file. Null for an adopted one, and for one registered
+    /// before this was recorded.
+    /// </summary>
+    public DateTimeOffset? LandedAt { get; init; }
+
     /// <summary>Optimistic-concurrency counter (bumped on each state change).</summary>
     public int Version { get; private set; }
 
@@ -39,14 +45,24 @@ public sealed class MediaAsset
     public List<AssetUnitLink> UnitLinks { get; } = [];
 
     /// <summary>Creates an asset in <see cref="MediaAssetState.Active"/> from an import (⇠ MediaAvailable).</summary>
-    public static MediaAsset Create(Guid assetId, Guid workId, DateTimeOffset now) => new()
+    public static MediaAsset Create(Guid assetId, Guid workId, DateTimeOffset now, DateTimeOffset? landedAt = null) => new()
     {
         Id = assetId,
         WorkId = workId,
         State = MediaAssetState.Active,
         CreatedAt = now,
+        LandedAt = landedAt?.ToUniversalTime(),
         Version = 0,
     };
+
+    /// <summary>
+    /// Whether this asset has the place of a file that landed at <paramref name="fullPath"/> at
+    /// <paramref name="landedAt"/> and that the library hears of only now: it landed later. One that is missing
+    /// its file gives way, since it plays nothing, unless it landed on that very path: then the other file is not
+    /// there any more. Without both times there is no telling. Needs <see cref="Versions"/> loaded.
+    /// </summary>
+    public bool HasOvertaken(string fullPath, DateTimeOffset? landedAt) =>
+        LandedAt > landedAt && (State == MediaAssetState.Active || CurrentVersion?.FullPath == fullPath);
 
     /// <summary>Adds a version; the first one added becomes the primary (playable) version.</summary>
     public void AddVersion(MediaVersion version)

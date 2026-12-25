@@ -155,8 +155,10 @@ public sealed class WirePayloadCompatibilityTests
 
         var media = RoundTrip(new MediaAvailable(
             Guid.Parse(AssetId), unit, [Guid.Parse(TargetId)], Guid.Parse(ImportJobId), Guid.Parse(DownloadTaskId),
-            "/data/library/x.mkv", 10, MediaInfo.Empty, UnitIds: [unit], SeasonNumber: 2, EpisodeNumbers: [5, 6]));
+            "/data/library/x.mkv", 10, MediaInfo.Empty, UnitIds: [unit], SeasonNumber: 2, EpisodeNumbers: [5, 6],
+            LandedAt: DateTimeOffset.Parse(OccurredAt, CultureInfo.InvariantCulture)));
         Assert.Equal(2, media.SeasonNumber);
+        Assert.Equal(DateTimeOffset.Parse(OccurredAt, CultureInfo.InvariantCulture), media.LandedAt);
         Assert.Equal([5, 6], media.EpisodeNumbers!);
 
         var registered = RoundTrip(new MediaAssetRegistered(
@@ -366,6 +368,7 @@ public sealed class WirePayloadCompatibilityTests
         Assert.Null(restored.UnitIds);
         Assert.Null(restored.SeasonNumber);
         Assert.Null(restored.EpisodeNumbers);
+        Assert.Null(restored.LandedAt);
     }
 
     private void AssertMediaAssetRegistered()

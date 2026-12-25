@@ -139,6 +139,7 @@ public static class ImportModule
         services.AddScoped<IEventHandler<DownloadCompleted>, DownloadCompletedHandler>();
         services.AddScoped<IEventHandler<WorkRemoved>, WorkRemovedHandler>();
         services.AddScoped<IEventHandler<MediaAssetRegistered>, MediaAssetRegisteredHandler>();
+        services.AddScoped<IEventHandler<MediaAssetOvertaken>, MediaAssetOvertakenHandler>();
 
         // Consumes the ends of an acquisition attempt → stop the imports nobody waits for any more.
         services.AddScoped<IEventHandler<AcquisitionAttemptFailed>, AcquisitionEndedHandlers>();

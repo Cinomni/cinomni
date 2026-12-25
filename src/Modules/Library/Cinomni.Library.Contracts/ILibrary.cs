@@ -40,6 +40,7 @@ public sealed record ReleaseQuality(string? Source, string? Resolution, string? 
 /// </param>
 /// <param name="DurationSeconds">The probed runtime; null when unknown. Trailing optional.</param>
 /// <param name="Bitrate">The probed overall bitrate in bits per second; null when unknown. Trailing optional.</param>
+/// <param name="LandedAt">When the file landed; null when that is not known, and then it counts as the latest. Trailing optional.</param>
 public sealed record RegisterMediaAssetRequest(
     Guid AssetId,
     Guid WorkId,
@@ -51,7 +52,8 @@ public sealed record RegisterMediaAssetRequest(
     IReadOnlyList<Guid>? UnitIds = null,
     ReleaseQuality? Quality = null,
     double? DurationSeconds = null,
-    long? Bitrate = null);
+    long? Bitrate = null,
+    DateTimeOffset? LandedAt = null);
 
 /// <summary>
 /// The file behind an asset, as a scan of the disk found it. Unlike <see cref="RegisterMediaAssetRequest"/>
@@ -90,6 +92,11 @@ public interface ILibraryCommands
     /// Idempotent but <b>not</b> a bare no-op when the asset already exists: any link the request
     /// carries and the asset does not yet hold is added. Returning early instead would silently drop
     /// the second episode of a multi-episode file whose links arrived in two deliveries.
+    /// </para>
+    /// <para>
+    /// An asset that landed before one the library already plays for the same units is put on record as
+    /// replaced by it, and <c>MediaAssetOvertaken</c> is emitted instead: the later landing plays, whichever
+    /// of the two arrives first.
     /// </para>
     /// </summary>
     Task RegisterMediaAssetAsync(RegisterMediaAssetRequest request, CancellationToken cancellationToken = default);
