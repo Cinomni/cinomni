@@ -25,5 +25,6 @@ internal static class AdoptedVideo
         this IAdoptedFiles? adopted, MediaVersionSummary version, ISubtitleFileStore fileStore, CancellationToken cancellationToken) =>
         !fileStore.HasVideo(version.FullPath) ? "the video is not where the library has it"
         : await adopted.IsAdoptedAsync(version, cancellationToken) ? "Cinomni only reads the folder of this video"
+        : adopted is not null && !await adopted.IsLibraryInPlaceAsync(cancellationToken) ? "the library folder is not the one on record"
         : null;
 }

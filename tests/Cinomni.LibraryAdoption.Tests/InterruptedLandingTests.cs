@@ -37,13 +37,11 @@ public sealed class InterruptedLandingTests : IAsyncLifetime
         var data = new TheoryData<string, string, bool>();
         foreach (var news in new[] { "nobody noticed", "not told yet", "told and not applied yet", "known to be missing" })
         {
-            foreach (var download in new[] { "the same release", "the same name with another content" })
+            foreach (var download in new[] { "the same release", "the same name with another content", "another release" })
             {
                 data.Add(download, news, false);
                 data.Add(download, news, true);
             }
-
-            data.Add("another release", news, false);
         }
 
         return data;
@@ -118,8 +116,8 @@ public sealed class InterruptedLandingTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// What an import leaves behind when the process ends after the file is in its place and before the attempt
-    /// is saved. Returns where the file is.
+    /// What an import leaves behind when the process ends after the file is in its place and before that is
+    /// saved: only what it was about to do. Returns where the file is.
     /// </summary>
     private async Task<string> LandWithoutWritingItDownAsync(string download)
     {
@@ -138,8 +136,9 @@ public sealed class InterruptedLandingTests : IAsyncLifetime
         });
         var landed = $"{name}/{name}.mkv";
         Directory.CreateDirectory(Path.GetDirectoryName(_lab.Managed.PathOf(landed))!);
+        await _lab.WriteDownAsync(staged, FileOperationType.Hardlink, staged, _lab.Managed.PathOf(landed));
         await _lab.WithAsync<IImportFileSystem>(files =>
-            files.HardlinkOrCopyAsync(staged, _lab.Managed.PathOf(landed), _ => true, CancellationToken.None));
+            files.HardlinkOrCopyAsync(staged, _lab.Managed.PathOf(landed), _ => true, mustBeNew: true, CancellationToken.None));
         return landed;
     }
 }

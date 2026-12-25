@@ -21,6 +21,7 @@ public sealed class AdoptedFiles(
     ILibraryQuery library,
     IImportFileSystem fileSystem,
     LandedFiles landed,
+    IManagedLibrary managedLibrary,
     ImportOptions options)
     : IAdoptedFiles
 {
@@ -33,6 +34,9 @@ public sealed class AdoptedFiles(
     public Task<bool> IsProtectedAsync(
         string fullPath, IReadOnlyCollection<Guid> knownAs, CancellationToken cancellationToken = default) =>
         IsSomebodysAsync(fullPath, knownAs, playedUntilNow: null, cancellationToken);
+
+    public async Task<bool> IsLibraryInPlaceAsync(CancellationToken cancellationToken = default) =>
+        await managedLibrary.FindProblemAsync(cancellationToken) is null;
 
     private async Task<bool> IsSomebodysAsync(
         string fullPath, IReadOnlyCollection<Guid> knownAs, Guid? playedUntilNow, CancellationToken cancellationToken)

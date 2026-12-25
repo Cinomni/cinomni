@@ -211,4 +211,10 @@ public interface IAdoptedFiles
     /// </summary>
     Task<bool> IsProtectedAsync(string fullPath, IReadOnlyCollection<Guid> knownAs, CancellationToken cancellationToken = default) =>
         IsProtectedAsync(fullPath, cancellationToken);
+
+    /// <summary>
+    /// Whether the configured library is there and is the one on record, so that files may be written to it. It
+    /// is not while its disk is away, when what is at its path is an empty folder or another disk.
+    /// </summary>
+    Task<bool> IsLibraryInPlaceAsync(CancellationToken cancellationToken = default) => Task.FromResult(true);
 }

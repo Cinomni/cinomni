@@ -7,6 +7,10 @@ internal sealed class AdoptedFolders : IAdoptedFiles
 {
     public string? Folder { get; set; }
 
+    public bool IsLibraryAway { get; set; }
+
     public Task<bool> IsProtectedAsync(string fullPath, CancellationToken cancellationToken = default) =>
         Task.FromResult(Folder is not null && Path.GetDirectoryName(fullPath) == Folder);
+
+    public Task<bool> IsLibraryInPlaceAsync(CancellationToken cancellationToken = default) => Task.FromResult(!IsLibraryAway);
 }

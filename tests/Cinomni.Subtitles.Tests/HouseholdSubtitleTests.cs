@@ -228,6 +228,23 @@ public sealed class HouseholdSubtitleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Nothing_is_written_into_another_disk_at_the_path_of_the_library()
+    {
+        // Arrange — with a file of the same name on it, so that the video seems to be there.
+        Offer("file-1", "file-2", "file-3");
+        _provider.WhileDownloading = () => _adopted.IsLibraryAway = true;
+
+        // Act
+        var assetId = await ImportAsync();
+        await DrainAsync();
+
+        // Assert
+        Assert.Equal([FilmPath], Directory.EnumerateFiles(FilmFolder));
+        Assert.Contains($"{Dropped} the library folder is not the one on record.", await ReasonAsync(assetId), StringComparison.Ordinal);
+        Assert.Single(_provider.Downloads);
+    }
+
+    [Fact]
     public async Task Nothing_is_written_into_a_folder_the_video_is_not_in_any_more()
     {
         // Arrange — the disk went away and left an empty folder of the same name.

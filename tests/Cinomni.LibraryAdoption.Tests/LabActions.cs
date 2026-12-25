@@ -148,7 +148,7 @@ internal static class LabActions
         {
             var content = await lab.WithAsync<IImportFileSystem, FileContent>(async files => new FileContent(
                 await files.ComputeFingerprintAsync(from), new DateTimeOffset(File.GetLastWriteTimeUtc(from), TimeSpan.Zero)));
-            var job = await database.Jobs.AsNoTracking().SingleAsync(job => job.SourcePath == staged);
+            var job = await database.Jobs.AsNoTracking().OrderByDescending(job => job.CreatedAt).FirstAsync(job => job.SourcePath == staged);
             await new OperationsUnderWay(database).BeginAsync(job.Id, type, from, to, content, lab.Clock.GetUtcNow());
         });
 

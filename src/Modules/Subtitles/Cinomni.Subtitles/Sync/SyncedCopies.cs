@@ -78,6 +78,12 @@ public sealed class SyncedCopies(
                 return;
             }
 
+            if (adopted is not null && !await adopted.IsLibraryInPlaceAsync(CancellationToken.None))
+            {
+                logger.LogInformation("The synchronized copy {Path} is no longer used and stays: the library folder is not the one on record.", path);
+                return;
+            }
+
             if (await readWrittenAsync() is not { } written || !held.AsSpan().SequenceEqual(written))
             {
                 logger.LogInformation(
