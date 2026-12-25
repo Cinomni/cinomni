@@ -92,6 +92,11 @@ public sealed class RegisteredContent(
     /// Where the asset's file is now, or null when the library no longer plays it. Library is asked because a
     /// file can have been renamed since, and an asset retired or missing; one it has not heard of yet was
     /// landed a moment ago and is where this module put it.
+    /// <para>
+    /// One whose file a scan has reported gone does not play it either, even before Library has heard. What is in
+    /// that place now is then this very download, put there by an attempt that was cut short before it was
+    /// written down: taking it for the lost file would tell nobody that the title has one again.
+    /// </para>
     /// </summary>
     private async Task<string?> WhereItPlaysFromAsync(Candidate candidate, CancellationToken cancellationToken)
     {
@@ -99,10 +104,18 @@ public sealed class RegisteredContent(
         return tracked switch
         {
             null => candidate.Path,
-            { State: MediaAssetState.Active } => tracked.FullPath,
+            { State: MediaAssetState.Active } when !await IsReportedGoneAsync(tracked, cancellationToken) => tracked.FullPath,
             _ => null,
         };
     }
+
+    /// <summary>Whether a scan found the asset's file gone and Library has not applied that yet.</summary>
+    private Task<bool> IsReportedGoneAsync(TrackedMediaFile tracked, CancellationToken cancellationToken) =>
+        dbContext.LibraryFiles.AsNoTracking().AnyAsync(
+            file => file.AssetId == tracked.AssetId
+                && file.State == LibraryFileState.Missing
+                && file.AssetRevision > tracked.FileRevision,
+            cancellationToken);
 
     /// <summary>
     /// A matching fingerprint only says where to look: it covers part of a large file. The files are compared
