@@ -34,8 +34,11 @@ public sealed class ManualBackupRunner(
     /// <summary>Completes when the run in progress, if any, has ended. For shutdown and for tests.</summary>
     public Task WhenIdle => Volatile.Read(ref _current);
 
-    /// <summary>Starts a run for <paramref name="actorId"/>, or returns <c>false</c> when one is already going.</summary>
-    public bool TryStart(Guid actorId)
+    /// <summary>
+    /// Starts a run for <paramref name="actorId"/>, or returns <c>false</c> when one is already going.
+    /// <paramref name="acceptFolder"/> says that they confirmed the backup folder as a new or emptied one.
+    /// </summary>
+    public bool TryStart(Guid actorId, bool acceptFolder = false)
     {
         if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
         {
@@ -43,11 +46,11 @@ public sealed class ManualBackupRunner(
         }
 
         var stopping = lifetime?.ApplicationStopping ?? CancellationToken.None;
-        Volatile.Write(ref _current, Task.Run(() => RunAsync(actorId, stopping), CancellationToken.None));
+        Volatile.Write(ref _current, Task.Run(() => RunAsync(actorId, acceptFolder, stopping), CancellationToken.None));
         return true;
     }
 
-    private async Task RunAsync(Guid actorId, CancellationToken stopping)
+    private async Task RunAsync(Guid actorId, bool acceptFolder, CancellationToken stopping)
     {
         try
         {
@@ -55,7 +58,13 @@ public sealed class ManualBackupRunner(
             var service = scope.ServiceProvider.GetRequiredService<BackupService>();
             var administration = scope.ServiceProvider.GetRequiredService<BackupAdministration>();
 
-            var outcome = await service.CreateAsync(BackupTrigger.Manual, stopping, actorId);
+            // Recorded first: the confirmation lifts a protection, whatever becomes of the run after it.
+            if (acceptFolder)
+            {
+                await administration.RecordFolderAcceptedAsync(actorId, CancellationToken.None);
+            }
+
+            var outcome = await service.CreateAsync(BackupTrigger.Manual, stopping, actorId, acceptFolder);
 
             await administration.RecordManualRunAsync(actorId, outcome, CancellationToken.None);
         }

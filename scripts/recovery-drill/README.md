@@ -100,6 +100,9 @@ fails here when that is the older version. It is a failure of the comparison and
 the restore, run the control: on an installation of the older version that was never upgraded, recreate only the
 sidecar and compare.
 
+The restored database remembers its earlier backups. With the copied set in the volume the next backup works; with an
+empty volume it is refused as `backup.folder_not_recognized` until an administrator accepts the folder on the console.
+
 Do the same once more with a backup the new version took of itself, restored with the new version. There `carries-on`
 is run without `transfers`: that version does take its finished downloads back.
 

@@ -277,6 +277,44 @@ public sealed class BackupHttpTests : IAsyncLifetime
         Assert.True(recovered.RootElement.GetProperty("lastFailure").GetProperty("recoveredSince").GetBoolean());
     }
 
+    [Fact]
+    public async Task A_folder_that_lost_its_backups_is_written_to_only_after_an_administrator_accepts_it()
+    {
+        await TakeOneAsync();
+        Directory.Delete(_host.BackupRoot, recursive: true);
+
+        await StartAsync();
+
+        Assert.False(Directory.Exists(_host.BackupRoot));
+        var (refused, raw) = await StatusWithBodyAsync();
+        Assert.Equal("backup.folder_not_recognized", refused.GetProperty("lastFailure").GetProperty("reasonCode").GetString());
+        Assert.False(refused.GetProperty("lastFailure").GetProperty("recoveredSince").GetBoolean());
+        Assert.DoesNotContain(_host.BackupRoot, raw, StringComparison.Ordinal);
+
+        await StartAsync("?acceptFolder=false");
+        Assert.False(Directory.Exists(_host.BackupRoot));
+
+        await StartAsync("?acceptFolder=true");
+        Assert.True((await StatusAsync()).GetProperty("lastFailure").GetProperty("recoveredSince").GetBoolean());
+
+        // Known from now on by the set that run made, so nobody is asked again. A name lasts one second.
+        await Task.Delay(TimeSpan.FromMilliseconds(1100));
+        await StartAsync();
+        Assert.Equal(2, (await StatusAsync()).GetProperty("sets").GetArrayLength());
+
+        await using var scope = _host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OperationsDbContext>();
+        var accepted = await db.AdminAudit.AsNoTracking().SingleAsync(row => row.Action == "backup.folder_accepted");
+        Assert.Equal(_adminId, accepted.ActorId);
+    }
+
+    private async Task StartAsync(string query = "")
+    {
+        using var accepted = await _host.SendAsync(HttpMethod.Post, $"/api/operations/backup{query}", _admin);
+        Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+        await _host.Services.GetRequiredService<ManualBackupRunner>().WhenIdle;
+    }
+
     private async Task<(Guid UserId, string Token)> SignInAgainAsync(InstallationTestHost host)
     {
         // The account exists already; a new session is all a restarted client needs.

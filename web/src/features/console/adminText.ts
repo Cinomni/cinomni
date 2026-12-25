@@ -89,6 +89,7 @@ export function setupReasonText(step: SetupStep): string {
 
 export const BACKUP_REASON_TEXT: Record<string, string> = {
   'backup.root_unwritable': 'The backup folder cannot be written.',
+  'backup.folder_not_recognized': 'The backup folder holds none of the backups made here.',
   'backup.write_failed': 'The backup could not be written.',
   'backup.storage_low': 'The backup volume is too full.',
   'backup.tool_missing': 'The database dump tool is not installed.',
@@ -171,6 +172,7 @@ export const AUDIT_ACTION_TEXT: Record<string, string> = {
   'setup.step_skipped': 'Setup step left for later',
   'setup.step_restored': 'Setup step taken up again',
   'backup.created': 'Backup taken',
+  'backup.folder_accepted': 'New or emptied backup folder accepted',
   'backup.deferred': 'Backup asked for while another was running',
   'backup.verified': 'Backup checked',
   'storage.recycle_purged': 'Recycle folder emptied',

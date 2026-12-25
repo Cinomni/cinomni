@@ -54,6 +54,7 @@ function aStatus(overrides: Partial<BackupStatus> = {}): BackupStatus {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks()
   vi.mocked(administrationApi.backup).mockResolvedValue(aStatus())
   vi.mocked(administrationApi.startBackup).mockResolvedValue({ started: true })
 })
@@ -68,6 +69,32 @@ describe('BackupCard', () => {
     await user.click(screen.getByRole('button', { name: 'Back up now' }))
 
     expect(administrationApi.startBackup).toHaveBeenCalledOnce()
+    expect(administrationApi.startBackup).toHaveBeenCalledWith(false)
+    expect(screen.queryByRole('button', { name: 'Use this folder' })).not.toBeInTheDocument()
+  })
+
+  it('BackupCard_accepts_an_unknown_folder_only_after_the_administrator_confirms_it', async () => {
+    vi.mocked(administrationApi.backup).mockResolvedValue(
+      aStatus({
+        lastFailure: {
+          at: new Date().toISOString(),
+          reasonCode: 'backup.folder_not_recognized',
+          nextAction: 'Mount the backup drive.',
+          recoveredSince: false,
+        },
+      }),
+    )
+    const user = userEvent.setup()
+    renderWithProviders(<BackupCard />)
+
+    expect(await screen.findByText('The backup folder holds none of the backups made here.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Use this folder' }))
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(administrationApi.startBackup).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Use this folder' }))
+    await user.click(screen.getByRole('button', { name: 'Use it and back up' }))
+    expect(administrationApi.startBackup).toHaveBeenCalledWith(true)
   })
 
   it('BackupCard_shows_the_failure_reason_with_its_next_action_until_a_later_run_worked', async () => {

@@ -540,9 +540,14 @@ database is one consistent snapshot rather than sixteen unrelated ones. Each bac
   had applied. The manifest carries no host, user or password, so it is safe to paste into an issue.
 
 The newest seven are kept and older ones removed, after a successful run only, so a failed backup never
-costs you a good one. A run interrupted half-way leaves a `.partial` file that is not, and never
-becomes, a backup; a run sweeps the ones older than a day before it writes its own, so an installation
-that keeps failing does not fill its disk with the evidence.
+costs you a good one. Only sets the installation's own journal records are counted and removed; those of another
+installation, or copied in, stay. A run interrupted half-way leaves a `.partial` file that is not, and never
+becomes, a backup; a run sweeps its own ones older than a day before it writes, so an installation
+that keeps failing does not fill its disk with the evidence. One it did not begin goes after seven days.
+
+A folder that is missing or holds none of the recorded sets is refused with `backup.folder_not_recognized`, because
+that is what a drive that is not mounted looks like. An administrator accepts a new or emptied folder on the console;
+see [Backup and restore](docs/administration/backup-and-restore.md#when-the-backup-folder-is-not-the-one-it-knows).
 
 The dump runs on a worker of its own, not on the shared command queue: that queue has a single worker
 that runs one command at a time, and an hours-long dump on it would hold up everything else the
@@ -777,6 +782,9 @@ docker compose run --rm --no-deps -e PGPASSWORD --entrypoint /bin/sh cinomni \
 unset PGPASSWORD
 # then point a throwaway Cinomni at cinomni_drill and confirm /health
 ```
+
+Give the throwaway installation a backup folder of its own and `CINOMNI_BACKUP_ENABLED=false`: the restored journal
+records the same sets, so in the same folder it would rotate the real installation's backups as its own.
 
 `--no-health-check` is correct here and only here: the drill deliberately restores into a database
 nothing is connected to, while the running installation keeps its own. Do not carry that flag over to a

@@ -87,6 +87,9 @@ public static partial class BackupAdvice
     {
         BackupStore.RootUnwritableCode =>
             "Make the backup folder writable by the account the application runs as, then press Back up now.",
+        BackupStore.FolderNotRecognizedCode =>
+            "Mount the backup drive or put the folder back; the next attempt then follows by itself. If the folder is "
+            + "new or was emptied on purpose, press Use this folder.",
         BackupService.WriteFailedCode =>
             "Check the free space and ownership of the backup folder, then press Back up now.",
         BackupService.StorageLowCode =>
@@ -221,6 +224,10 @@ public sealed class BackupAdministration(
             code,
             code is null ? null : BackupAdvice.NextAction(code)));
     }
+
+    /// <summary>Records who confirmed that the backup folder is a new or emptied one.</summary>
+    public Task RecordFolderAcceptedAsync(Guid actorId, CancellationToken cancellationToken = default) =>
+        audit.RecordAsync(new AdminAuditEntry(actorId, "backup.folder_accepted", "backup"), cancellationToken);
 
     /// <summary>Records who took a manual backup and how it ended, once it has ended.</summary>
     public Task RecordManualRunAsync(Guid actorId, Result<BackupManifest> outcome, CancellationToken cancellationToken = default)

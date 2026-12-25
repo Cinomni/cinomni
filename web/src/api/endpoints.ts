@@ -606,8 +606,12 @@ export const administrationApi = {
   purgeRecycle: (olderThanDays: number) =>
     api.post<RecyclePurgeResult>('/api/imports/recycle/purge', { olderThanDays }),
   backup: () => api.get<BackupStatus>('/api/operations/backup'),
-  /** Answers 202 and runs on its own; 409 while one is already running. */
-  startBackup: () => api.post<{ started: boolean }>('/api/operations/backup'),
+  /**
+   * Answers 202 and runs on its own; 409 while one is already running. `acceptFolder` confirms a backup folder
+   * that is new or was emptied, which is refused otherwise.
+   */
+  startBackup: (acceptFolder: boolean) =>
+    api.post<{ started: boolean }>(`/api/operations/backup${acceptFolder ? '?acceptFolder=true' : ''}`),
   verifyBackup: (name: string) =>
     api.post<BackupVerifyResult>(`/api/operations/backup/${encodeURIComponent(name)}/verify`),
   audit: (cursor?: string | null, limit = 50) => {

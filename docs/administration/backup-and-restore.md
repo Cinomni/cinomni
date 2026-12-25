@@ -17,6 +17,16 @@ Once a day Cinomni takes a consistent dump of the whole database into the `cinom
 two files: `cinomni-<timestamp>.dump` and a `.manifest.json` describing it (with a checksum and no
 credentials). The newest seven are kept.
 
+Only the backups this installation made are counted and removed, by the record of them in its own database. Others
+in the same folder stay and are listed: those of another installation, sets you copied in, and, after a restore,
+the backup you restored and every one taken after it. An unfinished file (`.dump.partial`) that is not its own is
+removed only after seven days without a change. Give every installation a folder of its own all the same.
+To delete a set yourself, remove both of its files, for example:
+
+```bash
+docker compose exec cinomni sh -c 'rm /data/backups/cinomni-<timestamp>.dump /data/backups/cinomni-<timestamp>.manifest.json'
+```
+
 | `.env` variable | Default | Meaning |
 |---|---|---|
 | `CINOMNI_BACKUP_DIR` | a Docker volume | A host folder to write the dumps to instead, so you can copy them elsewhere. **Never inside `CINOMNI_DATA_DIR`.** |
@@ -27,6 +37,23 @@ credentials). The newest seven are kept.
 > **A backup is a credential store.** It is not encrypted and contains webhook URLs, indexer addresses
 > (often with an API key in them), password hashes and session data. Store and copy it as carefully as
 > `.env`. There is deliberately no way to download a backup from the web interface.
+
+## When the backup folder is not the one it knows
+
+Once a backup has succeeded, the folder has to hold at least one of this installation's own. If it is missing or
+holds none of them, no backup is taken and nothing is written there: a drive that is not mounted looks exactly like
+that, and the backup would land on the system disk. The attempt is recorded as failed with
+`backup.folder_not_recognized`, shows in the console and under **Needs attention**, and is repeated by itself.
+
+- **The drive is not mounted:** mount it, and restart the container if the folder is a bind mount, because a
+  running container does not see a drive mounted later. The next attempt works.
+- **The folder is new, or you emptied it on purpose:** press **Use this folder** in **Console → System → Backups**
+  and confirm. That takes a backup there at once, is written to the activity log, and the folder is known from then
+  on. The button is there after an attempt was refused; **Back up now** makes one. The command line has no such option.
+
+A new installation is never asked. A restored database remembers its earlier backups: if the set it was restored
+from, or an earlier one, is in the folder, backups go on without a question. With an empty folder the first one is
+refused until you confirm it.
 
 ## From the console
 
@@ -51,7 +78,7 @@ Taking a backup, checking it and restoring it are three different things, and th
 | **Taken, not checked** | The dump was written. Nothing has read it back. | **Check this set**. |
 | **Newest one checked** | Its last check read the whole set and it matches its manifest. | Copy it off the machine. |
 | **Newest one failed its check** | Its last check failed, even if an earlier one was good. | Do not restore it. Take another; the card says which older set was last found good. |
-| **Newest one is missing** | It was recorded and its files are not in the backup folder: a drive that is not mounted, or files that were moved away. | Look at the folder, then **Back up now**. |
+| **Newest one is missing** | It was recorded and its files are not in the backup folder: a drive that is not mounted, or files that were moved away. | Look at the folder, then **Back up now**. If none of the recorded sets is left in it, see [above](#when-the-backup-folder-is-not-the-one-it-knows). |
 | **Cannot tell** | The folder or the record of backups could not be read. | Follow the line under it. |
 
 Checking an older set says nothing about the newest one. A check proves that a set is complete and unchanged
@@ -118,6 +145,10 @@ not a button. Use the same `CINOMNI_SECRET_KEY` in `.env`. To go back after an u
 Follow the exact commands in
 [DEPLOYMENT.md, "Restoring"](../../DEPLOYMENT.md#restoring): they matter.
 
+On a new machine, put the set you restore into the new backup folder first. The restored database then knows the
+folder; with an empty one, its first backup is refused
+[until you confirm it](#when-the-backup-folder-is-not-the-one-it-knows).
+
 Afterwards, sign everyone out if the backup is old, and re-import anything acquired after it was
 taken; the files are still on disk.
 
@@ -125,5 +156,7 @@ Every backup and check asked for from the console is recorded in the
 [activity log](diagnostics.md#the-activity-log). A restore is not: it runs with the application stopped, so note
 it down yourself.
 
-Practise once in a while by restoring into a scratch database; the drill is described in
+Practise once in a while by restoring into a scratch database, and start the throwaway Cinomni with a backup folder of
+its own and `CINOMNI_BACKUP_ENABLED=false`: its database remembers the same backups, so in the same folder it would
+rotate them as its own. The drill is described in
 [DEPLOYMENT.md, "The drill"](../../DEPLOYMENT.md#the-drill).

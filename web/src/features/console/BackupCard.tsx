@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { administrationApi } from '@/api/endpoints'
@@ -11,6 +12,7 @@ import { Card } from '@/ui/Card'
 import { Fold } from './Fold'
 import { ErrorState } from '@/ui/ErrorState'
 import { LoadingBlock } from '@/ui/LoadingBlock'
+import { Modal } from '@/ui/Modal'
 import { backupReasonText } from './adminText'
 import { setupQueryKey } from './SetupChecklistCard'
 
@@ -108,11 +110,32 @@ function runText(run: BackupRun): string {
   return run.setPresent === false ? 'Taken; its files are no longer in the folder' : 'Taken'
 }
 
+/** Asked before a backup is written to a folder that holds none of the recorded ones: it may be an unmounted drive. */
+function AcceptFolderModal({ open, onClose, onAccept }: { open: boolean; onClose: () => void; onAccept: () => void }) {
+  return (
+    <Modal open={open} onClose={onClose} title="Use this backup folder?">
+      <div className="space-y-4">
+        <p className="text-sm text-muted">
+          The folder is missing or holds none of the backups made here. If its drive is not mounted, the backup would be
+          written to the disk below it. Continue only if the folder is new or was emptied on purpose.
+        </p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={onAccept}>Use it and back up</Button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
 function Body({ status }: { status: BackupStatus }) {
   const queryClient = useQueryClient()
+  const [confirming, setConfirming] = useState(false)
 
   const start = useMutation({
-    mutationFn: administrationApi.startBackup,
+    mutationFn: (acceptFolder: boolean) => administrationApi.startBackup(acceptFolder),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: backupQueryKey })
       void queryClient.invalidateQueries({ queryKey: setupQueryKey })
@@ -196,15 +219,29 @@ function Body({ status }: { status: BackupStatus }) {
       </dl>
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button loading={running} disabled={running} onClick={() => start.mutate()}>
+        <Button loading={running} disabled={running} onClick={() => start.mutate(false)}>
           Back up now
         </Button>
+        {showFailure && failure.reasonCode === 'backup.folder_not_recognized' && (
+          <Button variant="subtle" disabled={running} onClick={() => setConfirming(true)}>
+            Use this folder
+          </Button>
+        )}
         {start.isSuccess && !status.running && (
           <span className="text-meta text-faint" role="status">
             Started. It usually takes a few seconds.
           </span>
         )}
       </div>
+
+      <AcceptFolderModal
+        open={confirming}
+        onClose={() => setConfirming(false)}
+        onAccept={() => {
+          setConfirming(false)
+          start.mutate(true)
+        }}
+      />
 
       <div>
         <h3 className="text-sm font-medium text-fg">Backup sets</h3>

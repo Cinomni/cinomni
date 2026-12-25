@@ -196,6 +196,39 @@ public sealed class BackupJournal(OperationsDbContext dbContext, ILogger<BackupJ
     }
 
     /// <summary>
+    /// What this installation can prove it made, or <see cref="BackupEvidence.None"/> when the journal cannot be
+    /// read: without a record nothing in the folder is known to be its own.
+    /// </summary>
+    public async Task<BackupEvidence> ReadEvidenceAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            // A skipped run wrote nothing, so its name says nothing about a file.
+            var runs = await dbContext.BackupRuns
+                .AsNoTracking()
+                .Where(run => run.Outcome != BackupRunOutcome.Skipped)
+                .Select(run => new { run.StartedAt, run.Outcome, run.Stamp, run.DumpSha256 })
+                .ToListAsync(cancellationToken);
+
+            return new BackupEvidence(
+                runs.Where(run => run is { Outcome: BackupRunOutcome.Succeeded, Stamp: not null, DumpSha256: not null })
+                    .Select(run => new BackupFingerprint(run.Stamp!, run.DumpSha256!))
+                    .ToHashSet(),
+                runs.Where(run => run.Outcome is BackupRunOutcome.Running or BackupRunOutcome.Interrupted)
+                    .Select(run => BackupStore.StampFor(run.StartedAt))
+                    .ToHashSet(StringComparer.Ordinal),
+                runs.Where(run => run.Outcome == BackupRunOutcome.Failed)
+                    .Select(run => BackupStore.StampFor(run.StartedAt))
+                    .ToHashSet(StringComparer.Ordinal));
+        }
+        catch (Exception exception) when (IsUnavailable(exception))
+        {
+            Report(exception, "read which backups were made here");
+            return BackupEvidence.None;
+        }
+    }
+
+    /// <summary>
     /// The newest runs, how the last ones ended and what the last check of each set found, or <c>null</c> when
     /// the journal cannot be read. Never an empty history in that case: "nothing is recorded" and "the record
     /// cannot be read" lead to different things being said about a backup.
