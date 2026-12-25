@@ -116,6 +116,10 @@ jobs:
       - name: Check the environment script
         run: bash tests/scripts/init-env-tests.sh
 
+      # The developer scripts that delete the folder they work in, and which folders they refuse.
+      - name: Check the disposable folders
+        run: bash tests/scripts/disposable-folder-tests.sh
+
       # What the upgrade and restore drill concludes rests on its snapshots only reading: one that writes
       # puts back what the upgrade lost and reports it as kept. Checked against a pretend installation.
       - name: Check the recovery drill

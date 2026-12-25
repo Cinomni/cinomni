@@ -45,6 +45,9 @@ scripts/vpn-drill/drill.sh api arrange # admin, indexer, two films, two download
 scripts/vpn-drill/drill.sh snap 1-arrange
 ```
 
+`DRILL_DATA_DIR` puts the data somewhere else. `init` refuses a folder that already holds files, and `down`
+removes only the `downloads` and `library` folders `init` made in it.
+
 `arrange` waits until both downloads are transferring. That can take five minutes: libtorrent announces
 to a tracker at most every five minutes, so a download learns of the seeder on its second announce.
 

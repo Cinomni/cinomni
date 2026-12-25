@@ -59,11 +59,16 @@ pubkey() { echo "$1" | docker run --rm -i --entrypoint wg cinomni-drill-net:loca
 
 cmd_init() {
     [ -f "$ENV_FILE" ] && { echo "drill: $ENV_FILE exists, keeping it"; return; }
-    docker build -q -t cinomni-drill-net:local "$HERE/net" >/dev/null
     local server_key peer_key data
+    data="${DRILL_DATA_DIR:-$HERE/.data}"
+    # The drill fills this folder and `down` empties it, so it must hold nothing of anybody's.
+    if [ -L "$data" ] || { [ -e "$data" ] && [ ! -d "$data" ]; }; then die "$data is not a folder of its own"; fi
+    if [ -d "$data" ] && [ -n "$(ls -A "$data")" ]; then
+        die "$data already holds files. Point DRILL_DATA_DIR at a folder that is empty or does not exist"
+    fi
+    docker build -q -t cinomni-drill-net:local "$HERE/net" >/dev/null
     server_key="$(genkey)"
     peer_key="$(genkey)"
-    data="${DRILL_DATA_DIR:-$HERE/.data}"
     mkdir -p "$data/downloads" "$data/library"
     # Docker Desktop on Windows wants C:/... rather than Git Bash's /c/... for a bind mount.
     if command -v cygpath >/dev/null 2>&1; then data="$(cygpath -m "$data")"; fi
@@ -203,8 +208,12 @@ cmd_down() {
     dc_vpn down --volumes --remove-orphans --rmi local || true
     docker image rm cinomni-drill-net:local cinomni-drill-swarm:local cinomni-drill-app:local \
         cinomni-drill-sidecar:local 2>/dev/null || true
-    rm -rf "${CINOMNI_DATA_DIR:?}" "$ENV_FILE" "$HERE/.drill-token"
-    echo "drill: removed the $PROJECT project, its volumes, images, data directory and secrets"
+    # Only the two folders init made. The data folder itself goes when nothing else is in it.
+    rm -rf "${CINOMNI_DATA_DIR:?}/downloads" "${CINOMNI_DATA_DIR:?}/library" "$ENV_FILE" "$HERE/.drill-token"
+    if [ -d "$CINOMNI_DATA_DIR" ] && ! rmdir "$CINOMNI_DATA_DIR" 2>/dev/null; then
+        echo "drill: left $CINOMNI_DATA_DIR, which holds files the drill did not make"
+    fi
+    echo "drill: removed the $PROJECT project, its volumes, images, data and secrets"
 }
 
 case "${1:-}" in

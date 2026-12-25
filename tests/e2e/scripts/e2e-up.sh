@@ -40,7 +40,21 @@ db_port="${CINOMNI_DB_PORT:-5442}"
 db_user="${CINOMNI_DB_USER:-cinomni}"
 db_password="${CINOMNI_DB_PASSWORD:-cinomni_dev}"
 
-mkdir -p "$base"
+# A reset empties the storage folders below, and CINOMNI_E2E_DIR may point anywhere: a cleanup that trusted it
+# blindly would be one mistyped variable away from somebody's media. So the folder is taken only when it is new
+# or empty, and the line in the marker is what says so afterwards. An empty marker is of an earlier version of
+# this script, which left one in any folder, and proves nothing.
+marker="$base/.cinomni-e2e"
+marker_line='made by tests/e2e/scripts/e2e-up.sh'
+if [ ! -f "$marker" ] || [ "$(cat "$marker")" != "$marker_line" ]; then
+  if [ -e "$base" ] && { [ ! -d "$base" ] || [ -n "$(ls -A "$base")" ]; }; then
+    printf '%s already holds files and is not known to be a folder of the test host, so it is not used.\n' "$base" >&2
+    printf 'Set CINOMNI_E2E_DIR to an empty or new folder, or delete this one if it is an old test folder.\n' >&2
+    exit 1
+  fi
+  mkdir -p "$base"
+  printf '%s\n' "$marker_line" >"$marker"
+fi
 pid_file="$base/host.pid"
 log_file="$base/host.log"
 
@@ -78,16 +92,12 @@ fi
 
 bash "$here/make-fixtures.sh" "$base/fixtures" >/dev/null
 # A reset database with the files of an earlier one left on disk is an installation that never existed,
-# so a reset also empties the storage folders and the folder of "own media". Only when the marker says this script made the
-# directory: CINOMNI_E2E_DIR may point anywhere, and a cleanup that trusted it blindly would be one
-# mistyped variable away from somebody's media.
-marker="$base/.cinomni-e2e"
-if [ "$reset" = "1" ] && [ -f "$marker" ]; then
+# so a reset also empties the storage folders and the folder of "own media". The marker above says they are this script's.
+if [ "$reset" = "1" ]; then
   for folder in library downloads transcodes prepared backups media trees; do
     [ -d "$base/$folder" ] && find "$base/$folder" -mindepth 1 -delete
   done
 fi
-touch "$marker"
 [ "$reset" = "1" ] && rm -f "$base/storage-simulation.txt"
 mkdir -p "$base/library" "$base/downloads" "$base/transcodes" "$base/prepared" "$base/backups" "$base/media" "$base/trees"
 
