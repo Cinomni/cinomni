@@ -40,12 +40,13 @@ public sealed class ReservedFolderCheck(
 {
     public async Task RefreshAsync(CancellationToken cancellationToken = default)
     {
-        List<LibraryRoot> adopted;
+        List<AdoptedFolder> adopted;
         try
         {
             adopted = await dbContext.LibraryRoots.AsNoTracking()
                 .Where(root => root.Kind == LibraryRootKind.Adopted)
                 .OrderBy(root => root.Name)
+                .Select(root => new AdoptedFolder(root.Name, root.Path))
                 .ToListAsync(cancellationToken);
         }
         catch (PostgresException exception) when (exception.SqlState is PostgresErrorCodes.UndefinedTable
@@ -80,4 +81,10 @@ public sealed class ReservedFolderCheck(
 
         status.Report(conflicts);
     }
+
+    /// <summary>
+    /// Only what is compared. The start of a new version asks before it migrates, and columns it is about to
+    /// add must not keep it from seeing the folders.
+    /// </summary>
+    private sealed record AdoptedFolder(string Name, string Path);
 }

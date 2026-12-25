@@ -1,6 +1,7 @@
 using Cinomni.Downloads.Contracts;
 using Cinomni.Host.Health;
 using Cinomni.Host.Storage;
+using Cinomni.Import.Application;
 using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Contracts;
 using Cinomni.Kernel.Audit;
@@ -61,6 +62,7 @@ internal sealed class SetupChecklist(
     DownloadEngineUse engineUse,
     LibraryFolderQuery libraryFolders,
     ManagedLibraryStatus library,
+    IServiceScopeFactory scopes,
     WritableProbe writable,
     IAdminAudit audit,
     IUnitOfWork unitOfWork,
@@ -304,7 +306,7 @@ internal sealed class SetupChecklist(
         if (sampler.RootFor(StorageArea.Library) is { } root)
         {
             // Found out off the request path: a stale network mount can hold a write for a long time.
-            switch (await writable.IsWritableAsync(root.Path, cancellationToken))
+            switch (await writable.IsWritableAsync(root.Path, MayWriteToLibraryAsync, cancellationToken))
             {
                 case false:
                     return (Outcome.Todo, "storage.not_writable");
@@ -314,6 +316,16 @@ internal sealed class SetupChecklist(
         }
 
         return (Outcome.Done, null);
+    }
+
+    /// <summary>
+    /// Asked right before the write, and not taken from the last look: the disk can have gone since, and the
+    /// write would land under its mount point.
+    /// </summary>
+    private async Task<bool> MayWriteToLibraryAsync()
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<IManagedLibrary>().FindProblemAsync() is null;
     }
 
     private async Task<(Outcome, string?)> EngineAsync(DownloadEngineMode mode, CancellationToken cancellationToken)
@@ -368,7 +380,11 @@ internal sealed class WritableProbe(TimeProvider clock)
     internal Func<string, bool> Write { get; init; } = Try;
 
     /// <summary>Whether the folder can be written to, or <c>null</c> while the check has not returned.</summary>
-    public async Task<bool?> IsWritableAsync(string directory, CancellationToken cancellationToken)
+    public Task<bool?> IsWritableAsync(string directory, CancellationToken cancellationToken) =>
+        IsWritableAsync(directory, static () => Task.FromResult(true), cancellationToken);
+
+    /// <param name="mayWrite">Asked before the write, on its task. When it says no, nothing is written and the answer is no.</param>
+    public async Task<bool?> IsWritableAsync(string directory, Func<Task<bool>> mayWrite, CancellationToken cancellationToken)
     {
         Task<bool> probe;
         lock (_gate)
@@ -380,7 +396,7 @@ internal sealed class WritableProbe(TimeProvider clock)
 
             if (!_running.TryGetValue(directory, out probe!))
             {
-                probe = Task.Run(() => Run(directory), CancellationToken.None);
+                probe = Task.Run(() => RunAsync(directory, mayWrite), CancellationToken.None);
                 _running[directory] = probe;
             }
         }
@@ -389,12 +405,12 @@ internal sealed class WritableProbe(TimeProvider clock)
         return finished == probe ? await probe : null;
     }
 
-    private bool Run(string directory)
+    private async Task<bool> RunAsync(string directory, Func<Task<bool>> mayWrite)
     {
         var writable = false;
         try
         {
-            writable = Write(directory);
+            writable = await mayWrite() && Write(directory);
         }
         finally
         {

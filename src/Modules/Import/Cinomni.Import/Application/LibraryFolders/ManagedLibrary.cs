@@ -66,7 +66,8 @@ public sealed class ManagedLibrary(
         ImportReasons.LibraryConflict);
 
     private static readonly Failure Unreachable = new(
-        "The library folder cannot be reached. Its disk may not be mounted.",
+        "The library folder cannot be reached. Its disk may not be mounted. "
+        + "If the folder is gone for good, make it again and confirm it under Library folders.",
         FailureClass.Environment,
         ImportReasons.LibraryUnavailable);
 
@@ -152,14 +153,38 @@ public sealed class ManagedLibrary(
             var onRecord = folders.Find(folder => folder.Kind == LibraryRootKind.Managed);
             var judgement = await JudgeAsync(onRecord, cancellationToken);
 
-            // A folder that is not there yet is made by the start, as long as nothing is missing from it.
-            var isMissed = judgement.Standing == LibraryStanding.Unreachable && await HasBeenUsedAsync(onRecord, cancellationToken);
+            // A folder that is not there is made by the start, as long as nothing is missing from it.
+            var isMissed = judgement.Standing == LibraryStanding.Unreachable && await HasImportedAsync(onRecord, cancellationToken);
             return Report(judgement.Standing == LibraryStanding.Unreachable && !isMissed ? null : ProblemOf(judgement)) is null;
         }
         catch (PostgresException exception) when (exception.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn
             or PostgresErrorCodes.InvalidSchemaName or PostgresErrorCodes.InvalidCatalogName)
         {
-            return true;
+            return !await HasRecordsOfAnEarlierVersionAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Whether the database, not migrated yet, belongs to an installation that has imported something or keeps
+    /// folders. Which folder is its library cannot be told before the migration, so the start leaves it alone
+    /// this once: marking it, right after, shows as well whether it can be written to.
+    /// </summary>
+    private async Task<bool> HasRecordsOfAnEarlierVersionAsync(CancellationToken cancellationToken) =>
+        await IsAnyAsync(dbContext.Matches.Where(match => match.State == ImportFileMatchState.Operated
+            || match.State == ImportFileMatchState.Probed || match.State == ImportFileMatchState.Registered), cancellationToken)
+        || await IsAnyAsync(dbContext.LibraryRoots, cancellationToken);
+
+    /// <summary>False as well when that version had no such table.</summary>
+    private static async Task<bool> IsAnyAsync<T>(IQueryable<T> rows, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await rows.AnyAsync(cancellationToken);
+        }
+        catch (PostgresException exception) when (exception.SqlState is PostgresErrorCodes.UndefinedTable
+            or PostgresErrorCodes.InvalidSchemaName or PostgresErrorCodes.InvalidCatalogName)
+        {
+            return false;
         }
     }
 
@@ -314,7 +339,10 @@ public sealed class ManagedLibrary(
     /// <summary>False when the record or the folder was marked by somebody else meanwhile.</summary>
     private async Task<bool> TryMarkAsync(LibraryRoot onRecord, Guid? found, CancellationToken cancellationToken)
     {
-        var mark = found ?? onRecord.MarkId ?? Uuid7.New();
+        // Never the one on record again. The folder that has lost it may not be the only one that had it: when a
+        // library is moved, its mark is easily left behind under the mount point of the new disk, and the two
+        // could not be told apart.
+        var mark = found ?? Uuid7.New();
         if (found is null && !fileSystem.WriteLibraryMark(ConfiguredPath, mark))
         {
             return false;
@@ -371,10 +399,6 @@ public sealed class ManagedLibrary(
             return false;
         }
     }
-
-    /// <summary>Whether there is a library on record that something was put in, or that was marked for it.</summary>
-    private async Task<bool> HasBeenUsedAsync(LibraryRoot? onRecord, CancellationToken cancellationToken) =>
-        onRecord?.MarkId is not null || await HasImportedAsync(onRecord, cancellationToken);
 
     /// <summary>Whether a file ever was in the library, whatever became of it and of its title.</summary>
     private async Task<bool> HasImportedAsync(LibraryRoot? onRecord, CancellationToken cancellationToken)

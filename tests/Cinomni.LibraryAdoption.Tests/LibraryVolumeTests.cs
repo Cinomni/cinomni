@@ -1,3 +1,5 @@
+using Cinomni.Import.Application;
+using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Messaging;
 using Cinomni.Import.Persistence;
@@ -210,7 +212,54 @@ public sealed class LibraryVolumeTests : IAsyncLifetime
         Assert.Empty(_lab.SetAside());
     }
 
+    /// <summary>
+    /// The usual way to move to a new disk: everything a wildcard matches, which is not the mark, and then the
+    /// disk is mounted over the old folder.
+    /// </summary>
+    [Fact]
+    public async Task A_mark_left_under_the_mount_point_does_not_speak_for_the_library_that_moved_out()
+    {
+        await _lab.FinishDownloadAsync(_copper, $"{Copper}.mkv");
+        var disk = Directory.CreateDirectory(_lab.PathOf("a new disk")).FullName;
+        Directory.Move(Path.Combine(Library, Copper), Path.Combine(disk, Copper));
+        Directory.Move(Library, _lab.PathOf("mount point"));
+        Directory.Move(disk, Library);
+        await _lab.RestartAsync();
+        Assert.Null(await ProblemAsync());
+        Assert.True(File.Exists(Path.Combine(Library, Mark)));
+
+        Directory.Move(Library, disk);
+        Directory.Move(_lab.PathOf("mount point"), Library);
+        await _lab.RestartAsync();
+        await _lab.FinishDownloadAsync(_paper, $"{Paper}.mkv");
+        await RedriveAsync(times: 2);
+
+        Assert.Equal(ImportReasons.LibraryNotRecognised, await ProblemAsync());
+        Assert.Equal([Mark], Directory.EnumerateFileSystemEntries(Library).Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public async Task An_installation_that_never_imported_anything_makes_its_library_folder_again()
+    {
+        Directory.Move(Library, _lab.PathOf("old data"));
+
+        Assert.True(await _lab.WithAsync<ManagedLibrary, bool>(library => library.IsClearAsync()));
+    }
+
+    [Fact]
+    public async Task One_that_has_does_not()
+    {
+        await _lab.FinishDownloadAsync(_copper, $"{Copper}.mkv");
+        await _lab.RemoveWorkAsync(_copper, deleteFiles: true);
+        Directory.Move(Library, Unmounted);
+
+        Assert.False(await _lab.WithAsync<ManagedLibrary, bool>(library => library.IsClearAsync()));
+    }
+
     // -- helpers ----------------------------------------------------------------------------------
+
+    private Task<string?> ProblemAsync() =>
+        _lab.WithAsync<IManagedLibrary, string?>(async library => (await library.FindProblemAsync())?.Code);
 
     private void Unmount()
     {

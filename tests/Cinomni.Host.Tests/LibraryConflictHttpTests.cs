@@ -156,6 +156,19 @@ public sealed class LibraryConflictHttpTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_backup_command_refuses_an_adopted_folder_without_a_server_that_compared_it()
+    {
+        await RestartAsync("library", new() { ["Backup:Root"] = Films });
+        var mode = OperatingSystem.IsWindows() ? default : File.GetUnixFileMode(Films);
+
+        // What the program does for the command: it builds the services and runs nothing before it.
+        Assert.Equal(1, await BackupCommandLine.TryParse(["backup", "create"])!.RunAsync(_host.Services));
+
+        Assert.Equal(mode, OperatingSystem.IsWindows() ? default : File.GetUnixFileMode(Films));
+        AssertFilmsUntouched();
+    }
+
+    [Fact]
     public async Task A_library_whose_disk_is_away_starts_untouched_and_is_used_again_once_a_person_confirms_it()
     {
         // Used before, and emptied since: no title is left to look for.
