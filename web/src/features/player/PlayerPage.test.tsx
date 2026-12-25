@@ -19,17 +19,19 @@ vi.mock('@/lib/realtime', () => ({ openRealtimeStream: vi.fn(() => () => undefin
  */
 const hls = vi.hoisted(() => ({
   errorHandler: null as ((event: string, data: { fatal: boolean; type: string }) => void) | null,
+  fragLoaded: null as (() => void) | null,
   recoverMediaError: vi.fn(),
   startLoad: vi.fn(),
 }))
 
 vi.mock('hls.js', () => {
   class FakeHls {
-    static Events = { ERROR: 'hlsError' }
+    static Events = { ERROR: 'hlsError', FRAG_LOADED: 'fragLoaded' }
     static ErrorTypes = { NETWORK_ERROR: 'networkError', MEDIA_ERROR: 'mediaError' }
     static isSupported = () => true
-    on(_event: string, handler: (event: string, data: { fatal: boolean; type: string }) => void) {
-      hls.errorHandler = handler
+    on(event: string, handler: (event: string, data: { fatal: boolean; type: string }) => void) {
+      if (event === 'hlsError') hls.errorHandler = handler
+      else hls.fragLoaded = handler as unknown as () => void
     }
     loadSource() {}
     attachMedia() {}
@@ -584,9 +586,29 @@ describe('PlayerPage', () => {
     expect(hls.recoverMediaError).toHaveBeenCalledTimes(1)
     expect(screen.getByLabelText('Video player')).toBeInTheDocument()
 
+    // The same segment arrives again, and the browser refuses it again: that is not a recovery.
+    act(() => hls.fragLoaded?.())
     act(() => hls.errorHandler?.('hlsError', { fatal: true, type: 'mediaError' }))
 
     expect(await screen.findByText('Playback stopped')).toBeInTheDocument()
     expect(hls.recoverMediaError).toHaveBeenCalledTimes(1)
+  })
+
+  it('recovers from another decode error once the picture has moved on', async () => {
+    vi.mocked(playbackApi.start).mockResolvedValue(
+      aTicket({ method: 'Transcode', streamUrl: '/api/playback/sessions/session-1/hls/manifest.m3u8' }),
+    )
+    hls.errorHandler = null
+    hls.recoverMediaError.mockClear()
+    renderWithProviders(<PlayerPage />)
+    await waitFor(() => expect(hls.errorHandler).not.toBeNull())
+    const video = screen.getByLabelText('Video player').querySelector('video') ?? document.querySelector('video')!
+
+    act(() => hls.errorHandler?.('hlsError', { fatal: true, type: 'mediaError' }))
+    video.currentTime = 60
+    act(() => hls.errorHandler?.('hlsError', { fatal: true, type: 'mediaError' }))
+
+    expect(hls.recoverMediaError).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText('Playback stopped')).not.toBeInTheDocument()
   })
 })

@@ -27,6 +27,9 @@ export const PROGRESS_INTERVAL_MS = 10_000
 const SEEK_REPORT_DEBOUNCE_MS = 800
 /** Reloads hls.js gets for a stream that stopped answering — the first at once — before the whole session is reopened. */
 const HLS_NETWORK_RETRY_DELAYS_MS: readonly number[] = [0, 1_000, 2_000]
+
+/** How far from a decode error the viewer has to get, by playing or by a jump, before another one is worth recovering from. */
+const MEDIA_RECOVERY_SECONDS = 5
 /** From this far from the end, a series offers its next episode as a button. There is no credit detection. */
 const NEXT_BUTTON_SECONDS = 90
 const HIDE_CONTROLS_MS = 3_000
@@ -268,17 +271,18 @@ export function VideoStage({
         // manifest that 404s or a segment that stops arriving left a black player and no way out. A
         // decode error and a network error each get one recovery attempt, which is what hls.js offers
         // for them; a second, or anything else fatal, ends on the "Playback stopped" screen.
-        let recoveredMedia = false
+        let recoveredAt: number | null = null
         let reloads = 0
-        // A segment that arrives shows the stream is healthy again: the next drop starts its tries afresh.
+        // A segment that arrives shows the network is healthy again: the next drop starts its tries afresh.
+        // It says nothing about whether the browser can play it, which only getting away from that place does.
         hls.on(Hls.Events.FRAG_LOADED, () => {
-          recoveredMedia = false
           reloads = 0
         })
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal) return
-          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
-            recoveredMedia = true
+          const playedOn = recoveredAt === null || Math.abs(element.currentTime - recoveredAt) > MEDIA_RECOVERY_SECONDS
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && playedOn) {
+            recoveredAt = element.currentTime
             hls?.recoverMediaError()
             return
           }
