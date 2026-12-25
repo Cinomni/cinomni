@@ -57,6 +57,9 @@ public sealed class BackupService(
     /// </summary>
     public const string StorageLowCode = "backup.storage_low";
 
+    /// <summary>The backup root is where the household keeps its own files.</summary>
+    public const string InLibraryFolderCode = "backup.folder_in_library";
+
     /// <summary>Reported when the dump, its hash or its manifest could not be written to the backup root.</summary>
     public const string WriteFailedCode = "backup.write_failed";
 
@@ -233,6 +236,14 @@ public sealed class BackupService(
         bool acceptFolder,
         CancellationToken cancellationToken)
     {
+        if (storageGuard.Check(StorageArea.Backups).Reason == StorageReasons.InLibraryFolder)
+        {
+            return Result<BackupManifest>.Failure(new Error(
+                InLibraryFolderCode,
+                "The backup folder is, holds or lies inside a library folder, where Cinomni never writes. Give it a folder "
+                + "of its own in the server's configuration and restart, or remove the library folder."));
+        }
+
         // Before the root is made: a drive that is not mounted must not get a folder on the disk below it.
         var evidence = await journal.ReadEvidenceAsync(cancellationToken);
         if (!acceptFolder && store.VerifyRecognized(evidence) is { IsFailure: true } unknownFolder)

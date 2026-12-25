@@ -19,6 +19,7 @@ using Cinomni.Torrent.Grpc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace Cinomni.Downloads;
 
@@ -299,6 +300,34 @@ public static class DownloadsModule
         await using var scope = services.CreateAsyncScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<DownloadsDbContext>();
         await dbContext.Database.MigrateAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the folder of the downloads should have something in it: a download is in progress, or seeding.
+    /// For the start, which makes that folder when it is not there, and must not when its disk is only away:
+    /// everything would be downloaded again onto the disk below it. Asked before anything is migrated.
+    /// </summary>
+    public static async Task<bool> HasDownloadsUnderWayAsync(this IServiceProvider services, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            budget.CancelAfter(RecoveryBudget);
+            await using var scope = services.CreateAsyncScope();
+            return scope.ServiceProvider.GetService<DownloadsDbContext>() is { } dbContext
+                && await dbContext.Tasks.AsNoTracking().AnyAsync(
+                    task => DownloadHolds.InFlightStates.Contains(task.State) || task.State == DownloadState.Seeding, budget.Token);
+        }
+        catch (PostgresException exception) when (exception.SqlState is PostgresErrorCodes.UndefinedTable
+            or PostgresErrorCodes.UndefinedColumn or PostgresErrorCodes.InvalidSchemaName or PostgresErrorCodes.InvalidCatalogName)
+        {
+            return false;
+        }
+        catch (Exception exception) when (exception is NpgsqlException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            // Nobody can say. A folder that is there is used either way.
+            return true;
+        }
     }
 
     /// <summary>

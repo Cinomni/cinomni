@@ -6,6 +6,7 @@ using Cinomni.Downloads.Contracts;
 using Cinomni.Host.Storage;
 using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Contracts;
+using Cinomni.Kernel.Storage;
 using Cinomni.Metadata.Contracts;
 using Cinomni.Operations.Backup;
 using Cinomni.Operations.Diagnostics;
@@ -32,6 +33,7 @@ internal sealed class AttentionReader(
     StorageSimulation simulation,
     StorageUsageService usage,
     ManagedLibraryStatus library,
+    ReservedFolderStatus reservedFolders,
     IContentRatingRegion classification,
     TimeProvider clock)
 {
@@ -251,6 +253,19 @@ internal sealed class AttentionReader(
                 null,
                 new AttentionAction("link", "Open Library folders", "/console/library")));
         }
+
+        items.AddRange(reservedFolders.Conflicts.Select(conflict => new AttentionItem(
+            $"reserved-folder:{conflict.Folder.Purpose}:{Ticks(conflict.Since)}",
+            AttentionKinds.LibraryConflict,
+            "Error",
+            $"The folder for {conflict.Folder.Purpose} cannot be used",
+            $"It is, holds or lies inside the library folder \"{conflict.AdoptedName}\", where Cinomni never writes. "
+                + $"Give it a folder of its own in the server's configuration and restart, or remove \"{conflict.AdoptedName}\" from the library folders.",
+            StorageReasons.InLibraryFolder,
+            conflict.Since,
+            "Nothing new is written to it until this is corrected.",
+            null,
+            new AttentionAction("link", "Open Library folders", "/console/library"))));
     }
 
     private async Task AddBackupAsync(List<AttentionItem> items, CancellationToken cancellationToken)

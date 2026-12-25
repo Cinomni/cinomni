@@ -45,9 +45,9 @@ public sealed class PreparedCopies(
 
         // A volume below its floor takes no new copy: a copy is hours of writing that would only be abandoned
         // half done. The stream that asked is unaffected, and the sweep asks again once space is back.
-        if (!guard.Check(StorageArea.Prepared).Allowed)
+        if (guard.Check(StorageArea.Prepared) is { Allowed: false } refusal)
         {
-            logger.LogInformation("No prepared copy is queued for version {VersionId}: the volume for copies is below its floor.", versionId);
+            logger.LogInformation("No prepared copy is queued for version {VersionId}: {Reason}.", versionId, refusal.Reason);
             return false;
         }
 

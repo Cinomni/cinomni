@@ -90,6 +90,9 @@ public static partial class BackupAdvice
         BackupStore.FolderNotRecognizedCode =>
             "Mount the backup drive or put the folder back; the next attempt then follows by itself. If the folder is "
             + "new or was emptied on purpose, press Use this folder.",
+        BackupService.InLibraryFolderCode =>
+            "Give the backups a folder of their own in the server's configuration and restart, or remove the library folder. "
+            + "Then press Back up now.",
         BackupService.WriteFailedCode =>
             "Check the free space and ownership of the backup folder, then press Back up now.",
         BackupService.StorageLowCode =>

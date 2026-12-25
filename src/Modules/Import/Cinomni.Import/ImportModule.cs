@@ -171,6 +171,8 @@ public static class ImportModule
         services.AddSingleton<LibraryWorkSignal>();
 
         services.AddSingleton<ManagedLibraryStatus>();
+        services.AddSingleton<ReservedFolderStatus>();
+        services.AddScoped<ReservedFolderCheck>();
         services.AddScoped<ManagedLibrary>();
         services.AddScoped<IManagedLibrary>(provider => provider.GetRequiredService<ManagedLibrary>());
         services.AddScoped<IAdoptedFiles, AdoptedFiles>();
@@ -256,12 +258,22 @@ public static class ImportModule
 
     /// <summary>
     /// Whether the start may touch the configured library: true unless it shares its folder with an adopted
-    /// one, or nobody could say in time. Asked before the first check that writes a file there, and so before
-    /// anything is migrated.
+    /// one, is not the library that is on record, or nobody could say in time. Asked before the first check that
+    /// writes a file there, and so before anything is migrated. It also finds out which of the other folders
+    /// Cinomni writes in are in an adopted one.
     /// </summary>
     public static Task<bool> IsLibraryClearAsync(this IServiceProvider services) => AskAboutLibraryAsync(
         services,
-        async scope => scope.GetService<ManagedLibrary>() is not { } library || await library.IsClearAsync());
+        async scope =>
+        {
+            if (scope.GetService<ManagedLibrary>() is not { } library)
+            {
+                return true;
+            }
+
+            await scope.GetRequiredService<ReservedFolderCheck>().RefreshAsync();
+            return await library.IsClearAsync();
+        });
 
     /// <summary>
     /// Makes the configured library the one on record, before recovery and the workers look for it. One that
@@ -270,7 +282,11 @@ public static class ImportModule
     /// </summary>
     public static Task RecordLibraryAsync(this IServiceProvider services) => AskAboutLibraryAsync(
         services,
-        scope => scope.GetRequiredService<LibraryRootService>().EnsureManagedAsync());
+        async scope =>
+        {
+            await scope.GetRequiredService<ReservedFolderCheck>().RefreshAsync();
+            return await scope.GetRequiredService<LibraryRootService>().EnsureManagedAsync();
+        });
 
     /// <summary>
     /// Bounded, because comparing folders follows links on disks that can have gone away, and one of those

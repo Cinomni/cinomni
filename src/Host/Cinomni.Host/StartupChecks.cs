@@ -1,8 +1,10 @@
+using Cinomni.Downloads;
 using Cinomni.Downloads.Contracts;
 using Cinomni.Downloads.Engine;
 using Cinomni.Kernel.Acquisition;
 using Cinomni.Import;
 using Cinomni.Import.Application;
+using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Files;
 using Cinomni.Import.Probe;
 using Cinomni.Playback.Application;
@@ -80,7 +82,12 @@ internal static class StartupChecks
 
         try
         {
-            VerifyRuntimeContract(app.Services, app.Configuration, logger, await app.Services.IsLibraryClearAsync());
+            VerifyRuntimeContract(
+                app.Services,
+                app.Configuration,
+                logger,
+                await app.Services.IsLibraryClearAsync(),
+                await app.Services.HasDownloadsUnderWayAsync());
             return null;
         }
         catch (StartupContractException violation)
@@ -107,15 +114,21 @@ internal static class StartupChecks
     /// entry point so it can be driven directly by a test.
     /// </summary>
     /// <param name="isLibraryClear">
-    /// False when the configured library shares its folder with an adopted one. Proving that it can be written
-    /// to would write to that folder, so it is not proved: nothing is going to write there, and the console
-    /// this start leads to is where it is put right.
+    /// False when the configured library shares its folder with an adopted one, or is not the one on record,
+    /// which is how it looks while its disk is not mounted. Proving that it can be written to would write to
+    /// that folder, so it is not proved: nothing is going to write there, and the console this start leads to
+    /// is where it is put right.
+    /// </param>
+    /// <param name="hasDownloads">
+    /// Whether downloads are in progress or seeding. Their folder is then not made when it is not there: they
+    /// wait for it instead.
     /// </param>
     public static void VerifyRuntimeContract(
         IServiceProvider services,
         IConfiguration configuration,
         ILogger logger,
-        bool isLibraryClear = true)
+        bool isLibraryClear = true,
+        bool hasDownloads = false)
     {
         // Fatal: the two halves of the import contract. A hardlink from staging into the library is the
         // whole acquisition path, and neither side has a degraded mode.
@@ -129,7 +142,18 @@ internal static class StartupChecks
         // An installation that deliberately has no download engine has no staging half to the contract:
         // nothing is downloaded, so nothing is linked, and a folder nothing writes to cannot fail the start.
         var playbackOnly = services.GetService<IAcquisitionAvailability>() is { IsAvailable: false };
-        if (!playbackOnly)
+        var isStagingUsable = !playbackOnly && MayWriteTo(services, stagingPath);
+        if (isStagingUsable && hasDownloads && !Directory.Exists(stagingPath))
+        {
+            isStagingUsable = false;
+            logger.LogError(
+                "The folder of the downloads '{StagingPath}' (configuration '{ConfigurationKey}') is not there, and downloads are "
+                + "in progress in it. Its disk may not be mounted. They wait until the folder is back; make it by hand if it is gone for good.",
+                stagingPath,
+                "Downloads:Sidecar:StagingPath");
+        }
+
+        if (isStagingUsable)
         {
             VerifyWritableRoot("Downloads:Sidecar:StagingPath", stagingPath);
         }
@@ -137,7 +161,7 @@ internal static class StartupChecks
         // A warning: both roots are writable, so imports run — they just stop sharing bytes with the
         // download and start costing a second full copy of everything. An operator who genuinely wants
         // copies must not be locked out of their installation over it.
-        if (!playbackOnly && isLibraryClear)
+        if (isStagingUsable && isLibraryClear)
         {
             WarnWhenHardlinkNotPossible(
                 logger,
@@ -149,14 +173,16 @@ internal static class StartupChecks
 
         // A warning: transcode output is scratch. Losing it costs just-in-time transcoding, which already
         // fails one session explainably, while direct play, the library and the whole interface keep working.
-        WarnWhenRootNotWritable(
+        WarnWhenRootNotUsable(
+            services,
             logger,
             "Playback:TranscodeRoot",
             services.GetRequiredService<PlaybackOptions>().TranscodeRoot);
 
         // A warning too: without it no copy can be prepared, and a file this server cannot convert as fast
         // as it plays keeps failing the way it did before copies existed — explained, and nothing else lost.
-        WarnWhenRootNotWritable(
+        WarnWhenRootNotUsable(
+            services,
             logger,
             "Playback:PreparedRoot",
             services.GetRequiredService<PlaybackOptions>().PreparedRoot);
@@ -274,10 +300,25 @@ internal static class StartupChecks
     }
 
     /// <summary>
+    /// False for a folder that is, holds or lies inside an adopted one. That was said when the folders were
+    /// compared; what would be written there waits, and trying whether it can be written to would write as well.
+    /// </summary>
+    private static bool MayWriteTo(IServiceProvider services, string path) =>
+        services.GetService<ReservedFolderStatus>()?.Find(path) is null;
+
+    private static void WarnWhenRootNotUsable(IServiceProvider services, ILogger logger, string settingKey, string path)
+    {
+        if (MayWriteTo(services, path))
+        {
+            WarnWhenRootNotWritable(logger, settingKey, path);
+        }
+    }
+
+    /// <summary>
     /// Creates the storage root and proves this process may write into it, by putting an empty probe file
     /// there and removing it again. Existence alone is not enough: the usual container failure is a
-    /// directory that exists but belongs to another user. Because the root is created when it is absent,
-    /// this proves writability only — it cannot distinguish a mounted volume from an empty mount point.
+    /// directory that exists but belongs to another user. This proves writability only: an empty mount point
+    /// passes, so whoever asks finds out first whether the root is one that something is missing from.
     /// </summary>
     /// <exception cref="StartupContractException">The root is unset, or cannot be created or written.</exception>
     public static void VerifyWritableRoot(string settingKey, string path)

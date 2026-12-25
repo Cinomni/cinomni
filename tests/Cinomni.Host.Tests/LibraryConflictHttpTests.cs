@@ -1,9 +1,12 @@
 using System.Net;
 using System.Text.Json;
 using Cinomni.Identity.Contracts;
+using Cinomni.Import.Application;
 using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Persistence;
+using Cinomni.Kernel.Storage;
+using Cinomni.Operations.Backup;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -113,6 +116,76 @@ public sealed class LibraryConflictHttpTests : IAsyncLifetime
         AssertFilmsUntouched();
     }
 
+    [Theory]
+    [InlineData("Downloads:Sidecar:StagingPath", "downloads", StorageArea.Staging)]
+    [InlineData("Playback:TranscodeRoot", "converted video", StorageArea.Transcodes)]
+    [InlineData("Playback:PreparedRoot", "prepared copies", StorageArea.Prepared)]
+    [InlineData("Backup:Root", "backups", StorageArea.Backups)]
+    public async Task A_folder_Cinomni_writes_in_is_refused_inside_an_adopted_one(string setting, string purpose, StorageArea area)
+    {
+        await RestartAsync("library", new() { [setting] = Path.Combine(Films, "new") });
+
+        Assert.Null(await StartupChecks.VerifyRuntimeContractAsync(_host.App));
+        await HostStartup.MigrateModulesAndRecoverAsync(_host.Services);
+
+        var verdict = _host.Services.GetRequiredService<IStorageGuard>().Check(area);
+        Assert.Equal((false, StorageReasons.InLibraryFolder), (verdict.Allowed, verdict.Reason));
+        var item = Assert.Single(
+            (await GetAsync("/api/operations/attention")).GetProperty("items").EnumerateArray(),
+            entry => entry.GetProperty("code").GetString() == StorageReasons.InLibraryFolder);
+        Assert.Contains(purpose, item.GetProperty("title").GetString(), StringComparison.Ordinal);
+        Assert.Contains("\"Films\"", item.GetProperty("cause").GetString(), StringComparison.Ordinal);
+        AssertFilmsUntouched();
+
+        await RestartAsync("library");
+        await HostStartup.MigrateModulesAndRecoverAsync(_host.Services);
+        Assert.NotEqual(StorageReasons.InLibraryFolder, _host.Services.GetRequiredService<IStorageGuard>().Check(area).Reason);
+    }
+
+    [Fact]
+    public async Task No_backup_is_written_into_an_adopted_folder()
+    {
+        await RestartAsync("library", new() { ["Backup:Root"] = Films });
+        await HostStartup.MigrateModulesAndRecoverAsync(_host.Services);
+
+        await using var scope = _host.Services.CreateAsyncScope();
+        var backup = await scope.ServiceProvider.GetRequiredService<BackupService>().CreateAsync("test");
+
+        Assert.Equal(BackupService.InLibraryFolderCode, backup.Error.Code);
+        AssertFilmsUntouched();
+    }
+
+    [Fact]
+    public async Task A_library_whose_disk_is_away_starts_untouched_and_is_used_again_once_a_person_confirms_it()
+    {
+        // Used before, and emptied since: no title is left to look for.
+        var library = Directory.CreateDirectory(Path.Combine(_root, "library")).FullName;
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            Assert.Null(await scope.ServiceProvider.GetRequiredService<IManagedLibrary>().FindProblemAsync());
+        }
+
+        Directory.Move(library, Path.Combine(_root, "unmounted"));
+        Directory.CreateDirectory(library);
+        await RestartAsync("library");
+        Assert.Null(await StartupChecks.VerifyRuntimeContractAsync(_host.App));
+        await HostStartup.MigrateModulesAndRecoverAsync(_host.Services);
+
+        Assert.Empty(Directory.EnumerateFileSystemEntries(library));
+        var problem = (await GetAsync("/api/imports/library/roots")).EnumerateArray()
+            .Single(folder => folder.GetProperty("kind").GetString() == "Managed").GetProperty("problem");
+        Assert.Equal(
+            ("import.library_not_recognised", true),
+            (problem.GetProperty("error").GetString(), problem.GetProperty("canConfirm").GetBoolean()));
+        Assert.Equal(("todo", "import.library_not_recognised"), await StorageStepAsync());
+
+        using var response = await _host.SendAsync(HttpMethod.Post, "/api/imports/library/confirm", _admin);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(".cinomni-library", Path.GetFileName(Assert.Single(Directory.EnumerateFileSystemEntries(library))));
+        Assert.Contains("library.confirmed", (await GetAsync("/api/operations/audit")).GetRawText(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Once_corrected_and_restarted_nothing_is_left_of_it()
     {
@@ -138,12 +211,12 @@ public sealed class LibraryConflictHttpTests : IAsyncLifetime
     // -- helpers ----------------------------------------------------------------------------------
 
     /// <summary>Starts again over the same database and disk with <c>Import:LibraryRoot</c> naming another folder.</summary>
-    private async Task RestartAsync(string library)
+    private async Task RestartAsync(string library, Dictionary<string, string?>? others = null)
     {
         await _host.StopAsync();
         _host = await InstallationTestHost.StartAsync(
             Database,
-            configuration: new Dictionary<string, string?> { ["Import:LibraryRoot"] = Path.Combine(_root, library) },
+            configuration: new Dictionary<string, string?>(others ?? []) { ["Import:LibraryRoot"] = Path.Combine(_root, library) },
             root: _root,
             keepDatabase: true);
     }

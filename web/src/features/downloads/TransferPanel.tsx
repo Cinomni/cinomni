@@ -147,7 +147,7 @@ export function TransferPanel({ task, tunnel, variant = 'nested' }: TransferPane
         <Alert tone="warning" className="mt-3">
           <p>
             {task.holdCode === 'downloads.storage_unavailable'
-              ? 'This transfer is paused because the download folder is not there: a disk or mount is missing.'
+              ? 'This transfer is paused because the download folder cannot be used: its disk may be missing. The console says why.'
               : 'This transfer is paused because the download disk is below its free-space floor.'}{' '}
             It carries on by itself once there is room again{task.heldSince ? `; it has waited since ${formatDateTime(task.heldSince)}` : ''}.
             Nothing is given up while the cause is the disk.

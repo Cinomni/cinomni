@@ -40,8 +40,11 @@ public sealed class StorageHoldException : InvalidOperationException
         Guid.Empty,
         reason);
 
-    /// <summary>The published code of a storage hold: a mount that is gone is not a disk that is full.</summary>
-    public static string CodeOf(string? reason) => reason == StorageReasons.Missing
+    /// <summary>
+    /// The published code of a storage hold: a mount that is gone, or a folder that may not be written to, is
+    /// not a disk that is full.
+    /// </summary>
+    public static string CodeOf(string? reason) => reason is StorageReasons.Missing or StorageReasons.InLibraryFolder
         ? DownloadFailureCodes.StorageUnavailable
         : DownloadFailureCodes.StorageLow;
 }

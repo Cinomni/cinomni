@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Cinomni.Host.Health;
+using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Kernel.Storage;
 using Cinomni.Operations.Settings;
 
@@ -42,7 +43,8 @@ internal sealed class StorageGuard(
     StorageSpaceSampler sampler,
     ILiveOptions<StorageOptions> options,
     StorageSimulation simulation,
-    TimeProvider clock) : IStorageGuard
+    TimeProvider clock,
+    ReservedFolderStatus? reserved = null) : IStorageGuard
 {
     /// <summary>How old a reading may be before a call asks for a new one.</summary>
     public static readonly TimeSpan RefreshAfter = TimeSpan.FromSeconds(5);
@@ -76,6 +78,11 @@ internal sealed class StorageGuard(
         lock (memory)
         {
             var stale = now - snapshot.TakenAt > StorageSpaceSampler.StaleAfter;
+
+            if (reserved?.Find(root.Path) is not null)
+            {
+                return Answer(false, StorageReasons.InLibraryFolder, null);
+            }
 
             if (simulated is null && snapshot.State == StorageSpaceState.Missing && !stale)
             {

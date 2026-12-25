@@ -428,8 +428,8 @@ public sealed partial class PlaybackService(
         await closer.CloseAsync(sessionId.Value, reason, cancellationToken);
     }
 
-    private static string StorageLowMessage(StorageVerdict verdict) => verdict.Reason == StorageReasons.Missing
-        ? "The disk where converted streams are written is not available right now, so this video cannot be converted. "
+    private static string StorageLowMessage(StorageVerdict verdict) => verdict.Reason is StorageReasons.Missing or StorageReasons.InLibraryFolder
+        ? "The folder where converted streams are written cannot be used right now, so this video cannot be converted. "
             + "Videos that play without conversion still work. Ask the administrator to check the server's storage."
         : "The server is low on disk space, so this video cannot be converted right now. "
             + "Videos that play without conversion still work, and streams already running are not affected. "

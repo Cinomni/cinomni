@@ -82,6 +82,7 @@ public sealed class LibraryScanWorker(
     private async Task CheckLibraryAsync(CancellationToken stoppingToken)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ReservedFolderCheck>().RefreshAsync(stoppingToken);
         await scope.ServiceProvider.GetRequiredService<IManagedLibrary>().FindProblemAsync(stoppingToken);
     }
 

@@ -38,6 +38,9 @@ public static class StorageReasons
     /// <summary>The directory is not there: a mount is missing. That is not the same thing as full.</summary>
     public const string Missing = "storage.missing";
 
+    /// <summary>The directory is, holds or lies inside a folder of the household that is only ever read.</summary>
+    public const string InLibraryFolder = "storage.in_library_folder";
+
     /// <summary>The volume could not be interrogated, or its last reading is too old to trust. Nothing is known to be wrong.</summary>
     public const string Unreadable = "storage.unreadable";
 }
