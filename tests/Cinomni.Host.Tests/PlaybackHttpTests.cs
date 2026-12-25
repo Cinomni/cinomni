@@ -40,6 +40,24 @@ public sealed class PlaybackHttpTests
     private const string Database = "cinomni_test_host_playback";
 
     [Fact]
+    public async Task A_request_that_does_not_say_what_the_player_plays_is_a_400()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "cinomni-playback-http", Guid.NewGuid().ToString("N"));
+        await using var app = await StartAsync($"{Database}_capability", root);
+        var client = await RequestsHttpTests.SignedInClientAsync(app);
+        var assetId = await RegisterAssetAsync(app);
+
+        foreach (var body in new object[] { new { assetId }, new { assetId, capability = new { containers = new[] { "mp4" } } } })
+        {
+            var refused = await client.PostAsJsonAsync("/api/playback/sessions", body);
+
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            using var answer = JsonDocument.Parse(await refused.Content.ReadAsStringAsync());
+            Assert.Equal("playback.invalid_capability", answer.RootElement.GetProperty("error").GetString());
+        }
+    }
+
+    [Fact]
     public async Task A_transcode_past_the_limit_is_a_429_that_says_why()
     {
         var root = Path.Combine(Path.GetTempPath(), "cinomni-playback-http", Guid.NewGuid().ToString("N"));
