@@ -1,4 +1,4 @@
-﻿# Cinomni as one image: the ASP.NET Core Host, the built web client in wwwroot, and the FFmpeg tools the
+# Cinomni as one image: the ASP.NET Core Host, the built web client in wwwroot, and the FFmpeg tools the
 # Import and Playback modules launch as child processes. One platform — linux/amd64 — per MVP scope;
 # build it with `docker build --platform linux/amd64 --target runtime -t cinomni .` from the repository
 # root. `--target runtime` is not optional: the last stage in this file is `runtime-hwaccel` (opt-in,
@@ -11,7 +11,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1 — the web client. `tsc -b && vite build` emits web/dist.
 # ---------------------------------------------------------------------------
-FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS web
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS web
 
 WORKDIR /src/web
 
@@ -29,7 +29,7 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 # Stage 2 — the backend. Publishes the composition root and everything it references.
 # ---------------------------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60 AS build
 
 WORKDIR /src
 
@@ -68,7 +68,7 @@ RUN dotnet publish src/Host/Cinomni.Host/Cinomni.Host.csproj \
 # fetched here, in a stage of its own so gnupg never reaches the runtime image, and refused unless it is
 # exactly one primary key with the repository's published fingerprint. Only the binary keyring is copied
 # on, and apt trusts it for that one repository and nothing else (signed-by).
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-resolute@sha256:f198eefd7be1ca040f297ebad00bd4b61537fb3e827971b0ae83e5be87bf99a6 AS pgdg-key
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-resolute@sha256:71f8a18b46c3ef17d1b9b5eb1dcaa99a81c67e3f3c9a450e617d7e2781127a27 AS pgdg-key
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates curl gnupg \
@@ -85,7 +85,7 @@ RUN apt-get update \
 # Ubuntu 26.04 ("resolute"). It moved from 24.04 for one reason: the libplacebo 24.04 carries (6.338) drew
 # Dolby Vision with blocks and stripes that changed from run to run, and 26.04's (7.360, with FFmpeg 8.0)
 # draws it right. DEPLOYMENT.md section 9, "HDR and Dolby Vision", has the measurements.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-resolute@sha256:f198eefd7be1ca040f297ebad00bd4b61537fb3e827971b0ae83e5be87bf99a6 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-resolute@sha256:71f8a18b46c3ef17d1b9b5eb1dcaa99a81c67e3f3c9a450e617d7e2781127a27 AS runtime
 
 # ffmpeg carries both ffmpeg and ffprobe — the two binaries Playback and Import launch by argv, and the
 # reason the application cannot run on a bare runtime image. curl exists only so the HEALTHCHECK below
