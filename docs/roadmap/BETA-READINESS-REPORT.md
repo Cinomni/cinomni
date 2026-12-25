@@ -1,6 +1,6 @@
 # Readiness decision
 
-**READY FOR INTERNAL TESTING** — The highest stage the evidence supports for `0.1.0-alpha.6`, on 2026-12-25. No S0 or S1 is open. The checks that can be made from this repository pass, with two exceptions that are described below: one comparison when going back to `0.1.0-alpha.5`, and one playback journey in Firefox and WebKit. A closed beta needs two official conditions that only a person with a real installation can meet: O01 and O04.
+**READY FOR INTERNAL TESTING** — The highest stage the evidence supports for `0.1.0-alpha.6`, on 2026-12-25. No S0 or S1 is open. The checks that can be made from this repository pass, with one exception that is described below: a comparison when going back to `0.1.0-alpha.5`. A closed beta needs two official conditions that only a person with a real installation can meet: O01 and O04.
 
 [Acceptance register](BETA-CHECKLIST.md) · [Evidence](BETA-STATUS.md) · [Issues](KNOWN-ISSUES.md) · [Tests](TEST-MATRIX.md)
 
@@ -12,11 +12,11 @@ This page answers three separate questions. Whether **0.1.0-alpha.6** can be pub
 |---|---|
 | Version | `0.1.0-alpha.6`. Prepared, not published |
 | Previous version | `0.1.0-alpha.5`, upgraded from its published images and a populated installation |
-| Tested revision | `48dfe1e`. What follows it changes only documents and one comment in a test |
+| Tested revision | `d45e441`. What follows it changes only documents |
 | Components | Application, `-hwaccel` variant, torrent sidecar (libtorrent 2.0.8), indexer egress guard and FlareSolverr, all built from the same tree |
 | Environment | Linux amd64, PostgreSQL 16, Docker 29, FFmpeg 8.0.1 in the image and 6.1.1 outside it. Chromium, and the Playwright builds of Firefox and WebKit, with phones emulated. No physical phone, television, Safari or GPU |
 | Review | Automated checks completed. Human review pending |
-| Remote CI | Has not run on this revision. Its last green run, seven checks, was on `8c47dff`, an earlier revision of the same pull request. The same steps passed locally on the tested revision (EV-035 to EV-037, EV-039), which does not replace it |
+| Remote CI | Has not run on this revision. Its last green run, seven checks, was on `8c47dff`, an earlier revision of the same pull request. The same steps passed locally on the tested revision (EV-043, EV-046, EV-047), which does not replace it |
 
 ## Decision rules
 
@@ -35,16 +35,17 @@ A green recommendation authorizes no release action. Keep official feature freez
 |---|---|
 | What changed for a household? | It can adopt the films and series it already has, where they are, and play them without setting up anything else. A guided first start; backups, storage and health in the console, with a diagnosis free of secrets; an optional check for new releases. Every wait and failure says why, what comes next and what can be done. Next episode, watched state, history and preferences for each viewer. Accounts recovered from Users. Left out: repair and unpacking of Usenet releases, personal lists, cast, related titles |
 | Are the official beta conditions met? | Two of four. O02 and O03 are verified, O03 with a generated 4K HDR10 source. O01 and O04 are external |
-| Does an upgrade keep everything? | Yes, in the rehearsal (EV-033): 20 of 20 comparisons after upgrading a populated `0.1.0-alpha.5` and after a second start, with the transfer moving and the finished downloads seeding. A backup of the new version restores 20 of 20. Going back to `0.1.0-alpha.5` with the backup from before keeps everything except its two finished downloads, 19 of 20: that version closes them whenever its sidecar is recreated, upgraded or not. An earlier drill reported 16 of 16 and could not have failed for progress or settings (EV-032) |
-| What survived interruption? | Transfers and imports, in 37 of 37 checks (EV-034): the sidecar recreated, the application killed, the database restarted, a finished file deleted, and the application killed as a transfer ended. Nothing was fetched twice |
-| What was usable in the browser? | The whole path from an empty installation to playing, at the size of a computer and of a phone: 50 of 50 in Chromium (EV-036). In Firefox 7 of 8 and in WebKit 35 of 36, and 13 of 13 at the size of a phone (EV-042): in both, a film resumed inside a recording shows its first picture still for 1.05 to 1.22 s, and the limit is one second |
+| Does an upgrade keep everything? | Yes, in the rehearsal (EV-044): 20 of 20 comparisons after upgrading a populated `0.1.0-alpha.5` and after a second start, with the transfer moving and the finished downloads seeding. A backup of the new version restores 20 of 20. Going back to `0.1.0-alpha.5` with the backup from before keeps everything except its two finished downloads, 19 of 20: that version closes them whenever its sidecar is recreated, upgraded or not. An earlier drill reported 16 of 16 and could not have failed for progress or settings (EV-032) |
+| What survived interruption? | Transfers and imports, in 37 of 37 checks (EV-045): the sidecar recreated, the application killed, the database restarted, a finished file deleted, and the application killed as a transfer ended. Nothing was fetched twice |
+| What was usable in the browser? | The whole path from an empty installation to playing, at the size of a computer and of a phone: 50 of 50 in Chromium, the playback journeys in Firefox, 8 of 8, and 49 of 49 in WebKit at both sizes (EV-047) |
+| Can it cost a household a file? | None of the known ways is left (EV-043, EV-048). A file is set aside or deleted only when it is what an import wrote down when it landed it; in doubt it stays and the console lists it. Nothing is written to a library folder that is not recognised, with or without titles, until its disk is back or an administrator confirms the new one. The days in the recycle folder count from the move. What remains is the instant between the last check and the move itself |
 | Where are the operating limits? | With four processor threads and no GPU, two people converting at 1080p, or one with a 4K HDR film. A thousand films, a hundred series and 5,000 episodes answer in milliseconds (EV-040, [performance](../administration/performance.md)). A conversion takes 1.5 to 2.1 s to start, about twice as long as before, because it now waits until there are seconds of video in hand |
 | How long was it observed? | Hours. P01 has not started |
 | What blocks the next stage? | Only O01 and O04 |
 
-Open, all S3. **One can cost a file of the household, BUG-060:** a file of yours that was written over an imported one before this version, or while its import was interrupted, is taken for Cinomni's own. An upgrade then sends it to the recycle folder, and removing the title together with its files deletes it. The others delete nothing of yours: BUG-036 and BUG-048 (a folder set by hand inside one of yours, or mounted twice, receives files), BUG-059 (extra copies are kept), BUG-061 to BUG-063 (an import that ends at the same moment as another, as a stop or with the disk unmounted), BUG-064 (a replaced file may leave the recycle folder early), and BUG-066 (a resumed picture that stands still for about a second in Firefox and WebKit). [Issues](KNOWN-ISSUES.md) has what to do meanwhile for each.
+Open, all S3, and none deletes anything: BUG-059 (some files Cinomni could have deleted stay as extra copies, which the console lists), BUG-074 (a torrent that was not recorded before a stop stays in your own qBittorrent) and BUG-075 (a subtitle that was not recorded before a stop is not checked by itself). They are that way on purpose: what nobody can vouch for stays. BUG-066 is not a defect of the player. [Issues](KNOWN-ISSUES.md) has the rest.
 
-Independent automated review found faults that are fixed (EV-041). It is not an approval: nobody has reviewed this change yet.
+Independent automated review found faults that are fixed (EV-041, EV-048). It is not an approval: nobody has reviewed this change yet.
 
 ## What is needed next
 
