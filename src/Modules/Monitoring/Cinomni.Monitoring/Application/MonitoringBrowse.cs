@@ -76,6 +76,23 @@ public sealed class MonitoringBrowse(IMonitoringQuery query, IContentAccess acce
         }
     }
 
+    /// <summary>The targets with these ids whose work the viewer may see; the others are absent.</summary>
+    public async Task<IReadOnlyList<MonitoredTargetSummary>> GetByIdsAsync(
+        Viewer viewer,
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default)
+    {
+        var targets = await query.GetByIdsAsync(ids, cancellationToken);
+        if (viewer.IsAdministrator || targets.Count == 0)
+        {
+            return targets;
+        }
+
+        var visible = await access.FilterWorksAsync(
+            viewer, targets.Select(t => t.WorkId.Value).Distinct().ToList(), cancellationToken);
+        return [.. targets.Where(t => visible.Contains(t.WorkId.Value))];
+    }
+
     /// <summary>Every monitored target the viewer may see, paginated by creation order.</summary>
     public async Task<IReadOnlyList<MonitoredTargetSummary>> ListAsync(
         Viewer viewer,

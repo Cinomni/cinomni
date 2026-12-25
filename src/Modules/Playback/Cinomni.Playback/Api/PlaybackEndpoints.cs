@@ -23,6 +23,10 @@ public static class PlaybackEndpoints
     /// <summary>"Continue watching" rows returned when the caller does not ask for a number.</summary>
     private const int DefaultInProgress = 20;
 
+    private const int DefaultContinue = 12;
+
+    private const int DefaultHistory = 20;
+
     public static IEndpointRouteBuilder MapPlaybackEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/playback").RequireAuthorization();
@@ -40,7 +44,8 @@ public static class PlaybackEndpoints
             }
 
             var result = await commands.RequestPlaybackAsync(
-                viewer, body.AssetId, body.Capability, body.Preferences, cancellationToken);
+                viewer, body.AssetId, body.Capability, body.Preferences, cancellationToken,
+                body.Continues is { } earlier ? new PlaybackContinuation(new PlaybackSessionId(earlier.SessionId), earlier.Automatic) : null);
             if (result.IsFailure)
             {
                 var envelope = new { error = result.Error.Code, message = result.Error.Message };
@@ -55,6 +60,19 @@ public static class PlaybackEndpoints
                         httpContext.Response.Headers.RetryAfter =
                             ((int)TranscodeReaper.Interval.TotalSeconds).ToString(CultureInfo.InvariantCulture);
                         return Results.Json(envelope, statusCode: StatusCodes.Status429TooManyRequests);
+                    case PlaybackErrors.StorageLow:
+                        // Not now: the same request works once space is back. The reaper's pace is a
+                        // reasonable time to look again.
+                        httpContext.Response.Headers.RetryAfter =
+                            ((int)TranscodeReaper.Interval.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+                        return Results.Json(envelope, statusCode: StatusCodes.Status503ServiceUnavailable);
+                    case PlaybackErrors.StreamEnded:
+                        // The viewer's own later decision stands until they say otherwise.
+                        return Results.Conflict(envelope);
+                    case PlaybackErrors.Preparing:
+                        // Not now, but not a refusal of this viewer either: the file is being prepared, and
+                        // the message says for how long.
+                        return Results.Conflict(envelope);
                     default:
                         return Results.UnprocessableEntity(envelope);
                 }
@@ -75,9 +93,11 @@ public static class PlaybackEndpoints
                 return Results.Unauthorized();
             }
 
-            await commands.ReportProgressAsync(
-                viewer, new PlaybackSessionId(id), body.PositionTicks, body.DurationTicks, body.IsPaused, cancellationToken);
-            return Results.NoContent();
+            var hasStream = await commands.ReportProgressAsync(
+                viewer, new PlaybackSessionId(id), body.PositionTicks, body.DurationTicks, body.IsPaused, cancellationToken,
+                body.Sequence, body.IsHidden);
+            // The report itself went well either way: the position is kept.
+            return hasStream ? Results.NoContent() : Results.Ok(new { streamEnded = true });
         });
 
         // The viewer switched subtitles in the player; recorded so the title remembers the choice.
@@ -113,10 +133,30 @@ public static class PlaybackEndpoints
             return Results.NoContent();
         });
 
-        group.MapGet("/sessions/{id:guid}", async (
-            Guid id,
+        // What a viewer refused for want of a slot can do about it: see which of their own streams hold one, and
+        // end one of them. Only ever the caller's: a full server says no more than that it is full.
+        group.MapGet("/streams", async (ClaimsPrincipal principal, IPlaybackQuery query, CancellationToken cancellationToken) =>
+        {
+            if (CurrentUserId(principal) is not { } userId)
+            {
+                return Results.Unauthorized();
+            }
+
+            var streams = await query.GetHeldStreamsAsync(userId, cancellationToken);
+            return Results.Ok(streams.Select(stream => new
+            {
+                sessionId = stream.SessionId.Value,
+                assetId = stream.AssetId,
+                isPaused = stream.IsPaused,
+                startedAt = stream.StartedAt,
+                silentSeconds = (int)stream.Silent.TotalSeconds,
+            }));
+        });
+
+        group.MapDelete("/streams/{sessionId:guid}", async (
+            Guid sessionId,
             ClaimsPrincipal principal,
-            IPlaybackQuery query,
+            IPlaybackSessionCommands commands,
             CancellationToken cancellationToken) =>
         {
             if (CurrentUserId(principal) is not { } userId)
@@ -124,8 +164,48 @@ public static class PlaybackEndpoints
                 return Results.Unauthorized();
             }
 
-            var detail = await query.GetSessionAsync(userId, new PlaybackSessionId(id), cancellationToken);
+            // The same answer for one that is over, one that never was and one that is somebody else's.
+            await commands.EndStreamAsync(userId, new PlaybackSessionId(sessionId), cancellationToken);
+            return Results.NoContent();
+        });
+
+        group.MapGet("/sessions/{id:guid}", async (
+            Guid id,
+            ClaimsPrincipal principal,
+            IPlaybackQuery query,
+            CancellationToken cancellationToken) =>
+        {
+            if (Viewer.From(principal) is not { } viewer)
+            {
+                return Results.Unauthorized();
+            }
+
+            var detail = await query.GetSessionAsync(viewer, new PlaybackSessionId(id), cancellationToken);
             return detail is null ? Results.NotFound() : Results.Ok(ToDetailDto(detail));
+        });
+
+        // Asked again by a player whose session started before the file's black bars were looked at:
+        // whether they have been found since. Read-only, and only ever the caller's own session.
+        group.MapGet("/sessions/{id:guid}/picture-area", async (
+            Guid id,
+            HttpContext http,
+            ClaimsPrincipal principal,
+            SessionPictureCrop crops,
+            CancellationToken cancellationToken) =>
+        {
+            if (Viewer.From(principal) is not { } viewer)
+            {
+                return Results.Unauthorized();
+            }
+
+            var crop = await crops.GetAsync(viewer, new PlaybackSessionId(id), cancellationToken);
+            if (crop is null)
+            {
+                return Results.NotFound();
+            }
+
+            http.Response.Headers.CacheControl = "private, no-store";
+            return Results.Ok(new { pictureCrop = crop.Crop.ToString(), pictureArea = ToAreaDto(crop.Area) });
         });
 
         group.MapGet("/progress/{assetId:guid}", async (
@@ -134,12 +214,12 @@ public static class PlaybackEndpoints
             IPlaybackQuery query,
             CancellationToken cancellationToken) =>
         {
-            if (CurrentUserId(principal) is not { } userId)
+            if (Viewer.From(principal) is not { } viewer)
             {
                 return Results.Unauthorized();
             }
 
-            var progress = await query.GetProgressAsync(userId, assetId, cancellationToken);
+            var progress = await query.GetProgressAsync(viewer, assetId, cancellationToken);
             return progress is null ? Results.NoContent() : Results.Ok(progress);
         });
 
@@ -151,7 +231,7 @@ public static class PlaybackEndpoints
             IPlaybackQuery query,
             CancellationToken cancellationToken) =>
         {
-            if (CurrentUserId(principal) is not { } userId)
+            if (Viewer.From(principal) is not { } viewer)
             {
                 return Results.Unauthorized();
             }
@@ -163,7 +243,7 @@ public static class PlaybackEndpoints
                     new { error = $"At most {MaxProgressAssetsPerRequest} assets may be requested at once." });
             }
 
-            var progress = await query.GetProgressForAssetsAsync(userId, requested, cancellationToken);
+            var progress = await query.GetProgressForAssetsAsync(viewer, requested, cancellationToken);
             return Results.Ok(progress);
         });
 
@@ -196,6 +276,204 @@ public static class PlaybackEndpoints
 
             var nextUp = await query.GetNextUpAsync(viewer, workId, cancellationToken);
             return nextUp is null ? Results.NoContent() : Results.Ok(nextUp);
+        });
+
+        // What follows this file, whether or not its last report landed: the player asks as playback ends.
+        group.MapGet("/next-after/{assetId:guid}", async (
+            Guid assetId,
+            ClaimsPrincipal principal,
+            IPlaybackQuery query,
+            CancellationToken cancellationToken) =>
+        {
+            if (Viewer.From(principal) is not { } viewer)
+            {
+                return Results.Unauthorized();
+            }
+
+            var next = await query.GetNextAfterAsync(viewer, assetId, cancellationToken);
+            return next is null ? Results.NoContent() : Results.Ok(next);
+        });
+
+        // The other side of it, for the player's "previous episode" button.
+        group.MapGet("/previous-before/{assetId:guid}", async (
+            Guid assetId,
+            ClaimsPrincipal principal,
+            IPlaybackQuery query,
+            CancellationToken cancellationToken) =>
+        {
+            if (Viewer.From(principal) is not { } viewer)
+            {
+                return Results.Unauthorized();
+            }
+
+            var previous = await query.GetPreviousBeforeAsync(viewer, assetId, cancellationToken);
+            return previous is null ? Results.NoContent() : Results.Ok(previous);
+        });
+
+        // "Continue watching" with episodes named and next-up tiles; the older /in-progress stays as it was.
+        group.MapGet("/continue", async (
+            int? limit,
+            ClaimsPrincipal principal,
+            IPlaybackQuery query,
+            CancellationToken cancellationToken) =>
+        {
+            if (Viewer.From(principal) is not { } viewer)
+            {
+                return Results.Unauthorized();
+            }
+
+            return Results.Ok(await query.GetContinueWatchingAsync(viewer, limit ?? DefaultContinue, cancellationToken));
+        });
+
+        // Watched state of a page of works, for the badge on each card.
+        group.MapGet("/watch-states", async (
+            Guid[]? workIds,
+            ClaimsPrincipal principal,
+            IPlaybackQuery query,
+            CancellationToken cancellationToken) =>
+        {
+            if (Viewer.From(principal) is not { } viewer)
+            {
+                return Results.Unauthorized();
+            }
+
+            var requested = workIds ?? [];
+            return requested.Length > MaxProgressAssetsPerRequest
+                ? Results.UnprocessableEntity(new
+                {
+                    error = "playback.too_many",
+                    message = $"At most {MaxProgressAssetsPerRequest} works may be asked about at once.",
+                })
+                : Results.Ok(await query.GetWatchStatesAsync(viewer, requested, cancellationToken));
+        });
+
+        group.MapPut("/progress/{assetId:guid}/watched", async (
+            Guid assetId,
+            WatchedBody body,
+            ClaimsPrincipal principal,
+            IPlaybackSessionCommands commands,
+            CancellationToken cancellationToken) =>
+        {
+            if (Viewer.From(principal) is not { } viewer)
+            {
+                return Results.Unauthorized();
+            }
+
+            var changed = await commands.SetPlayedAsync(viewer, [assetId], body.Played, cancellationToken);
+            return changed.Count == 0
+                ? Results.NotFound(new { error = PlaybackErrors.AssetNotFound, message = "No such title was found." })
+                : Results.Ok(changed[0]);
+        });
+
+        group.MapPost("/progress/watched", async (
+            WatchedBatchBody body,
+            ClaimsPrincipal principal,
+            IPlaybackSessionCommands commands,
+            CancellationToken cancellationToken) =>
+        {
+            if (Viewer.From(principal) is not { } viewer)
+            {
+                return Results.Unauthorized();
+            }
+
+            var requested = body.AssetIds ?? [];
+            if (requested.Length > MaxProgressAssetsPerRequest)
+            {
+                return Results.UnprocessableEntity(new
+                {
+                    error = "playback.too_many",
+                    message = $"At most {MaxProgressAssetsPerRequest} titles may be changed at once.",
+                });
+            }
+
+            return Results.Ok(await commands.SetPlayedAsync(viewer, requested, body.Played, cancellationToken));
+        });
+
+        group.MapGet("/history", async (
+            int? limit,
+            string? cursor,
+            ClaimsPrincipal principal,
+            IPlaybackQuery query,
+            CancellationToken cancellationToken) =>
+        {
+            if (Viewer.From(principal) is not { } viewer)
+            {
+                return Results.Unauthorized();
+            }
+
+            return Results.Ok(await query.GetHistoryAsync(viewer, limit ?? DefaultHistory, cursor, cancellationToken));
+        });
+
+        group.MapDelete("/history/{assetId:guid}", async (
+            Guid assetId,
+            ClaimsPrincipal principal,
+            IPlaybackSessionCommands commands,
+            CancellationToken cancellationToken) =>
+        {
+            if (CurrentUserId(principal) is not { } userId)
+            {
+                return Results.Unauthorized();
+            }
+
+            await commands.RemoveFromHistoryAsync(userId, [assetId], cancellationToken);
+            return Results.NoContent();
+        });
+
+        group.MapPost("/history/remove", async (
+            HistoryRemovalBody body,
+            ClaimsPrincipal principal,
+            IPlaybackSessionCommands commands,
+            CancellationToken cancellationToken) =>
+        {
+            if (CurrentUserId(principal) is not { } userId)
+            {
+                return Results.Unauthorized();
+            }
+
+            var requested = body.AssetIds ?? [];
+            if (requested.Length > MaxProgressAssetsPerRequest)
+            {
+                return Results.UnprocessableEntity(new
+                {
+                    error = "playback.too_many",
+                    message = $"At most {MaxProgressAssetsPerRequest} titles may be removed at once.",
+                });
+            }
+
+            await commands.RemoveFromHistoryAsync(userId, requested, cancellationToken);
+            return Results.NoContent();
+        });
+
+        group.MapGet("/settings", async (
+            ClaimsPrincipal principal,
+            IPlaybackQuery query,
+            CancellationToken cancellationToken) =>
+        {
+            if (CurrentUserId(principal) is not { } userId)
+            {
+                return Results.Unauthorized();
+            }
+
+            return Results.Ok(await query.GetSettingsAsync(userId, cancellationToken));
+        });
+
+        group.MapPut("/settings", async (
+            PlaybackSettingsBody body,
+            ClaimsPrincipal principal,
+            IPlaybackSessionCommands commands,
+            IPlaybackQuery query,
+            CancellationToken cancellationToken) =>
+        {
+            if (CurrentUserId(principal) is not { } userId)
+            {
+                return Results.Unauthorized();
+            }
+
+            var saved = await commands.SaveSettingsAsync(
+                userId, new PlaybackSettingsView(body.AudioLanguage, body.SubtitleMode, body.SubtitleLanguage, body.AutoplayNext), cancellationToken);
+            return saved.IsFailure
+                ? Results.UnprocessableEntity(new { error = saved.Error.Code, message = saved.Error.Message })
+                : Results.Ok(await query.GetSettingsAsync(userId, cancellationToken));
         });
 
         group.MapGet("/sessions/{id:guid}/stream", async (
@@ -259,13 +537,15 @@ public static class PlaybackEndpoints
                 return Results.NotFound();
             }
 
-            if (QueryTokenFor(http.Request, file) is { } token)
+            if (IsPlaylist(file))
             {
-                // Native HLS: the segments must carry the token the playlist was fetched with. The
-                // answer now holds a credential, so nothing between here and the player may keep it.
-                var playlist = await File.ReadAllTextAsync(resolved.Path, cancellationToken);
+                // It grows while the video is prepared, and for native HLS it holds a credential: the
+                // segments must carry the token the playlist was fetched with. Nothing may keep it.
+                var playlist = HlsPlaylist.StartAtTheBeginning(await File.ReadAllTextAsync(resolved.Path, cancellationToken));
                 http.Response.Headers.CacheControl = "no-store";
-                return Results.Text(HlsPlaylist.CarryQueryToken(playlist, token), resolved.ContentType);
+                return Results.Text(
+                    QueryTokenFor(http.Request) is { } token ? HlsPlaylist.CarryQueryToken(playlist, token) : playlist,
+                    resolved.ContentType);
             }
 
             return Results.File(resolved.Path, resolved.ContentType, enableRangeProcessing: true);
@@ -279,9 +559,9 @@ public static class PlaybackEndpoints
     /// header the header is what authenticated (it wins over the query), so a query value alongside it
     /// proves nothing and is never copied into the answer.
     /// </summary>
-    private static string? QueryTokenFor(HttpRequest request, string file)
+    private static string? QueryTokenFor(HttpRequest request)
     {
-        if (!file.EndsWith(".m3u8", StringComparison.Ordinal) || request.Headers.Authorization.Count > 0)
+        if (request.Headers.Authorization.Count > 0)
         {
             return null;
         }
@@ -289,6 +569,8 @@ public static class PlaybackEndpoints
         var token = request.Query["access_token"].ToString();
         return string.IsNullOrEmpty(token) ? null : token;
     }
+
+    private static bool IsPlaylist(string file) => file.EndsWith(".m3u8", StringComparison.Ordinal);
 
     private static Guid? CurrentUserId(ClaimsPrincipal principal) =>
         Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
@@ -339,10 +621,13 @@ public static class PlaybackEndpoints
         streamOffsetTicks = media.StreamOffsetTicks,
         durationTicks = media.DurationTicks,
         burnedInSubtitle = media.BurnedInSubtitle,
-        pictureArea = media.PictureArea is { } area
-            ? new { left = area.Left, top = area.Top, width = area.Width, height = area.Height }
-            : null,
+        pictureArea = ToAreaDto(media.PictureArea),
+        pictureCrop = media.PictureCrop.ToString(),
     };
+
+    private static object? ToAreaDto(PictureAreaView? area) => area is null
+        ? null
+        : new { left = area.Left, top = area.Top, width = area.Width, height = area.Height };
 
     private static string StreamUrl(PlaybackTicket ticket) => ticket.Method == PlaybackMethod.DirectPlay
         ? $"/api/playback/sessions/{ticket.SessionId}/stream"
@@ -390,17 +675,45 @@ public static class PlaybackEndpoints
         toneMapped = plan.ToneMapped,
         burnInSubtitleIndex = plan.BurnInSubtitleIndex,
         audioChannels = plan.AudioChannels,
+        streamCrop = plan.StreamCrop is { } crop
+            ? new { x = crop.X, y = crop.Y, width = crop.Width, height = crop.Height }
+            : null,
     };
 }
 
 /// <summary>
 /// Body of a playback request: the asset, what the client can play, and — optionally — what the viewer
-/// chose (track, quality, where to start).
+/// chose (track, quality, where to start) and the caller's session this one takes over from.
 /// </summary>
-public sealed record RequestPlaybackBody(Guid AssetId, ClientCapability Capability, PlaybackPreferences? Preferences = null);
+public sealed record RequestPlaybackBody(
+    Guid AssetId, ClientCapability Capability, PlaybackPreferences? Preferences = null, ContinuesBody? Continues = null);
+
+/// <summary>The session a player is moving on from, and whether it does so by itself or because its viewer chose to.</summary>
+public sealed record ContinuesBody(Guid SessionId, bool Automatic = false);
 
 /// <summary>Body of a subtitle switch: the subtitle stream now shown, or null for none.</summary>
 public sealed record SubtitleChoiceBody(int? SubtitleStreamIndex);
 
 /// <summary>Body of a progress report: the client's position, the total runtime, and pause state.</summary>
-public sealed record ProgressBody(long PositionTicks, long DurationTicks, bool IsPaused);
+/// <param name="Sequence">
+/// Optional counter the client raises with every report of a session. A report whose number is not above the
+/// last applied one is a repeat or arrived late, and is left out, so a slow request cannot undo a newer one.
+/// </param>
+/// <param name="IsHidden">
+/// Whether the player's page is out of sight (another tab, a locked phone). Absent, nothing is concluded from the
+/// client's silence before the whole idle timeout.
+/// </param>
+public sealed record ProgressBody(
+    long PositionTicks, long DurationTicks, bool IsPaused, long? Sequence = null, bool? IsHidden = null);
+
+/// <summary>Body of a mark watched / unwatched request for one file.</summary>
+public sealed record WatchedBody(bool Played);
+
+/// <summary>Body of a batch mark: the files (a season, say) and the state to give them.</summary>
+public sealed record WatchedBatchBody(Guid[]? AssetIds, bool Played);
+
+/// <summary>Body of a batch removal from history.</summary>
+public sealed record HistoryRemovalBody(Guid[]? AssetIds);
+
+/// <summary>Body of the playback settings a viewer saves.</summary>
+public sealed record PlaybackSettingsBody(string? AudioLanguage, SubtitleMode SubtitleMode, string? SubtitleLanguage, bool AutoplayNext);

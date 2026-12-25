@@ -9,8 +9,10 @@ public static class DownloadCommandNames
     public const string SaveCheckpoints = "downloads.save-checkpoints";
     public const string TrimCheckpoints = "downloads.trim-checkpoints";
     public const string CheckTunnel = "downloads.check-tunnel";
+    public const string CheckStorage = "downloads.check-storage";
     public const string AdvanceUsenet = "downloads.advance-usenet";
     public const string RemoveGoalDownloads = "downloads.remove-goal-downloads";
+    public const string DiscardFiles = "downloads.discard-files";
 }
 
 /// <summary>
@@ -54,6 +56,13 @@ public sealed record TrimCheckpointsCommand : ICommand;
 public sealed record CheckTunnelCommand : ICommand;
 
 /// <summary>
+/// Asks the storage guard whether the staging disk still takes writes, and holds or releases the
+/// downloads to match. Parameterless — driven by the platform scheduler. Idempotent: a run that finds
+/// the downloads already as the disk wants them writes nothing.
+/// </summary>
+public sealed record CheckStorageCommand : ICommand;
+
+/// <summary>
 /// Advances one in-flight Usenet download a short way. Parameterless and scheduled: a restart picks
 /// the same rows up again, and a tick that finds nothing to do writes nothing.
 /// </summary>
@@ -64,4 +73,23 @@ public sealed record AdvanceUsenetCommand : ICommand;
 /// Idempotent: a task already removed is skipped, so a redelivery changes nothing.
 /// </summary>
 /// <param name="DeleteFiles">Whether the downloaded files are deleted along with the torrent.</param>
-public sealed record RemoveGoalDownloadsCommand(Guid IntentId, bool DeleteFiles) : ICommand;
+/// <param name="AttemptId">
+/// Only this attempt's claim: an attempt a person called off, with the goal still wanting content. Null,
+/// on a command queued by an earlier version, means every claim of the goal.
+/// </param>
+/// <param name="InFlightOnly">
+/// Leave finished and seeding downloads alone: the goal was met some other way, and only a transfer still
+/// moving is wasted.
+/// </param>
+/// <param name="LastAttemptId">
+/// The goal's last attempt, when known. Its release may still be on its way here, in a command that has not
+/// run; it is remembered as called off, so that the command starts nothing when it does.
+/// </param>
+public sealed record RemoveGoalDownloadsCommand(
+    Guid IntentId, bool DeleteFiles, Guid? AttemptId = null, bool InFlightOnly = false, Guid? LastAttemptId = null) : ICommand;
+
+/// <summary>
+/// Deletes the files of a finished download whose import an administrator discarded, once nothing has to be
+/// seeded from them. Idempotent: files already deleted, or already due to be, change nothing.
+/// </summary>
+public sealed record DiscardFilesCommand(Guid DownloadTaskId) : ICommand;

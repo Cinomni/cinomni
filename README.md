@@ -7,11 +7,11 @@
 **Your movies and series, from discovery to playback, in one self-hosted app.**
 
 [![CI](https://github.com/Cinomni/cinomni/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Cinomni/cinomni/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.1.0--alpha.1-f5b544)](./CHANGELOG.md)
+[![Version](https://img.shields.io/github/v/release/Cinomni/cinomni?include_prereleases&label=version&color=f5b544)](./CHANGELOG.md)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)](./LICENSE)
 [![.NET 10](https://img.shields.io/badge/.NET-10-512bd4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169e1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![React 18](https://img.shields.io/badge/React-18-61dafb?logo=react&logoColor=black)](https://react.dev/)
+[![React 19](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=black)](https://react.dev/)
 [![Docker](https://img.shields.io/badge/docker-linux%2Famd64-2496ed?logo=docker&logoColor=white)](./DEPLOYMENT.md)
 
 [Website](https://cinomni.com) · [Quick start](#quick-start-docker) · [Deployment](./DEPLOYMENT.md) ·
@@ -24,11 +24,12 @@
 Cinomni is a self-hosted media platform: it organizes your library, finds releases through the
 indexers **you** configure, fetches them with a built-in BitTorrent client, imports and renames them,
 adds subtitles, and streams them to your devices, all in one **modular monolith** (.NET 10 +
-PostgreSQL 16) with a React + TypeScript web client.
+PostgreSQL 16) with a React + TypeScript web client. It also works without downloading anything: install it
+playback only and it plays the films and series you already have, where they are.
 
-> **Status: alpha, current version `0.1.0-alpha.5`.** Movies and series work end to end (catalog,
+> **Status: alpha, current version `0.1.0-alpha.6`.** Movies and series work end to end (catalog,
 > monitoring, discovery, decision, downloads, import, library, subtitles and playback), with
-> requests, notifications, an operator console and two-factor sign-in on top. An alpha has known gaps
+> requests, notifications, an operator console and two-factor sign-in on top (it needs `CINOMNI_SECRET_KEY` to be set). An alpha has known gaps
 > and no upgrade history yet: read the release notes in **[CHANGELOG.md](./CHANGELOG.md)** before
 > running it, and **[ROADMAP.md](./ROADMAP.md)** for the road to beta and to a stable 1.0.0.
 
@@ -62,14 +63,26 @@ Cinomni ships as one `linux/amd64` image carrying the backend, the web client an
 production compose file beside it:
 
 ```bash
-cp .env.example .env      # set POSTGRES_PASSWORD and CINOMNI_TORRENT_EGRESS at minimum
+git clone https://github.com/cinomni/cinomni.git && cd cinomni
+scripts/init-env.sh --playback-only                       # only play the media you already have
+# or: scripts/init-env.sh --acquisition --egress direct   # also find and download titles (direct, or vpn)
 docker compose pull
 docker compose up -d
 ```
 
-The images are published on GitHub Container Registry for every release, and `docker-compose.yml`
-and `.env.example` are attached to each release on GitHub. To build from source instead, add
-`docker-compose.build.yml`.
+The script writes `.env` (database password, sidecar token and `CINOMNI_SECRET_KEY`, which two-step sign-in
+and stored credentials need), creates the `data/` folders for the account the containers run as, and lists the
+compose overlays the installation needs in `COMPOSE_FILE`. Add `--media <folder>` to read a folder of films
+and series you already have where it is. Keep a copy of `.env` away from this machine.
+
+By hand instead: `cp .env.example .env` and set `POSTGRES_PASSWORD`, `CINOMNI_TORRENT_EGRESS` and
+`CINOMNI_SIDECAR_CONTROL_TOKEN` (`openssl rand -hex 32`), plus `CINOMNI_SECRET_KEY` (`openssl rand -base64 32`);
+then create `data/library` and `data/downloads`, owned by `CINOMNI_UID:CINOMNI_GID`. Without a clone, the
+release attaches `docker-compose.yml`, `init-env.sh`, `env.example` and the overlays. The full guide is
+[docs/getting-started/installation.md](./docs/getting-started/installation.md).
+
+The images are published on GitHub Container Registry for every release. To build from source instead, add
+`docker-compose.build.yml`. Overlays go in `COMPOSE_FILE` in `.env`; a `-f` on the command line replaces it.
 
 Then open `http://127.0.0.1:8080` (see `CINOMNI_BIND_ADDRESS` / `CINOMNI_HTTP_PORT`) and complete
 the first-run setup, which creates the administrator. Do it before the address is reachable from
@@ -89,7 +102,8 @@ the egress mode (it decides whether torrent traffic leaves over your own connect
 | Windows, Docker Desktop | any | Software only: the GPU is not passed to Linux containers |
 
 Console → Settings → Playback shows what passed the hardware test and lets you run it again. CPU-only
-4K/HDR transcoding needs more than the default `CINOMNI_CPUS=4.0` / `CINOMNI_MEMORY=2g`. Details,
+4K/HDR transcoding needs more than the default `CINOMNI_CPUS=4.0` / `CINOMNI_MEMORY=2g` to play live; at
+the defaults such a file plays from a copy prepared in the background the first time it falls behind. Details,
 every transcoding setting, and the native Windows setup are in section 9 of
 **[DEPLOYMENT.md](./DEPLOYMENT.md)**.
 

@@ -4,6 +4,7 @@ using Cinomni.Kernel.Identifiers;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Results;
 using Cinomni.Kernel.Security;
+using Cinomni.Kernel.Storage;
 using Cinomni.Library.Contracts;
 using Cinomni.Operations.Messaging;
 using Cinomni.Playback.Application;
@@ -38,6 +39,7 @@ public sealed class TranscodeLifecycleTests : IAsyncLifetime, IDisposable
     private readonly FailureSink _failures = new();
     private readonly CompletedSink _completed = new();
     private readonly LogLines _logs = new();
+    private readonly SwitchableGuard _guard = new();
 
     private readonly string _transcodeRoot = Path.Combine(
         Path.GetTempPath(), "cinomni-transcode-lifecycle", Guid.NewGuid().ToString("N"));
@@ -64,6 +66,7 @@ public sealed class TranscodeLifecycleTests : IAsyncLifetime, IDisposable
             services.AddSingleton(_completed);
             services.AddScoped<IEventHandler<PlaybackCompleted>, CompletedSinkHandler>();
             services.AddSingleton<ILoggerProvider>(_logs);
+            services.AddSingleton<IStorageGuard>(_guard);
         });
     }
 
@@ -94,6 +97,27 @@ public sealed class TranscodeLifecycleTests : IAsyncLifetime, IDisposable
         Assert.Equal(PlaybackEndReason.Stopped, session.EndReason);
         Assert.Equal(TranscodeState.Cleaned, Assert.Single(session.TranscodeJobs).State);
         Assert.Equal(0, Transcodes.Count);
+    }
+
+    [Fact]
+    public async Task A_conversion_is_refused_below_the_floor_and_direct_play_and_running_streams_are_not()
+    {
+        var viewer = Guid.NewGuid();
+        var running = await TranscodeAsync(viewer);
+
+        _guard.Verdict = new StorageVerdict(false, StorageReasons.BelowFloor, 100, 1000);
+        var refused = await RequestAsync(Guid.NewGuid(), TranscodingClient);
+
+        Assert.Equal(PlaybackErrors.StorageLow, refused.Error.Code);
+        Assert.Contains("low on disk space", refused.Error.Message, StringComparison.Ordinal);
+        Assert.Single(_encoder.Requests);
+        Assert.Equal(1, await CountSessionsAsync());
+        Assert.Equal(1, Transcodes.Count);
+        Assert.True((await RequestAsync(Guid.NewGuid(), DirectPlayClient)).IsSuccess);
+        await StopAsync(viewer, running.SessionId);
+
+        _guard.Verdict = new StorageVerdict(true, StorageReasons.Ok, 5000, 1000);
+        Assert.True((await RequestAsync(Guid.NewGuid(), TranscodingClient)).IsSuccess);
     }
 
     [Fact]
@@ -684,7 +708,7 @@ public sealed class TranscodeLifecycleTests : IAsyncLifetime, IDisposable
 
         await using var scope = _provider.CreateAsyncScope();
         var detail = await scope.ServiceProvider.GetRequiredService<IPlaybackQuery>()
-            .GetSessionAsync(viewer, slow.SessionId);
+            .GetSessionAsync(new Viewer(viewer, IsAdministrator: true), slow.SessionId);
         Assert.Equal("playback.too_slow", detail!.Session.Failure!.Code);
     }
 
@@ -938,4 +962,11 @@ public sealed class TranscodeLifecycleTests : IAsyncLifetime, IDisposable
             }
         }
     }
+}
+
+internal sealed class SwitchableGuard : IStorageGuard
+{
+    public StorageVerdict Verdict { get; set; } = new(true, StorageReasons.Ok, null, 0);
+
+    public StorageVerdict Check(StorageArea area, long neededBytes = 0) => Verdict;
 }

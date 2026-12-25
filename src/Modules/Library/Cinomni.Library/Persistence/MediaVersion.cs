@@ -16,6 +16,8 @@ public sealed class MediaVersion
     private const int PathMaxLength = 2048;
     private const int ReleaseGroupMaxLength = 200;
 
+    public const int EditionMaxLength = 100;
+
     public Guid Id { get; init; }
 
     public Guid AssetId { get; init; }
@@ -49,6 +51,12 @@ public sealed class MediaVersion
     /// </summary>
     public long? Bitrate { get; init; }
 
+    /// <summary>Whose file this is. Nothing in Cinomni moves, renames or deletes an adopted one.</summary>
+    public MediaFileOrigin Origin { get; init; } = MediaFileOrigin.Imported;
+
+    /// <summary>The cut the file name states (Director's Cut, Extended); null when it states none.</summary>
+    public string? Edition { get; init; }
+
     public List<MediaStream> Streams { get; } = [];
 
     /// <summary>When the version stopped being a live file of the library; null while it is one.</summary>
@@ -67,7 +75,9 @@ public sealed class MediaVersion
         string? releaseGroup,
         IReadOnlyList<MediaStreamInput> streams,
         double? durationSeconds = null,
-        long? bitrate = null)
+        long? bitrate = null,
+        MediaFileOrigin origin = MediaFileOrigin.Imported,
+        string? edition = null)
     {
         var version = new MediaVersion
         {
@@ -80,6 +90,8 @@ public sealed class MediaVersion
             ReleaseGroup = Text.Truncate(releaseGroup, ReleaseGroupMaxLength),
             DurationSeconds = durationSeconds is > 0 and < double.MaxValue ? durationSeconds : null,
             Bitrate = bitrate is > 0 ? bitrate : null,
+            Origin = origin,
+            Edition = Text.Truncate(edition, EditionMaxLength),
         };
 
         foreach (var stream in streams)
@@ -92,6 +104,9 @@ public sealed class MediaVersion
 
     /// <summary>Takes the version out of the live library. Idempotent: the first retirement is the one recorded.</summary>
     public void Retire(DateTimeOffset now) => RetiredAt ??= now;
+
+    /// <summary>The file this version describes is back where it was, unchanged.</summary>
+    public void Revive() => RetiredAt = null;
 
     /// <summary>
     /// Records that the file now sits at <paramref name="fullPath"/>. Called when Import has already

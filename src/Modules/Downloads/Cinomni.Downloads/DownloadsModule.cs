@@ -8,14 +8,18 @@ using Cinomni.Downloads.Messaging;
 using Cinomni.Downloads.Persistence;
 using Cinomni.Downloads.Streaming;
 using Cinomni.Downloads.Usenet;
+using Cinomni.Import.Contracts;
 using Cinomni.Kernel.Diagnostics;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Net;
 using Cinomni.Operations;
+using Cinomni.Operations.Messaging;
+using Cinomni.Operations.Settings;
 using Cinomni.Torrent.Grpc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace Cinomni.Downloads;
 
@@ -29,6 +33,13 @@ namespace Cinomni.Downloads;
 public static class DownloadsModule
 {
     private static readonly TimeSpan CheckpointInterval = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How often the downloads are held to what the disk says. As often as the guard measures it: at
+    /// household speeds that is well under a gigabyte, which is what the reserve is for.
+    /// </summary>
+    private static readonly TimeSpan StorageWatchInterval = TimeSpan.FromSeconds(15);
+
     private static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan FetchConnectTimeout = TimeSpan.FromSeconds(10);
 
@@ -74,6 +85,10 @@ public static class DownloadsModule
         transfers.Validate();
         services.AddSingleton(transfers);
 
+        TransferLimits BindLimits(SettingsView view) => TransferSettingDefinitions.Bind(view, transfers);
+        services.AddSettingsCheck(TransferSettingDefinitions.All, BindLimits, TransferLimits.Check);
+        services.AddLiveOptions(BindLimits);
+
         services.AddIntegrationEvent<DownloadStarted>(DownloadEventNames.DownloadStarted);
         services.AddIntegrationEvent<MetadataReady>(DownloadEventNames.MetadataReady);
         services.AddIntegrationEvent<DownloadCompleted>(DownloadEventNames.DownloadCompleted);
@@ -83,8 +98,9 @@ public static class DownloadsModule
         services.AddIntegrationEvent<TunnelEgressLost>(DownloadEventNames.TunnelEgressLost);
         services.AddIntegrationEvent<TunnelEgressRestored>(DownloadEventNames.TunnelEgressRestored);
 
-        services.AddCommand<AddDownloadCommand>(DownloadCommandNames.AddDownload);
+        services.AddCommand<AddDownloadCommand>(DownloadCommandNames.AddDownload, CommandRetryPolicy.Patient);
         services.AddCommand<RemoveGoalDownloadsCommand>(DownloadCommandNames.RemoveGoalDownloads);
+        services.AddCommand<DiscardFilesCommand>(DownloadCommandNames.DiscardFiles);
         services.AddCommand<SaveCheckpointsCommand>(DownloadCommandNames.SaveCheckpoints);
         services.AddScheduledJob<SaveCheckpointsCommand>(
             "downloads.checkpoint", DownloadCommandNames.SaveCheckpoints, CheckpointInterval);
@@ -104,6 +120,13 @@ public static class DownloadsModule
         services.AddScoped<ICommandHandler<CheckTunnelCommand>, CheckTunnelCommandHandler>();
         services.AddScheduledJob<CheckTunnelCommand>(
             "downloads.tunnel-watch", DownloadCommandNames.CheckTunnel, tunnel.PollInterval);
+
+        services.AddScoped<DownloadHolds>();
+        services.AddScoped<StorageWatchService>();
+        services.AddCommand<CheckStorageCommand>(DownloadCommandNames.CheckStorage);
+        services.AddScoped<ICommandHandler<CheckStorageCommand>, CheckStorageCommandHandler>();
+        services.AddScheduledJob<CheckStorageCommand>(
+            "downloads.storage-watch", DownloadCommandNames.CheckStorage, StorageWatchInterval);
 
         // Registered whether a server is set or not: without one, the advance is what fails a queued
         // Usenet release with that reason instead of leaving it queued.
@@ -134,6 +157,7 @@ public static class DownloadsModule
 
         services.AddScoped<ICommandHandler<AddDownloadCommand>, AddDownloadCommandHandler>();
         services.AddScoped<ICommandHandler<RemoveGoalDownloadsCommand>, RemoveGoalDownloadsCommandHandler>();
+        services.AddScoped<ICommandHandler<DiscardFilesCommand>, DiscardFilesCommandHandler>();
         services.AddScoped<ICommandExhaustedHandler<AddDownloadCommand>, AddDownloadCommandHandler>();
         services.AddScoped<ICommandHandler<SaveCheckpointsCommand>, SaveCheckpointsCommandHandler>();
         services.AddScoped<ICommandHandler<TrimCheckpointsCommand>, TrimCheckpointsCommandHandler>();
@@ -141,6 +165,9 @@ public static class DownloadsModule
         // Consumes Acquisition's DownloadQueued → enqueue an AddDownload command.
         services.AddScoped<IEventHandler<DownloadQueued>, DownloadQueuedHandler>();
         services.AddScoped<IEventHandler<AcquisitionCancelled>, AcquisitionCancelledHandler>();
+        services.AddScoped<IEventHandler<AcquisitionAttemptFailed>, GoalNoLongerNeedsTransferHandlers>();
+        services.AddScoped<IEventHandler<AcquisitionSucceeded>, GoalNoLongerNeedsTransferHandlers>();
+        services.AddScoped<IEventHandler<ImportDiscarded>, ImportDiscardedHandler>();
 
         // Live status pump — the first hosted service outside the platform kernel.
         services.AddHostedService<DownloadStreamPump>();
@@ -250,12 +277,57 @@ public static class DownloadsModule
         return services;
     }
 
+    /// <summary>
+    /// Registers no engine at all, for an installation that plays what it has and acquires nothing
+    /// (<c>Downloads:Engine=None</c>). There is no sidecar to dial and no readiness probe, so nothing
+    /// polls and nothing logs about an engine that was never meant to be there. Only the staging path is
+    /// kept: it is still the folder the startup checks and the backup guard read.
+    /// </summary>
+    public static IServiceCollection AddNoTorrentEngine(
+        this IServiceCollection services,
+        Action<SidecarOptions>? configure = null)
+    {
+        var options = new SidecarOptions();
+        configure?.Invoke(options);
+        services.AddSingleton(options);
+        services.AddSingleton<ITorrentEngine, NoTorrentEngine>();
+        return services;
+    }
+
     /// <summary>Applies pending migrations for the downloads schema (idempotent).</summary>
     public static async Task MigrateDownloadsAsync(this IServiceProvider services, CancellationToken cancellationToken = default)
     {
         await using var scope = services.CreateAsyncScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<DownloadsDbContext>();
         await dbContext.Database.MigrateAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the folder of the downloads should have something in it: a download is in progress, or seeding.
+    /// For the start, which makes that folder when it is not there, and must not when its disk is only away:
+    /// everything would be downloaded again onto the disk below it. Asked before anything is migrated.
+    /// </summary>
+    public static async Task<bool> HasDownloadsUnderWayAsync(this IServiceProvider services, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            budget.CancelAfter(RecoveryBudget);
+            await using var scope = services.CreateAsyncScope();
+            return scope.ServiceProvider.GetService<DownloadsDbContext>() is { } dbContext
+                && await dbContext.Tasks.AsNoTracking().AnyAsync(
+                    task => DownloadHolds.InFlightStates.Contains(task.State) || task.State == DownloadState.Seeding, budget.Token);
+        }
+        catch (PostgresException exception) when (exception.SqlState is PostgresErrorCodes.UndefinedTable
+            or PostgresErrorCodes.UndefinedColumn or PostgresErrorCodes.InvalidSchemaName or PostgresErrorCodes.InvalidCatalogName)
+        {
+            return false;
+        }
+        catch (Exception exception) when (exception is NpgsqlException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            // Nobody can say. A folder that is there is used either way.
+            return true;
+        }
     }
 
     /// <summary>

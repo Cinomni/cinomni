@@ -112,7 +112,9 @@ internal sealed class NotificationSignals(RealtimeHub hub) : IEventHandler<Notif
     {
         hub.Publish(new RealtimeMessage(
             RealtimeMessage.Topics.Notifications,
-            domainEvent.AdminOnly ? RealtimeAudience.Operators : RealtimeAudience.Everyone));
+            domainEvent.RecipientUserId is { } recipient
+                ? RealtimeAudience.Account(recipient)
+                : domainEvent.AdminOnly ? RealtimeAudience.Operators : RealtimeAudience.Everyone));
         return Task.CompletedTask;
     }
 }

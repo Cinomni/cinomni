@@ -23,6 +23,18 @@ public static class LanguageCodes
         ["lt"] = ["lit"], ["is"] = ["isl", "ice"],
     };
 
+    /// <summary>
+    /// The two-letter code for a language written either way, without its region (<c>pt-BR</c> is
+    /// <c>pt</c>), or null when it is not one this list knows.
+    /// </summary>
+    public static string? TwoLetter(string tag)
+    {
+        var language = tag.Trim().Split('-', '_')[0].ToLowerInvariant();
+        return ThreeLetter.ContainsKey(language)
+            ? language
+            : ThreeLetter.FirstOrDefault(entry => entry.Value.Contains(language, StringComparer.Ordinal)).Key;
+    }
+
     public static bool SameLanguage(string wanted, string? tagged)
     {
         if (string.IsNullOrWhiteSpace(tagged))

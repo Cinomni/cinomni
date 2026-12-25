@@ -11,6 +11,7 @@ vi.mock('@/api/endpoints', () => ({
     queue: vi.fn(),
     jobs: vi.fn(),
     failedCommands: vi.fn(),
+    retryCommand: vi.fn(),
     retention: vi.fn(),
   },
 }))
@@ -159,5 +160,25 @@ describe('OperationsPage', () => {
 
     expect(await screen.findByText('network down')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  it('OperationsPage_retries_a_failed_command_once_and_says_when_the_server_refuses', async () => {
+    const user = userEvent.setup()
+    vi.mocked(operationsApi.failedCommands).mockResolvedValue([
+      aFailedCommand({ id: 'cmd-1' }),
+      aFailedCommand({ id: 'cmd-2', commandType: 'AddDownload' }),
+    ])
+    vi.mocked(operationsApi.retryCommand).mockImplementation(async (id) => {
+      if (id === 'cmd-2') throw new Error('That command is not failed any more.')
+    })
+
+    renderWithProviders(<OperationsPage />)
+    await screen.findAllByText('Timed out probing media info')
+    await user.click(screen.getByRole('button', { name: 'Retry ImportFile' }))
+    await user.click(screen.getByRole('button', { name: 'Retry AddDownload' }))
+
+    await waitFor(() => expect(operationsApi.retryCommand).toHaveBeenCalledWith('cmd-1'))
+    expect(await screen.findByRole('button', { name: 'Queued ImportFile' })).toBeDisabled()
+    expect(await screen.findByText('That command is not failed any more.')).toBeInTheDocument()
   })
 })

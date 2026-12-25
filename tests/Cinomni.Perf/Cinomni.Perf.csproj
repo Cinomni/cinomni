@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The load and measurement tool for the L2 catalogue: `seed` builds the catalogue, `run` drives a Host
+       over HTTP and prints what it measured. It is an application, not a test assembly: it holds no test,
+       dotnet test skips it, and it must never be referenced from the shipped Host. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+    <RootNamespace>Cinomni.Perf</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Microsoft.AspNetCore.Builder" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The composition root brings every module with it; the catalogue is written through the modules'
+         own contexts so a column that changes cannot leave the seed behind. -->
+    <ProjectReference Include="..\..\src\Host\Cinomni.Host\Cinomni.Host.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The Host's own defaults, so the seeding process reads configuration the way the real one does. -->
+    <Content Include="..\..\src\Host\Cinomni.Host\appsettings.json" Link="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

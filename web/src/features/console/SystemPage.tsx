@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { downloadsApi, healthApi, systemApi } from '@/api/endpoints'
+import { administrationApi, downloadsApi, healthApi, systemApi } from '@/api/endpoints'
 import type { HealthStatus, TunnelEgressStatus } from '@/api/types'
 import { systemInfoQueryKey } from '@/components/BuildFooter'
 import { errorMessage } from '@/lib/api'
@@ -11,6 +11,15 @@ import { Badge, type Tone } from '@/ui/Badge'
 import { Card } from '@/ui/Card'
 import { ErrorState } from '@/ui/ErrorState'
 import { LoadingBlock } from '@/ui/LoadingBlock'
+import { Fold } from './Fold'
+import { CHECK_ADVICE, checkLabel } from './adminText'
+import { AttentionPanel } from './AttentionPanel'
+import { BackupCard } from './BackupCard'
+import { DiagnosticsCard } from './DiagnosticsCard'
+import { PendingWorkCard } from './PendingWorkCard'
+import { ReleaseCheckCard } from './ReleaseCheckCard'
+import { SetupChecklistCard, setupQueryKey } from './SetupChecklistCard'
+import { StorageCard } from './StorageCard'
 
 /** Readiness reports Degraded as a 200 on purpose, so the tone carries the distinction the status code does not. */
 const HEALTH_TONE: Record<HealthStatus, Tone> = {
@@ -19,20 +28,18 @@ const HEALTH_TONE: Record<HealthStatus, Tone> = {
   Unhealthy: 'danger',
 }
 
-/**
- * The check names are fixed words chosen by the Host, never values from configuration, so they can be
- * given readable labels here. An unknown name is shown as-is: it is a word from our own source, not
- * an operator's storage root.
- */
-const CHECK_LABELS: Record<string, string> = {
-  postgres: 'Database',
-  sidecar: 'Torrent sidecar',
-  'library-storage': 'Library storage',
-  'transcode-storage': 'Transcode storage',
-}
-
-function checkLabel(name: string): string {
-  return CHECK_LABELS[name] ?? name
+/** What the server gives as the reason the download engine is not something to watch, in words. */
+const ENGINE_NOT_WATCHED: Record<string, { check: string; badge: string; text: string }> = {
+  'downloads.not_configured': {
+    check: 'Not installed',
+    badge: 'No download engine',
+    text: 'This installation is set up to play the media it already has: no download engine is installed, so there is no torrent traffic to report on.',
+  },
+  'downloads.not_used': {
+    check: 'Not used',
+    badge: 'Not used',
+    text: 'You chose to only play your own media and nothing is being downloaded, so nothing depends on the download engine. It is watched again as soon as a title is acquired.',
+  },
 }
 
 function TunnelPanel({ status }: { status: TunnelEgressStatus }) {
@@ -154,6 +161,29 @@ function BuildPanel() {
             )}
           </dl>
 
+          <Fold title="Upgrading by hand" hint="Back up first, then pull the new version">
+            <ol className="list-decimal space-y-1.5 pl-5 text-sm text-muted">
+              <li>Read the release notes for every version between this one and the new one.</li>
+              <li>
+                Take a backup with Back up now, check it, and copy the backup folder off this machine. Copy{' '}
+                <span className="font-mono">.env</span> and your compose files too: going back needs them.
+              </li>
+              <li>
+                Set <span className="font-mono">CINOMNI_IMAGE_TAG</span> in <span className="font-mono">.env</span> to the
+                new version, or replace the compose file with the one attached to the release.
+              </li>
+              <li>
+                Run <span className="font-mono">docker compose pull</span> then{' '}
+                <span className="font-mono">docker compose up -d</span> with the same overlays you use now.
+              </li>
+              <li>Reload this page: the version above should be the new one and Readiness should be Healthy.</li>
+            </ol>
+            <p className="mt-2 text-xs text-faint">
+              There is no way back to an older version once the database has been upgraded; the way back is the
+              backup. Cinomni does not update itself.
+            </p>
+          </Fold>
+
           {build.data.commit === null && (
             <p className="text-xs text-faint">
               This build carries no commit or build date. Nothing stamped them, which is what every
@@ -183,6 +213,11 @@ export function SystemPage() {
     refetchInterval: 15_000,
   })
 
+  // The checklist is read by its own card under the same key; here it only says whether the engine matters.
+  const setup = useQuery({ queryKey: setupQueryKey, queryFn: administrationApi.setup, refetchInterval: 30_000 })
+  const engineReason = setup.data?.steps.find((step) => step.id === 'engine')?.reason
+  const notWatched = engineReason ? ENGINE_NOT_WATCHED[engineReason] : undefined
+
   const tunnel = useQuery({
     queryKey: ['downloads', 'tunnel'],
     queryFn: downloadsApi.tunnel,
@@ -191,6 +226,10 @@ export function SystemPage() {
 
   return (
     <div className="space-y-4">
+      <AttentionPanel />
+
+      <SetupChecklistCard />
+
       <Card as="section" className="space-y-3">
         <div className="flex items-center justify-between gap-3">
           <h2 className="font-medium text-fg">Readiness</h2>
@@ -208,12 +247,26 @@ export function SystemPage() {
         ) : (
           <>
             <ul className="divide-y divide-line">
-              {health.data.checks.map((check) => (
-                <li key={check.name} className="flex items-center justify-between gap-3 py-2 text-sm">
-                  <span className="text-fg">{checkLabel(check.name)}</span>
-                  <Badge tone={HEALTH_TONE[check.status]}>{check.status}</Badge>
-                </li>
-              ))}
+              {health.data.checks.map((check) => {
+                const advice = CHECK_ADVICE[check.name]
+                return (
+                  <li key={check.name} className="py-2 text-sm">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-fg">{checkLabel(check.name)}</span>
+                      {notWatched && check.name === 'sidecar' ? (
+                        <Badge tone="neutral">{notWatched.check}</Badge>
+                      ) : (
+                        <Badge tone={HEALTH_TONE[check.status]}>{check.status}</Badge>
+                      )}
+                    </div>
+                    {check.status !== 'Healthy' && !(notWatched && check.name === 'sidecar') && (
+                      <p className="mt-1 text-meta text-muted">
+                        {advice ? `${advice.cause} ${advice.next}` : 'This check is not healthy. Read the application log around now.'}
+                      </p>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
             <p className="text-xs text-faint">
               A degraded dependency still serves the household: browsing, playback and this interface keep
@@ -224,9 +277,25 @@ export function SystemPage() {
         )}
       </Card>
 
+      <StorageCard />
+
+      <BackupCard />
+
+      <PendingWorkCard />
+
       <BuildPanel />
 
-      {tunnel.isPending ? (
+      <ReleaseCheckCard />
+
+      {notWatched ? (
+        <Card as="section" className="space-y-2">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-medium text-fg">Torrent egress</h2>
+            <Badge tone="neutral">{notWatched.badge}</Badge>
+          </div>
+          <p className="text-sm text-muted">{notWatched.text}</p>
+        </Card>
+      ) : tunnel.isPending ? (
         <LoadingBlock size="sm" label="Reading egress status" />
       ) : tunnel.isError ? (
         <ErrorState
@@ -237,6 +306,8 @@ export function SystemPage() {
       ) : (
         <TunnelPanel status={tunnel.data} />
       )}
+
+      <DiagnosticsCard />
     </div>
   )
 }

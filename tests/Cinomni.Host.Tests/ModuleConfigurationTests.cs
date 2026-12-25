@@ -2,6 +2,8 @@ using Cinomni.Downloads.Application;
 using Cinomni.Downloads.Contracts;
 using Cinomni.Downloads.Engine;
 using Cinomni.Downloads.Usenet;
+using Cinomni.Kernel.Acquisition;
+using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Playback.Application;
 using Cinomni.Playback.Encoding;
 using Cinomni.Subtitles.Application;
@@ -36,6 +38,63 @@ public sealed class ModuleConfigurationTests
 
         Assert.Equal("http://torrent-sidecar:50051", options.Address);
         Assert.Equal("/media/staging", options.StagingPath);
+    }
+
+    [Fact]
+    public void No_download_engine_is_registered_when_the_engine_is_none_and_acquisition_says_why()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IAcquisitionAvailability, AcquisitionAvailable>();
+        services.AddConfiguredDownloadsAdapters(Configuration(new Dictionary<string, string?>
+        {
+            ["Downloads:Engine"] = "None",
+            ["Downloads:Sidecar:StagingPath"] = "/media/staging",
+        }));
+
+        using var provider = services.BuildServiceProvider();
+
+        Assert.IsType<NoTorrentEngine>(provider.GetRequiredService<ITorrentEngine>());
+        Assert.Null(provider.GetService<IDownloadEngineProbe>());
+        Assert.Equal("/media/staging", provider.GetRequiredService<SidecarOptions>().StagingPath);
+        var availability = provider.GetRequiredService<IAcquisitionAvailability>();
+        Assert.False(availability.IsAvailable);
+        Assert.Equal("downloads.not_configured", availability.Reason);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Sidecar")]
+    [InlineData("Qbittorent")]
+    public void Any_other_engine_value_keeps_the_sidecar_and_acquisition_available(string? engine)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IAcquisitionAvailability, AcquisitionAvailable>();
+        services.AddConfiguredDownloadsAdapters(Configuration(new Dictionary<string, string?>
+        {
+            ["Downloads:Engine"] = engine,
+        }));
+
+        using var provider = services.BuildServiceProvider();
+
+        Assert.NotNull(provider.GetService<IDownloadEngineProbe>());
+        Assert.True(provider.GetRequiredService<IAcquisitionAvailability>().IsAvailable);
+    }
+
+    [Fact]
+    public void A_tunnel_device_is_ignored_when_there_is_no_engine()
+    {
+        var options = new TunnelOptions();
+
+        ModuleConfiguration.ApplyTunnelGuard(
+            Configuration(new Dictionary<string, string?>
+            {
+                ["Downloads:Engine"] = "None",
+                ["Downloads:Tunnel:Device"] = "wg0",
+            }),
+            options);
+
+        Assert.False(options.IsConfigured);
     }
 
     [Fact]
@@ -141,12 +200,14 @@ public sealed class ModuleConfigurationTests
             Configuration(new Dictionary<string, string?>
             {
                 ["Downloads:Transfers:StallTimeout"] = "06:00:00",
+                ["Downloads:Transfers:MetadataTimeout"] = "00:45:00",
                 ["Downloads:Transfers:SeedRatioLimit"] = "none",
                 ["Downloads:Transfers:SeedTimeLimit"] = "2.00:00:00",
             }),
             options);
 
         Assert.Equal(TimeSpan.FromHours(6), options.StallTimeout);
+        Assert.Equal(TimeSpan.FromMinutes(45), options.MetadataTimeout);
         Assert.Null(options.SeedRatioLimit);
         Assert.Equal(TimeSpan.FromDays(2), options.SeedTimeLimit);
         options.Validate();
@@ -162,6 +223,7 @@ public sealed class ModuleConfigurationTests
             options);
 
         Assert.Equal(TimeSpan.FromHours(24), options.StallTimeout);
+        Assert.Equal(TimeSpan.FromHours(2), options.MetadataTimeout);
         Assert.Equal(1.0, options.SeedRatioLimit);
         Assert.Null(options.SeedTimeLimit); // present and empty: no bound on time
     }
@@ -250,19 +312,37 @@ public sealed class ModuleConfigurationTests
         var configuration = Configuration(new Dictionary<string, string?>
         {
             ["Playback:TranscodeRoot"] = "/media/transcodes",
+            ["Playback:PreparedRoot"] = "/media/prepared",
             ["Playback:Ffmpeg:BinaryPath"] = "/usr/bin/ffmpeg",
             ["Playback:Ffmpeg:SegmentSeconds"] = "4",
         });
 
-        Assert.Equal(
-            "/media/transcodes",
-            Resolve<PlaybackOptions>(
-                services => services.AddConfiguredPlaybackAdapters(configuration, NoRetention)).TranscodeRoot);
+        var playback = Resolve<PlaybackOptions>(
+            services => services.AddConfiguredPlaybackAdapters(configuration, NoRetention));
+        Assert.Equal("/media/transcodes", playback.TranscodeRoot);
+        Assert.Equal("/media/prepared", playback.PreparedRoot);
 
         var ffmpeg = Resolve<FfmpegEncoderOptions>(
             services => services.AddConfiguredPlaybackAdapters(configuration, NoRetention));
         Assert.Equal("/usr/bin/ffmpeg", ffmpeg.BinaryPath);
         Assert.Equal(4, ffmpeg.SegmentSeconds);
+    }
+
+    [Theory]
+    [InlineData("/media/transcodes")]
+    [InlineData("/media/transcodes/prepared")]
+    [InlineData("/media")]
+    public void A_prepared_copy_root_that_shares_a_tree_with_the_transcode_root_is_refused(string preparedRoot)
+    {
+        var configuration = Configuration(new Dictionary<string, string?>
+        {
+            ["Playback:TranscodeRoot"] = "/media/transcodes",
+            ["Playback:PreparedRoot"] = preparedRoot,
+        });
+
+        var refused = Assert.Throws<InvalidOperationException>(() =>
+            Resolve<PlaybackOptions>(services => services.AddConfiguredPlaybackAdapters(configuration, NoRetention)));
+        Assert.Contains("Playback:PreparedRoot", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -332,6 +412,22 @@ public sealed class ModuleConfigurationTests
         var defaulted = Resolve<HardwareCapabilityProbeOptions>(services => services.AddConfiguredPlaybackAdapters(
             Configuration(new Dictionary<string, string?>()), NoRetention));
         Assert.Equal("/dev/dri/renderD128", defaulted.DevicePath);
+    }
+
+    [Fact]
+    public void The_vulkan_device_for_dolby_vision_comes_from_configuration_and_otherwise_lets_the_test_choose()
+    {
+        var configured = Resolve<HardwareCapabilityProbeOptions>(services => services.AddConfiguredPlaybackAdapters(
+            Configuration(new Dictionary<string, string?>
+            {
+                ["Playback:HardwareAcceleration:VulkanDevice"] = "Arc",
+            }),
+            NoRetention));
+        Assert.Equal("Arc", configured.VulkanDevice);
+
+        var defaulted = Resolve<HardwareCapabilityProbeOptions>(services => services.AddConfiguredPlaybackAdapters(
+            Configuration(new Dictionary<string, string?>()), NoRetention));
+        Assert.Equal(string.Empty, defaulted.VulkanDevice);
     }
 
     [Fact]
@@ -435,6 +531,44 @@ public sealed class ModuleConfigurationTests
         Assert.True(own.Enabled);
         Assert.Equal(SubtitleSyncOptions.MaxConcurrency, own.Concurrency);
         Assert.Equal(1, own.MinMargin);
+    }
+
+    [Fact]
+    public void The_bounds_of_library_folders_come_from_configuration()
+    {
+        var options = Resolve<LibraryFolderOptions>(services => services.AddConfiguredImportAdapters(
+            Configuration(new Dictionary<string, string?>
+            {
+                ["Import:AdoptionBase"] = "/mnt/collections",
+                ["Import:LibraryFolders:MaxFiles"] = "500000",
+                ["Import:LibraryFolders:MaxDepth"] = "12",
+                ["Import:LibraryFolders:SettleTime"] = "00:20:00",
+            })));
+
+        Assert.Equal("/mnt/collections", options.AdoptionBase);
+        Assert.Equal((500_000, 12), (options.MaxFiles, options.MaxDepth));
+        Assert.Equal(TimeSpan.FromMinutes(20), options.SettleTime);
+
+        // Nothing set: folders are suggested from where the packaged installation mounts them.
+        var unset = Resolve<LibraryFolderOptions>(services => services.AddConfiguredImportAdapters(Configuration([])));
+        Assert.Equal("/media", unset.AdoptionBase);
+        Assert.Equal((200_000, 32), (unset.MaxFiles, unset.MaxDepth));
+        Assert.Equal(TimeSpan.FromMinutes(5), unset.SettleTime);
+    }
+
+    [Theory]
+    [InlineData("Import:LibraryFolders:MaxFiles", "0")]
+    [InlineData("Import:LibraryFolders:MaxDepth", "0")]
+    [InlineData("Import:LibraryFolders:SettleTime", "-00:01:00")]
+    [InlineData("Import:AdoptionBase", "media")]
+    public void An_unusable_bound_of_library_folders_stops_startup(string key, string value)
+    {
+        var configuration = Configuration(new Dictionary<string, string?> { [key] = value });
+
+        var failure = Assert.Throws<InvalidOperationException>(
+            () => new ServiceCollection().AddConfiguredImportAdapters(configuration));
+
+        Assert.Contains(key, failure.Message, StringComparison.Ordinal);
     }
 
     private static IConfiguration Configuration(Dictionary<string, string?> values) =>

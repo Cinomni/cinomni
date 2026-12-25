@@ -122,6 +122,7 @@ internal static class TvdbFixtures
               "name": "Fake Frontier",
               "year": "2024",
               "overview": "A synthetic series.",
+              "image_url": "https://images.example/tvdb.jpg",
               "remote_ids": [
                 { "id": "tt9000001", "type": 2, "sourceName": "IMDB" },
                 { "id": "777", "type": 12, "sourceName": "TheMovieDB.com" }

@@ -41,13 +41,18 @@ public sealed record ReleaseEvaluated(
 /// What the release was when it was chosen — title, indexer, swarm — so the goal can say what it is
 /// trying without asking Decision again. Trailing optional for the same jsonb reason; null on a 1.x row.
 /// </param>
+/// <param name="ChosenByHand">
+/// Whether an administrator picked it. A goal that is waiting out an outside problem ignores what a
+/// sweep offers it and takes what a person chose.
+/// </param>
 public sealed record ReleaseSelected(
     Guid EvaluationId,
     Guid? TargetId,
     string ReleaseGuid,
     string DownloadUrl,
     IReadOnlyList<Guid>? UnitIds = null,
-    SelectedReleaseInfo? Release = null)
+    SelectedReleaseInfo? Release = null,
+    bool ChosenByHand = false)
     : DomainEvent
 {
     public override string IdempotencyKey => $"release-selected:{EvaluationId}";
@@ -71,14 +76,15 @@ public sealed record NoAcceptableRelease(
 /// <summary>
 /// Decision has judged what an import landed against the profile's cutoff and says, per catalog unit,
 /// whether it is still worth looking for something better. Emitted after every registration, so the
-/// answer is refreshed by the very upgrade that may have settled the question.
+/// answer is refreshed by the very upgrade that may have settled the question, and by a search for something
+/// better that finds the file already good enough.
 /// <para>
 /// Only Decision can answer this: it takes the acquisition profile, which no other module reads. It is
 /// announced rather than asked for because the answer changes rarely and is needed often — the sweep
 /// consults it on every tick, and a synchronous call per target would put Decision in that loop.
 /// </para>
 /// </summary>
-/// <param name="AssetId">The registration that prompted the assessment; also what makes it idempotent.</param>
+/// <param name="AssetId">The registration, or the search, that prompted the assessment; also what makes it idempotent.</param>
 /// <param name="UnitsWantingUpgrade">Units whose current file sits below the cutoff.</param>
 /// <param name="UnitsSatisfied">
 /// Units that have reached it, or that upgrades do not apply to. Carried explicitly because the

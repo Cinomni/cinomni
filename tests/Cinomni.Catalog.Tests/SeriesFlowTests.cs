@@ -1,9 +1,12 @@
-﻿using Cinomni.Catalog.Contracts;
+﻿using Cinomni.Catalog.Application;
+using Cinomni.Catalog.Contracts;
 using Cinomni.Catalog.Messaging;
 using Cinomni.Catalog.Persistence;
 using Cinomni.Import.Contracts;
 using Cinomni.Kernel.Identifiers;
 using Cinomni.Kernel.Messaging;
+using Cinomni.Kernel.Security;
+using Cinomni.Library.Contracts;
 using Cinomni.Metadata.Contracts;
 using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Persistence;
@@ -390,6 +393,237 @@ public sealed class SeriesFlowTests : IAsyncLifetime
         Assert.Empty(_sink.EpisodeAvailable);
     }
 
+    [Fact]
+    public async Task Adopted_episodes_are_available_until_their_file_is_missing_and_again_when_it_is_back()
+    {
+        var workId = await SeededSeriesAsync("Harbour Watch", episodeCount: 3);
+        var units = await EpisodeIdsAsync(workId);
+        var assetId = Uuid7.New();
+        var adopted = new LibraryFileAdopted(assetId, workId, units.Take(2).ToList(), "/media/a.mkv", 1, MediaInfo.Empty, Revision: 1);
+        var gone = new MediaAssetAvailabilityChanged(assetId, workId, units.Take(2).ToList(), Available: false, Revision: 2);
+
+        // Everything arrives twice, as an outbox may deliver it.
+        await DeliverAsync(adopted);
+        await DeliverAsync(adopted);
+        await DrainAsync();
+        Assert.Equal((true, 2), await AvailabilityAsync(workId));
+
+        await DeliverAsync(gone);
+        await DeliverAsync(gone);
+        await DrainAsync();
+        Assert.Equal((false, 0), await AvailabilityAsync(workId));
+
+        // The same asset can go and come back any number of times.
+        await DeliverAsync(gone with { Available = true, Revision = 3 });
+        await DrainAsync();
+        Assert.Equal((true, 2), await AvailabilityAsync(workId));
+        await DeliverAsync(gone with { UnitIds = [units[0]], Revision = 4 });
+        await DrainAsync();
+        Assert.Equal((true, 1), await AvailabilityAsync(workId));
+
+        // The season says the same as the series it belongs to.
+        await using var scope = _provider.CreateAsyncScope();
+        var seasons = await scope.ServiceProvider.GetRequiredService<ICatalogSeriesQuery>().GetSeasonsAsync(new WorkId(workId));
+        Assert.Equal(1, seasons.Sum(season => season.AvailableEpisodeCount));
+        Assert.Equal(units.Count, seasons.Sum(season => season.EpisodeCount));
+    }
+
+    [Fact]
+    public async Task A_film_whose_file_is_missing_is_not_available()
+    {
+        var workId = await AddMovieAsync("Harbour");
+        await DeliverAsync(new LibraryFileAdopted(Uuid7.New(), workId, [workId], "/media/a.mkv", 1, MediaInfo.Empty, Revision: 1));
+        await DrainAsync();
+        Assert.True((await WorkAsync(workId)).HasAsset);
+
+        await DeliverAsync(new MediaAssetAvailabilityChanged(Uuid7.New(), workId, [workId], Available: false, Revision: 2));
+        await DrainAsync();
+        Assert.False((await WorkAsync(workId)).HasAsset);
+    }
+
+    [Fact]
+    public async Task A_late_missing_command_leaves_a_film_that_an_active_file_plays_available()
+    {
+        var workId = await AddMovieAsync("Harbour");
+        await DeliverAsync(new LibraryFileAdopted(Uuid7.New(), workId, [workId], "/media/a.mkv", 1, MediaInfo.Empty, Revision: 1));
+        await DrainAsync();
+        _provider.GetRequiredService<FakeLibraryQuery>().Serving(MediaAssetState.Active, workId);
+
+        // The command of an earlier disappearance is run after the file is back.
+        await DeliverAsync(new MediaAssetAvailabilityChanged(Uuid7.New(), workId, [workId], Available: false, Revision: 2));
+        await DrainAsync();
+
+        Assert.True((await WorkAsync(workId)).HasAsset);
+    }
+
+    [Fact]
+    public async Task A_film_whose_file_is_missing_says_so_until_the_file_is_back()
+    {
+        var workId = await AddMovieAsync("Harbour");
+        var library = _provider.GetRequiredService<FakeLibraryQuery>().Serving(MediaAssetState.Missing, workId);
+        var gone = new MediaAssetAvailabilityChanged(Uuid7.New(), workId, [workId], Available: false, Revision: 2);
+        await DeliverAsync(gone);
+        await DeliverAsync(gone);
+        await DrainAsync();
+
+        Assert.Equal((false, 1), await MissingAsync(workId));
+        Assert.Equal([workId], await ListedAsync(WorkAvailability.Missing));
+        Assert.Empty(await ListedAsync(WorkAvailability.None));
+
+        library.Forget().Serving(MediaAssetState.Active, workId);
+        await DeliverAsync(gone with { Available = true, Revision = 3 });
+        await DrainAsync();
+        Assert.Equal((true, 0), await MissingAsync(workId));
+        Assert.Equal([workId], await ListedAsync(WorkAvailability.Complete));
+        Assert.Empty(await ListedAsync(WorkAvailability.Missing));
+    }
+
+    [Fact]
+    public async Task A_film_the_library_forgot_is_not_missing_a_file()
+    {
+        var workId = await AddMovieAsync("Harbour");
+        var library = _provider.GetRequiredService<FakeLibraryQuery>().Serving(MediaAssetState.Missing, workId);
+        var gone = new MediaAssetAvailabilityChanged(Uuid7.New(), workId, [workId], Available: false, Revision: 2);
+        await DeliverAsync(gone);
+        await DrainAsync();
+        Assert.Equal((false, 1), await MissingAsync(workId));
+
+        library.Forget().Serving(MediaAssetState.Removed, workId);
+        await DeliverAsync(gone with { Revision = 3 });
+        await DrainAsync();
+        Assert.Equal((false, 0), await MissingAsync(workId));
+        Assert.Equal([workId], await ListedAsync(WorkAvailability.None));
+    }
+
+    [Fact]
+    public async Task Episodes_whose_file_is_missing_are_counted_on_their_season_and_series()
+    {
+        var workId = await SeededSeriesAsync("Harbour Watch", episodeCount: 3);
+        var units = await EpisodeIdsAsync(workId);
+        await DeliverAsync(new LibraryFileAdopted(Uuid7.New(), workId, units.Take(2).ToList(), "/media/a.mkv", 1, MediaInfo.Empty, Revision: 1));
+        await DrainAsync();
+
+        // The first is missing. The second lost one copy and has another, which still plays.
+        _provider.GetRequiredService<FakeLibraryQuery>()
+            .Serving(MediaAssetState.Missing, units[0], units[1])
+            .Serving(MediaAssetState.Active, units[1]);
+        await DeliverAsync(new MediaAssetAvailabilityChanged(Uuid7.New(), workId, units.Take(2).ToList(), Available: false, Revision: 2));
+        await DrainAsync();
+
+        Assert.Equal((true, 1), await MissingAsync(workId));
+        Assert.Equal([workId], await ListedAsync(WorkAvailability.Partial));
+        await using var scope = _provider.CreateAsyncScope();
+        var query = scope.ServiceProvider.GetRequiredService<ICatalogSeriesQuery>();
+        var season = Assert.Single(await query.GetSeasonsAsync(new WorkId(workId)));
+        Assert.Equal((3, 1, 1), (season.EpisodeCount, season.AvailableEpisodeCount, season.MissingFileCount));
+        Assert.Equal(
+            [(false, true), (true, false), (false, false)],
+            (await query.GetEpisodesAsync(new WorkId(workId), 1)).Select(episode => (episode.HasAsset, episode.FileMissing)));
+    }
+
+    [Fact]
+    public async Task Files_that_were_missing_before_the_catalogue_counted_them_are_counted_once_at_start()
+    {
+        var film = await AddMovieAsync("Harbour");
+        var played = await AddMovieAsync("Copper Sky");
+        await DeliverAsync(new LibraryFileAdopted(Uuid7.New(), played, [played], "/media/a.mkv", 1, MediaInfo.Empty, Revision: 1));
+        await DrainAsync();
+        _sink.WorkAvailable.Clear();
+        var series = await SeededSeriesAsync("Harbour Watch", episodeCount: 3);
+        var units = await EpisodeIdsAsync(series);
+        _provider.GetRequiredService<FakeLibraryQuery>()
+            .Serving(MediaAssetState.Missing, film)
+            .Serving(MediaAssetState.Missing, played)
+            .Serving(MediaAssetState.Active, played)
+            .Serving(MediaAssetState.Missing, units[0], units[2]);
+
+        Assert.Equal(2, await CatchUpAsync());
+        await DrainAsync();
+
+        Assert.Equal((false, 1), await MissingAsync(film));
+        Assert.Equal((true, 0), await MissingAsync(played));
+        Assert.Equal((false, 2), await MissingAsync(series));
+        Assert.Equal(0, await CatchUpAsync());
+        Assert.Empty(_sink.WorkAvailable);
+    }
+
+    [Fact]
+    public async Task What_the_catalogue_says_and_the_library_does_not_is_corrected_once_at_start()
+    {
+        // Every one of them is available, and what the library has for it since has changed without a word.
+        var gone = await AddMovieAsync("Harbour");
+        var unknown = await AddMovieAsync("Copper Sky");
+        var series = await SeededSeriesAsync("Harbour Watch", episodeCount: 4);
+        var units = await EpisodeIdsAsync(series);
+        foreach (var (work, served) in new[] { (gone, [gone]), (unknown, [unknown]), (series, units.Take(3).ToList()) })
+        {
+            await DeliverAsync(new LibraryFileAdopted(Uuid7.New(), work, served, $"/media/{work}.mkv", 1, MediaInfo.Empty, Revision: 1));
+        }
+
+        await DrainAsync();
+        _provider.GetRequiredService<FakeLibraryQuery>()
+            .Serving(MediaAssetState.Removed, gone)
+            .Serving(MediaAssetState.Upgraded, units[0], units[1])
+            .Serving(MediaAssetState.Active, units[0])
+            .Serving(MediaAssetState.Missing, units[2])
+            .Serving(MediaAssetState.Active, units[3]);
+
+        Assert.Equal(2, await CatchUpAsync());
+        await DrainAsync();
+
+        Assert.Equal((false, 0), await MissingAsync(gone));
+        // The library has never had a record of this one: it was imported before it kept any.
+        Assert.Equal((true, 0), await MissingAsync(unknown));
+        Assert.Equal((true, 1), await MissingAsync(series));
+        await using var scope = _provider.CreateAsyncScope();
+        Assert.Equal(
+            [(true, false), (false, false), (false, true), (true, false)],
+            (await scope.ServiceProvider.GetRequiredService<ICatalogSeriesQuery>().GetEpisodesAsync(new WorkId(series), 1))
+                .Select(episode => (episode.HasAsset, episode.FileMissing)));
+        Assert.Equal(0, await CatchUpAsync());
+    }
+
+    [Fact]
+    public async Task A_mark_for_a_file_nobody_waits_for_is_taken_away_at_start()
+    {
+        var film = await AddMovieAsync("Harbour");
+        var series = await SeededSeriesAsync("Harbour Watch", episodeCount: 2);
+        var units = await EpisodeIdsAsync(series);
+        var library = _provider.GetRequiredService<FakeLibraryQuery>()
+            .Serving(MediaAssetState.Missing, film)
+            .Serving(MediaAssetState.Missing, units[0], units[1]);
+        Assert.Equal(2, await CatchUpAsync());
+        await DrainAsync();
+        Assert.Equal((1, 2), ((await MissingAsync(film)).MissingFiles, (await MissingAsync(series)).MissingFiles));
+
+        library.Forget().Serving(MediaAssetState.Active, units[0]).Serving(MediaAssetState.Upgraded, units[0], units[1]);
+
+        Assert.Equal(2, await CatchUpAsync());
+        await DrainAsync();
+        Assert.Equal((false, 0), await MissingAsync(film));
+        Assert.Equal((true, 0), await MissingAsync(series));
+        Assert.Equal(0, await CatchUpAsync());
+    }
+
+    [Fact]
+    public async Task An_episode_whose_file_was_missing_when_it_was_replaced_is_counted_again()
+    {
+        var workId = await SeededSeriesAsync("Harbour Watch", episodeCount: 2);
+        var units = await EpisodeIdsAsync(workId);
+        var library = _provider.GetRequiredService<FakeLibraryQuery>().Serving(MediaAssetState.Missing, units[0], units[1]);
+        var gone = new MediaAssetAvailabilityChanged(Uuid7.New(), workId, units, Available: false, Revision: 2);
+        await DeliverAsync(gone);
+        await DrainAsync();
+        Assert.Equal((false, 2), await MissingAsync(workId));
+
+        // Nothing was reported about the file since, so its revision is the one that was used already.
+        library.Forget().Serving(MediaAssetState.Active, units[0]).Serving(MediaAssetState.Upgraded, units[0], units[1]);
+        await DeliverAsync(gone with { UnitIds = [units[1]], ReplacedBy = Uuid7.New() });
+        await DrainAsync();
+
+        Assert.Equal((false, 1), await MissingAsync(workId));
+    }
+
     // -- fixtures --------------------------------------------------------------------------------
 
     private static MetadataSeason Season(int number, string? title = null) =>
@@ -420,6 +654,28 @@ public sealed class SeriesFlowTests : IAsyncLifetime
         UnitIds: unitIds);
 
     // -- helpers ---------------------------------------------------------------------------------
+
+    private async Task<(bool HasAsset, int MissingFiles)> MissingAsync(Guid workId)
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        var work = await scope.ServiceProvider.GetRequiredService<ICatalogQuery>().GetByIdAsync(new WorkId(workId));
+        return (work!.HasAsset, work.MissingFileCount);
+    }
+
+    private async Task<int> CatchUpAsync()
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<MissingFileCatchUp>().RunAsync();
+    }
+
+    private async Task<IReadOnlyList<Guid>> ListedAsync(WorkAvailability availability)
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        var page = await scope.ServiceProvider.GetRequiredService<ICatalogBrowse>()
+            .PageAsync(new Viewer(Uuid7.New(), IsAdministrator: true), new WorkListQuery(Availability: availability), 0, 100);
+        Assert.Equal(page.Items.Count, page.Total);
+        return [.. page.Items.Select(work => work.Id.Value)];
+    }
 
     private async Task<Guid> AddSeriesAsync(string title, int? year, IReadOnlyList<ExternalId> externalIds)
     {
@@ -510,13 +766,22 @@ public sealed class SeriesFlowTests : IAsyncLifetime
         await commands.MarkEpisodeAvailableAsync(episodeId, assetId, targetId);
     }
 
-    private async Task DeliverMediaAvailableAsync(MediaAvailable domainEvent)
+    private Task DeliverMediaAvailableAsync(MediaAvailable domainEvent) => DeliverAsync(domainEvent);
+
+    private async Task DeliverAsync<TEvent>(TEvent domainEvent)
+        where TEvent : IDomainEvent
     {
         await using var scope = _provider.CreateAsyncScope();
-        foreach (var handler in scope.ServiceProvider.GetServices<IEventHandler<MediaAvailable>>())
+        foreach (var handler in scope.ServiceProvider.GetServices<IEventHandler<TEvent>>())
         {
             await handler.HandleAsync(domainEvent);
         }
+    }
+
+    private async Task<(bool HasAsset, int Episodes)> AvailabilityAsync(Guid workId)
+    {
+        var work = await WorkAsync(workId);
+        return (work.HasAsset, work.AvailableEpisodeCount);
     }
 
     private async Task<Work> WorkAsync(Guid workId)

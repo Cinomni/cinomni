@@ -66,6 +66,10 @@ message AddTorrentRequest {
   string save_path = 4;
   // Optional direct peers (used by the PoC to connect to the local seeder).
   repeated PeerEndpoint peers = 5;
+  // Add a finished torrent back only to seed what is on disk. It runs in libtorrent's upload mode and
+  // outside the session's queue (which would take it out of upload mode), so a piece missing from disk
+  // is never requested: re-adding after a restart cannot fetch again what was deleted since.
+  bool seed_only = 6;
 }
 
 message AddTorrentResponse {

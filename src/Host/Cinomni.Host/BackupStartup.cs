@@ -36,6 +36,7 @@ internal static class BackupStartup
                 ("Import:LibraryRoot", services.GetRequiredService<ImportOptions>().LibraryRoot),
                 ("Downloads:Sidecar:StagingPath", services.GetRequiredService<SidecarOptions>().StagingPath),
                 ("Playback:TranscodeRoot", services.GetRequiredService<PlaybackOptions>().TranscodeRoot),
+                ("Playback:PreparedRoot", services.GetRequiredService<PlaybackOptions>().PreparedRoot),
             ]);
     }
 
@@ -59,7 +60,16 @@ internal static class BackupStartup
             // backup directory is owned by somebody else still browses, plays and imports. What it must
             // not do is say "backups are written to /data/backups" and leave the operator to discover a
             // day later that none were. The run itself reports the same failure through the journal.
-            StartupChecks.WarnWhenRootNotWritable(logger, "Backup:Root", options.Root);
+            // A root that is missing is left alone, because the check would create it: it may be a drive that is
+            // not mounted. The first run makes it on a new installation and refuses it on any other.
+            if (Directory.Exists(options.Root))
+            {
+                StartupChecks.WarnWhenRootNotWritable(logger, "Backup:Root", options.Root);
+            }
+            else
+            {
+                logger.LogWarning("The backup folder {BackupRoot} does not exist yet, or its drive is not mounted.", options.Root);
+            }
         }
         else
         {

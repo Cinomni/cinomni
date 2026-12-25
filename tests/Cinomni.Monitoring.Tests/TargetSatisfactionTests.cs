@@ -132,6 +132,24 @@ public sealed class TargetSatisfactionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_adopted_file_ends_the_search_for_what_it_holds()
+    {
+        var workId = await BuildSeriesAsync();
+        var episode = await EpisodeAsync(workId, 1, 1);
+        var adopted = new LibraryFileAdopted(
+            Guid.NewGuid(), workId.Value, [episode.TargetRef], "/media/s01e01.mkv", 1024, MediaInfo.Empty, Revision: 1);
+
+        await _driver.PublishAsync(adopted);
+        await _driver.DrainAsync();
+        await _driver.PublishAsync(adopted);
+        await _driver.DrainAsync();
+
+        Assert.False((await EpisodeAsync(workId, 1, 1)).IsMissing);
+        Assert.True((await EpisodeAsync(workId, 1, 2)).IsMissing);
+        Assert.Equal(1, await CommandCountAsync("units-satisfied:"));
+    }
+
+    [Fact]
     public async Task An_asset_for_an_unmonitored_work_is_ignored_without_failing()
     {
         await _driver.PublishAsync(new MediaAvailable(

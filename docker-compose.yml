@@ -1,16 +1,21 @@
 # Cinomni, production. One node, linux/amd64 (MVP scope).
 #
-#   cp .env.example .env      # then set POSTGRES_PASSWORD and CINOMNI_TORRENT_EGRESS
+#   scripts/init-env.sh --playback-only     # or: --acquisition --egress direct|vpn
 #   docker compose pull
 #   docker compose up -d
+#
+# By hand instead of the script: cp .env.example .env, then set POSTGRES_PASSWORD,
+# CINOMNI_TORRENT_EGRESS and CINOMNI_SIDECAR_CONTROL_TOKEN.
 #
 # Every image comes from GitHub Container Registry at the version CINOMNI_IMAGE_TAG names; nothing is
 # built on this machine. To build from a checkout of the source instead (development, or a modified
 # image), add docker-compose.build.yml: `docker compose -f docker-compose.yml -f
-# docker-compose.build.yml up -d --build`.
+# docker-compose.build.yml up -d --build`. Overlays are best listed once in COMPOSE_FILE in .env; a `-f`
+# on the command line replaces that variable, so with `-f` name every file you use.
 #
-# Two variables have no default and abort the start until you set them. The second one is a decision, not
-# a setting: CINOMNI_TORRENT_EGRESS declares how the torrent sidecar reaches the swarm.
+# Three variables have no default and abort the start until you set them: POSTGRES_PASSWORD,
+# CINOMNI_SIDECAR_CONTROL_TOKEN and CINOMNI_TORRENT_EGRESS. The last is a decision, not a setting: it
+# declares how the torrent sidecar reaches the swarm.
 #
 #   direct — the sidecar talks to trackers and peers over this machine's own internet connection. Your
 #            household's public address is what the swarm sees and what a tracker records. Nothing here
@@ -76,7 +81,7 @@ services:
     logging: *bounded-logs
 
   cinomni:
-    image: ghcr.io/cinomni/cinomni:${CINOMNI_IMAGE_TAG:-0.1.0-alpha.5}
+    image: ghcr.io/cinomni/cinomni:${CINOMNI_IMAGE_TAG:-0.1.0-alpha.6}
     platform: linux/amd64
     depends_on:
       postgres:
@@ -103,6 +108,11 @@ services:
       Downloads__Sidecar__StagingPath: /data/downloads
       Import__LibraryRoot: /data/library
       Playback__TranscodeRoot: /data/transcodes
+      # Copies prepared ahead of time for files this machine cannot convert as fast as they play. They
+      # are film-sized and kept until their space is needed, so they live on the media disk, inside the
+      # /data mount, and not on the transcode volume. The budget is a setting (Console → Settings →
+      # Playback → Prepared copy space).
+      Playback__PreparedRoot: /data/prepared
       # How many streams may be converted at once, on the node and per account. Each is an FFmpeg
       # process and a converted copy on the transcode volume; see DEPLOYMENT.md, "Resource limits".
       Playback__MaxConcurrentTranscodes: "${CINOMNI_MAX_TRANSCODES:-4}"
@@ -190,7 +200,7 @@ services:
     logging: *bounded-logs
 
   torrent-sidecar:
-    image: ghcr.io/cinomni/cinomni-torrent-sidecar:${CINOMNI_IMAGE_TAG:-0.1.0-alpha.5}
+    image: ghcr.io/cinomni/cinomni-torrent-sidecar:${CINOMNI_IMAGE_TAG:-0.1.0-alpha.6}
     platform: linux/amd64
     labels:
       # No default, so `docker compose up` stops here until the operator has decided how this container
@@ -244,7 +254,7 @@ services:
     logging: *bounded-logs
 
   indexer-egress:
-    image: ghcr.io/cinomni/cinomni-indexer-egress:${CINOMNI_IMAGE_TAG:-0.1.0-alpha.5}
+    image: ghcr.io/cinomni/cinomni-indexer-egress:${CINOMNI_IMAGE_TAG:-0.1.0-alpha.6}
     platform: linux/amd64
     networks:
       # The only bridge between browser control and internet-capable edge networking.
@@ -267,7 +277,7 @@ services:
     logging: *bounded-logs
 
   flaresolverr:
-    image: ghcr.io/cinomni/cinomni-flaresolverr:${CINOMNI_IMAGE_TAG:-0.1.0-alpha.5}
+    image: ghcr.io/cinomni/cinomni-flaresolverr:${CINOMNI_IMAGE_TAG:-0.1.0-alpha.6}
     platform: linux/amd64
     depends_on:
       indexer-egress:

@@ -22,6 +22,9 @@ namespace Cinomni.Acquisition;
 /// </summary>
 public static class AcquisitionModule
 {
+    /// <summary>How often the goals in progress are looked at. The searches that are due wait at most this long.</summary>
+    public static readonly TimeSpan SupervisionInterval = TimeSpan.FromMinutes(1);
+
     public static IServiceCollection AddAcquisitionModule(this IServiceCollection services)
     {
         services.AddModuleDbContext<AcquisitionDbContext>();
@@ -34,6 +37,7 @@ public static class AcquisitionModule
         services.AddIntegrationEvent<AcquisitionRetrying>(AcquisitionEventNames.AcquisitionRetrying);
         services.AddIntegrationEvent<AcquisitionAttemptFailed>(AcquisitionEventNames.AcquisitionAttemptFailed);
         services.AddIntegrationEvent<AcquisitionCancelled>(AcquisitionEventNames.AcquisitionCancelled);
+        services.AddIntegrationEvent<AcquisitionSearchDue>(AcquisitionEventNames.AcquisitionSearchDue);
 
         services.AddCommand<CreateAcquisitionIntentCommand>(AcquisitionCommandNames.CreateAcquisitionIntent);
         services.AddCommand<SelectCandidateCommand>(AcquisitionCommandNames.SelectCandidate);
@@ -45,9 +49,13 @@ public static class AcquisitionModule
         services.AddCommand<MarkImportFailedCommand>(AcquisitionCommandNames.MarkImportFailed);
         services.AddCommand<MarkUnitsSatisfiedCommand>(AcquisitionCommandNames.MarkUnitsSatisfied);
         services.AddCommand<CancelWorkGoalsCommand>(AcquisitionCommandNames.CancelWorkGoals);
+        services.AddCommand<SuperviseGoalsCommand>(AcquisitionCommandNames.SuperviseGoals);
 
-        services.AddScoped<IAcquisitionCommands, AcquisitionService>();
+        services.AddScoped<AcquisitionService>();
+        services.AddScoped<IAcquisitionCommands>(sp => sp.GetRequiredService<AcquisitionService>());
+        services.AddScoped<IGoalChoice>(sp => sp.GetRequiredService<AcquisitionService>());
         services.AddScoped<IAcquisitionQuery, AcquisitionIntentQuery>();
+        services.AddScoped<GoalSupervisor>();
 
         services.AddScoped<ICommandHandler<CreateAcquisitionIntentCommand>, CreateAcquisitionIntentCommandHandler>();
         services.AddScoped<ICommandHandler<SelectCandidateCommand>, SelectCandidateCommandHandler>();
@@ -59,6 +67,7 @@ public static class AcquisitionModule
         services.AddScoped<ICommandHandler<MarkImportFailedCommand>, MarkImportFailedCommandHandler>();
         services.AddScoped<ICommandHandler<MarkUnitsSatisfiedCommand>, MarkUnitsSatisfiedCommandHandler>();
         services.AddScoped<ICommandHandler<CancelWorkGoalsCommand>, CancelWorkGoalsCommandHandler>();
+        services.AddScoped<ICommandHandler<SuperviseGoalsCommand>, SuperviseGoalsCommandHandler>();
 
         // Consumes Monitoring's MonitoringEnabled and Decision's ReleaseSelected → enqueue a command.
         services.AddScoped<IEventHandler<MonitoringEnabled>, MonitoringEnabledHandler>();
@@ -74,6 +83,10 @@ public static class AcquisitionModule
         // Consumes Import's feedback (ImportCompleted/ImportFailed) → meet or retry the goal.
         services.AddScoped<IEventHandler<ImportCompleted>, ImportCompletedHandler>();
         services.AddScoped<IEventHandler<ImportFailed>, ImportFailedHandler>();
+
+        // Asks for the searches that are due and moves on the goals nobody is working on any more.
+        services.AddScheduledJob<SuperviseGoalsCommand>(
+            "acquisition.supervise-goals", AcquisitionCommandNames.SuperviseGoals, SupervisionInterval);
 
         return services;
     }

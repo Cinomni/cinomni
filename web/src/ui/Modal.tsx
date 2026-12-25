@@ -19,6 +19,17 @@ function getTabbable(container: HTMLElement): HTMLElement[] {
   )
 }
 
+// The last element that had focus outside every dialog. A dialog whose first field uses `autoFocus` takes
+// focus while it mounts, before its effects run, so by then `document.activeElement` is already inside
+// the dialog and no longer says what opened it.
+let lastFocusOutsideDialogs: HTMLElement | null = null
+if (typeof document !== 'undefined') {
+  document.addEventListener('focusin', (event) => {
+    const target = event.target
+    if (target instanceof HTMLElement && !target.closest('[role="dialog"]')) lastFocusOutsideDialogs = target
+  })
+}
+
 /** Id of the element `main.tsx` mounts the app into (see `web/index.html`). Never `document.body`: the
  *  dialog itself is portaled onto `document.body`, so inerting the body would hide the dialog from
  *  assistive technology along with everything behind it. */
@@ -62,6 +73,13 @@ function releaseInertAppRoot(): void {
   }
 }
 
+/**
+ * The dialogs that are open, the one opened last at the end. A dialog opened from inside another (a
+ * confirmation over a detail view) is the only one that answers the keyboard: without this Escape closed
+ * both and Tab was pulled back into the one underneath.
+ */
+const openDialogs: symbol[] = []
+
 /** A centered modal dialog. Closes on Escape and backdrop click; locks page scroll while open. */
 export function Modal({
   open,
@@ -71,6 +89,7 @@ export function Modal({
   className,
   bare = false,
   placement = 'center',
+  dismissible = true,
 }: {
   open: boolean
   onClose: () => void
@@ -84,9 +103,26 @@ export function Modal({
    * that the person reads alongside the list they opened it from, rather than a decision to confirm.
    */
   placement?: 'center' | 'side'
+  /**
+   * False for a dialog that holds something shown only once: Escape, the backdrop and the corner button do
+   * nothing, and the content must offer its own way out.
+   */
+  dismissible?: boolean
 }) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
+  const stackId = useRef(Symbol('dialog'))
+
+  // Takes its place in the stack once per opening, in the order dialogs open; the key handler below is
+  // re-created on every render and must not reorder it.
+  useEffect(() => {
+    if (!open) return
+    const id = stackId.current
+    openDialogs.push(id)
+    return () => {
+      openDialogs.splice(openDialogs.indexOf(id), 1)
+    }
+  }, [open])
 
   // Hide the rest of the app from assistive technology and pointer input while this dialog is open.
   // Declared before the focus-management effect below on purpose: React runs cleanup functions in
@@ -103,9 +139,10 @@ export function Modal({
   // (including an unmount while focus is still inside, since this cleanup runs then too).
   useEffect(() => {
     if (!open) return
-    triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-
     const dialog = dialogRef.current
+    const active = document.activeElement
+    triggerRef.current =
+      dialog?.contains(active) || !(active instanceof HTMLElement) ? lastFocusOutsideDialogs : active
     if (dialog && !dialog.contains(document.activeElement)) {
       const [first] = getTabbable(dialog)
       ;(first ?? dialog).focus()
@@ -119,9 +156,11 @@ export function Modal({
 
   useEffect(() => {
     if (!open) return
+    const id = stackId.current
     const onKey = (event: KeyboardEvent) => {
+      if (openDialogs[openDialogs.length - 1] !== id) return
       if (event.key === 'Escape') {
-        onClose()
+        if (dismissible) onClose()
         return
       }
       if (event.key !== 'Tab') return
@@ -156,7 +195,7 @@ export function Modal({
       document.removeEventListener('keydown', onKey)
       document.body.style.overflow = ''
     }
-  }, [open, onClose])
+  }, [open, onClose, dismissible])
 
   if (!open) return null
 
@@ -167,7 +206,7 @@ export function Modal({
         placement === 'side' ? 'justify-end' : 'items-start justify-center overflow-y-auto p-4 py-[8vh]',
       )}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose()
+        if (dismissible && event.target === event.currentTarget) onClose()
       }}
     >
       <div
@@ -189,6 +228,7 @@ export function Modal({
           <>
             <div className="flex items-center justify-between border-b border-line-soft px-5 py-4">
               <h2 className="text-section text-fg">{title}</h2>
+              {dismissible && (
               <button
                 onClick={onClose}
                 aria-label="Close"
@@ -198,6 +238,7 @@ export function Modal({
                   <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />
                 </svg>
               </button>
+              )}
             </div>
             <div className="p-5">{children}</div>
           </>

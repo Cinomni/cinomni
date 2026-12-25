@@ -5,6 +5,7 @@ using Cinomni.Import.Contracts;
 using Cinomni.Import.Application;
 using Cinomni.Import.Files;
 using Cinomni.Import.Persistence;
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Identifiers;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Operations.Messaging;
@@ -68,7 +69,7 @@ public sealed class ImportFlowTests : IAsyncLifetime
         Assert.Single(job.Operations);
         Assert.True(job.Operations[0].Verified);
 
-        // The file was hardlinked into the library and probed there.
+        // The file was analysed and hardlinked into the library.
         Assert.Single(_fileSystem.Linked);
         Assert.Contains(_mediaProbe.Probed, p => p.EndsWith("Movie.2024.1080p.BluRay.x264.mkv"));
 
@@ -128,7 +129,7 @@ public sealed class ImportFlowTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_probe_failure_still_registers_the_asset_without_streams()
+    public async Task A_file_that_is_not_a_video_never_reaches_the_library_and_the_goal_looks_for_another_release()
     {
         var targetId = Uuid7.New();
         var (intentId, attemptId, workId) = await ArrangeImportingIntentAsync(targetId);
@@ -140,14 +141,16 @@ public sealed class ImportFlowTests : IAsyncLifetime
         await DrainAsync();
 
         var job = await GetJobAsync(downloadTaskId);
-        Assert.Equal(ImportJobState.Registered, job!.State);
-        Assert.NotNull(job.AssetId);
-        Assert.Empty(job.MediaInfo!.Streams);
-        Assert.Equal(IntentState.Available, await GetIntentStateAsync(targetId));
+        Assert.Equal(ImportJobState.Rejected, job!.State);
+        Assert.Null(job.AssetId);
+        Assert.Equal((ImportReasons.UnreadableMedia, FailureClass.Release), (job.ReasonCode, job.FailureClass));
+        Assert.Empty(_fileSystem.Linked);
+        Assert.Empty(_sink.MediaAvailable);
+        Assert.Equal(IntentState.Searching, await GetIntentStateAsync(targetId));
     }
 
     [Fact]
-    public async Task A_file_operation_that_fails_to_verify_rolls_back_and_fails_the_import()
+    public async Task A_file_operation_that_fails_to_verify_rolls_back_and_the_import_waits_to_try_again()
     {
         var targetId = Uuid7.New();
         var (intentId, attemptId, workId) = await ArrangeImportingIntentAsync(targetId);
@@ -162,8 +165,13 @@ public sealed class ImportFlowTests : IAsyncLifetime
         // Operation failure returns the job to Pending (rollback), and the operation trail explains it.
         Assert.Equal(ImportJobState.Pending, job!.State);
         Assert.Equal(FileOperationState.RolledBack, job.Operations[0].State);
-        Assert.NotEmpty(_fileSystem.Deleted); // the partial result was rolled back
-        Assert.Equal(IntentState.Searching, await GetIntentStateAsync(targetId));
+        Assert.Empty(_fileSystem.Deleted); // nothing landed, so there is nothing of the import's to take back
+
+        // The release did nothing wrong, so the goal is not sent looking for another one: the import is
+        // still being worked on, and says when it tries again.
+        Assert.Equal((ImportReasons.FileOperationFailed, FailureClass.Environment), (job.ReasonCode, job.FailureClass));
+        Assert.NotNull(job.NextAttemptAt);
+        Assert.Equal(IntentState.Importing, await GetIntentStateAsync(targetId));
     }
 
     [Fact]

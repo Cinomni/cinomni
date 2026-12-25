@@ -16,6 +16,7 @@ public static class AcquisitionCommandNames
     public const string MarkImportFailed = "acquisition.mark-import-failed";
     public const string CancelWorkGoals = "acquisition.cancel-work-goals";
     public const string MarkUnitsSatisfied = "acquisition.mark-units-satisfied";
+    public const string SuperviseGoals = "acquisition.supervise-goals";
 }
 
 /// <summary>
@@ -51,47 +52,78 @@ public sealed record SelectCandidateCommand(
     string DownloadUrl,
     IReadOnlyList<Guid>? UnitIds = null,
     AttemptRelease? Release = null,
-    string? Protocol = null) : ICommand;
+    string? Protocol = null,
+    bool ChosenByHand = false) : ICommand;
 
 /// <summary>
 /// The in-flight download began transferring — enqueued by Downloads' <c>DownloadStarted</c> reaction.
 /// Confirms the attempt on the goal. Idempotent by <c>mark-download-started:{downloadTaskId}</c>.
 /// </summary>
-public sealed record MarkDownloadStartedCommand(Guid IntentId) : ICommand;
+/// <param name="AttemptId">
+/// The attempt it is about. Trailing optional, here and on every report below: a command queued by an
+/// earlier version reads null, which means the goal's latest attempt.
+/// </param>
+public sealed record MarkDownloadStartedCommand(Guid IntentId, Guid? AttemptId = null) : ICommand;
 
 /// <summary>
 /// The download completed — enqueued by Downloads' <c>DownloadCompleted</c> reaction. Advances the
 /// goal to Importing (awaiting Import). Idempotent by <c>mark-download-completed:{downloadTaskId}</c>.
 /// </summary>
-public sealed record MarkDownloadCompletedCommand(Guid IntentId) : ICommand;
+public sealed record MarkDownloadCompletedCommand(Guid IntentId, Guid? AttemptId = null) : ICommand;
 
 /// <summary>
 /// The download failed — enqueued by Downloads' <c>DownloadFailed</c> reaction. Returns the goal to
 /// searching or exhausts it (case #6). Idempotent by <c>mark-download-failed:{downloadTaskId}</c>.
 /// </summary>
-public sealed record MarkDownloadFailedCommand(Guid IntentId, string Reason) : ICommand;
+/// <param name="FailureClass">
+/// Whose fault it was, by name. Trailing optional: a command queued before it existed reads null, which
+/// means the release. The same holds for the other failure reports below.
+/// </param>
+public sealed record MarkDownloadFailedCommand(
+    Guid IntentId,
+    string Reason,
+    string? FailureClass = null,
+    string? Code = null,
+    Guid? AttemptId = null) : ICommand;
 
 /// <summary>
 /// The release never became a download — enqueued by Downloads' <c>DownloadNotStarted</c> reaction.
 /// Fails that attempt like a failed download. Idempotent by <c>mark-download-not-started:{attemptId}</c>.
 /// </summary>
-public sealed record MarkDownloadNotStartedCommand(Guid IntentId, Guid AttemptId, string Reason) : ICommand;
+public sealed record MarkDownloadNotStartedCommand(
+    Guid IntentId,
+    Guid AttemptId,
+    string Reason,
+    string? FailureClass = null,
+    string? Code = null) : ICommand;
 
 /// <summary>
 /// The import completed — enqueued by Import's <c>ImportCompleted</c> reaction. Meets the goal
-/// (Importing → Available). Idempotent by <c>mark-imported:{importJobId}</c>.
+/// (Importing → Available). Idempotent by <c>mark-imported:{importJobId}:{eventId}</c>.
 /// </summary>
-public sealed record MarkImportedCommand(Guid IntentId) : ICommand;
+public sealed record MarkImportedCommand(Guid IntentId, Guid? AttemptId = null, Guid? AssetId = null) : ICommand;
 
 /// <summary>
 /// The import failed — enqueued by Import's <c>ImportFailed</c> reaction. Returns the goal to
-/// searching or exhausts it (case #6). Idempotent by <c>mark-import-failed:{importJobId}</c>.
+/// searching or exhausts it (case #6). Idempotent by <c>mark-import-failed:{importJobId}:{eventId}</c>.
 /// </summary>
-public sealed record MarkImportFailedCommand(Guid IntentId, string Reason) : ICommand;
+public sealed record MarkImportFailedCommand(
+    Guid IntentId,
+    string Reason,
+    string? FailureClass = null,
+    string? Code = null,
+    Guid? AttemptId = null) : ICommand;
 
 /// <summary>
 /// Content landed for a set of catalog units — enqueued by Import's <c>ImportCompleted</c> reaction.
 /// Meets every goal whose unit is in the set, which is how one season-pack attempt closes the N
-/// episode goals it satisfied. Idempotent by <c>units-satisfied:{importJobId}</c>.
+/// episode goals it satisfied. Idempotent by <c>units-satisfied:{importJobId}:{eventId}</c>.
 /// </summary>
 public sealed record MarkUnitsSatisfiedCommand(IReadOnlyList<Guid> UnitIds, Guid AssetId) : ICommand;
+
+/// <summary>
+/// The periodic look at every goal in progress (job <c>acquisition.supervise-goals</c>): asks for the
+/// searches that have become due, and moves on a goal nobody is working on any more. Parameterless so the
+/// scheduler can instantiate it.
+/// </summary>
+public sealed record SuperviseGoalsCommand : ICommand;

@@ -96,6 +96,25 @@ public sealed class SeasonPackFanInTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_pack_counts_as_imported_for_each_episode_it_had_and_only_once_it_was()
+    {
+        var (_, seasonTargetId, _, episodeUnits) = await ArrangeSeasonAsync();
+        await SelectReleaseAsync(Uuid7.New(), seasonTargetId, episodeUnits);
+        await DrainCommandsAsync();
+        var intentId = (await QueryAsync(q => q.GetByTargetAsync(seasonTargetId)))!.Id.Value;
+        Assert.Empty(await QueryAsync(q => q.ListImportedReleasesAsync([episodeUnits[0]])));
+
+        var assetId = Uuid7.New();
+        await MarkDownloadCompletedAsync(intentId);
+        await CompleteImportAsync(intentId, assetId, episodeUnits);
+        await DrainCommandsAsync();
+
+        var imported = Assert.Single(await QueryAsync(q => q.ListImportedReleasesAsync([episodeUnits[0]])));
+        Assert.Equal(("pack", episodeUnits[0], assetId), (imported.ReleaseGuid, imported.UnitId, imported.AssetId));
+        Assert.Empty(await QueryAsync(q => q.ListImportedReleasesAsync([Uuid7.New()])));
+    }
+
+    [Fact]
     public async Task Every_covered_goal_becomes_available_on_import()
     {
         // Arrange — one pack downloaded and imported for the whole season.
@@ -294,9 +313,10 @@ public sealed class SeasonPackFanInTests : IAsyncLifetime
 
     private async Task CompleteImportAsync(Guid intentId, Guid assetId, IReadOnlyList<Guid> unitIds)
     {
+        var attemptId = (await QueryAsync(q => q.GetAsync(intentId)))!.Attempts[^1].Id.Value;
         await using var scope = _provider.CreateAsyncScope();
         var handler = scope.ServiceProvider.GetRequiredService<IEventHandler<ImportCompleted>>();
-        await handler.HandleAsync(new ImportCompleted(Uuid7.New(), intentId, Uuid7.New(), assetId, unitIds));
+        await handler.HandleAsync(new ImportCompleted(Uuid7.New(), intentId, attemptId, assetId, unitIds));
     }
 
     private async Task<T> QueryAsync<T>(Func<IAcquisitionQuery, Task<T>> query)

@@ -66,6 +66,7 @@ public static class SubtitlesModule
         services.AddCommand<SearchSubtitlesCommand>(SubtitleCommandNames.SearchSubtitles);
         services.AddCommand<RelocateSubtitlesCommand>(SubtitleCommandNames.RelocateSubtitles);
         services.AddCommand<CatchUpSubtitlesCommand>(SubtitleCommandNames.CatchUp);
+        services.AddCommand<RecordStoredSubtitlesCommand>(SubtitleCommandNames.RecordStored);
 
         services.AddScoped<ISubtitleSearch, SubtitleSearchService>();
         services.AddScoped<ISubtitleQuery, SubtitleQuery>();
@@ -81,17 +82,21 @@ public static class SubtitlesModule
         // Synchronization: the pass, the queue it drains and the administrator's re-sync and revert. The
         // worker that drives the queue and the FFmpeg speech source are adapters (AddSubtitleAdapters).
         services.AddScoped<SubtitleSyncAnalyzer>();
+        services.AddScoped<SyncedCopies>();
         services.AddScoped<SubtitleSyncProcessor>();
         services.AddScoped<SubtitleSyncCommands>();
 
         services.AddScoped<ICommandHandler<SearchSubtitlesCommand>, SearchSubtitlesCommandHandler>();
         services.AddScoped<ICommandHandler<RelocateSubtitlesCommand>, RelocateSubtitlesCommandHandler>();
         services.AddScoped<ICommandHandler<CatchUpSubtitlesCommand>, CatchUpSubtitlesCommandHandler>();
+        services.AddScoped<ICommandHandler<RecordStoredSubtitlesCommand>, RecordStoredSubtitlesCommandHandler>();
+        services.AddScoped<StoredSubtitles>();
         services.AddScoped<SubtitleCatchUp>();
         services.AddScheduledJob<CatchUpSubtitlesCommand>(
             "subtitles.catch-up", SubtitleCommandNames.CatchUp, TimeSpan.FromHours(6));
 
-        // Consumes Library's MediaAssetRegistered → enqueue a SearchSubtitles command.
+        // Consumes Library's MediaAssetRegistered → enqueue a SearchSubtitles command, or a
+        // RecordStoredSubtitles one when the file is somebody else's.
         services.AddScoped<IEventHandler<MediaAssetRegistered>, MediaAssetRegisteredHandler>();
 
         // Consumes Import's MediaFileRelocated → enqueue a RelocateSubtitles command.

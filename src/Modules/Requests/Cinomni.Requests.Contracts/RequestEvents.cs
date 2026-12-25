@@ -37,7 +37,8 @@ public sealed record MediaRequestApproved(
     int? Year,
     string Provider,
     string ExternalId,
-    Guid RequestedByUserId) : DomainEvent
+    Guid RequestedByUserId,
+    Guid? DecidedByUserId = null) : DomainEvent
 {
     public override string IdempotencyKey => $"media-request-approved:{RequestId}";
 }

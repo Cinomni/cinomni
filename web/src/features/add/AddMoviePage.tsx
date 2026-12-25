@@ -10,7 +10,7 @@ import { PROVIDER_ENUM } from '@/lib/providers'
 import { EmptyState } from '@/ui/EmptyState'
 import { SearchIcon } from '@/ui/icons'
 import { Spinner } from '@/ui/Spinner'
-import { CandidateRow, invalidateCatalogued, keyOf } from './CandidateRow'
+import { CandidateRow, invalidateCatalogued, isCataloguedByNow, keyOf } from './CandidateRow'
 import { SearchFailure } from './SearchFailure'
 import { SearchForm } from './SearchForm'
 import { useMetadataSearch } from './useMetadataSearch'
@@ -46,6 +46,7 @@ export function AddMoviePage() {
 
   const add = useMutation({
     mutationFn: async (candidate: MetadataCandidate) => {
+      if (await isCataloguedByNow(queryClient, candidate)) return null
       const provider = PROVIDER_ENUM[candidate.provider.toLowerCase()]
       const externalIds = provider ? [{ provider, value: candidate.externalId }] : []
       const { workId } = await catalogApi.add({ title: candidate.title, year: candidate.year, externalIds })
@@ -61,6 +62,8 @@ export function AddMoviePage() {
       return workId
     },
     onSuccess: (workId) => {
+      // Already here: nothing was changed, and the row now says so and links to it.
+      if (workId === null) return
       // Not awaited: the page is being left, and waiting for every row's lookup to refetch would keep
       // the button spinning for nothing.
       void invalidateCatalogued(queryClient)

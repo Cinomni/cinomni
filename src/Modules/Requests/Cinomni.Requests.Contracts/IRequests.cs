@@ -12,6 +12,15 @@ public interface IMediaRequestCommands
     Task<Result<MediaRequestId>> SubmitAsync(SubmitMediaRequest request, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// <see cref="SubmitAsync"/>, saying whether the request is new. Asking again for a title the same
+    /// account already has a live request for is not an error: it answers with that request and
+    /// <c>AlreadyRequested</c>, so a double click or a retry after a lost reply changes nothing. A live
+    /// request of somebody else answers <c>requests.duplicate</c>, which names nobody.
+    /// </summary>
+    Task<Result<SubmittedRequest>> SubmitWithOutcomeAsync(
+        SubmitMediaRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Approves a pending request, emitting <c>MediaRequestApproved</c> — which is what puts the title in
     /// the catalog (⇢ fulfilment command). Idempotent: approving an already-approved request is a no-op.
     /// </summary>

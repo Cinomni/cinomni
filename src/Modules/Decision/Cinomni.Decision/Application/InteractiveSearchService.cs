@@ -1,3 +1,4 @@
+using Cinomni.Acquisition.Contracts;
 using Cinomni.Catalog.Contracts;
 using Cinomni.Decision.Contracts;
 using Cinomni.Decision.Persistence;
@@ -26,7 +27,8 @@ public sealed class InteractiveSearchService(
     IReleaseSearchResults searchResults,
     IReleaseParser parser,
     ICatalogSeriesQuery seriesQuery,
-    DecisionEngine engine)
+    DecisionEngine engine,
+    IGoalChoice goalChoice)
     : IInteractiveSearch
 {
     /// <summary>The rule name under which a manual override is recorded on the evaluation it overrode.</summary>
@@ -66,7 +68,8 @@ public sealed class InteractiveSearchService(
             outcome.ExecutionId.Value,
             plan.Criterion.Term,
             plan.Label,
-            candidates));
+            candidates,
+            outcome.Indexers?.Select(i => new SearchIndexerNote(i.Name, i.Status.ToString(), i.Code, i.NextAttemptAt)).ToList()));
     }
 
     public async Task<Result<ManualSelection>> GrabAsync(
@@ -120,6 +123,25 @@ public sealed class InteractiveSearchService(
         }
 
         var unitIds = await ResolveUnitsAsync(evaluation, candidate, cancellationToken);
+
+        // A goal busy with another attempt lets it go and an exhausted one is reopened, or the person is told
+        // why it cannot take this release. Said now: handed over blind, the choice would vanish in a log line.
+        var clear = await goalChoice.ClearTheWayAsync(targetId, unitIds.Count > 0 ? unitIds : null, cancellationToken);
+        if (clear.IsFailure && clear.Error.Code != AcquisitionErrors.NoGoal)
+        {
+            return Result<ManualSelection>.Failure(clear.Error);
+        }
+
+        // The goal of a title that has just been added or monitored is on its way, and was asked for before
+        // this choice, so it is there by the time the choice arrives. One that is not monitored never gets one.
+        if (clear.IsFailure
+            && await searchPlans.ResolveAsync(new MonitoredTargetId(targetId), cancellationToken) is not { IsMonitored: true })
+        {
+            return Result<ManualSelection>.Failure(new Error(
+                AcquisitionErrors.CannotTakeRelease,
+                "This title is not monitored, so nothing would take the release. Monitor it, then choose the release again."));
+        }
+
         var blockedMeanwhile = false;
         var purgedMeanwhile = false;
 
@@ -156,7 +178,8 @@ public sealed class InteractiveSearchService(
                 new ReleaseSelected(
                     evaluation.Id, targetId, candidate.Guid, candidate.DownloadUrl,
                     UnitIds: unitIds.Count > 0 ? unitIds : null,
-                    Release: ReleaseInfo.Of(candidate)),
+                    Release: ReleaseInfo.Of(candidate),
+                    ChosenByHand: true),
                 token);
         }, cancellationToken);
 

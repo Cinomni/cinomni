@@ -15,6 +15,9 @@ public sealed class BackupStoreTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"cinomni-backup-store-{Guid.NewGuid():N}");
     private readonly BackupStore _store;
 
+    /// <summary>What the journal would know. Whose files are whose is covered by <see cref="BackupFolderTests"/>.</summary>
+    private BackupEvidence _evidence = BackupEvidence.None;
+
     public BackupStoreTests()
     {
         Directory.CreateDirectory(_root);
@@ -46,7 +49,16 @@ public sealed class BackupStoreTests : IDisposable
     {
         var stamp = BackupStore.StampFor(Now.AddDays(-daysAgo));
         File.WriteAllText(_store.DumpPathFor(stamp), $"dump-{stamp}");
-        File.WriteAllText(_store.ManifestPathFor(stamp), "{}");
+        File.WriteAllText(_store.ManifestPathFor(stamp), new BackupManifest { DumpSha256 = stamp }.ToJson());
+        _evidence = _evidence.With(new BackupFingerprint(stamp, stamp));
+        return stamp;
+    }
+
+    /// <summary>Records a run that failed, which is what makes the file it left a leftover of this installation.</summary>
+    private string Failed(DateTimeOffset at)
+    {
+        var stamp = BackupStore.StampFor(at);
+        _evidence = _evidence with { Failed = _evidence.Failed.Append(stamp).ToHashSet() };
         return stamp;
     }
 
@@ -57,7 +69,7 @@ public sealed class BackupStoreTests : IDisposable
     {
         var stamps = Enumerable.Range(0, 5).Select(WriteBackup).ToArray();
 
-        _store.ApplyRetention(keepCount: 2, Now);
+        _store.ApplyRetention(keepCount: 2, _evidence, Now);
 
         var remaining = _store.List().Select(set => set.Stamp).ToArray();
         Assert.Equal([stamps[0], stamps[1]], remaining);
@@ -71,7 +83,7 @@ public sealed class BackupStoreTests : IDisposable
         WriteBackup(0);
         WriteBackup(1);
 
-        var removed = _store.ApplyRetention(keepCount: 7, Now);
+        var removed = _store.ApplyRetention(keepCount: 7, _evidence, Now);
 
         Assert.Equal(0, removed);
         Assert.Equal(2, _store.List().Count);
@@ -82,7 +94,7 @@ public sealed class BackupStoreTests : IDisposable
     {
         WriteBackup(0);
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => _store.ApplyRetention(keepCount: 0, Now));
+        Assert.Throws<ArgumentOutOfRangeException>(() => _store.ApplyRetention(keepCount: 0, _evidence, Now));
         Assert.Single(_store.List());
     }
 
@@ -103,7 +115,7 @@ public sealed class BackupStoreTests : IDisposable
             Age(path, TimeSpan.FromDays(400));
         }
 
-        _store.ApplyRetention(keepCount: 1, Now);
+        _store.ApplyRetention(keepCount: 1, _evidence, Now);
 
         Assert.All(new[] { foreign, wrongPrefix, wrongStamp, offSiteCopy }, path => Assert.True(File.Exists(path)));
     }
@@ -116,7 +128,7 @@ public sealed class BackupStoreTests : IDisposable
         Directory.CreateDirectory(nested);
         File.WriteAllText(Path.Combine(nested, "content.bin"), "kept");
 
-        _store.ApplyRetention(keepCount: 1, Now);
+        _store.ApplyRetention(keepCount: 1, _evidence, Now);
 
         Assert.True(Directory.Exists(nested));
         Assert.True(File.Exists(Path.Combine(nested, "content.bin")));
@@ -145,14 +157,14 @@ public sealed class BackupStoreTests : IDisposable
     {
         WriteBackup(0);
         // A stamp of its own: a partial belonging to a set that already completed is not an abandoned run.
-        var partial = _store.PartialPathFor(BackupStore.StampFor(Now.AddHours(-3)));
+        var partial = _store.PartialPathFor(Failed(Now.AddHours(-3)));
         File.WriteAllText(partial, "still writing");
 
-        _store.ApplyRetention(keepCount: 1, Now);
+        _store.ApplyRetention(keepCount: 1, _evidence, Now);
         Assert.True(File.Exists(partial));
 
         Age(partial, TimeSpan.FromDays(2));
-        _store.ApplyRetention(keepCount: 1, Now);
+        _store.ApplyRetention(keepCount: 1, _evidence, Now);
         Assert.False(File.Exists(partial));
     }
 
@@ -160,12 +172,12 @@ public sealed class BackupStoreTests : IDisposable
     public void An_abandoned_unpaired_dump_is_swept_once_it_is_old_enough()
     {
         WriteBackup(0);
-        var orphan = BackupStore.StampFor(Now.AddDays(-30));
+        var orphan = Failed(Now.AddDays(-30));
         var orphanPath = _store.DumpPathFor(orphan);
         File.WriteAllText(orphanPath, "half a run");
         Age(orphanPath, TimeSpan.FromDays(30));
 
-        _store.ApplyRetention(keepCount: 7, Now);
+        _store.ApplyRetention(keepCount: 7, _evidence, Now);
 
         Assert.False(File.Exists(orphanPath));
     }
@@ -301,7 +313,7 @@ public sealed class BackupStoreTests : IDisposable
         var abandoned = Enumerable.Range(1, 3)
             .Select(hours =>
             {
-                var path = _store.PartialPathFor(BackupStore.StampFor(Now.AddDays(-2).AddHours(-hours)));
+                var path = _store.PartialPathFor(Failed(Now.AddDays(-2).AddHours(-hours)));
                 File.WriteAllText(path, "half a dump");
                 Age(path, TimeSpan.FromDays(2));
                 return path;
@@ -311,7 +323,7 @@ public sealed class BackupStoreTests : IDisposable
         var live = _store.PartialPathFor(BackupStore.StampFor(Now));
         File.WriteAllText(live, "still writing");
 
-        var removed = _store.SweepIncomplete(Now);
+        var removed = _store.SweepIncomplete(_evidence, Now);
 
         Assert.Equal(3, removed);
         Assert.All(abandoned, path => Assert.False(File.Exists(path)));

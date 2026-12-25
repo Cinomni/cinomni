@@ -108,6 +108,29 @@ server {
 (database, torrent engine, storage). Decide whether to expose them publicly; a monitoring system
 usually only needs `/health/ready`, and can reach it on the server directly.
 
+## What Cinomni connects to
+
+For a firewall that filters what leaves, this is what the application itself calls. What is already in the
+library plays without any of it.
+
+| Destination | When |
+|---|---|
+| `api.themoviedb.org` | With a TMDB API key: searching for titles and refreshing their metadata. |
+| `api4.thetvdb.com` | With a TheTVDB API key: the same for series. |
+| `api.tvmaze.com` | The same for series. It needs no key, so it is used without configuring anything. |
+| `api.opensubtitles.com`, `api.subdl.com` and the hosts they name for a file | With the key of that subtitle provider. |
+| Your indexers, the sites their releases link to, and your indexer catalog source | On a search, a download, a test or a refresh. |
+| Your qBittorrent's Web UI | With `Downloads__Engine=Qbittorrent`. |
+| Your Usenet server | With `Downloads__Usenet__Host` set. |
+| Your notification channels | When something they subscribe to happens. |
+| Your OpenTelemetry collector | With `CINOMNI_OTLP_ENDPOINT` set. |
+| `api.github.com` | Only with the [check for new releases](upgrading.md#hearing-about-new-releases) turned on, and it is off by default. Once a day. |
+
+Posters and backdrops are not in the list: the browser of whoever is looking loads them from the metadata
+provider (`image.tmdb.org`, for instance). The torrent engine, the VPN tunnel and the browser that solves
+indexer challenges are separate containers with connections of their own; see
+[Downloads](downloads.md#egress-direct-or-through-a-vpn).
+
 ## More
 
 - [DEPLOYMENT.md, "Publishing beyond loopback"](../../DEPLOYMENT.md#publishing-beyond-loopback)

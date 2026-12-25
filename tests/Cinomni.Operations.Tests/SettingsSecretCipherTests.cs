@@ -108,7 +108,7 @@ public sealed class SettingsSecretCipherTests
     }
 
     [Fact]
-    public void An_absent_master_key_refuses_a_write_with_the_documented_code_naming_the_variable()
+    public void An_absent_master_key_refuses_a_write_with_the_documented_code_and_says_what_to_add()
     {
         var cipher = new SettingsSecretCipher(masterKey: null, unavailableReason: "CINOMNI_SECRET_KEY is not set.");
 
@@ -116,7 +116,10 @@ public sealed class SettingsSecretCipherTests
 
         Assert.True(result.IsFailure);
         Assert.Equal(SettingsSecretCipher.SecretsUnavailableErrorCode, result.Error.Code);
-        Assert.Contains(SecretMasterKey.EnvironmentVariableName, result.Error.Message, StringComparison.Ordinal);
+        Assert.Contains("no master key", result.Error.Message, StringComparison.Ordinal);
+        Assert.Contains("environment file", result.Error.Message, StringComparison.Ordinal);
+        // The start's own warning is where the operator reads the name of the variable.
+        Assert.Contains(SecretMasterKey.EnvironmentVariableName, cipher.UnavailableReason, StringComparison.Ordinal);
         Assert.False(cipher.IsAvailable);
     }
 

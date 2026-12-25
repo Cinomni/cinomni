@@ -11,6 +11,8 @@ public static class LibraryCommandNames
     public const string LinkAssetUnits = "library.link-asset-units";
     public const string RelocateAssetFile = "library.relocate-asset-file";
     public const string RemoveWorkAssets = "library.remove-work-assets";
+    public const string AttachMediaFile = "library.attach-media-file";
+    public const string TakeMediaFileAway = "library.take-media-file-away";
 }
 
 /// <summary>
@@ -19,7 +21,8 @@ public static class LibraryCommandNames
 /// idempotent again in the handler: the update matches on the old path, so a second delivery finds
 /// the row already correct and writes nothing.
 /// </summary>
-public sealed record RelocateAssetFileCommand(Guid AssetId, string FromPath, string ToPath) : ICommand;
+/// <param name="Revision">The event's place among the reports about this asset's file; zero for a repair, which has none.</param>
+public sealed record RelocateAssetFileCommand(Guid AssetId, string FromPath, string ToPath, int Revision = 0) : ICommand;
 
 /// <summary>
 /// Adds an external subtitle track to an asset — enqueued by Subtitles' <c>SubtitleAvailable</c>
@@ -42,6 +45,9 @@ public sealed record AddExternalSubtitleCommand(Guid AssetId, string Language, b
 /// a queued row written before this field existed deserializes with it null, and the version it
 /// registers keeps an unknown source rather than a wrong one.
 /// </param>
+/// <param name="LandedAt">
+/// When the file landed. Trailing optional as well: a queued row without it is registered as the latest landing.
+/// </param>
 public sealed record RegisterMediaAssetCommand(
     Guid AssetId,
     Guid WorkId,
@@ -53,7 +59,8 @@ public sealed record RegisterMediaAssetCommand(
     IReadOnlyList<Guid>? UnitIds = null,
     ReleaseQuality? Quality = null,
     double? DurationSeconds = null,
-    long? Bitrate = null) : ICommand;
+    long? Bitrate = null,
+    DateTimeOffset? LandedAt = null) : ICommand;
 
 /// <summary>
 /// Links an existing asset to catalog units discovered after registration. Idempotent per
@@ -63,3 +70,27 @@ public sealed record LinkAssetUnitsCommand(Guid AssetId, IReadOnlyList<Guid> Uni
 
 /// <summary>Retires the assets of a work removed from the catalog (⇠ Catalog's <c>WorkRemoved</c>).</summary>
 public sealed record RemoveWorkAssetsCommand(Guid WorkId) : ICommand;
+
+/// <summary>
+/// Points an asset at a file a scan found on the disk (⇠ Import's <c>LibraryFileAdopted</c> and
+/// <c>LibraryFileReplaced</c>). Idempotent by asset and revision, in the queue and again in the handler.
+/// </summary>
+public sealed record AttachMediaFileCommand(
+    Guid AssetId,
+    Guid WorkId,
+    IReadOnlyList<Guid> UnitIds,
+    string FullPath,
+    long Size,
+    IReadOnlyList<MediaStreamInput> Streams,
+    int Revision,
+    MediaFileOrigin Origin,
+    ReleaseQuality? Quality = null,
+    string? Edition = null,
+    double? DurationSeconds = null,
+    long? Bitrate = null) : ICommand;
+
+/// <summary>
+/// Stops an asset from being offered: its file is gone from the disk (⇠ <c>LibraryFileMissing</c>), or
+/// its folder is no longer the library's concern (⇠ <c>LibraryFileForgotten</c>).
+/// </summary>
+public sealed record TakeMediaFileAwayCommand(Guid AssetId, int Revision, bool ForGood) : ICommand;

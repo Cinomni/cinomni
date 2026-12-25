@@ -2,8 +2,8 @@ import { Link } from 'react-router'
 import type { Work } from '@/api/types'
 import { cn } from '@/lib/cn'
 import { workPath } from '@/lib/routes'
-import { availabilityLabel, availabilityOf, mediaStateFromAvailability } from '@/lib/status'
-import { FilmIcon, TvIcon } from '@/ui/icons'
+import { availabilityOf, availabilityWords, mediaStateFromAvailability } from '@/lib/status'
+import { CheckIcon, FilmIcon, TvIcon } from '@/ui/icons'
 import { StatusGlyph } from './MediaStatus'
 
 /** How far along a title the viewer is: a 0..1 fraction drawn as the marquee line on the bottom edge. */
@@ -32,7 +32,7 @@ export function PosterArt({
   work,
   className,
 }: {
-  work: Pick<Work, 'title' | 'kind' | 'posterUrl' | 'posterSmallUrl'>
+  work: Pick<Work, 'title' | 'kind' | 'posterSmallUrl'> & Partial<Pick<Work, 'posterUrl'>>
   className?: string
 }) {
   const src = work.posterSmallUrl ?? work.posterUrl
@@ -64,28 +64,29 @@ export function PosterArt({
 /**
  * The poster tile — the unit of every media surface. Borderless 2:3 artwork with a hairline inner edge
  * (the "print edge"), title and year set below it rather than boxed with it. State is quiet by default:
- * a title that is fully here shows nothing extra; one that is partly here or absent carries a glyph in
+ * a title that is fully here shows nothing extra; one that is partly here, gone or absent carries a glyph in
  * the corner, and the full sentence is always available to assistive technology and on hover.
  */
 export function MediaPoster({
   work,
   progress,
+  watched,
   subtitle,
   className,
 }: {
   work: Work
   /** 0..1 watched fraction, when known. */
   progress?: number
+  /** The viewer has finished it: a tick in the corner. */
+  watched?: boolean
   /** Replaces the year line, e.g. "Trending · added today". */
   subtitle?: string
   className?: string
 }) {
-  const isSeries = work.kind === 'Series'
   const availability = availabilityOf(work)
-  const statusText =
-    isSeries && work.episodeCount > 0
-      ? `${availabilityLabel[availability]} — ${work.availableEpisodeCount} of ${work.episodeCount} episodes`
-      : availabilityLabel[availability]
+  const { label, detail } = availabilityWords(work)
+  const availabilityText = detail ? `${label} — ${detail}` : label
+  const statusText = watched ? `${availabilityText} — watched` : availabilityText
 
   return (
     <Link
@@ -112,6 +113,15 @@ export function MediaPoster({
             className="absolute left-2 top-2 grid size-6 place-items-center rounded-full bg-scrim/80"
           >
             <StatusGlyph state={mediaStateFromAvailability[availability]} className="size-3.5" />
+          </span>
+        )}
+
+        {watched && (
+          <span
+            aria-hidden="true"
+            className="absolute right-2 top-2 grid size-6 place-items-center rounded-full bg-scrim/80 text-success"
+          >
+            <CheckIcon className="size-3.5" />
           </span>
         )}
 

@@ -6,6 +6,7 @@ using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace Cinomni.Catalog.Application;
 
@@ -105,19 +106,10 @@ public sealed class CatalogCommands(
             return Result<WorkId>.Failure(new Error("catalog.invalid_title", "Title must not be empty."));
         }
 
-        // Never mint a new identity for a work we already know by external id — of this kind:
-        // a provider can number films and shows independently, so the same id can name one of each.
-        foreach (var externalId in externalIds)
+        // Never mint a new identity for a work we already know by external id.
+        if (await FindByExternalIdsAsync(kind, externalIds, cancellationToken) is { } known)
         {
-            var existing = await dbContext.ExternalIdentifiers
-                .Where(e => e.Provider == externalId.Provider && e.Value == externalId.Value && e.Kind == kind)
-                .Select(e => (Guid?)e.WorkId)
-                .FirstOrDefaultAsync(cancellationToken);
-
-            if (existing is not null)
-            {
-                return Result<WorkId>.Success(new WorkId(existing.Value));
-            }
+            return Result<WorkId>.Success(known);
         }
 
         var work = new Work
@@ -157,16 +149,56 @@ public sealed class CatalogCommands(
             });
         }
 
-        // The work and its WorkAdded event commit together.
-        await unitOfWork.ExecuteAsync(async token =>
+        try
         {
-            dbContext.Works.Add(work);
-            await dbContext.SaveChangesAsync(token);
-            await eventBus.PublishAsync(new WorkAdded(work.Id, work.Kind.ToString(), work.Title, work.Year, monitored), token);
-        }, cancellationToken);
+            // The work and its WorkAdded event commit together.
+            await unitOfWork.ExecuteAsync(async token =>
+            {
+                dbContext.Works.Add(work);
+                await dbContext.SaveChangesAsync(token);
+                await eventBus.PublishAsync(new WorkAdded(work.Id, work.Kind.ToString(), work.Title, work.Year, monitored), token);
+            }, cancellationToken);
+        }
+        catch (DbUpdateException failure) when (IsDuplicateIdentity(failure) && dbContext.Database.CurrentTransaction is null)
+        {
+            // Someone else added the title between the look and the write. It is there now, which is what was
+            // asked for. Inside a caller's transaction nothing more can be read, so there the failure is the caller's.
+            if (await FindByExternalIdsAsync(kind, externalIds, cancellationToken) is not { } winner)
+            {
+                throw;
+            }
+
+            return Result<WorkId>.Success(winner);
+        }
 
         return Result<WorkId>.Success(new WorkId(work.Id));
     }
+
+    /// <summary>
+    /// The work that already goes by one of these ids — of this kind: a provider can number films and shows
+    /// independently, so the same id can name one of each.
+    /// </summary>
+    private async Task<WorkId?> FindByExternalIdsAsync(
+        WorkKind kind, IReadOnlyList<ExternalId> externalIds, CancellationToken cancellationToken)
+    {
+        foreach (var externalId in externalIds)
+        {
+            var existing = await dbContext.ExternalIdentifiers
+                .Where(e => e.Provider == externalId.Provider && e.Value == externalId.Value && e.Kind == kind)
+                .Select(e => (Guid?)e.WorkId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (existing is { } workId)
+            {
+                return new WorkId(workId);
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsDuplicateIdentity(DbUpdateException failure) =>
+        failure.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
 
     /// <inheritdoc />
     public Task SyncSeriesStructureAsync(
@@ -203,6 +235,7 @@ public sealed class CatalogCommands(
         }
 
         work.HasAsset = true;
+        work.MissingFileCount = 0;
         await unitOfWork.ExecuteAsync(async token =>
         {
             await dbContext.SaveChangesAsync(token);
@@ -235,11 +268,7 @@ public sealed class CatalogCommands(
 
             if (work is not null)
             {
-                // Recount inside the transaction instead of incrementing: the rollup can then never drift
-                // away from the rows, however many fan-out commands land for one import.
-                work.AvailableEpisodeCount = await dbContext.Episodes
-                    .CountAsync(e => e.WorkId == work.Id && e.HasAsset, token);
-                work.HasAsset = work.AvailableEpisodeCount > 0;
+                await RecountAsync(work, token);
                 await dbContext.SaveChangesAsync(token);
             }
 
@@ -261,6 +290,57 @@ public sealed class CatalogCommands(
                 await eventBus.PublishAsync(new WorkAvailable(episode.WorkId, targetId), token);
             }
         }, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task MarkUnitsUnavailableAsync(
+        Guid workId,
+        IReadOnlyList<Guid> unitIds,
+        IReadOnlySet<Guid> missingFiles,
+        CancellationToken cancellationToken = default)
+    {
+        var work = await dbContext.Works.FirstOrDefaultAsync(w => w.Id == workId, cancellationToken);
+        if (work is null || unitIds.Count == 0)
+        {
+            return;
+        }
+
+        var episodes = await dbContext.Episodes
+            .Where(e => e.WorkId == workId && unitIds.Contains(e.Id))
+            .ToListAsync(cancellationToken);
+
+        await unitOfWork.ExecuteAsync(async token =>
+        {
+            foreach (var episode in episodes)
+            {
+                episode.MarkUnavailable(missingFiles.Contains(episode.Id));
+            }
+
+            if (episodes.Count > 0)
+            {
+                await dbContext.SaveChangesAsync(token);
+                await RecountAsync(work, token);
+            }
+            else if (unitIds.Contains(workId))
+            {
+                work.HasAsset = false;
+                work.MissingFileCount = missingFiles.Contains(workId) ? 1 : 0;
+            }
+
+            await dbContext.SaveChangesAsync(token);
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Counts a series' episodes from the rows, inside the transaction that changed them, instead of adding and
+    /// taking away: the rollups can then never drift, however many commands land for one import.
+    /// </summary>
+    private async Task RecountAsync(Work work, CancellationToken cancellationToken)
+    {
+        var episodes = dbContext.Episodes.Where(e => e.WorkId == work.Id);
+        work.AvailableEpisodeCount = await episodes.CountAsync(e => e.HasAsset, cancellationToken);
+        work.MissingFileCount = await episodes.CountAsync(e => e.FileMissing, cancellationToken);
+        work.HasAsset = work.AvailableEpisodeCount > 0;
     }
 
     public async Task AttachMetadataSnapshotAsync(

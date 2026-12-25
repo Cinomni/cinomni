@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The installation the browser journeys drive: the real modules, the real filesystem, ffprobe,
+       FFmpeg, playback and workers, with the three things that live on the internet replaced by
+       controlled ones (metadata, indexer, transfer engine). It is an application, not a test
+       assembly: it holds no test and must never be referenced from the shipped Host. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+    <RootNamespace>Cinomni.E2E.Host</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Host\Cinomni.Host\Cinomni.Host.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The Host's own defaults (logging, section layout), so this process reads configuration the way
+         the real one does. Everything installation-specific arrives as environment variables. -->
+    <Content Include="..\..\src\Host\Cinomni.Host\appsettings.json" Link="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

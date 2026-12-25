@@ -19,6 +19,7 @@ export function aWork(overrides: Partial<Work> = {}): Work {
     seasonCount: 0,
     episodeCount: 0,
     availableEpisodeCount: 0,
+    missingFileCount: 0,
     collectionId: 'collection-1',
     collectionPinned: false,
     awaitingMetadata: false,
@@ -41,6 +42,9 @@ export function aSeason(overrides: Partial<Season> = {}): Season {
     title: null,
     airDate: '2020-01-05',
     expectedEpisodeCount: 2,
+    episodeCount: 2,
+    availableEpisodeCount: 0,
+    missingFileCount: 0,
     posterUrl: null,
     posterSmallUrl: null,
     ...overrides,
@@ -60,6 +64,7 @@ export function anEpisode(overrides: Partial<Episode> = {}): Episode {
     airDateTime: null,
     runtimeMinutes: 45,
     hasAsset: false,
+    fileMissing: false,
     ...overrides,
   }
 }
@@ -114,6 +119,8 @@ export function aCurrentUser(overrides: Partial<CurrentUser> = {}): CurrentUser 
       contentCeilingApplies: false,
     },
     twoFactorEnabled: false,
+    mustChangePassword: false,
+    recoveryNotice: null,
     ...overrides,
   }
 }
@@ -123,6 +130,7 @@ export function anAuthContext(user: CurrentUser, overrides: Partial<AuthContextV
   return {
     status: 'authed',
     user,
+    sessionEnded: false,
     login: vi.fn(),
     completeTwoFactor: vi.fn(),
     setup: vi.fn(),

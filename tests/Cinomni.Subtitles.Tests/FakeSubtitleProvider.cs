@@ -41,6 +41,12 @@ internal sealed class FakeSubtitleProvider : ISubtitleProvider
     /// <summary>Every download reference the module fetched, in order.</summary>
     public ConcurrentQueue<string> Downloads { get; } = [];
 
+    /// <summary>
+    /// Runs while a file is fetched: after the module looked at the folder and before it writes there, which
+    /// is where a test puts whatever the household does in between.
+    /// </summary>
+    public Action? WhileDownloading { get; set; }
+
     public Task<ProviderDownload> DownloadAsync(string downloadRef, CancellationToken cancellationToken = default)
     {
         if (DownloadFailure is not null)
@@ -49,6 +55,7 @@ internal sealed class FakeSubtitleProvider : ISubtitleProvider
         }
 
         Downloads.Enqueue(downloadRef);
+        WhileDownloading?.Invoke();
         return Task.FromResult(new ProviderDownload(ContentFor.GetValueOrDefault(downloadRef, Content), SubtitleFormat.Srt));
     }
 }

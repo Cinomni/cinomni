@@ -35,24 +35,6 @@ public sealed record HardlinkProbeResult(bool CanHardlink, string Explanation);
 /// </summary>
 public static class Hardlinks
 {
-    /// <summary>The current directory, for a path-based <c>statx</c> that resolves relative paths itself.</summary>
-    private const int AtFdCwd = -100;
-
-    /// <summary><c>STATX_INO</c>: the only field asked for, so the kernel does the least work it can.</summary>
-    private const uint StatxIno = 0x0000_0100;
-
-    /// <summary>
-    /// Offsets into <c>struct statx</c>, whose layout the kernel fixes identically on every architecture —
-    /// which is exactly why it is used here instead of <c>stat</c>, whose layout is per-architecture.
-    /// </summary>
-    private const int StatxMaskOffset = 0;
-    private const int StatxInoOffset = 32;
-    private const int StatxDeviceMajorOffset = 136;
-    private const int StatxDeviceMinorOffset = 140;
-
-    /// <summary>Room for every field of <c>struct statx</c> plus the spares it reserves for growth.</summary>
-    private const int StatxBufferBytes = 256;
-
     /// <summary>
     /// Offsets into Windows' <c>BY_HANDLE_FILE_INFORMATION</c>: the attribute word, three file times, the
     /// volume serial, the two halves of the size, the link count, and the two halves of the file index.
@@ -202,7 +184,13 @@ public static class Hardlinks
     /// The filesystem's own identity for a file: the volume it lives on and its number within that
     /// volume. Two paths that share both are one file; anything else is two files.
     /// </summary>
-    private readonly record struct FileIdentity(ulong Volume, ulong Number);
+    public readonly record struct FileIdentity(ulong Volume, ulong Number);
+
+    /// <summary>
+    /// The identity of a file, or <c>null</c> when this platform or filesystem cannot give one. Public so a
+    /// disk-usage report can count a file that is hard-linked into two folders once.
+    /// </summary>
+    public static FileIdentity? Identify(string path) => TryIdentify(path);
 
     private static FileIdentity? TryIdentify(string path)
     {
@@ -250,36 +238,11 @@ public static class Hardlinks
         }
     }
 
-    /// <summary>
-    /// Reads the device and inode through <c>statx</c>, which reports them in a layout the kernel keeps
-    /// identical on every architecture. The file is not opened at all.
-    /// </summary>
-    private static FileIdentity? LinuxIdentity(string path)
-    {
-        try
-        {
-            var buffer = new byte[StatxBufferBytes];
-            if (Statx(AtFdCwd, path, 0, StatxIno, buffer) != 0)
-            {
-                return null;
-            }
-
-            // The kernel answers with the fields it actually filled in, and is entitled to fill in fewer.
-            if ((BitConverter.ToUInt32(buffer, StatxMaskOffset) & StatxIno) == 0)
-            {
-                return null;
-            }
-
-            var device = ((ulong)BitConverter.ToUInt32(buffer, StatxDeviceMajorOffset) << 32)
-                | BitConverter.ToUInt32(buffer, StatxDeviceMinorOffset);
-            return new FileIdentity(device, BitConverter.ToUInt64(buffer, StatxInoOffset));
-        }
-        catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException)
-        {
-            // A C library without statx cannot be asked; "unknown" is the honest answer.
-            return null;
-        }
-    }
+    /// <summary>Reads the device and inode. The file is not opened at all.</summary>
+    private static FileIdentity? LinuxIdentity(string path) =>
+        FileStats.TryRead(path, followLinks: true, out var stat) == FileStatOutcome.Found && stat.Number is { } number
+            ? new FileIdentity(stat.Device, number)
+            : null;
 
     private static void TryDelete(string path)
     {
@@ -307,7 +270,4 @@ public static class Hardlinks
 
     [DllImport("libc", EntryPoint = "link", SetLastError = true)]
     private static extern int Link(string oldpath, string newpath);
-
-    [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
-    private static extern int Statx(int dirfd, string pathname, int flags, uint mask, byte[] statxbuf);
 }

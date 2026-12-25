@@ -1,3 +1,4 @@
+using Cinomni.Acquisition.Contracts;
 using Cinomni.Catalog.Contracts;
 using Cinomni.Decision.Contracts;
 using Cinomni.Decision.Evaluation;
@@ -32,10 +33,14 @@ public sealed class DecisionEngine(
     IReleaseParser parser,
     ICatalogSeriesQuery seriesQuery,
     CurrentQualityResolver currentQuality,
+    IAcquisitionQuery acquisition,
     ILogger<DecisionEngine> logger)
 {
     /// <summary>The reason a release is passed over for the goal it already failed.</summary>
     internal const string FailedForTargetRule = "FailedForTarget";
+
+    /// <summary>The reason a release is passed over when a better one is looked for: it was imported before, for nothing better.</summary>
+    internal const string NotImportedBeforeRule = "NotImportedBefore";
 
     private readonly ReleaseEvaluator _evaluator = new();
 
@@ -58,6 +63,11 @@ public sealed class DecisionEngine(
         await unitOfWork.ExecuteAsync(async token =>
         {
             await PersistAndAnnounceAsync(run, targetId, token);
+
+            if (run.GoodEnough is { } held)
+            {
+                await eventBus.PublishAsync(new UpgradeAssessed(searchId, held.WorkId, [], held.UnitIds), token);
+            }
 
             if (run.Winner is { } winner)
             {
@@ -129,19 +139,28 @@ public sealed class DecisionEngine(
 
         // What we already hold for these units, once for the whole search: it is the same baseline for
         // every candidate, and asking per candidate would be one library round trip per indexer result.
-        var current = await currentQuality.ResolveAsync(profile, requestedUnitIds, cancellationToken);
+        var held = await currentQuality.ResolveUnitsAsync(profile, requestedUnitIds, cancellationToken);
+        var current = CurrentQualityResolver.WeakestOf(held);
         var blocks = await LoadBlocksAsync(cancellationToken);
         var exclusions = await LoadExclusionsAsync(targetId, cancellationToken);
+
+        var imported = await ImportedReleases.LoadAsync(profile, held, acquisition, currentQuality, cancellationToken);
 
         var evaluations = new List<Evaluated>(candidates.Count);
         foreach (var candidate in candidates)
         {
             evaluations.Add(await EvaluateCandidateAsync(
                 candidate, profile, searchId, targetId, request, context?.WorkId, requestedUnitIds, coverage,
-                current, blocks, exclusions, cancellationToken));
+                current, blocks, exclusions, imported, cancellationToken));
         }
 
-        return new DecisionRun(evaluations, SelectWinner(evaluations, request), request);
+        // The search was made because the file was once found wanting. What a file counts as can change without
+        // another import, and then nothing else would take that back: the title would be searched every week.
+        var goodEnough = current?.Rank >= profile.CutoffRank && context?.WorkId is { } workId
+            ? new HeldUnits(workId, requestedUnitIds)
+            : null;
+
+        return new DecisionRun(evaluations, SelectWinner(evaluations, request), request, goodEnough);
     }
 
     /// <summary>
@@ -255,6 +274,7 @@ public sealed class DecisionEngine(
         CurrentRelease? current,
         IReadOnlyDictionary<string, BlockedRelease> blocks,
         IReadOnlyDictionary<string, string> exclusions,
+        ImportedReleases imported,
         CancellationToken cancellationToken)
     {
         var id = DeterministicId.From(searchId, candidate.Guid);
@@ -306,10 +326,19 @@ public sealed class DecisionEngine(
             };
         }
 
-        // Both lines are permanent failures, so the verdict says what they say. Stored as Accepted, a
+        var importedReason = imported.Against(candidate, outcome);
+        if (importedReason is not null)
+        {
+            outcome = outcome with
+            {
+                Reasons = [.. outcome.Reasons, importedReason],
+            };
+        }
+
+        // These lines are permanent failures, so the verdict says what they say. Stored as Accepted, a
         // release the sweep could never take counted as one it may have acted on: retention kept it
         // forever, and the interactive list offered it among the acceptable ones.
-        if (block is not null || exclusion is not null)
+        if (block is not null || exclusion is not null || importedReason is not null)
         {
             outcome = outcome with { Verdict = Verdict.RejectedPermanent };
         }
@@ -476,5 +505,9 @@ public sealed class DecisionEngine(
     private sealed record DecisionRun(
         IReadOnlyList<Evaluated> Evaluations,
         Evaluated? Winner,
-        EvaluationRequest? Request);
+        EvaluationRequest? Request,
+        HeldUnits? GoodEnough);
+
+    /// <summary>The units a search was for, when what the library holds of every one already reaches the cutoff.</summary>
+    private sealed record HeldUnits(Guid WorkId, IReadOnlyList<Guid> UnitIds);
 }

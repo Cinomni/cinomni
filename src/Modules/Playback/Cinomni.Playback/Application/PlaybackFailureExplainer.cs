@@ -21,20 +21,34 @@ internal static class PlaybackFailureExplainer
     public const string ResourceKilledCode = "playback.out_of_memory";
     public const string ServerRestartedCode = "playback.server_restarted";
 
-    public static PlaybackFailureView? Explain(PlaybackSession session) => session.EndReason switch
+    /// <param name="copy">
+    /// Where the copy of this file and track stands when one is being prepared, or null. A stream that fell
+    /// behind then says when the copy should be ready instead of what to change.
+    /// </param>
+    /// <param name="copyReady">Whether a copy of this file and track is ready, so playing again plays it.</param>
+    public static PlaybackFailureView? Explain(PlaybackSession session, PreparedCopyProgress? copy = null, bool copyReady = false) =>
+        session.EndReason switch
     {
-        PlaybackEndReason.TooSlow => new PlaybackFailureView(TooSlowCode, TooSlow(session)),
+        PlaybackEndReason.TooSlow => new PlaybackFailureView(TooSlowCode, TooSlow(session, copy, copyReady)),
         PlaybackEndReason.ResourceKilled => new PlaybackFailureView(
             ResourceKilledCode,
             "The server stopped converting this video because it ran out of memory. An administrator can give "
-            + "Cinomni more memory (CINOMNI_MEMORY) or lower Maximum resolution in Console → Settings → Playback."),
+            + "Cinomni more memory, or lower Maximum resolution in Console → Settings → Playback."),
         PlaybackEndReason.ServerRestarted => new PlaybackFailureView(
             ServerRestartedCode,
             "The server restarted while this video was being converted. Play it again to continue where you were."),
         _ => null,
     };
 
-    private static string TooSlow(PlaybackSession session)
+    /// <summary>
+    /// What a viewer reads when the file they asked for cannot be converted as fast as it plays and its
+    /// copy is not ready yet.
+    /// </summary>
+    public static string Preparing(PlaybackPlan plan, PreparedCopyProgress progress) =>
+        $"This server cannot convert this {SourceDescription(plan)} as fast as it plays, so it is preparing a copy "
+        + $"that plays everywhere. {PreparedCopyEstimate.Sentence(progress)}";
+
+    private static string TooSlow(PlaybackSession session, PreparedCopyProgress? copy, bool copyReady)
     {
         var plan = session.Plan;
         var onCpu = plan.Backend == EncoderBackend.Software || session.TranscodeJobs.Any(job => job.FellBackToSoftware);
@@ -44,6 +58,16 @@ internal static class PlaybackFailureExplainer
             ? $"The server could not convert this {source} on its CPU as fast as it plays."
             : $"The server could not convert this {source} as fast as it plays.";
 
+        if (copyReady)
+        {
+            return $"{what} A copy that plays everywhere has been prepared since: play it again.";
+        }
+
+        if (copy is not null)
+        {
+            return $"{what} It is preparing a copy that plays everywhere instead. {PreparedCopyEstimate.Sentence(copy)}";
+        }
+
         // Already brought down by the software ceiling, the encoder was not what fell behind: decoding the
         // full-size source was. A smaller picture would barely help, so it is not offered as the fix —
         // measured on a 4K Dolby Vision file that still ran at 0.80x with its output held to 1080 lines.
@@ -51,10 +75,10 @@ internal static class PlaybackFailureExplainer
 
         var change = decodeBound
             ? "Reading a source this large takes more than the CPU it has. An administrator can set up a hardware "
-                + "encoder that decodes it, or give Cinomni more CPU (CINOMNI_CPUS)."
+                + "encoder that decodes it, or give Cinomni more CPU."
             : onCpu
                 ? "An administrator can lower Software encoder maximum resolution or Maximum resolution in Console → "
-                    + "Settings → Playback, set up a hardware encoder, or give Cinomni more CPU (CINOMNI_CPUS)."
+                    + "Settings → Playback, set up a hardware encoder, or give Cinomni more CPU."
                 : "An administrator can lower Maximum resolution in Console → Settings → Playback, or choose a faster "
                     + "Encoder speed.";
 

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { catalogApi, libraryApi, playbackApi } from '@/api/endpoints'
 import type { MediaAssetDetail, PlaybackTicket } from '@/api/types'
@@ -9,6 +9,7 @@ import { RealtimeProvider } from '@/realtime/RealtimeProvider'
 import { renderWithProviders } from '@/test/render'
 import { aWork } from '@/test/factories'
 import { PlayerPage } from './PlayerPage'
+import { reconnectPolicy } from './reconnect'
 
 vi.mock('@/lib/realtime', () => ({ openRealtimeStream: vi.fn(() => () => undefined) }))
 
@@ -46,7 +47,16 @@ vi.mock('hls.js', () => {
 vi.mock('@/api/endpoints', () => ({
   catalogApi: { get: vi.fn(), episode: vi.fn() },
   libraryApi: { asset: vi.fn() },
-  playbackApi: { start: vi.fn(), progress: vi.fn(), stop: vi.fn(), stopOnUnload: vi.fn(), session: vi.fn() },
+  playbackApi: {
+    start: vi.fn(),
+    progress: vi.fn(),
+    progressOnUnload: vi.fn(),
+    stopOnUnload: vi.fn(),
+    session: vi.fn(),
+    settings: vi.fn(),
+    nextAfter: vi.fn(),
+    previousBefore: vi.fn(),
+  },
 }))
 
 function anAssetDetail(overrides: Partial<MediaAssetDetail> = {}): MediaAssetDetail {
@@ -86,10 +96,22 @@ function aTicket(overrides: Partial<PlaybackTicket> = {}): PlaybackTicket {
 }
 
 beforeEach(() => {
+  // These tests are about what a failure looks like; recovery has its own file, and no attempts means none.
+  reconnectPolicy.delaysMs = []
+  vi.mocked(playbackApi.settings).mockResolvedValue({
+    audioLanguage: null,
+    subtitleMode: 'Forced',
+    subtitleLanguage: null,
+    autoplayNext: true,
+    saved: false,
+  })
+  vi.mocked(playbackApi.nextAfter).mockResolvedValue(undefined)
+  vi.mocked(playbackApi.previousBefore).mockResolvedValue(undefined)
   vi.mocked(libraryApi.asset).mockResolvedValue(anAssetDetail())
   vi.mocked(catalogApi.get).mockResolvedValue(aWork({ id: 'work-1', kind: 'Movie', title: 'A Title' }))
   vi.mocked(playbackApi.progress).mockResolvedValue(undefined)
-  vi.mocked(playbackApi.stop).mockResolvedValue(undefined)
+  vi.mocked(playbackApi.stopOnUnload).mockResolvedValue(undefined)
+  vi.mocked(playbackApi.progressOnUnload).mockResolvedValue(undefined)
   // A failed stream asks the server why; by default it has nothing to add.
   vi.mocked(playbackApi.session).mockRejectedValue(new Error('not found'))
 })
@@ -117,10 +139,22 @@ describe('PlayerPage headings and controls', () => {
     renderWithProviders(<PlayerPage />)
 
     // Assert — both live in the stage with the picture, which is also what goes full screen.
-    const stage = (await screen.findByLabelText('Video player')).parentElement
-    const heading = screen.getByRole('heading', { level: 1 })
-    expect(stage).toContainElement(heading)
-    expect(stage).toContainElement(screen.getByRole('link', { name: 'Source code (AGPLv3+)' }))
+    const video = await screen.findByLabelText('Video player')
+    const wentFullScreen: Element[] = []
+    const requestFullscreen = vi.fn(function (this: Element) {
+      wentFullScreen.push(this)
+      return Promise.resolve()
+    })
+    Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', { configurable: true, value: requestFullscreen })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Full screen' }))
+      const [stage] = wentFullScreen
+      expect(stage).toContainElement(video)
+      expect(stage).toContainElement(screen.getByRole('heading', { level: 1 }))
+      expect(stage).toContainElement(screen.getByRole('link', { name: 'Source code (AGPLv3+)' }))
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'requestFullscreen')
+    }
   })
 
   it('PlayerPage_hides_the_title_bar_with_the_controls_while_the_film_plays_untouched', async () => {
@@ -386,7 +420,7 @@ describe('PlayerPage', () => {
     // Assert — the title lookup is re-read like any other read, and the session is left alone.
     await waitFor(() => expect(libraryApi.asset).toHaveBeenCalledTimes(2))
     expect(playbackApi.start).toHaveBeenCalledTimes(1)
-    expect(playbackApi.stop).not.toHaveBeenCalled()
+    expect(playbackApi.stopOnUnload).not.toHaveBeenCalled()
     expect(screen.getByLabelText('Video player')).toBeInTheDocument()
   })
 
@@ -424,6 +458,48 @@ describe('PlayerPage', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 
+  it('PlayerPage_says_a_title_being_prepared_is_on_its_way_and_when', async () => {
+    // Arrange — this server cannot convert the file as fast as it plays; a copy is being made.
+    const message =
+      'This server cannot convert this 4K HDR video as fast as it plays, so it is preparing a copy that plays everywhere. It is being prepared now and should be ready in about 1 hour 10 minutes.'
+    vi.mocked(playbackApi.start).mockRejectedValue(new ApiError(409, 'playback.preparing', message))
+
+    // Act
+    renderWithProviders(<PlayerPage />)
+
+    // Assert
+    expect(await screen.findByText('This title is being prepared')).toBeInTheDocument()
+    expect(screen.getByText(message)).toBeInTheDocument()
+    expect(screen.queryByText("This title can't be played")).not.toBeInTheDocument()
+  })
+
+  it('PlayerPage_names_a_prepared_copy_as_such_and_says_why_it_plays', async () => {
+    // Arrange — Direct Play of a copy made ahead of time, not of the library file.
+    const reason = 'plays the copy prepared ahead of time instead of converting the file now: it ran at 0.65x real time'
+    vi.mocked(playbackApi.start).mockResolvedValue(
+      aTicket({
+        plan: {
+          method: 'DirectPlay',
+          transcodeReasons: ["video codec 'hevc' not supported", reason],
+          decisions: [],
+          backend: 'Software',
+          accelerationReasons: [],
+          decodeAccelerated: false,
+          preparedCopy: true,
+        },
+      }),
+    )
+
+    // Act
+    renderWithProviders(<PlayerPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Why a prepared copy?' }))
+
+    // Assert
+    expect(screen.getAllByText('Prepared copy').length).toBeGreaterThan(0)
+    expect(await screen.findByText(reason)).toBeInTheDocument()
+    expect(screen.queryByText(/plays as-is on this device/)).not.toBeInTheDocument()
+  })
+
   it('PlayerPage_shows_no_encoder_section_for_a_direct_play_that_never_encodes', async () => {
     // Direct Play re-encodes nothing, so an "Encoder" heading there would be a claim about work
     // that never happened.
@@ -447,10 +523,14 @@ describe('PlayerPage', () => {
 
     hls.startLoad.mockClear()
 
-    // Act — a non-fatal hiccup, then a fatal one that gets one reload, then a second fatal one.
+    // Act — a non-fatal hiccup, then a fatal one that gets a reload at once, two more that get one after a
+    // short wait each, and a fourth that ends it.
     act(() => hls.errorHandler?.('hlsError', { fatal: false, type: 'networkError' }))
     act(() => hls.errorHandler?.('hlsError', { fatal: true, type: 'networkError' }))
     expect(hls.startLoad).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('Video player')).toBeInTheDocument()
+    act(() => hls.errorHandler?.('hlsError', { fatal: true, type: 'networkError' }))
+    act(() => hls.errorHandler?.('hlsError', { fatal: true, type: 'networkError' }))
     expect(screen.getByLabelText('Video player')).toBeInTheDocument()
     act(() => hls.errorHandler?.('hlsError', { fatal: true, type: 'networkError' }))
 
@@ -483,9 +563,8 @@ describe('PlayerPage', () => {
     renderWithProviders(<PlayerPage />)
     await waitFor(() => expect(hls.errorHandler).not.toBeNull())
 
-    // Act — the playlist is gone, so hls.js gives up after its one reload.
-    act(() => hls.errorHandler?.('hlsError', { fatal: true, type: 'networkError' }))
-    act(() => hls.errorHandler?.('hlsError', { fatal: true, type: 'networkError' }))
+    // Act — the playlist is gone, so hls.js gives up after its reloads.
+    for (let i = 0; i < 4; i++) act(() => hls.errorHandler?.('hlsError', { fatal: true, type: 'networkError' }))
 
     // Assert
     expect(await screen.findByText(explanation)).toBeInTheDocument()

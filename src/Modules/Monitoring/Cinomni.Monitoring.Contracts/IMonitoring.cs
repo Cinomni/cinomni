@@ -133,6 +133,15 @@ public interface IMonitoringQuery
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// The targets with these ids, for a caller that holds them from somewhere else (a goal names its target).
+    /// Unknown ids are absent, and the rollup counters are not filled in.
+    /// </summary>
+    Task<IReadOnlyList<MonitoredTargetSummary>> GetByIdsAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<MonitoredTargetSummary>>([]);
+
+    /// <summary>
     /// The targets watching the given catalog units (<c>TargetRef</c> ∈ <paramref name="unitIds"/>) — the
     /// reverse of the correlation the acquisition spine carries. An empty input yields an empty list.
     /// </summary>

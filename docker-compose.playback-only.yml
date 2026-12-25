@@ -1,0 +1,44 @@
+# Playback only: the stack for an installation that plays the media it already has and downloads nothing.
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.playback-only.yml   # in .env; ";" on Windows
+#
+# `scripts/init-env.sh --playback-only` writes that line, so a plain `docker compose up -d` is enough. A
+# `-f` on the command line replaces COMPOSE_FILE: with `-f`, name this file too, or the sidecar starts.
+#
+# What starts: PostgreSQL and the application. What does not: the torrent sidecar, the indexer egress
+# guard and FlareSolverr. The application is told, with Downloads__Engine=None, that this is on purpose,
+# so it reports itself healthy without a sidecar, never polls one and answers anything that would need
+# one with `downloads.not_configured` instead of failing.
+#
+# The base file still reads two variables with no default, CINOMNI_TORRENT_EGRESS and
+# CINOMNI_SIDECAR_CONTROL_TOKEN, because Compose substitutes every file before it merges them and an
+# overlay cannot reach back into that step. They name the sidecar this overlay removes, so any text will
+# do and nothing uses it. `scripts/init-env.sh` fills them in; by hand, put these two lines in `.env`:
+#
+#   CINOMNI_TORRENT_EGRESS=none
+#   CINOMNI_SIDECAR_CONTROL_TOKEN=playback-only
+#
+# Going back to downloading: remove COMPOSE_FILE and the two lines above, set a real egress decision
+# (see docker-compose.yml) and a generated token, and set `Downloads__Engine` back by deleting this
+# overlay from COMPOSE_FILE. Nothing in the database changes between the two modes.
+
+services:
+  cinomni:
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+    environment:
+      Downloads__Engine: None
+    # Browser automation control belongs to FlareSolverr, which is not started here.
+    networks: !override
+      - data
+      - edge
+
+  # Held back behind a profile nobody turns on: they are still defined, so removing this overlay brings
+  # them back exactly as before, but `up` skips them and nothing depends on them.
+  torrent-sidecar:
+    profiles: ["acquisition"]
+  indexer-egress:
+    profiles: ["acquisition"]
+  flaresolverr:
+    profiles: ["acquisition"]

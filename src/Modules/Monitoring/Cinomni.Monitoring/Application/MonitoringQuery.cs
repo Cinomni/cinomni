@@ -148,6 +148,25 @@ public sealed class MonitoringQuery(MonitoringDbContext dbContext) : IMonitoring
         return targets.Select(t => ToSummary(t, rollups: null)).ToList();
     }
 
+    public async Task<IReadOnlyList<MonitoredTargetSummary>> GetByIdsAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        var targets = await dbContext.MonitoredTargets
+            .AsNoTracking()
+            .Where(t => ids.Contains(t.Id))
+            .OrderBy(t => t.CreatedAt)
+            .ThenBy(t => t.Id)
+            .ToListAsync(cancellationToken);
+
+        return targets.Select(t => ToSummary(t, rollups: null)).ToList();
+    }
+
     public async Task<IReadOnlyList<MonitoredTargetSummary>> ResolveTargetsForUnitsAsync(
         IReadOnlyList<Guid> unitIds,
         CancellationToken cancellationToken = default)

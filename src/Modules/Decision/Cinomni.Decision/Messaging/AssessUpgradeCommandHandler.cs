@@ -10,7 +10,7 @@ public sealed class AssessUpgradeCommandHandler(UpgradeAssessment assessment)
 {
     public async Task<Result> HandleAsync(AssessUpgradeCommand command, CancellationToken cancellationToken = default)
     {
-        await assessment.AssessAsync(command.AssetId, command.WorkId, command.UnitIds, cancellationToken);
+        await assessment.AssessAsync(command.AssetId, command.WorkId, command.UnitIds, command.Adopted, cancellationToken);
         return Result.Success();
     }
 }

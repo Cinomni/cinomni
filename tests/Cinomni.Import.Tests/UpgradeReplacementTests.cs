@@ -87,27 +87,22 @@ public sealed class UpgradeReplacementTests : IAsyncLifetime
         Assert.Contains(".recycle", recycle.ToPath);
     }
 
-    /// <summary>
-    /// The crash window: an earlier attempt at the upgrade set the previous copy aside, landed the
-    /// better file and died before recording either. The library path already holds the better file.
-    /// Treating it as a copy to replace used to move it into the bin on top of the previous copy —
-    /// destroying the one file the bin existed to keep.
-    /// </summary>
     [Fact]
-    public async Task A_relaunched_upgrade_finds_its_own_landing_and_leaves_the_bin_alone()
+    public async Task The_same_content_that_nobody_wrote_down_is_the_households_and_stays()
     {
+        // Somebody linked the download into the library themselves, over the older copy.
         var workId = Uuid7.New();
         await ImportAsync(workId, FirstContent, FirstFile, size: 1000);
         var target = Assert.Single(_fileSystem.Linked).To;
-
         _fileSystem.SetFingerprint(BetterFile, "fp-better");
         _fileSystem.SeedFile(target, 4000, fingerprint: "fp-better");
 
         await ImportAsync(workId, BetterContent, BetterFile, size: 4000);
 
-        Assert.DoesNotContain(_fileSystem.Moved, move => move.From == target);
+        Assert.Empty(_fileSystem.Moved);
+        Assert.Empty(_fileSystem.Deleted);
         Assert.Equal(4000, _fileSystem.GetSize(target));
-        Assert.Equal(workId, (await OccupantAsync(target))!.WorkId);
+        Assert.NotEqual(target, _fileSystem.Linked[^1].To);
     }
 
     /// <summary>
@@ -201,16 +196,30 @@ public sealed class UpgradeReplacementTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_title_whose_plain_and_tagged_folders_both_belong_to_others_is_refused_without_touching_either()
+    public async Task A_title_whose_plain_and_tagged_folders_both_belong_to_others_lands_in_a_third_without_touching_either()
     {
-        var firstWork = Uuid7.New();
-        var squatter = Uuid7.New();
         var secondWork = Uuid7.New();
-        await ImportAsync(firstWork, FirstContent, FirstFile, size: 1000);
+        await ImportAsync(Uuid7.New(), FirstContent, FirstFile, size: 1000);
+        await SquatAsync($" [{LibraryOrganizer.OwnerTag(secondWork)}]");
 
-        // A release named exactly like the second title's tagged folder lands there first.
-        var tagged = $"Movie.2024.720p.WEB-DL.x264 [{LibraryOrganizer.OwnerTag(secondWork)}]";
-        await ImportAsync(squatter, "/data/staging/squat", $"/data/staging/squat/{tagged}.mkv", size: 3000);
+        await ImportAsync(secondWork, BetterContent, BetterFile, size: 4000);
+
+        var name = $"Movie.2024.720p.WEB-DL.x264 [{LibraryOrganizer.OwnerTag(secondWork)}-2]";
+        Assert.EndsWith(
+            Path.Combine(name, $"{name}.mkv"), _fileSystem.Linked[^1].To, StringComparison.Ordinal);
+        Assert.Empty(_fileSystem.Moved);
+    }
+
+    [Fact]
+    public async Task A_title_whose_every_folder_belongs_to_others_is_refused_without_touching_any()
+    {
+        var secondWork = Uuid7.New();
+        await ImportAsync(Uuid7.New(), FirstContent, FirstFile, size: 1000);
+        foreach (var tag in LibraryOrganizer.OwnerTags(secondWork))
+        {
+            await SquatAsync($" [{tag}]");
+        }
+
         var linkedBefore = _fileSystem.Linked.Count;
 
         var task = await ImportAsync(secondWork, BetterContent, BetterFile, size: 4000);
@@ -268,7 +277,7 @@ public sealed class UpgradeReplacementTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_file_that_cannot_be_read_at_the_library_path_fails_that_file_and_nothing_else()
+    public async Task A_file_that_cannot_be_read_at_the_library_path_stays_and_the_new_one_lands_beside_it()
     {
         var workId = Uuid7.New();
         await ImportAsync(workId, FirstContent, FirstFile, size: 1000);
@@ -278,7 +287,8 @@ public sealed class UpgradeReplacementTests : IAsyncLifetime
         var task = await ImportAsync(workId, BetterContent, BetterFile, size: 4000);
 
         var match = Assert.Single((await JobAsync(task)).Matches);
-        Assert.Equal(ImportFileMatchState.Failed, match.State);
+        Assert.Equal(ImportFileMatchState.Registered, match.State);
+        Assert.NotEqual(target, match.TargetPath);
         Assert.Empty(_fileSystem.Moved);
         Assert.Equal(1000, _fileSystem.GetSize(target));
     }
@@ -291,6 +301,10 @@ public sealed class UpgradeReplacementTests : IAsyncLifetime
         Assert.Empty(_fileSystem.Moved);
         Assert.DoesNotContain((await JobAsync(task)).Operations, o => o.Type == FileOperationType.Recycle);
     }
+
+    /// <summary>Another title's release that is named exactly like one of the second title's own folders.</summary>
+    private Task SquatAsync(string suffix) => ImportAsync(
+        Uuid7.New(), $"/data/staging/squat{suffix}", $"/data/staging/squat{suffix}/Movie.2024.720p.WEB-DL.x264{suffix}.mkv", size: 3000);
 
     /// <summary>Runs one whole import for a work and returns its download task id.</summary>
     private async Task<Guid> ImportAsync(Guid workId, string contentPath, string filePath, long size)

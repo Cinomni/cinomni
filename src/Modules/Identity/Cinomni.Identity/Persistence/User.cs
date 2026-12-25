@@ -105,6 +105,21 @@ public sealed class User
 
     public DateTimeOffset? LastLoginAt { get; set; }
 
+    /// <summary>
+    /// Set when an administrator (or the command line) put a temporary password on the account or took
+    /// its second factor away. Until the member chooses a password of their own, the session may only
+    /// answer that question; see <c>PasswordChangeGate</c> in the Host.
+    /// </summary>
+    public bool MustChangePassword { get; set; }
+
+    /// <summary>
+    /// What was done to the account by somebody else and the member should be told at their next
+    /// sign-in: <c>PasswordReset</c> or <c>TwoFactorReset</c>. Cleared when the member chooses a password.
+    /// </summary>
+    public string? RecoveryNotice { get; set; }
+
+    public DateTimeOffset? RecoveryNoticeAt { get; set; }
+
     public bool IsAdministrator => Role == UserRole.Administrator;
 
     /// <summary>
@@ -116,5 +131,5 @@ public sealed class User
         : new UserPermissions(CanRequest, RequestsAutoApproved, OpenRequestLimit, ContentCeiling, ContentCeilingRegion);
 
     public UserAccount ToAccount() =>
-        new(new UserId(Id), Username, Role, Permissions, IsDisabled, CreatedAt, LastLoginAt);
+        new(new UserId(Id), Username, Role, Permissions, IsDisabled, CreatedAt, LastLoginAt, TwoFactorEnabled);
 }

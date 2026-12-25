@@ -1,4 +1,5 @@
-import { NavLink, Outlet } from 'react-router'
+import { useEffect } from 'react'
+import { NavLink, Outlet, useLocation } from 'react-router'
 import { RequireAdmin } from '@/components/RequireAdmin'
 import { PageHeader } from '@/components/PageHeader'
 import { cn } from '@/lib/cn'
@@ -14,16 +15,17 @@ export const CONSOLE_GROUPS: readonly ConsoleGroup[] = ['System', 'Library', 'Ac
  * is it healthy (System), what is in or wanted by the library (Library), where releases come from and
  * which are acceptable (Acquisition), who hears about it (Notifications), who uses it (People).
  *
- * A section is added here only once its page exists. A sub-navigation entry pointing at a route that
- * is not mapped would answer with the catch-all redirect, which reads as the console losing the
- * click rather than as a page that has not been built.
+ * A section is added here only once its page exists: an entry pointing at a route that is not mapped
+ * would answer that the page was not found.
  */
 export const CONSOLE_SECTIONS: readonly { to: string; label: string; group: ConsoleGroup; end?: boolean }[] = [
   { to: '/console', label: 'System', group: 'System', end: true },
   { to: '/console/operations', label: 'Operations', group: 'System' },
   { to: '/console/settings', label: 'Settings', group: 'System' },
+  { to: '/console/activity', label: 'Activity', group: 'System' },
   { to: '/console/collections', label: 'Collections', group: 'Library' },
   { to: '/console/wanted', label: 'Wanted', group: 'Library' },
+  { to: '/console/library', label: 'Library folders', group: 'Library' },
   { to: '/console/imports', label: 'Imports', group: 'Library' },
   { to: '/console/import-list', label: 'Trending', group: 'Library' },
   { to: '/console/indexers', label: 'Indexers', group: 'Acquisition' },
@@ -54,6 +56,17 @@ function sectionClass({ isActive }: { isActive: boolean }): string {
  */
 export function ConsoleLayout() {
   const { ref: stripRef, atStart, atEnd } = useScrollEdges<HTMLDivElement>()
+  const { pathname } = useLocation()
+
+  // On a phone the strip opened at its start whichever section was open, so the last ones never showed
+  // where one is. Only the strip moves: scrolling the element into view would move the page as well.
+  useEffect(() => {
+    const strip = stripRef.current
+    const current = strip?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!strip || !current) return
+    const offset = current.getBoundingClientRect().left - strip.getBoundingClientRect().left
+    strip.scrollLeft += offset - (strip.clientWidth - current.clientWidth) / 2
+  }, [pathname, stripRef])
 
   return (
     <RequireAdmin>

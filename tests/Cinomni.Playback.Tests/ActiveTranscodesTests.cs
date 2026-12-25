@@ -130,6 +130,26 @@ public sealed class ActiveTranscodesTests : IDisposable
     }
 
     [Fact]
+    public void A_remux_is_converting_but_does_not_reencode()
+    {
+        // The speed watchdog still watches a remux; only work that decodes and encodes counts as a load.
+        var remux = Guid.NewGuid();
+        var encode = Guid.NewGuid();
+        var finishedEncode = Guid.NewGuid();
+        var finishedProcess = new FakeRunningTranscode();
+        _transcodes.TryAdmit(remux, Guid.NewGuid());
+        _transcodes.TryAdmit(encode, Guid.NewGuid());
+        _transcodes.TryAdmit(finishedEncode, Guid.NewGuid());
+        _transcodes.Attach(remux, new FakeRunningTranscode(), reencodes: false);
+        _transcodes.Attach(encode, new FakeRunningTranscode());
+        _transcodes.Attach(finishedEncode, finishedProcess);
+        finishedProcess.Exit(0, string.Empty);
+
+        Assert.Equal(new[] { remux, encode }.Order(), _transcodes.Converting().Order());
+        Assert.Equal([encode], _transcodes.Reencoding());
+    }
+
+    [Fact]
     public void An_exit_is_pending_until_it_is_recorded_and_a_stopped_process_is_never_one()
     {
         var finished = Guid.NewGuid();

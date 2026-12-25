@@ -1,3 +1,4 @@
+using Cinomni.Kernel.Storage;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace Cinomni.Host.Health;
@@ -22,10 +23,52 @@ internal enum StorageSpaceState
 }
 
 /// <summary>A root this installation watches, resolved from the options the owning module bound.</summary>
-/// <param name="Name">The fixed check name. Never a path — it reaches an anonymous caller.</param>
-/// <param name="Path">The directory to watch.</param>
-/// <param name="MinimumFreeBytes">Free space below which the root is reported degraded.</param>
-internal sealed record StorageRoot(string Name, string Path, long MinimumFreeBytes);
+/// <remarks>
+/// The floor is read through a delegate each time it is used, so a change to the live
+/// <c>storage.minFreeBytes</c> setting applies to the next answer without a restart.
+/// </remarks>
+internal sealed class StorageRoot
+{
+    private readonly Func<long> _floor;
+
+    /// <param name="name">The fixed check name. Never a path — it reaches an anonymous caller.</param>
+    /// <param name="path">The directory to watch.</param>
+    /// <param name="minimumFreeBytes">Free space below which the root is reported degraded.</param>
+    public StorageRoot(string name, string path, long minimumFreeBytes)
+        : this(name, path, () => minimumFreeBytes, area: null)
+    {
+    }
+
+    /// <param name="area">The guard's name for this root, when something asks the guard about it.</param>
+    public StorageRoot(string name, string path, Func<long> floor, StorageArea? area)
+    {
+        Name = name;
+        Path = path;
+        Area = area;
+        _floor = floor;
+    }
+
+    public string Name { get; }
+
+    public string Path { get; }
+
+    public StorageArea? Area { get; }
+
+    public long MinimumFreeBytes => _floor();
+}
+
+/// <summary>What the last measurement of a root said, with the floor of the moment applied.</summary>
+/// <param name="State">The state the readiness probe and the report show.</param>
+/// <param name="FreeBytes">Free bytes at the reading, or <c>null</c> when none was read.</param>
+/// <param name="TotalBytes">Size of the volume at the reading, or <c>null</c> when none was read.</param>
+/// <param name="FloorBytes">The floor in force when this was asked.</param>
+/// <param name="TakenAt">When the reading was taken; the sampler's start for a root never read.</param>
+internal sealed record StorageSnapshot(
+    StorageSpaceState State,
+    long? FreeBytes,
+    long? TotalBytes,
+    long FloorBytes,
+    DateTimeOffset TakenAt);
 
 /// <summary>
 /// Reads each storage root's free space on a cadence this process owns, so a readiness probe can answer
@@ -63,14 +106,33 @@ internal sealed class StorageSpaceSampler
     public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(1);
 
     private readonly Dictionary<string, WatchedRoot> _roots;
+    private readonly VolumeProbe _probe;
 
     /// <param name="roots">The roots to watch. A composition without the owning module simply has fewer.</param>
     /// <param name="startedAt">
     /// When watching began. It is the age of the first reading, so a root that never answers at all is
     /// reported stale rather than healthy for ever.
     /// </param>
-    public StorageSpaceSampler(IEnumerable<StorageRoot> roots, DateTimeOffset startedAt) =>
-        _roots = roots.ToDictionary(root => root.Name, root => new WatchedRoot(root, startedAt), StringComparer.Ordinal);
+    /// <param name="probe">Measures a volume. Injected by a test; production reads the volume the path is on.</param>
+    public StorageSpaceSampler(IEnumerable<StorageRoot> roots, DateTimeOffset startedAt, VolumeProbe? probe = null)
+    {
+        _probe = probe ?? StorageVolumes.Measure;
+        _roots = roots.ToDictionary(root => root.Name, root => new WatchedRoot(root, startedAt, _probe), StringComparer.Ordinal);
+    }
+
+    /// <summary>Every root this sampler watches.</summary>
+    public IEnumerable<StorageRoot> Roots => _roots.Values.Select(watched => watched.Root);
+
+    /// <summary>The root the guard knows by this area, or <c>null</c> when the composition has none.</summary>
+    public StorageRoot? RootFor(StorageArea area) =>
+        _roots.Values.Select(watched => watched.Root).FirstOrDefault(root => root.Area == area);
+
+    /// <summary>
+    /// What the last reading of a root says, with the floor of this moment applied. No I/O, no way to
+    /// block. <c>null</c> for a root this composition does not have.
+    /// </summary>
+    public StorageSnapshot? Snapshot(string name) =>
+        _roots.TryGetValue(name, out var root) ? root.Snapshot() : null;
 
     /// <summary>
     /// Answers for one root from the last reading. No I/O, no allocation of a syscall, no way to block.
@@ -87,7 +149,7 @@ internal sealed class StorageSpaceSampler
             return HealthCheckResult.Healthy();
         }
 
-        var reading = root.Reading;
+        var reading = root.Snapshot();
 
         // Degraded, not unhealthy: the root may well be fine and simply slow, and taking the node out of
         // rotation for a reading we do not have would turn a storage question into a total outage.
@@ -119,15 +181,49 @@ internal sealed class StorageSpaceSampler
     public Task RefreshAsync(DateTimeOffset now) =>
         Task.WhenAll(_roots.Values.Select(root => root.RefreshAsync(now)));
 
-    /// <summary>The configured path is never in a reading, only the state — the answer reaches anyone.</summary>
-    private sealed record Reading(StorageSpaceState State, DateTimeOffset TakenAt);
+    /// <summary>
+    /// Takes a new reading of one root when the last one is older than <paramref name="maxAge"/>, without
+    /// waiting for it: the caller keeps using the reading it has, and the next call sees the new one.
+    /// </summary>
+    public void RefreshIfOlderThan(string name, DateTimeOffset now, TimeSpan maxAge)
+    {
+        if (_roots.TryGetValue(name, out var root) && now - root.Snapshot().TakenAt > maxAge)
+        {
+            _ = root.RefreshAsync(now);
+        }
+    }
 
-    private sealed class WatchedRoot(StorageRoot root, DateTimeOffset startedAt)
+    private sealed record Reading(VolumeReading Volume, DateTimeOffset TakenAt);
+
+    private sealed class WatchedRoot(StorageRoot root, DateTimeOffset startedAt, VolumeProbe probe)
     {
         private int _measuring;
-        private Reading _reading = new(StorageSpaceState.Unknown, startedAt);
+        private Reading _reading = new(VolumeReading.Unknown, startedAt);
 
-        public Reading Reading => Volatile.Read(ref _reading);
+        public StorageRoot Root => root;
+
+        /// <summary>The configured path is never in a snapshot, only the numbers — the answer reaches anyone.</summary>
+        public StorageSnapshot Snapshot()
+        {
+            var reading = Volatile.Read(ref _reading);
+            var floor = root.MinimumFreeBytes;
+            var volume = reading.Volume;
+
+            var state = volume.State switch
+            {
+                VolumeState.Missing => StorageSpaceState.Missing,
+                VolumeState.Unreadable => StorageSpaceState.Unreadable,
+                VolumeState.Readable => volume.FreeBytes >= floor ? StorageSpaceState.Ample : StorageSpaceState.Low,
+                _ => StorageSpaceState.Unknown,
+            };
+
+            return new StorageSnapshot(
+                state,
+                volume.State == VolumeState.Readable ? volume.FreeBytes : null,
+                volume.State == VolumeState.Readable ? volume.TotalBytes : null,
+                floor,
+                reading.TakenAt);
+        }
 
         public Task RefreshAsync(DateTimeOffset now)
         {
@@ -154,26 +250,18 @@ internal sealed class StorageSpaceSampler
             });
         }
 
-        private StorageSpaceState Measure()
+        private VolumeReading Measure()
         {
             try
             {
-                if (!Directory.Exists(root.Path))
-                {
-                    return StorageSpaceState.Missing;
-                }
-
-                var free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root.Path)) ?? root.Path)
-                    .AvailableFreeSpace;
-
-                return free >= root.MinimumFreeBytes ? StorageSpaceState.Ample : StorageSpaceState.Low;
+                return probe(root.Path);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 // An unusual mount, a permission problem, a volume that refuses to answer. Reported as
                 // unreadable rather than missing: nothing is known to be broken, and a sampler must
                 // never be able to fault the loop that drives it.
-                return StorageSpaceState.Unreadable;
+                return VolumeReading.Failed;
             }
         }
     }

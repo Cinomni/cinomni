@@ -55,6 +55,12 @@ public sealed class BackupRun
 
     public DateTimeOffset StartedAt { get; init; }
 
+    /// <summary>
+    /// The account that asked for a manual run, as an opaque id. Null for a scheduled one, for a run an
+    /// operator started from the command line, and for every row written before this column existed.
+    /// </summary>
+    public Guid? TriggeredByUserId { get; set; }
+
     /// <summary>Null while the run is under way, and while it stays <c>Running</c> after a crash.</summary>
     public DateTimeOffset? CompletedAt { get; set; }
 

@@ -1,4 +1,5 @@
 using Cinomni.Acquisition.Contracts;
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Identifiers;
 
 namespace Cinomni.Acquisition.Persistence;
@@ -9,7 +10,9 @@ namespace Cinomni.Acquisition.Persistence;
 /// guarded logic — an illegal transition is rejected and leaves the state untouched — and every
 /// transition is appended to the history trail. The defining invariant lives in
 /// <see cref="MarkDownloadFailed"/> / <see cref="MarkImportFailed"/>: a failure returns the goal to
-/// <see cref="IntentState.Searching"/> instead of dropping it, until attempts are exhausted.
+/// <see cref="IntentState.Searching"/> instead of dropping it, until attempts are exhausted. Only a bad
+/// release spends an attempt; anything else is waited out, for longer each time, and never held against
+/// the release.
 /// </summary>
 public sealed class AcquisitionIntent
 {
@@ -39,7 +42,10 @@ public sealed class AcquisitionIntent
 
     public IntentState State { get; private set; }
 
-    /// <summary>How many attempts have been opened; the guard for exhaustion.</summary>
+    /// <summary>
+    /// How many attempts count against <see cref="MaxAttempts"/>; the guard for exhaustion. An attempt
+    /// is counted when it opens and given back when it ends for a reason that was not the release's.
+    /// </summary>
     public int AttemptCount { get; private set; }
 
     /// <summary>How many attempts the goal may open before it gives up; a manual retry extends it.</summary>
@@ -49,6 +55,31 @@ public sealed class AcquisitionIntent
     public string? SelectedReleaseGuid { get; private set; }
 
     public string? LastFailureReason { get; private set; }
+
+    public string? LastFailureCode { get; private set; }
+
+    /// <summary>Whose fault the last failure was. Null on a goal that failed before this was recorded.</summary>
+    public FailureClass? LastFailureClass { get; private set; }
+
+    public DateTimeOffset? LastFailureAt { get; private set; }
+
+    /// <summary>
+    /// How many times in a row the goal failed for reasons outside the release. It sets the wait before
+    /// the next search and, at <see cref="GoalRetry.MaxOutsideFailures"/>, ends the goal.
+    /// </summary>
+    public int OutsideFailures { get; private set; }
+
+    /// <summary>
+    /// When the goal wants to be searched again by itself. Null while it is not waiting for anything of
+    /// its own: the regular sweep then finds it in its turn.
+    /// </summary>
+    public DateTimeOffset? NextActionAt { get; private set; }
+
+    /// <summary>
+    /// How many consecutive looks found nobody working on a goal that says it is downloading or
+    /// importing. See <see cref="GoalRetry.UnattendedLimit"/>.
+    /// </summary>
+    public int UnattendedChecks { get; private set; }
 
     public DateTimeOffset CreatedAt { get; init; }
 
@@ -67,6 +98,33 @@ public sealed class AcquisitionIntent
     /// must be offered to another goal rather than held back.
     /// </summary>
     public bool HasGivenUp => State is IntentState.Exhausted or IntentState.Cancelled;
+
+    /// <summary>
+    /// What the goal does next by itself. Read off the state rather than stored beside it, so the two
+    /// can never disagree; only the time (<see cref="NextActionAt"/>) has to be remembered.
+    /// </summary>
+    public GoalAction NextAction => State switch
+    {
+        IntentState.Requested or IntentState.Planned or IntentState.Searching => GoalAction.Search,
+        IntentState.CandidateSelected or IntentState.Downloading => GoalAction.WaitForDownload,
+        IntentState.Importing => GoalAction.WaitForImport,
+        _ => GoalAction.None,
+    };
+
+    /// <summary>
+    /// True while the goal waits out a problem that is not the release's. What a sweep offers meanwhile
+    /// would only fail the same way; what a person chooses is taken.
+    /// </summary>
+    public bool IsWaitingOut(DateTimeOffset now) =>
+        State == IntentState.Searching
+        && NextActionAt > now
+        && LastFailureClass is FailureClass.Environment or FailureClass.Provider or FailureClass.Manual;
+
+    /// <summary>The attempt in progress, or the last one there was. Never the last of the list: EF loads it in no order.</summary>
+    public AcquisitionAttempt? LatestAttempt => Attempts.MaxBy(a => a.Ordinal);
+
+    /// <summary>The ordinal the next attempt will have. Attempts are never removed, so it only goes up.</summary>
+    public int NextOrdinal => (LatestAttempt?.Ordinal ?? 0) + 1;
 
     /// <summary>Creates a goal in <see cref="IntentState.Requested"/> (born from Monitoring/Request).</summary>
     public static AcquisitionIntent Create(
@@ -130,12 +188,13 @@ public sealed class AcquisitionIntent
         RecordTransition(IntentState.CandidateSelected, "ReleaseSelected", now, $"release {releaseGuid}");
         SelectedReleaseGuid = Text.Truncate(releaseGuid, ReleaseGuidMaxLength);
 
+        var ordinal = NextOrdinal;
         AttemptCount += 1;
         var attempt = new AcquisitionAttempt
         {
             Id = Uuid7.New(),
             IntentId = Id,
-            Ordinal = AttemptCount,
+            Ordinal = ordinal,
             EvaluationId = evaluationId,
             ReleaseGuid = Text.Truncate(releaseGuid, ReleaseGuidMaxLength)!,
             DownloadUrl = Text.Truncate(downloadUrl, DownloadUrlMaxLength)!,
@@ -169,34 +228,57 @@ public sealed class AcquisitionIntent
     /// ⇠ DownloadFailed: closes the attempt and — the core invariant — returns the goal to
     /// <see cref="IntentState.Searching"/> if attempts remain, or exhausts it. The intent survives.
     /// </summary>
-    public void MarkDownloadFailed(string reason, DateTimeOffset now)
+    public void MarkDownloadFailed(Failure failure, DateTimeOffset now)
     {
         RequireState(IntentState.Downloading, "DownloadFailed");
-        CurrentAttempt().Close(AttemptState.FailedDownload, reason, now);
-        RetryOrExhaust(reason, now);
+        CurrentAttempt().Close(AttemptState.FailedDownload, failure, now);
+        RetryOrExhaust(failure, now);
     }
 
-    /// <summary>⇠ ImportCompleted: Importing → Available. The goal is met.</summary>
+    /// <summary>The same for a release that was simply bad.</summary>
+    public void MarkDownloadFailed(string reason, DateTimeOffset now) => MarkDownloadFailed(new Failure(reason), now);
+
+    /// <summary>
+    /// A person called the attempt in progress off: closes it and sends the goal back to searching. What the
+    /// failure costs is the failure's own business, so a manual stop is free and a release called bad is not.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">There is no attempt in progress.</exception>
+    public void AbandonAttempt(Failure failure, DateTimeOffset now)
+    {
+        if (State is not (IntentState.CandidateSelected or IntentState.Downloading or IntentState.Importing))
+        {
+            throw new InvalidOperationException($"Cannot abandon an attempt: intent {Id} is {State}, with none in progress.");
+        }
+
+        CurrentAttempt().Close(State == IntentState.Importing ? AttemptState.FailedImport : AttemptState.FailedDownload, failure, now);
+        RetryOrExhaust(failure, now);
+    }
+
+    /// <summary>⇠ ImportCompleted: Importing → Available. The goal is met by the attempt in progress.</summary>
     public void MarkImported(DateTimeOffset now)
     {
         RequireState(IntentState.Importing, "ImportCompleted");
         CurrentAttempt().Close(AttemptState.Imported, null, now);
+        OutsideFailures = 0;
         RecordTransition(IntentState.Available, "ImportCompleted", now, null);
     }
 
     /// <summary>⇠ ImportFailed: closes the attempt and retries or exhausts, like a download failure.</summary>
-    public void MarkImportFailed(string reason, DateTimeOffset now)
+    public void MarkImportFailed(Failure failure, DateTimeOffset now)
     {
         RequireState(IntentState.Importing, "ImportFailed");
-        CurrentAttempt().Close(AttemptState.FailedImport, reason, now);
-        RetryOrExhaust(reason, now);
+        CurrentAttempt().Close(AttemptState.FailedImport, failure, now);
+        RetryOrExhaust(failure, now);
     }
+
+    /// <summary>The same for a release that was simply bad.</summary>
+    public void MarkImportFailed(string reason, DateTimeOffset now) => MarkImportFailed(new Failure(reason), now);
 
     /// <summary>
     /// An administrator asked to try again now. An <see cref="IntentState.Exhausted"/> goal is reopened
     /// to <see cref="IntentState.Searching"/> with <paramref name="extraAttempts"/> more to spend — the
     /// spent attempts stay on record, so the history still says what failed. A goal that is already
-    /// searching needs no change; the caller only has to ask for a search.
+    /// searching stops waiting. Either way the search is due now, and starts by itself.
     /// </summary>
     /// <returns>True when the goal was reopened, false when it was already searching.</returns>
     /// <exception cref="InvalidOperationException">
@@ -207,6 +289,9 @@ public sealed class AcquisitionIntent
     {
         if (State == IntentState.Searching)
         {
+            OutsideFailures = 0;
+            NextActionAt = now;
+            UpdatedAt = now;
             return false;
         }
 
@@ -217,7 +302,9 @@ public sealed class AcquisitionIntent
         }
 
         MaxAttempts = AttemptCount + Math.Max(1, extraAttempts);
+        OutsideFailures = 0;
         RecordTransition(IntentState.Searching, "ManualRetry", now, $"{MaxAttempts - AttemptCount} more attempts");
+        NextActionAt = now;
         return true;
     }
 
@@ -234,9 +321,9 @@ public sealed class AcquisitionIntent
             return false;
         }
 
-        if (Attempts.Count > 0 && Attempts[^1].State is AttemptState.Started or AttemptState.Downloading)
+        if (LatestAttempt is { IsOpen: true } open)
         {
-            Attempts[^1].Close(AttemptState.FailedDownload, reason, now);
+            open.Close(AttemptState.FailedDownload, new Failure(reason, FailureClass.Manual), now);
         }
 
         SelectedReleaseGuid = null;
@@ -249,47 +336,90 @@ public sealed class AcquisitionIntent
         Transition(IntentState.Available, IntentState.Searching, "UpgradeDesired", now);
 
     /// <summary>
-    /// Searching|CandidateSelected → Available: the goal's content landed through <em>somebody
-    /// else's</em> attempt (one season pack meets the season goal and every episode goal inside it).
+    /// Searching|CandidateSelected|Downloading|Importing|Exhausted → Available: the goal's content landed through
+    /// <em>somebody else's</em> attempt (one season pack meets the season goal and every episode goal
+    /// inside it), or through an import an administrator took care of after the goal had given up.
     /// <b>No attempt is consumed</b> — the goal never tried anything, so charging it a retry would
-    /// walk ten untouched episode goals towards <see cref="IntentState.Exhausted"/>.
+    /// walk ten untouched episode goals towards <see cref="IntentState.Exhausted"/>. A goal still
+    /// downloading or importing closes that attempt as stopped, gives it back, and is met: the transfer it
+    /// had in flight is of no use to anybody now, and is let go of by whoever holds it once nothing else
+    /// needs it. That attempt never counts as imported, because its release did not land.
     /// </summary>
     /// <returns>
-    /// True when the goal moved. False — never an exception — when it is already met, already has a
-    /// download of its own in flight, or is exhausted: the import fan-out is at-least-once and
-    /// arrives at goals in every state.
+    /// True when the goal moved. False — never an exception — when it is already met or was cancelled: the
+    /// import fan-out is at-least-once and arrives at goals in every state.
     /// </returns>
-    public bool MarkSatisfiedExternally(Guid assetId, DateTimeOffset now)
+    public bool MarkSatisfiedExternally(Guid? assetId, DateTimeOffset now)
     {
-        if (State is not (IntentState.Searching or IntentState.CandidateSelected))
+        if (State is not (IntentState.Searching or IntentState.CandidateSelected or IntentState.Downloading
+            or IntentState.Importing or IntentState.Exhausted))
         {
             return false;
         }
 
-        RecordTransition(IntentState.Available, "SatisfiedExternally", now, $"asset {assetId}");
+        if (State is (IntentState.Downloading or IntentState.Importing) && LatestAttempt is { IsOpen: true } open)
+        {
+            open.Close(
+                State == IntentState.Importing ? AttemptState.FailedImport : AttemptState.FailedDownload,
+                new Failure("Its content arrived another way.", FailureClass.Manual, AcquisitionFailureCodes.SatisfiedElsewhere),
+                now);
+            AttemptCount = Math.Max(0, AttemptCount - 1);
+        }
+
+        OutsideFailures = 0;
+        RecordTransition(IntentState.Available, "SatisfiedExternally", now, assetId is { } asset ? $"asset {asset}" : null);
         SelectedReleaseGuid = null;
         return true;
     }
 
-    private void RetryOrExhaust(string reason, DateTimeOffset now)
+    /// <summary>
+    /// What a failure costs, by whose fault it was. A bad release spends the attempt it had. Anything
+    /// else gives it back: the release was never tried in earnest, so it waits — longer each time — and
+    /// gives up only after a great many of the same.
+    /// </summary>
+    private void RetryOrExhaust(Failure failure, DateTimeOffset now)
     {
-        LastFailureReason = Text.Truncate(reason, ReasonMaxLength);
+        LastFailureReason = Text.Truncate(failure.Reason, ReasonMaxLength);
+        LastFailureCode = Text.Truncate(failure.Code, AcquisitionAttempt.FailureCodeMaxLength);
+        LastFailureClass = failure.Class;
+        LastFailureAt = now;
         SelectedReleaseGuid = null;
 
-        if (AttemptCount >= MaxAttempts)
+        TimeSpan wait;
+        bool givesUp;
+        switch (failure.Class)
         {
-            RecordTransition(IntentState.Exhausted, "Exhausted", now, reason);
+            case FailureClass.Environment or FailureClass.Provider:
+                AttemptCount = Math.Max(0, AttemptCount - 1);
+                OutsideFailures += 1;
+                wait = GoalRetry.OutsideWait(OutsideFailures);
+                givesUp = OutsideFailures >= GoalRetry.MaxOutsideFailures;
+                break;
+            case FailureClass.Manual:
+                AttemptCount = Math.Max(0, AttemptCount - 1);
+                wait = GoalRetry.AfterManualStop;
+                givesUp = false;
+                break;
+            default:
+                OutsideFailures = 0;
+                wait = GoalRetry.AfterBadRelease;
+                givesUp = AttemptCount >= MaxAttempts;
+                break;
+        }
+
+        if (givesUp)
+        {
+            RecordTransition(IntentState.Exhausted, "Exhausted", now, failure.Reason);
             return;
         }
 
         // The goal is NOT lost — it goes back to searching for another candidate (case #6).
-        RecordTransition(IntentState.Searching, "Retry", now, reason);
+        RecordTransition(IntentState.Searching, "Retry", now, failure.Reason);
+        NextActionAt = now + wait;
     }
 
     private AcquisitionAttempt CurrentAttempt() =>
-        Attempts.Count > 0
-            ? Attempts[^1]
-            : throw new InvalidOperationException($"Intent {Id} has no attempt to act on.");
+        LatestAttempt ?? throw new InvalidOperationException($"Intent {Id} has no attempt to act on.");
 
     private void RequireState(IntentState expected, string trigger)
     {
@@ -311,9 +441,17 @@ public sealed class AcquisitionIntent
         RecordTransition(to, trigger, now, note);
     }
 
+    /// <summary>
+    /// The seq of the next history line: one past the highest loaded, never one past the last in the list.
+    /// EF Core loads an included collection in no particular order, and two lines written at the same
+    /// moment came back out of order — numbering after the last row then reused a seq that existed, the
+    /// save failed on the key every time, and the change it carried never landed.
+    /// </summary>
+    private int NextSeq() => History.Count == 0 ? 0 : History.Max(h => h.Seq) + 1;
+
     private void RecordTransition(IntentState to, string trigger, DateTimeOffset now, string? note)
     {
-        var seq = History.Count == 0 ? 0 : History[^1].Seq + 1;
+        var seq = NextSeq();
         History.Add(new AcquisitionHistoryRecord
         {
             IntentId = Id,
@@ -326,5 +464,9 @@ public sealed class AcquisitionIntent
         });
         State = to;
         UpdatedAt = now;
+
+        // A wait and a count of unattended looks belong to the state they were taken in.
+        NextActionAt = null;
+        UnattendedChecks = 0;
     }
 }

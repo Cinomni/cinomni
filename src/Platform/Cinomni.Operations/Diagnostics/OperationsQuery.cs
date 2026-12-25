@@ -81,7 +81,8 @@ public sealed class OperationsQuery(
             current.CompletedCommandRetention.TotalSeconds,
             current.FailedCommandRetention.TotalSeconds,
             current.BatchSize,
-            current.Interval.TotalSeconds);
+            current.Interval.TotalSeconds,
+            current.AuditRetention.TotalSeconds);
     }
 }
 
@@ -139,4 +140,5 @@ public sealed record RetentionSummary(
     double CompletedCommandRetentionSeconds,
     double FailedCommandRetentionSeconds,
     int BatchSize,
-    double IntervalSeconds);
+    double IntervalSeconds,
+    double AuditRetentionSeconds = 0);

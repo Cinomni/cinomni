@@ -91,3 +91,6 @@ public sealed record SubmitMediaRequest(
     int? OpenRequestLimit = null,
     MediaRequestKind Kind = MediaRequestKind.Movie,
     Viewer? Requester = null);
+
+/// <summary>What a submission came to: the request, and whether it already existed for the same account.</summary>
+public sealed record SubmittedRequest(MediaRequestId Id, bool AlreadyRequested);

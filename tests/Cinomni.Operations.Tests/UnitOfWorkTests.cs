@@ -196,6 +196,58 @@ public sealed class UnitOfWorkTests : IAsyncLifetime
         Assert.Equal("tracked-and-renamed", stored.Name);
     }
 
+    [Fact]
+    public async Task Nested_work_commits_and_rolls_back_with_the_one_that_wraps_it()
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var moduleDb = scope.ServiceProvider.GetRequiredService<ModuleDbContext>();
+
+        await unitOfWork.ExecuteAsync(token => AddAsync(unitOfWork, moduleDb, "kept", token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.ExecuteAsync(async token =>
+        {
+            await AddAsync(unitOfWork, moduleDb, "undone", token);
+            throw new InvalidOperationException("the line that describes the change could not be written");
+        }));
+
+        Assert.Equal(["kept"], await moduleDb.Widgets.AsNoTracking().Select(w => w.Name).ToListAsync());
+    }
+
+    [Fact]
+    public async Task A_nested_failure_that_the_caller_handles_leaves_the_outer_work_usable()
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var moduleDb = scope.ServiceProvider.GetRequiredService<ModuleDbContext>();
+        await AddAsync(unitOfWork, moduleDb, "winner", CancellationToken.None);
+
+        var found = await unitOfWork.RunAsync(async token =>
+        {
+            try
+            {
+                await AddAsync(unitOfWork, moduleDb, "winner", token);
+            }
+            catch (DbUpdateException)
+            {
+                // What a concurrent install does: it lost the unique index and reads the row that won.
+            }
+
+            await AddAsync(unitOfWork, moduleDb, "after", token);
+            return await moduleDb.Widgets.AsNoTracking().CountAsync(w => w.Name == "winner", token);
+        });
+
+        Assert.Equal(1, found);
+        var names = await moduleDb.Widgets.AsNoTracking().Select(w => w.Name).OrderBy(n => n).ToListAsync();
+        Assert.Equal(["after", "winner"], names);
+    }
+
+    private static Task AddAsync(IUnitOfWork unitOfWork, ModuleDbContext moduleDb, string name, CancellationToken cancellationToken) =>
+        unitOfWork.ExecuteAsync(async token =>
+        {
+            moduleDb.Widgets.Add(new Widget { Id = Guid.NewGuid(), Name = name });
+            await moduleDb.SaveChangesAsync(token);
+        }, cancellationToken);
+
     private sealed record Marker(Guid Id) : DomainEvent
     {
         public override string IdempotencyKey => $"marker:{Id}";

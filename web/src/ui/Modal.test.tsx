@@ -177,4 +177,61 @@ describe('Modal', () => {
     // Assert — closing the inner dialog must not un-hide the app behind the outer dialog still open.
     expect(appRoot).toHaveAttribute('inert')
   })
+
+  it('Modal_restores_focus_to_the_trigger_when_a_field_inside_takes_focus_as_it_mounts', async () => {
+    // Arrange — the shape of every form dialog: the first field is autoFocus, so it has focus before any effect runs.
+    function FormHarness() {
+      const [open, setOpen] = useState(false)
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>Open form</button>
+          <Modal open={open} onClose={() => setOpen(false)} title="Form dialog">
+            <input aria-label="Name" autoFocus />
+          </Modal>
+        </>
+      )
+    }
+    const user = userEvent.setup()
+    render(<FormHarness />)
+    const trigger = screen.getByRole('button', { name: 'Open form' })
+
+    // Act
+    await user.click(trigger)
+    expect(screen.getByLabelText('Name')).toHaveFocus()
+    await user.keyboard('{Escape}')
+
+    // Assert
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+  })
+
+  it('Modal_answers_Escape_only_in_the_dialog_opened_last', async () => {
+    // Arrange — a confirmation opened from inside a detail dialog.
+    function Nested() {
+      const [outer, setOuter] = useState(true)
+      const [inner, setInner] = useState(false)
+      return (
+        <>
+          <Modal open={outer} onClose={() => setOuter(false)} title="Detail">
+            <button onClick={() => setInner(true)}>Discard</button>
+          </Modal>
+          <Modal open={inner} onClose={() => setInner(false)} title="Confirm">
+            <button>Yes</button>
+          </Modal>
+        </>
+      )
+    }
+    const user = userEvent.setup()
+    render(<Nested />)
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(screen.getByRole('dialog', { name: 'Confirm' })).toBeInTheDocument()
+
+    // Act
+    await user.keyboard('{Escape}')
+
+    // Assert — only the confirmation went; the detail is still there, with focus back on its button.
+    expect(screen.queryByRole('dialog', { name: 'Confirm' })).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Detail' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Discard' })).toHaveFocus()
+  })
 })

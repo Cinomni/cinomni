@@ -1,4 +1,8 @@
+using Cinomni.Kernel.Acquisition;
+using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Messaging;
+using Cinomni.Kernel.Storage;
+using Cinomni.Operations.Audit;
 using Cinomni.Operations.Diagnostics;
 using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Persistence;
@@ -58,6 +62,11 @@ public static class OperationsModule
         // something runs replaces it and drives time itself, instead of sleeping and hoping.
         services.TryAddSingleton(TimeProvider.System);
 
+        // What a module asks before it writes to a disk. Everything is allowed until the Host replaces it
+        // with the guard that reads the real volumes, so a module's own tests need no setup.
+        services.TryAddSingleton<IStorageGuard, AlwaysAllowedStorageGuard>();
+        services.TryAddSingleton<IAcquisitionAvailability, AcquisitionAvailable>();
+
         services.AddSingleton<IMessageTypeRegistry, MessageTypeRegistry>();
         services.AddSingleton<IMessageSerializer, MessageSerializer>();
 
@@ -106,6 +115,11 @@ public static class OperationsModule
         // The read-only /api/operations surface: projections over the spine's own tables and the
         // frozen retention options, for an operator console that has no shell access.
         services.AddScoped<OperationsQuery>();
+        services.AddScoped<FailedCommandRetry>();
+
+        // The activity log: one small interface any module may use, and the read side for the console.
+        services.AddScoped<IAdminAudit, AdminAuditService>();
+        services.AddScoped<AdminAuditQuery>();
 
         // The settings store's read-only listing (GET /api/operations/settings): a projection over
         // every registered SettingDefinition plus the stored rows' versions, for the console page that
@@ -132,6 +146,7 @@ public static class OperationsModule
                 view.GetTimeSpan(RetentionSettingDefinitions.CompletedCommandRetention) ?? retention.CompletedCommandRetention,
             FailedCommandRetention =
                 view.GetTimeSpan(RetentionSettingDefinitions.FailedCommandRetention) ?? retention.FailedCommandRetention,
+            AuditRetention = view.GetTimeSpan(RetentionSettingDefinitions.AuditRetention) ?? retention.AuditRetention,
             BatchSize = view.GetInt(RetentionSettingDefinitions.BatchSize) ?? retention.BatchSize,
             Interval = view.GetTimeSpan(RetentionSettingDefinitions.Interval) ?? retention.Interval,
         };
@@ -174,10 +189,12 @@ public static class OperationsModule
     }
 
     /// <summary>Registers a command under a stable name so it can be enqueued and executed.</summary>
-    public static IServiceCollection AddCommand<TCommand>(this IServiceCollection services, string name)
+    /// <param name="retry">How it is retried when it fails; omitted, the default of a few quick tries.</param>
+    public static IServiceCollection AddCommand<TCommand>(
+        this IServiceCollection services, string name, CommandRetryPolicy? retry = null)
         where TCommand : ICommand
     {
-        services.AddSingleton(new MessageTypeRegistration(name, typeof(TCommand)));
+        services.AddSingleton(new MessageTypeRegistration(name, typeof(TCommand), retry));
         return services;
     }
 

@@ -110,7 +110,7 @@ public sealed class EncodeSpeedTests
         Assert.Equal("Converted at 0.62x real time.", Assert.Single(failed!).LastError);
         Assert.Equal(PlaybackFailureExplainer.TooSlowCode, failure!.Code);
         Assert.Contains("4K HDR video on its CPU", failure.Message, StringComparison.Ordinal);
-        Assert.Contains("CINOMNI_CPUS", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("give Cinomni more CPU", failure.Message, StringComparison.Ordinal);
         // What FFmpeg or the job recorded never reaches the viewer's words.
         Assert.DoesNotContain("0.62", failure.Message, StringComparison.Ordinal);
     }
@@ -129,7 +129,7 @@ public sealed class EncodeSpeedTests
         var message = PlaybackFailureExplainer.Explain(session)!.Message;
 
         Assert.Contains("hardware encoder that decodes it", message, StringComparison.Ordinal);
-        Assert.Contains("CINOMNI_CPUS", message, StringComparison.Ordinal);
+        Assert.Contains("give Cinomni more CPU", message, StringComparison.Ordinal);
         Assert.DoesNotContain("lower", message, StringComparison.Ordinal);
     }
 

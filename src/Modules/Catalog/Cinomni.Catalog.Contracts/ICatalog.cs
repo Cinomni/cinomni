@@ -74,6 +74,22 @@ public interface ICatalogCommands
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Takes availability away from units the library can no longer play (⇠ Library's
+    /// <c>MediaAssetAvailabilityChanged</c>): the work itself for a film, episodes for a series, whose work
+    /// is then counted again. Publishes nothing: a file that went missing is not something to announce, and
+    /// Monitoring must not read it as a wish to have it downloaded. No-op for unknown units.
+    /// </summary>
+    /// <param name="workId">The work.</param>
+    /// <param name="unitIds">The units that have nothing to play now.</param>
+    /// <param name="missingFiles">Those of them whose file the library still expects back.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    Task MarkUnitsUnavailableAsync(
+        Guid workId,
+        IReadOnlyList<Guid> unitIds,
+        IReadOnlySet<Guid> missingFiles,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Enriches a work with a provider's metadata snapshot (⇠ Metadata's <c>MetadataRefreshed</c>): copies
     /// the neutral fields (including selected artwork) onto the work and records the snapshot id. The
     /// internal identity never changes. No-op if the work is unknown or the snapshot is
@@ -158,6 +174,18 @@ public interface ICatalogQuery
 
         return works;
     }
+
+    /// <summary>
+    /// What it takes to draw the works a caller holds the ids of, without their external ids, genres or synopsis.
+    /// Unknown ids are absent. The caller has already decided who may see them.
+    /// </summary>
+    async Task<IReadOnlyList<WorkCard>> GetCardsAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default) =>
+        [
+            .. (await GetByIdsAsync(ids, cancellationToken))
+                .Select(work => new WorkCard(work.Id, work.Kind, work.Title, work.PosterUrl, work.BackdropUrl)),
+        ];
 }
 
 /// <summary>

@@ -1,9 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useLocation } from 'react-router'
 import { operationsApi } from '@/api/endpoints'
 import type { OperationsSetting, SettingSource } from '@/api/types'
 import { ApiError, errorMessage } from '@/lib/api'
 import { HardwarePanel } from './HardwarePanel'
+import { PreparedCopiesPanel } from './PreparedCopiesPanel'
 import { Alert } from '@/ui/Alert'
 import { Badge, type Tone } from '@/ui/Badge'
 import { Button } from '@/ui/Button'
@@ -43,9 +45,13 @@ const ENUM_VALUE_LABEL: Readonly<Record<string, string>> = {
   reinhard: 'Reinhard',
   mobius: 'Möbius',
   bt2390: 'BT.2390 (broadcast)',
+  off: 'Off: ask nobody',
+  stable: 'Stable: finished releases only',
+  beta: 'Beta: stable, beta and rc',
+  alpha: 'Alpha: every release',
 }
 
-type SettingsSection = 'Catalog' | 'Decision' | 'Import' | 'Metadata' | 'Monitoring' | 'Requests' | 'Backup' | 'Operations' | 'Playback' | 'Security' | 'Subtitles'
+type SettingsSection = 'Catalog' | 'Decision' | 'Downloads' | 'Import' | 'Metadata' | 'Monitoring' | 'Requests' | 'Backup' | 'Storage' | 'Operations' | 'Playback' | 'Security' | 'Subtitles' | 'Updates'
 
 interface SettingFieldMeta {
   section: SettingsSection
@@ -74,10 +80,20 @@ interface SettingFieldMeta {
  */
 const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
   'decision.evaluationRetention': { section: 'Decision', label: 'Evaluation retention' },
-  'retention.decision.interval': { section: 'Decision', label: 'Purge interval', hotReloadWarning: true },
+  'retention.decision.interval': { section: 'Decision', label: 'Evaluation purge interval', hotReloadWarning: true },
   'metadata.snapshotRetention': { section: 'Metadata', label: 'Snapshot retention' },
-  'retention.metadata.interval': { section: 'Metadata', label: 'Purge interval', hotReloadWarning: true },
+  'retention.metadata.interval': { section: 'Metadata', label: 'Snapshot purge interval', hotReloadWarning: true },
   // Empty is the shipped state: no region means no classification, not a guessed one.
+  'downloads.stallTimeout': {
+    section: 'Downloads',
+    label: 'Stalled download timeout',
+    hint: 'A download that has not moved for this long is given up on, and its goal looks for another release. Activity shows since when a transfer is stalled and when it will be given up. Applies within a minute. Format: days.hours:minutes:seconds.',
+  },
+  'downloads.metadataTimeout': {
+    section: 'Downloads',
+    label: 'Magnet metadata timeout',
+    hint: 'How long a magnet link may take to resolve into a torrent before it is given up on. Shorter than the stall timeout because nothing has been downloaded yet. Applies within a minute. Format: days.hours:minutes:seconds.',
+  },
   'catalog.trendingList.enabled': {
     section: 'Catalog',
     label: 'Add trending titles',
@@ -88,6 +104,11 @@ const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
     label: 'Movie file names',
     hint: 'ReleaseName keeps the downloaded file name. TitleYear names the folder and file from the catalog title and year. Series already use the catalog title. Applies to new imports only.',
   },
+  'library.scanInterval': {
+    section: 'Import',
+    label: 'Library folder scan',
+    hint: 'How often each enabled library folder is compared with the disk, to notice files that are new, changed or gone. It never moves or deletes a file. Zero switches the periodic scan off; you can still scan a folder by hand. Applies within five minutes. Format: days.hours:minutes:seconds.',
+  },
   'monitoring.searchDelay': {
     section: 'Monitoring',
     label: 'Search delay after air',
@@ -96,7 +117,7 @@ const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
   'metadata.contentRatingRegion': {
     section: 'Metadata',
     label: 'Classification region',
-    hint: 'Two-letter country code, or empty. Empty means no age classification is read.',
+    hint: 'DE, ES, GB or US: the regions Cinomni has a list of age ratings for. Empty means no age rating is read, and content ceilings do not apply.',
   },
   // Secrets: never shown, only replaced. An empty key switches its provider off, and it says so in the log.
   'metadata.tmdb.apiKey': {
@@ -116,9 +137,20 @@ const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
   },
   'backup.keepCount': { section: 'Backup', label: 'Backups to keep' },
   'retention.backup.interval': { section: 'Backup', label: 'Backup interval' },
+  'storage.minFreeBytes': {
+    section: 'Storage',
+    label: 'Free space floor (bytes)',
+    hint: 'Below this much free space a volume is reported low. Backups, downloads and imports that would write to it wait, and resume by themselves once it has room again; what is already playing or downloaded is left alone. The default is 5 GiB (5368709120).',
+  },
+  'storage.recycleRetentionDays': {
+    section: 'Storage',
+    label: 'Recycle folder retention (days)',
+    hint: 'Files set aside when a better copy replaces them are removed after this many days. 0 keeps them until an administrator empties the folder.',
+  },
   'retention.operations.outboxRetention': { section: 'Operations', label: 'Outbox retention' },
   'retention.operations.completedCommandRetention': { section: 'Operations', label: 'Completed command retention' },
   'retention.operations.failedCommandRetention': { section: 'Operations', label: 'Failed command retention' },
+  'retention.operations.auditRetention': { section: 'Operations', label: 'Activity log retention' },
   'retention.operations.batchSize': { section: 'Operations', label: 'Purge batch size' },
   'retention.operations.interval': { section: 'Operations', label: 'Purge interval', hotReloadWarning: true },
   'playback.hardwareTranscodingEnabled': {
@@ -183,6 +215,16 @@ const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
     hint: 'Surround above it is folded down when converting. Stereo suits phones, laptops and TVs without a receiver.',
   },
   'playback.audioBitrateKbps': { section: 'Playback', label: 'Audio bitrate (kbps)' },
+  'playback.preparedCopies': {
+    section: 'Playback',
+    label: 'Prepared copies',
+    hint: 'When a video cannot be converted as fast as it plays, prepare a copy that plays everywhere, in the background.',
+  },
+  'playback.preparedCopySpaceGb': {
+    section: 'Playback',
+    label: 'Prepared copy space (GB)',
+    hint: 'The most disk the copies may take together. The one played longest ago makes room first.',
+  },
   'playback.burnInImageSubtitles': {
     section: 'Playback',
     label: 'Burn in picture subtitles',
@@ -212,6 +254,11 @@ const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
     label: 'Forced only',
     hint: 'When on, only a forced subtitle (foreign dialogue) satisfies a language. When off, a forced track does not.',
   },
+  'updates.channel': {
+    section: 'Updates',
+    label: 'Check for new releases',
+    hint: 'A channel turns the check on: once a day Cinomni asks GitHub which of its releases exist and shows the newest in System. It sends nothing about this installation and never installs anything.',
+  },
   'security.anonymousRateLimitWindow': {
     section: 'Security',
     label: 'Sign-in attempt window',
@@ -222,15 +269,18 @@ const SETTING_FIELD_META: Readonly<Record<string, SettingFieldMeta>> = {
 const SECTION_ORDER: readonly SettingsSection[] = [
   'Catalog',
   'Decision',
+  'Downloads',
   'Import',
   'Metadata',
   'Monitoring',
   'Requests',
   'Backup',
+  'Storage',
   'Operations',
   'Playback',
   'Security',
   'Subtitles',
+  'Updates',
 ]
 
 const SOURCE_LABEL: Record<SettingSource, string> = {
@@ -281,13 +331,14 @@ export function SettingsPage() {
     queryKey: SETTINGS_QUERY_KEY,
     queryFn: operationsApi.settings,
   })
+  useLinkedSection(data !== undefined)
 
   return (
     <section className="space-y-4">
       <div>
         <h2 className="text-section text-fg">Settings</h2>
         <p className="mt-1 text-meta text-muted">
-          Metadata provider keys, retention, backup, playback, the search delay, the classification region, and the anonymous sign-in throttle.
+          Metadata provider keys, retention, backup, playback, the search delay, the classification region, the anonymous sign-in throttle, and the check for new releases.
           Everything else still comes from configuration files and environment variables.
         </p>
       </div>
@@ -311,6 +362,7 @@ export function SettingsPage() {
               <Card as="section" key={section} id={sectionAnchor(section)} className="scroll-mt-8 space-y-4">
                 <h3 className="text-body font-semibold text-fg">{section}</h3>
                 {section === 'Playback' && <HardwarePanel />}
+                {section === 'Playback' && <PreparedCopiesPanel />}
                 <div className="space-y-4">
                   {rows.map((setting, index) => (
                     <div key={setting.key} className={index > 0 ? 'border-t border-line-soft pt-4' : undefined}>
@@ -325,6 +377,17 @@ export function SettingsPage() {
       )}
     </section>
   )
+}
+
+/**
+ * Brings the section named in the address into view. Other pages link to one, and the browser has
+ * nothing to scroll to on arrival: the sections only exist once the settings have loaded.
+ */
+function useLinkedSection(isLoaded: boolean) {
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (isLoaded && hash) document.getElementById(hash.slice(1))?.scrollIntoView()
+  }, [isLoaded, hash])
 }
 
 function sectionAnchor(section: SettingsSection): string {

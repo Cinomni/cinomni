@@ -1,13 +1,25 @@
 using Cinomni.Downloads.Contracts;
 using Cinomni.Downloads.Engine;
 using Cinomni.Downloads.Persistence;
+using Cinomni.Kernel.Failures;
+using Cinomni.Operations.Settings;
 using Microsoft.EntityFrameworkCore;
 
 namespace Cinomni.Downloads.Application;
 
 /// <summary>Read model over the download tasks and their file/history trail (the Downloads read side).</summary>
-public sealed class DownloadTaskQuery(DownloadsDbContext dbContext, TunnelOptions tunnel) : IDownloadQuery
+public sealed class DownloadTaskQuery(
+    DownloadsDbContext dbContext,
+    TunnelOptions tunnel,
+    ILiveOptions<TransferLimits> limits,
+    TimeProvider clock) : IDownloadQuery
 {
+    /// <summary>
+    /// How long a transfer has to stand still before it is shown as stalled. Shorter pauses are how
+    /// torrents work, and a warning that comes and goes every minute is one nobody reads.
+    /// </summary>
+    private static readonly TimeSpan WorthMentioningAfter = TimeSpan.FromMinutes(10);
+
     private static readonly DownloadState[] ActiveStates =
     [
         DownloadState.Queued, DownloadState.ResolvingMetadata, DownloadState.Checking,
@@ -73,18 +85,131 @@ public sealed class DownloadTaskQuery(DownloadsDbContext dbContext, TunnelOption
         return state.ToStatus(tunnel.IsConfigured, tunnel.LossPolicy, held);
     }
 
-    private static DownloadTaskSummary ToSummary(DownloadTask task) => new(
-        new DownloadTaskId(task.Id),
-        task.InfoHash ?? string.Empty,
-        task.Name,
-        task.State,
-        task.Progress,
-        task.DownloadRate,
-        task.UploadRate,
-        task.NumPeers,
-        task.NumSeeds,
-        task.NetworkHoldSince is not null,
-        GoalsServed(task));
+    /// <summary>
+    /// Read through the claims, not through the task's own attempt: two goals that picked the same torrent
+    /// share one task, and each of them has to be told what became of it.
+    /// </summary>
+    public async Task<IReadOnlyList<AttemptDownload>> FindByAttemptsAsync(
+        IReadOnlyCollection<Guid> attemptIds, CancellationToken cancellationToken = default)
+    {
+        if (attemptIds.Count == 0)
+        {
+            return [];
+        }
+
+        var tasks = await dbContext.Tasks
+            .AsNoTracking()
+            .Where(t => attemptIds.Contains(t.AttemptId) || t.Claims.Any(c => attemptIds.Contains(c.AttemptId)))
+            .Select(t => new
+            {
+                t.Id,
+                t.State,
+                t.ContentPath,
+                t.LastError,
+                t.LastFailureClass,
+                t.LastFailureCode,
+                t.AttemptId,
+                t.CreatedAt,
+                Claimed = t.Claims.Select(c => c.AttemptId).ToList(),
+            })
+            .ToListAsync(cancellationToken);
+
+        var found = tasks
+            .SelectMany(t => t.Claimed.Append(t.AttemptId).Distinct().Select(attemptId => (AttemptId: attemptId, Task: t)))
+            .Where(pair => attemptIds.Contains(pair.AttemptId))
+            .GroupBy(pair => pair.AttemptId)
+            .Select(group => group.OrderByDescending(pair => pair.Task.CreatedAt).First())
+            .Select(pair =>
+            {
+                var status = StatusOf(pair.Task.State, pair.Task.ContentPath);
+                return new AttemptDownload(
+                    pair.AttemptId,
+                    status,
+                    pair.Task.Id,
+                    status == AttemptDownloadStatus.Failed
+                        ? FailureOf(pair.Task.State, pair.Task.LastError, pair.Task.LastFailureClass, pair.Task.LastFailureCode)
+                        : null);
+            })
+            .ToDictionary(download => download.AttemptId);
+
+        var withoutTask = attemptIds.Where(id => !found.ContainsKey(id)).ToList();
+        var believedSince = clock.GetUtcNow() - WaitingDownload.BelievedFor;
+        var waiting = withoutTask.Count == 0
+            ? []
+            : await dbContext.Waiting
+                .AsNoTracking()
+                .Where(w => withoutTask.Contains(w.AttemptId) && w.AbandonedAt == null && w.LastTriedAt >= believedSince)
+                .Select(w => w.AttemptId)
+                .ToListAsync(cancellationToken);
+
+        return [.. found.Values, .. waiting.Select(id => new AttemptDownload(id, AttemptDownloadStatus.Waiting, null))];
+    }
+
+    public async Task<IReadOnlyList<WaitingDownloadSummary>> ListWaitingAsync(CancellationToken cancellationToken = default)
+    {
+        var believedSince = clock.GetUtcNow() - WaitingDownload.BelievedFor;
+        var waiting = await dbContext.Waiting
+            .AsNoTracking()
+            .Where(w => w.AbandonedAt == null && w.LastTriedAt >= believedSince)
+            .OrderBy(w => w.Since)
+            .ToListAsync(cancellationToken);
+
+        return waiting
+            .Select(w => new WaitingDownloadSummary(w.AttemptId, w.IntentId, w.WorkId, w.Why, w.Since, w.Tries, w.NextTryAt))
+            .ToList();
+    }
+
+    /// <summary>
+    /// A removed task finished if it had content to hand over: seeding ends in Removed too, and a download
+    /// that was imported and then stopped seeding did not fail.
+    /// </summary>
+    private static AttemptDownloadStatus StatusOf(DownloadState state, string? contentPath) => state switch
+    {
+        DownloadState.Completed or DownloadState.Seeding => AttemptDownloadStatus.Completed,
+        DownloadState.Removed when contentPath is not null => AttemptDownloadStatus.Completed,
+        DownloadState.Removed or DownloadState.Error => AttemptDownloadStatus.Failed,
+        _ => AttemptDownloadStatus.Working,
+    };
+
+    private static Failure FailureOf(DownloadState state, string? error, string? failureClass, string? code) =>
+        state is DownloadState.Removed
+            ? new Failure(DownloadService.RemovedBeforeFinishing, FailureClass.Manual, DownloadFailureCodes.Removed)
+            : new Failure(
+                error ?? "The download failed.", FailureClasses.Parse(failureClass), code ?? DownloadFailureCodes.EngineError);
+
+    private DownloadTaskSummary ToSummary(DownloadTask task)
+    {
+        var inForce = limits.Current;
+        var stalledSince = task.StillSince is { } still && clock.GetUtcNow() - still >= WorthMentioningAfter
+            ? still
+            : (DateTimeOffset?)null;
+
+        return new DownloadTaskSummary(
+            new DownloadTaskId(task.Id),
+            task.InfoHash ?? string.Empty,
+            task.Name,
+            task.State,
+            task.Progress,
+            task.DownloadRate,
+            task.UploadRate,
+            task.NumPeers,
+            task.NumSeeds,
+            task.IsNetworkHeld,
+            GoalsServed(task),
+            task.IsStorageHeld,
+            HoldCodeOf(task),
+            task.StorageHoldSince ?? task.NetworkHoldSince,
+            stalledSince,
+            stalledSince + task.PatienceFor(inForce.StallTimeout, inForce.MetadataTimeout),
+            task.LastFailure,
+            task.DeletesFilesAfterSeeding);
+    }
+
+    /// <summary>What is holding a task. The disk first when both are: it is the one a person has to do something about.</summary>
+    private static string? HoldCodeOf(DownloadTask task) =>
+        task.IsStorageHeld ? StorageHoldException.CodeOf(task.StorageHoldReason)
+        : task.IsNetworkHeld ? DownloadFailureCodes.NetworkHeld
+        : null;
 
     /// <summary>
     /// The originating goal first, then any that attached later, each once. The task's own

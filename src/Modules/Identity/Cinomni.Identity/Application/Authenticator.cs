@@ -60,7 +60,7 @@ public sealed class Authenticator(
         }
 
         return Result<AuthenticatedUser>.Success(
-            new AuthenticatedUser(new UserId(user.Id), user.Username, user.Role, user.Permissions));
+            new AuthenticatedUser(new UserId(user.Id), user.Username, user.Role, user.Permissions, user.MustChangePassword));
     }
 
     public async Task CompleteSignInAsync(UserId userId, CancellationToken cancellationToken = default)

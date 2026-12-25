@@ -11,6 +11,7 @@ using Cinomni.Downloads.Engine;
 using Cinomni.Downloads.Persistence;
 using Cinomni.Import;
 using Cinomni.Import.Application;
+using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Files;
 using Cinomni.Import.Persistence;
 using Cinomni.Import.Probe;
@@ -35,8 +36,8 @@ namespace Cinomni.SeriesSlice.Tests;
 /// <summary>
 /// The whole acquisition spine in one service provider: Catalog, Metadata, Monitoring, Discovery,
 /// Release Parsing, Decision, Acquisition, Downloads, Import and Library, registered in the same order
-/// the Host composes them and migrated against a real PostgreSQL database. Every wave of this slice was
-/// built in isolation against contracts; this host is the first place the modules meet.
+/// the Host composes them and migrated against a real PostgreSQL database. Each module's own
+/// tests hold it to its contracts; this host is where the modules meet.
 /// <para>
 /// Only the four out-of-process adapters are faked — the indexer transport, the torrent engine, the
 /// filesystem and ffprobe — plus the metadata provider (indexer and provider
@@ -175,6 +176,9 @@ internal static class SeriesTestHost
             await services.GetRequiredService<DownloadsDbContext>().Database.MigrateAsync();
             await services.GetRequiredService<ImportDbContext>().Database.MigrateAsync();
             await services.GetRequiredService<LibraryDbContext>().Database.MigrateAsync();
+
+            // As the start does: the library is on record, and marked, before anything looks for it.
+            await services.GetRequiredService<LibraryRootService>().EnsureManagedAsync();
         }
 
         // Decision seeds one acquisition profile per content kind, so it goes through its own path.

@@ -53,8 +53,9 @@ public sealed class IndexerCredentialWithoutMasterKeyTests : IAsyncLifetime
         // Not the platform's settings.* code: this failure surfaces on /api/discovery, and a caller
         // reading it should not be sent looking at a settings surface they never touched.
         Assert.Equal(IndexerCredentialProtector.SecretsUnavailableErrorCode, result.Error.Code);
-        // The reason names the variable an operator has to set, and never a value.
-        Assert.Contains("CINOMNI_SECRET_KEY", result.Error.Message, StringComparison.Ordinal);
+        // It says what is missing and where it goes, and never a value.
+        Assert.Contains("no master key", result.Error.Message, StringComparison.Ordinal);
+        Assert.Contains("environment file", result.Error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

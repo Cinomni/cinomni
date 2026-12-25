@@ -190,6 +190,18 @@ describe('LibraryPage reached as Movies or Series', () => {
     await waitFor(() => expect(lastQuery()).toMatchObject({ kind: 'Movie', availability: 'None' }))
   })
 
+  it('LibraryPage_can_list_the_titles_whose_file_is_missing', async () => {
+    const user = userEvent.setup()
+    vi.mocked(catalogApi.page).mockResolvedValue(aPage([aWork({ id: 'w1', title: 'Gone', missingFileCount: 1 })]))
+    renderWithProviders(<LibraryPage kind="Movie" />)
+    await screen.findByText('Gone')
+
+    await user.click(screen.getByRole('button', { name: 'Filters' }))
+    await user.click(screen.getByRole('button', { name: 'File missing' }))
+
+    await waitFor(() => expect(lastQuery()).toMatchObject({ kind: 'Movie', availability: 'Missing' }))
+  })
+
   it('LibraryPage_offers_the_genres_the_server_counted_and_asks_for_the_chosen_one', async () => {
     // Arrange
     const user = userEvent.setup()

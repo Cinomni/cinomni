@@ -1,4 +1,6 @@
 using Cinomni.Decision.Application;
+using Cinomni.Host.Health;
+using Cinomni.Host.Observability;
 using Cinomni.Discovery.Application;
 using Cinomni.Downloads.Application;
 using Cinomni.Identity.Application;
@@ -216,6 +218,10 @@ public sealed class RetentionWiringTests
         services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.None));
         services.AddCinomniModules(
             configuration, "Host=localhost;Database=cinomni_unused;Username=none;Password=none");
+
+        // The Host adds its probes beside the modules, and what the attention watch reads from them
+        // (storage) is part of its handler's dependencies.
+        services.AddCinomniHealthChecks(new ObservabilityOptions());
 
         return services.BuildServiceProvider();
     }

@@ -17,6 +17,9 @@
          Downloads touches no Acquisition internals, and echoes the correlation ids back in its
          own events. -->
     <ProjectReference Include="..\..\Acquisition\Cinomni.Acquisition.Contracts\Cinomni.Acquisition.Contracts.csproj" />
+    <!-- Event dep (⇠e): Import says when an administrator discarded an import together with its files,
+         which are this module's to delete. Contracts-only. -->
+    <ProjectReference Include="..\..\Import\Cinomni.Import.Contracts\Cinomni.Import.Contracts.csproj" />
     <!-- Sync read (IReleaseFileSource): a private tracker's .torrent is served only to a signed-in
          member, and only Discovery holds that session. Contracts-only; the file crosses, the cookies
          never do. -->

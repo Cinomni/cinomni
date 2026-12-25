@@ -10,6 +10,8 @@ import {
   PictureInPictureIcon,
   PlayIcon,
   SettingsIcon,
+  SkipNextIcon,
+  SkipPreviousIcon,
   SubtitlesIcon,
   VolumeIcon,
   VolumeMutedIcon,
@@ -35,6 +37,8 @@ export interface PlayerControlsProps {
   settings: ReactNode | null
   fullscreen: boolean
   canPictureInPicture: boolean
+  /** The picture is in picture-in-picture now: the button takes it back. */
+  pictureInPicture: boolean
   onTogglePlay: () => void
   onSeek: (seconds: number) => void
   onSkip: (deltaSeconds: number) => void
@@ -44,6 +48,9 @@ export interface PlayerControlsProps {
   onToggleSettings: () => void
   onToggleFullscreen: () => void
   onPictureInPicture: () => void
+  /** Previous and next episode of a series; absent where there is none to go to. */
+  onPrevious?: () => void
+  onNext?: () => void
 }
 
 /** The bar along the bottom of the picture: the timeline, then transport on the left and the rest on the right. */
@@ -61,9 +68,19 @@ export function PlayerControls(props: PlayerControlsProps) {
         onSeek={props.onSeek}
       />
       <div className="flex items-center gap-1 sm:gap-2">
+        {props.onPrevious && (
+          <ControlButton label="Previous episode" onClick={props.onPrevious} shortcut="P">
+            <SkipPreviousIcon className="size-6" />
+          </ControlButton>
+        )}
         <ControlButton label={props.paused ? 'Play' : 'Pause'} onClick={props.onTogglePlay} shortcut="K">
           {props.paused ? <PlayIcon className="size-6" /> : <PauseIcon className="size-6" />}
         </ControlButton>
+        {props.onNext && (
+          <ControlButton label="Next episode" onClick={props.onNext} shortcut="N">
+            <SkipNextIcon className="size-6" />
+          </ControlButton>
+        )}
         <ControlButton label={`Back ${SKIP_SECONDS} seconds`} onClick={() => props.onSkip(-SKIP_SECONDS)} shortcut="ArrowLeft">
           <BackTenIcon className="size-6" />
         </ControlButton>
@@ -85,7 +102,7 @@ export function PlayerControls(props: PlayerControlsProps) {
             className="hidden h-1 w-0 cursor-pointer accent-accent opacity-0 transition-all group-hover/volume:w-20 group-hover/volume:opacity-100 focus-visible:w-20 focus-visible:opacity-100 sm:block"
           />
         </div>
-        <span className="ml-1 text-xs tabular-nums text-muted sm:text-sm">
+        <span className="ml-1 whitespace-nowrap text-xs tabular-nums text-muted sm:text-sm">
           <span className="text-fg">{formatDuration(props.position)}</span>
           {known && <> / {formatDuration(props.duration)}</>}
         </span>
@@ -112,7 +129,12 @@ export function PlayerControls(props: PlayerControlsProps) {
             </ControlButton>
           )}
           {props.canPictureInPicture && (
-            <ControlButton label="Picture in picture" onClick={props.onPictureInPicture} className="hidden sm:inline-flex">
+            <ControlButton
+              label="Picture in picture"
+              onClick={props.onPictureInPicture}
+              pressed={props.pictureInPicture}
+              className="hidden sm:inline-flex"
+            >
               <PictureInPictureIcon className="size-6" />
             </ControlButton>
           )}

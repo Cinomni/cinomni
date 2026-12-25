@@ -53,7 +53,7 @@ public sealed class SidecarTorrentEngine(
 
     public async Task<TorrentAdded> AddAsync(TorrentAddRequest request, CancellationToken cancellationToken = default)
     {
-        var grpcRequest = new AddTorrentRequest { SavePath = request.SavePath };
+        var grpcRequest = new AddTorrentRequest { SavePath = request.SavePath, SeedOnly = request.SeedOnly };
         if (request.ResumeData is { Length: > 0 } resume)
         {
             grpcRequest.ResumeData = ByteString.CopyFrom(resume);
@@ -69,7 +69,7 @@ public sealed class SidecarTorrentEngine(
         else
         {
             var http = httpClientFactory.CreateClient(TorrentFetchClient);
-            var fetched = await TorrentLinkFetch.FetchAsync(http, request.DownloadUrl, logger, cancellationToken);
+            var fetched = await TorrentLinkFetch.FetchForAddAsync(http, request.DownloadUrl, logger, cancellationToken);
             if (fetched.Magnet is { } magnet)
             {
                 // The link redirected to a magnet: passed through exactly as one the indexer gave directly.

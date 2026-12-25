@@ -48,6 +48,8 @@
          on purpose: nothing outside the Host may depend on them. The Host test project drives them
          directly, so the tests compose this installation rather than a copy that drifts from it. -->
     <InternalsVisibleTo Include="Cinomni.Host.Tests" />
+    <InternalsVisibleTo Include="Cinomni.E2E.Host" />
+    <InternalsVisibleTo Include="Cinomni.Perf" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(BuildDate)' != ''">

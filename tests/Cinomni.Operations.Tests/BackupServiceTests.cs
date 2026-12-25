@@ -1,4 +1,5 @@
 using Cinomni.Kernel.Results;
+using Cinomni.Kernel.Storage;
 using Cinomni.Operations.Backup;
 using Cinomni.Operations.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -25,6 +26,7 @@ public sealed class BackupServiceTests : IAsyncLifetime
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"cinomni-backup-service-{Guid.NewGuid():N}");
     private readonly FakeDumpRunner _runner = new();
+    private readonly SwitchableGuard _guard = new();
     private ServiceProvider _provider = null!;
 
     public async Task InitializeAsync()
@@ -57,6 +59,7 @@ public sealed class BackupServiceTests : IAsyncLifetime
 
                 // Last registration wins: the fake replaces the pg_dump adapter for the whole provider.
                 services.AddSingleton<IDatabaseDumpRunner>(_runner);
+                services.AddSingleton<IStorageGuard>(_guard);
             },
             configuration: configuration);
     }
@@ -277,6 +280,27 @@ public sealed class BackupServiceTests : IAsyncLifetime
         Assert.Null(run.Stamp);
     }
 
+    /// <summary>
+    /// PostgreSQL keeps one table of locks for the whole server. Another installation in a database of its own that
+    /// is taking a backup must not read as this one doing so, or "Back up now" is refused for as long as it lasts.
+    /// </summary>
+    [Theory]
+    [InlineData(Database, true)]
+    [InlineData("postgres", false)]
+    public async Task Only_a_run_on_this_database_counts_as_under_way(string database, bool expected)
+    {
+        await using var holder = new NpgsqlConnection(OperationsTestHost.ConnectionStringFor(database));
+        await holder.OpenAsync();
+        await using (var command = holder.CreateCommand())
+        {
+            command.CommandText = $"SELECT pg_try_advisory_lock({BackupService.AdvisoryLockKey})";
+            Assert.True((bool)(await command.ExecuteScalarAsync())!);
+        }
+
+        await using var scope = _provider.CreateAsyncScope();
+        Assert.Equal(expected, await scope.ServiceProvider.GetRequiredService<BackupService>().IsRunningAsync());
+    }
+
     [Fact]
     public async Task Retention_keeps_the_configured_number_of_backups_across_runs()
     {
@@ -407,6 +431,71 @@ public sealed class BackupServiceTests : IAsyncLifetime
     /// Stands in for <c>pg_dump</c>: writes recognisable bytes, and can be told to behave like a tool
     /// that is absent or that dies part-way through writing.
     /// </summary>
+    [Fact]
+    public async Task A_backup_volume_below_its_floor_refuses_the_run_before_it_writes_and_the_next_one_recovers()
+    {
+        _guard.Verdict = new StorageVerdict(false, StorageReasons.BelowFloor, 1_000, 5_000);
+
+        var refused = await RunAsync();
+
+        Assert.True(refused.IsFailure);
+        Assert.Equal(BackupService.StorageLowCode, refused.Error.Code);
+        Assert.Equal(0, _runner.DumpCount);
+        Assert.Empty(_provider.GetRequiredService<BackupStore>().List());
+        Assert.Equal(StorageArea.Backups, _guard.LastArea);
+
+        var failed = Assert.Single(await ReadRunsAsync());
+        Assert.Equal(BackupRunOutcome.Failed, failed.Outcome);
+        Assert.Contains(BackupService.StorageLowCode, failed.Reason);
+
+        // Space comes back; nothing else has to be done for the next attempt to succeed.
+        _guard.Verdict = new StorageVerdict(true, StorageReasons.Ok, 50_000, 5_000);
+
+        var recovered = await RunAsync();
+
+        Assert.True(recovered.IsSuccess, recovered.IsFailure ? recovered.Error.Message : null);
+        Assert.Equal(1, _runner.DumpCount);
+    }
+
+    [Fact]
+    public async Task A_volume_that_cannot_be_read_does_not_stop_a_backup()
+    {
+        // Unreadable is "cannot tell", and the guard allows it; the run reports a real failure itself if
+        // the root really cannot be written.
+        _guard.Verdict = new StorageVerdict(true, StorageReasons.Unreadable, null, 5_000);
+
+        var outcome = await RunAsync();
+
+        Assert.True(outcome.IsSuccess, outcome.IsFailure ? outcome.Error.Message : null);
+    }
+
+    [Fact]
+    public async Task The_next_backup_is_sized_by_the_last_one()
+    {
+        Assert.True((await RunAsync()).IsSuccess);
+        var size = new FileInfo(_provider.GetRequiredService<BackupStore>().List()[0].DumpPath).Length;
+
+        await RunAsync();
+
+        Assert.Equal(size, _guard.LastNeededBytes);
+    }
+
+    private sealed class SwitchableGuard : IStorageGuard
+    {
+        public StorageVerdict Verdict { get; set; } = new(true, StorageReasons.Ok, null, 0);
+
+        public StorageArea? LastArea { get; private set; }
+
+        public long LastNeededBytes { get; private set; }
+
+        public StorageVerdict Check(StorageArea area, long neededBytes = 0)
+        {
+            LastArea = area;
+            LastNeededBytes = neededBytes;
+            return Verdict;
+        }
+    }
+
     private sealed class FakeDumpRunner : IDatabaseDumpRunner
     {
         public bool FailAfterWriting { get; set; }

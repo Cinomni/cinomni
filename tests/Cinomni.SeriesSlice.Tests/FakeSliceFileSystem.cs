@@ -14,6 +14,8 @@ internal sealed class FakeSliceFileSystem : IImportFileSystem
 {
     private readonly ConcurrentDictionary<string, long> _files = new();
     private readonly ConcurrentDictionary<string, List<ImportFileEntry>> _contents = new();
+    private readonly ConcurrentDictionary<string, string> _fingerprints = new();
+    private readonly ConcurrentDictionary<string, Guid> _marks = new();
 
     /// <summary>Every (source, destination) pair the import linked, in order.</summary>
     public List<(string From, string To)> Linked { get; } = [];
@@ -37,6 +39,13 @@ internal sealed class FakeSliceFileSystem : IImportFileSystem
         Task.FromResult(_files.TryGetValue(first, out var a) && _files.TryGetValue(second, out var b) && a == b);
 
     public bool RootAccessible(string root) => true;
+
+    public Guid? ReadLibraryMark(string root) => _marks.TryGetValue(root, out var mark) ? mark : null;
+
+    public bool WriteLibraryMark(string root, Guid mark) => _marks.TryAdd(root, mark);
+
+    public FileGlance? Glance(string path) =>
+        _files.TryGetValue(path, out var size) ? new FileGlance(size, DateTimeOffset.UnixEpoch, Identity: null) : null;
 
     public long GetSize(string path) => _files.TryGetValue(path, out var size) ? size : 0;
 
@@ -103,7 +112,13 @@ internal sealed class FakeSliceFileSystem : IImportFileSystem
     }
 
     public Task<string> ComputeFingerprintAsync(string path, CancellationToken cancellationToken = default) =>
-        Task.FromResult($"fp-{path}");
+        Task.FromResult(Fingerprint(path));
+
+    /// <summary>What landed is the same content under another name.</summary>
+    private string Fingerprint(string path) => _fingerprints.TryGetValue(path, out var landed) ? landed : FingerprintOf(path);
+
+    /// <summary>As short as a real one: what is on record of it has a limit.</summary>
+    private static string FingerprintOf(string path) => $"fp-{Path.GetFileName(path)}";
 
     public Task EnsureDirectoryAsync(string directory, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
@@ -111,10 +126,13 @@ internal sealed class FakeSliceFileSystem : IImportFileSystem
     public Task<FileOperationType> HardlinkOrCopyAsync(
         string fromPath,
         string toPath,
+        Func<long, bool>? hasRoomForCopy = null,
+        bool mustBeNew = false,
         CancellationToken cancellationToken = default)
     {
         Linked.Add((fromPath, toPath));
         _files[toPath] = _files.TryGetValue(fromPath, out var size) ? size : 0;
+        _fingerprints[toPath] = Fingerprint(fromPath);
         // The slice runs on the storage contract holding, which is what a hardlink reports.
         return Task.FromResult(FileOperationType.Hardlink);
     }
@@ -130,6 +148,7 @@ internal sealed class FakeSliceFileSystem : IImportFileSystem
         if (_files.TryRemove(fromPath, out var size))
         {
             _files[toPath] = size;
+            _fingerprints[toPath] = _fingerprints.TryRemove(fromPath, out var landed) ? landed : FingerprintOf(fromPath);
         }
 
         return Task.CompletedTask;
@@ -146,6 +165,9 @@ internal sealed class FakeSliceMediaProbe : IMediaProbe
     /// <summary>Every path handed to the probe, in order.</summary>
     public List<string> Probed { get; } = [];
 
+    /// <summary>The picture of every file, whatever its release says it is.</summary>
+    public (int Width, int Height) Picture { get; set; } = (1920, 1080);
+
     public Task<MediaInfo> ProbeAsync(string filePath, CancellationToken cancellationToken = default)
     {
         Probed.Add(filePath);
@@ -155,7 +177,7 @@ internal sealed class FakeSliceMediaProbe : IMediaProbe
             Bitrate: 4_000_000,
             Streams:
             [
-                new MediaStreamInfo(0, MediaStreamKind.Video, "h264", null, 1920, 1080, null, IsDefault: true, IsForced: false),
+                new MediaStreamInfo(0, MediaStreamKind.Video, "h264", null, Picture.Width, Picture.Height, null, IsDefault: true, IsForced: false),
                 new MediaStreamInfo(1, MediaStreamKind.Audio, "aac", "eng", null, null, 6, IsDefault: true, IsForced: false),
             ]));
     }

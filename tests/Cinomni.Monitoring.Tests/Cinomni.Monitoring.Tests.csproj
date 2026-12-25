@@ -28,6 +28,7 @@
     <!-- The MediaAvailable event the satisfaction tests publish through the outbox. -->
     <ProjectReference Include="..\..\src\Modules\Import\Cinomni.Import.Contracts\Cinomni.Import.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Modules\Catalog\Cinomni.Catalog.Contracts\Cinomni.Catalog.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Acquisition\Cinomni.Acquisition.Contracts\Cinomni.Acquisition.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Platform\Cinomni.Kernel\Cinomni.Kernel.csproj" />
     <ProjectReference Include="..\..\src\Platform\Cinomni.Operations\Cinomni.Operations.csproj" />
   </ItemGroup>

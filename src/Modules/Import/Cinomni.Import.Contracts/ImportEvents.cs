@@ -10,6 +10,7 @@ public static class ImportEventNames
     public const string ImportFailed = "import.failed";
     public const string MediaAvailable = "import.media-available";
     public const string MediaFileRelocated = "import.media-file-relocated";
+    public const string ImportDiscarded = "import.discarded";
 }
 
 /// <summary>
@@ -43,17 +44,35 @@ public sealed record ImportCompleted(
 }
 
 /// <summary>
-/// An import failed (specs rejected it, no file matched, or a file operation could not be verified
-/// and was rolled back). Echoes the acquisition correlation so Acquisition returns the goal to
-/// searching or exhausts it (case #6). Keyed by the job.
+/// An import ended without landing anything (specs rejected it, no file matched, no file could be read
+/// as a video, or the conditions it waited for never came). Echoes the acquisition correlation so
+/// Acquisition returns the goal to searching or exhausts it (case #6). An import that is only waiting —
+/// for a disk, a mount, the analyser — does not raise this: the job tries again by itself. Keyed by the job.
 /// </summary>
+/// <param name="FailureClass">
+/// Whose fault it was, as the name of a <c>FailureClass</c>. Trailing optional: a payload stored before
+/// it existed reads null, which means the release, as every failure did then.
+/// </param>
+/// <param name="Code">One of <see cref="ImportReasons"/>, or null on an older payload.</param>
 public sealed record ImportFailed(
     Guid ImportJobId,
     Guid IntentId,
     Guid AttemptId,
-    string Reason) : DomainEvent
+    string Reason,
+    string? FailureClass = null,
+    string? Code = null) : DomainEvent
 {
     public override string IdempotencyKey => $"import-failed:{ImportJobId}";
+}
+
+/// <summary>
+/// An administrator discarded an import together with the files its download left in staging. Consumed by
+/// Downloads, which owns those files and knows whether the torrent still has to be seeded from them.
+/// Not raised when the files are kept: nothing then changes for anybody but Import.
+/// </summary>
+public sealed record ImportDiscarded(Guid ImportJobId, Guid DownloadTaskId) : DomainEvent
+{
+    public override string IdempotencyKey => $"import-discarded:{ImportJobId}";
 }
 
 /// <summary>
@@ -80,6 +99,11 @@ public sealed record ImportFailed(
 /// The structural quality parsed from the release name. Null when the name did not parse; trailing
 /// optional, so an in-flight row deserializes with it null and the version's source stays unknown.
 /// </param>
+/// <param name="LandedAt">
+/// When the file landed in the library. Two versions of one title can be delivered in another order than they
+/// landed in, and this says which of them is the later one. Trailing optional: without it the last one
+/// delivered counts as the last one landed.
+/// </param>
 public sealed record MediaAvailable(
     Guid AssetId,
     Guid WorkId,
@@ -92,7 +116,8 @@ public sealed record MediaAvailable(
     IReadOnlyList<Guid>? UnitIds = null,
     int? SeasonNumber = null,
     IReadOnlyList<int>? EpisodeNumbers = null,
-    ReleaseQualityInfo? Quality = null) : DomainEvent
+    ReleaseQualityInfo? Quality = null,
+    DateTimeOffset? LandedAt = null) : DomainEvent
 {
     public override string IdempotencyKey => $"media-available:{AssetId}";
 }
@@ -113,7 +138,14 @@ public sealed record MediaAvailable(
 /// </summary>
 /// <param name="FromPath">Where the file was, i.e. the path consumers still have stored.</param>
 /// <param name="ToPath">Where it is now.</param>
-public sealed record MediaFileRelocated(Guid AssetId, string FromPath, string ToPath) : DomainEvent
+/// <param name="Revision">
+/// Zero for a repair, which happens once per asset. A scan that finds a file somebody moved counts the
+/// moves of that asset instead, because a file can be moved again. Trailing optional: a row written
+/// before this existed is a repair.
+/// </param>
+public sealed record MediaFileRelocated(Guid AssetId, string FromPath, string ToPath, int Revision = 0) : DomainEvent
 {
-    public override string IdempotencyKey => $"media-file-relocated:{AssetId}";
+    public override string IdempotencyKey => Revision == 0
+        ? $"media-file-relocated:{AssetId}"
+        : $"media-file-relocated:{AssetId}:{Revision}";
 }

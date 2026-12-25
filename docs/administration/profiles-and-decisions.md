@@ -49,6 +49,13 @@ The **cutoff rank** is the quality at which a title is *good enough*. The defaul
 1080p).
 
 - Below the cutoff, Cinomni keeps looking, and a new release must beat what is on disk.
+- What is on disk counts by its picture, not by its name. Either side of it is enough: a wide film stored
+  without its black bars (1920x800) is 1080p, and so is a 4:3 one (1440x1080). A file smaller than its name
+  says counts as what it is, so a later search can take another release with that name.
+- A release that was imported for the title before is not taken again to improve it, unless what is on disk now is
+  worse than the file that release left. The same release from another indexer counts as the same one when its name
+  is identical. Imports from before 0.1.0-alpha.6, and all but the first file of a season pack, do not say what
+  their file was; those releases are passed over. You can still choose any of them by hand.
 - Once the file on disk reaches the cutoff, the title is no longer searched for.
 - The cutoff stops the *search*; it does not cap the quality. If the first acceptable release a
   search finds is 2160p, it is taken.
@@ -56,7 +63,8 @@ The **cutoff rank** is the quality at which a title is *good enough*. The defaul
 ## Upgrades
 
 With **Search for upgrades** on, a file below the cutoff is replaced when a better release turns up.
-The replaced file is moved to the recycle folder, never deleted (see
+The replaced file is moved to the recycle folder, never deleted. One that Cinomni did not import, or that holds
+another episode as well, stays where it is (see
 [Import and storage](import-and-storage.md#the-recycle-folder)). With it off, a file that is already
 there stays as it is.
 

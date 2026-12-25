@@ -76,7 +76,7 @@ public sealed class SettingsEndpointsTests : IAsyncLifetime
     {
         var settings = await GetSettingsAsync();
 
-        Assert.Equal(32, settings.Count);
+        Assert.Equal(37, settings.Count);
 
         var batchSize = Assert.Single(settings, s => s.Key == "retention.operations.batchSize");
         Assert.Equal("Number", batchSize.Kind);
@@ -98,11 +98,14 @@ public sealed class SettingsEndpointsTests : IAsyncLifetime
             "retention.operations.outboxRetention",
             "retention.operations.completedCommandRetention",
             "retention.operations.failedCommandRetention",
+            "retention.operations.auditRetention",
+            "storage.recycleRetentionDays",
             "retention.operations.batchSize",
             "retention.operations.interval",
             "monitoring.searchDelay",
             "catalog.trendingList.enabled",
             "import.movieNaming",
+            "library.scanInterval",
             "subtitles.wantedLanguages",
             "subtitles.hearingImpaired",
             "subtitles.forced",
@@ -121,6 +124,8 @@ public sealed class SettingsEndpointsTests : IAsyncLifetime
             "playback.maxAudioChannels",
             "playback.audioBitrateKbps",
             "playback.burnInImageSubtitles",
+            "playback.preparedCopies",
+            "playback.preparedCopySpaceGb",
         };
         Assert.Equal(expectedKeys.Order(StringComparer.Ordinal), settings.Select(s => s.Key).Order(StringComparer.Ordinal));
     }

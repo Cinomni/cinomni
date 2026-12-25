@@ -167,7 +167,6 @@ public sealed class DownloadFlowTests : IAsyncLifetime
 
         Assert.Equal($"/data/test-downloads/{firstAttempt}", first!.SavePath);
         Assert.Equal($"/data/test-downloads/{secondAttempt}", second!.SavePath);
-        Assert.All(_engine.Adds, add => Assert.Equal("/data/test-downloads", add.StagingRoot));
         Assert.Contains(_engine.Adds, add => add.SavePath == first.SavePath);
         Assert.Contains(_engine.Adds, add => add.SavePath == second.SavePath);
     }

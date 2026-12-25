@@ -6,6 +6,7 @@ using Cinomni.Downloads.Usenet;
 using Cinomni.Import;
 using Cinomni.Import.Application;
 using Cinomni.Import.Probe;
+using Cinomni.Kernel.Acquisition;
 using Cinomni.Metadata;
 using Cinomni.Metadata.Application;
 using Cinomni.Metadata.Providers;
@@ -15,6 +16,7 @@ using Cinomni.Playback.Encoding;
 using Cinomni.Subtitles;
 using Cinomni.Subtitles.Application;
 using Cinomni.Subtitles.Providers;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Cinomni.Host;
 
@@ -127,6 +129,16 @@ internal static class ModuleConfiguration
                 var ffprobe = section.GetSection("Ffprobe");
                 options.BinaryPath = Text(ffprobe, "BinaryPath") ?? options.BinaryPath;
                 options.Timeout = Duration(ffprobe, "Timeout", options.Timeout);
+            },
+            configureFolders: options =>
+            {
+                // How often the folders are scanned is not here: it is a live setting of its own, with
+                // this section's ScanInterval as the value the deployment gives it.
+                var folders = section.GetSection("LibraryFolders");
+                options.AdoptionBase = Text(section, "AdoptionBase") ?? options.AdoptionBase;
+                options.MaxFiles = Number(folders, "MaxFiles", options.MaxFiles);
+                options.MaxDepth = Number(folders, "MaxDepth", options.MaxDepth);
+                options.SettleTime = Duration(folders, "SettleTime", options.SettleTime);
             });
     }
 
@@ -143,6 +155,16 @@ internal static class ModuleConfiguration
         var downloads = configuration.GetSection("Downloads");
         var sidecar = downloads.GetSection("Sidecar");
         var engine = Text(downloads, "Engine");
+        if (DownloadEngineModes.Parse(engine) == DownloadEngineMode.None)
+        {
+            // Playback only, on purpose: no engine, no sidecar to dial, nothing to probe. Everything that
+            // would start an acquisition asks this and answers with the reason instead.
+            services.RemoveAll<IAcquisitionAvailability>();
+            services.AddSingleton<IAcquisitionAvailability>(new AcquisitionUnavailable(DownloadEngineModes.NotConfiguredCode));
+            return services.AddNoTorrentEngine(options =>
+                options.StagingPath = Text(sidecar, "StagingPath") ?? options.StagingPath);
+        }
+
         if (string.Equals(engine, "Qbittorrent", StringComparison.OrdinalIgnoreCase))
         {
             // The staging directory is not the sidecar's alone: it is the save path handed to whichever
@@ -191,6 +213,13 @@ internal static class ModuleConfiguration
     /// </summary>
     public static void ApplyTunnelGuard(IConfiguration configuration, TunnelOptions options)
     {
+        // No engine, no egress to guard: a device named for a download engine that is not there would
+        // only make the guard report a loss nobody can act on.
+        if (DownloadEngineModes.Parse(Text(configuration.GetSection("Downloads"), "Engine")) == DownloadEngineMode.None)
+        {
+            return;
+        }
+
         var section = configuration.GetSection("Downloads").GetSection("Tunnel");
 
         options.Device = Text(section, "Device")?.Trim() ?? options.Device;
@@ -216,8 +245,9 @@ internal static class ModuleConfiguration
     }
 
     /// <summary>
-    /// Reads <c>Downloads:Transfers</c>: the stall timeout and the seeding rule new downloads get. A
-    /// seeding bound set to an empty value or <c>none</c> removes that bound; left out, it keeps the
+    /// Reads <c>Downloads:Transfers</c>: the stall and metadata timeouts and the seeding rule new downloads
+    /// get. The timeouts are also live settings, so what is read here is what applies until somebody
+    /// changes them from the console. A seeding bound set to an empty value or <c>none</c> removes that bound; left out, it keeps the
     /// default.
     /// </summary>
     public static void ApplyTransfers(IConfiguration configuration, TransferOptions options)
@@ -225,6 +255,7 @@ internal static class ModuleConfiguration
         var section = configuration.GetSection("Downloads").GetSection("Transfers");
 
         options.StallTimeout = Duration(section, "StallTimeout", options.StallTimeout);
+        options.MetadataTimeout = Duration(section, "MetadataTimeout", options.MetadataTimeout);
         options.SeedRatioLimit = IsUnbounded(section, "SeedRatioLimit")
             ? null
             : section.GetValue<double?>("SeedRatioLimit") ?? options.SeedRatioLimit;
@@ -281,6 +312,7 @@ internal static class ModuleConfiguration
             configurePlayback: options =>
             {
                 options.TranscodeRoot = Text(section, "TranscodeRoot") ?? options.TranscodeRoot;
+                options.PreparedRoot = Text(section, "PreparedRoot") ?? options.PreparedRoot;
                 options.MaxConcurrentTranscodes = Number(section, "MaxConcurrentTranscodes", options.MaxConcurrentTranscodes);
                 options.MaxTranscodesPerAccount = Number(section, "MaxTranscodesPerAccount", options.MaxTranscodesPerAccount);
                 options.TranscodeIdleTimeout = Duration(section, "TranscodeIdleTimeout", options.TranscodeIdleTimeout);
@@ -305,6 +337,8 @@ internal static class ModuleConfiguration
                 options.DevicePath = Text(section.GetSection("HardwareAcceleration"), "DevicePath") ?? options.DevicePath;
                 options.NvidiaDevicePath =
                     Text(section.GetSection("HardwareAcceleration"), "NvidiaDevicePath") ?? options.NvidiaDevicePath;
+                options.VulkanDevice =
+                    Text(section.GetSection("HardwareAcceleration"), "VulkanDevice") ?? options.VulkanDevice;
             });
     }
 

@@ -195,6 +195,49 @@ public sealed class NotificationFlowTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_outcome_of_a_request_reaches_the_account_that_asked_and_nobody_else()
+    {
+        var other = new Viewer(Guid.NewGuid(), IsAdministrator: false);
+        var rejected = Guid.NewGuid();
+        var approved = Guid.NewGuid();
+
+        await PublishAsync(new MediaRequestRejected(rejected, "Dune", Member.UserId, "Not for the little ones"));
+        await PublishAsync(new MediaRequestApproved(approved, "Heat", 1995, "tmdb", "949", Member.UserId, Operator.UserId));
+        await DrainAsync();
+
+        var mine = await ListAsync(unreadOnly: false, Member);
+        Assert.Equal(2, mine.Count);
+        var no = Assert.Single(mine, n => n.Type == "request-rejected");
+        Assert.Contains("Not for the little ones", no.Body);
+        Assert.Contains("Dune", no.Title);
+        Assert.Single(mine, n => n.Type == "request-approved");
+
+        // Another member, and the administrator who decided, see none of it; neither counts it unread.
+        Assert.Empty(await ListAsync(unreadOnly: false, other));
+        Assert.Empty(await ListAsync(unreadOnly: false));
+        Assert.Equal(0, await UnreadCountAsync(other));
+        Assert.Equal(0, await UnreadCountAsync());
+
+        // By id and in bulk, an outsider can neither mark it read nor learn it exists.
+        await MarkReadAsync(no.Id, other);
+        await MarkAllReadAsync(other);
+        Assert.Equal(2, await UnreadCountAsync(Member));
+
+        // The signal that tells a browser its inbox changed is addressed to the recipient alone.
+        var announced = await RaisedAnnouncementsAsync();
+        Assert.All(announced, a => Assert.Equal(Member.UserId, a.RecipientUserId));
+    }
+
+    [Fact]
+    public async Task A_request_a_trusted_account_approved_for_itself_is_not_announced_to_it()
+    {
+        await PublishAsync(new MediaRequestApproved(Guid.NewGuid(), "Heat", 1995, "tmdb", "949", Member.UserId, Member.UserId));
+        await DrainAsync();
+
+        Assert.Empty(await ListAsync(unreadOnly: false, Member));
+    }
+
+    [Fact]
     public async Task A_notification_about_a_title_the_reader_may_not_see_does_not_reach_them()
     {
         // Arrange — two titles ready to watch; one of them on a shelf the member holds no grant for.

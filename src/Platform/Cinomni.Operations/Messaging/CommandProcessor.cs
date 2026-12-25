@@ -21,6 +21,7 @@ namespace Cinomni.Operations.Messaging;
 public sealed class CommandProcessor(
     OperationsDbContext dbContext,
     ICommandDispatcher dispatcher,
+    IMessageTypeRegistry typeRegistry,
     TimeProvider timeProvider)
 {
     public const int BatchSize = 20;
@@ -31,7 +32,6 @@ public sealed class CommandProcessor(
     /// longer deserializes — must not keep a row cycling for ever.
     /// </summary>
     public const int MaxNoticeAttempts = 5;
-    private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// Requeues commands stranded in <c>Running</c> by a crash or a failed batch. Every one goes back to
@@ -134,7 +134,7 @@ public sealed class CommandProcessor(
             else
             {
                 command.State = CommandState.Queued;
-                command.RunAfter = now + Backoff(command.Attempts);
+                command.RunAfter = now + typeRegistry.RetryPolicyOf(command.CommandType).Backoff(command.Attempts);
                 command.Error = error;
                 outcome = CinomniTelemetry.Outcomes.Retried;
             }
@@ -191,11 +191,5 @@ public sealed class CommandProcessor(
         {
             return false;
         }
-    }
-
-    private static TimeSpan Backoff(int attempts)
-    {
-        var seconds = Math.Min(MaxBackoff.TotalSeconds, Math.Pow(2, attempts));
-        return TimeSpan.FromSeconds(seconds);
     }
 }

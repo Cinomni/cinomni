@@ -126,6 +126,21 @@ public sealed class Indexer
 
     public string? LastTestMessage { get; set; }
 
+    /// <summary>Searches that failed since it last answered. Zero when it is well.</summary>
+    public int ConsecutiveFailures { get; set; }
+
+    public DateTimeOffset? LastFailureAt { get; set; }
+
+    /// <summary>The stable name of the last failure; never the exception's text, which quotes the API key.</summary>
+    public string? LastFailureCode { get; set; }
+
+    public DateTimeOffset? LastSuccessAt { get; set; }
+
+    /// <summary>While in the future, searches leave this indexer out. Null when it is not backing off.</summary>
+    public DateTimeOffset? NextAttemptAt { get; set; }
+
+    public const int FailureCodeMaxLength = 100;
+
     /// <summary>
     /// The account name this indexer authenticates as, in plaintext and deliberately so: it is an
     /// identifier rather than a secret, and an operator who cannot see which account is configured

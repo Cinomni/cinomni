@@ -1,5 +1,6 @@
 using Cinomni.Catalog.Contracts;
 using Cinomni.Catalog.Persistence;
+using Cinomni.Metadata.Contracts;
 using Microsoft.EntityFrameworkCore;
 
 namespace Cinomni.Catalog.Application;
@@ -69,6 +70,31 @@ public sealed class CatalogQuery(CatalogDbContext dbContext) : ICatalogQuery
             .ToListAsync(cancellationToken);
 
         return works.Select(ToSummary).ToList();
+    }
+
+    public async Task<IReadOnlyList<WorkCard>> GetCardsAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        var works = await dbContext.Works
+            .AsNoTracking()
+            .Where(w => ids.Contains(w.Id))
+            .Select(w => new { w.Id, w.Kind, w.Title, w.PosterUrl, w.BackdropUrl })
+            .ToListAsync(cancellationToken);
+        return
+        [
+            .. works.Select(w => new WorkCard(
+                new WorkId(w.Id),
+                w.Kind,
+                w.Title,
+                ArtworkVariants.Resize(w.PosterUrl, ArtworkSize.PosterSmall),
+                ArtworkVariants.Resize(w.BackdropUrl, ArtworkSize.BackdropSmall))),
+        ];
     }
 
     private static WorkSummary ToSummary(Work work) => CatalogBrowse.ToSummary(work);

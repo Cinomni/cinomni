@@ -61,9 +61,14 @@ public sealed record PathRepairReport(IReadOnlyList<PathRepairEntry> Entries);
 /// blocked and left alone: two names that differ only by a forbidden character legitimately collapse
 /// onto one, and picking a winner would destroy a household's file to tidy a name.
 /// </para>
+/// <para>
+/// <b>It only renames what Import named.</b> A file somebody already had keeps the name they gave it.
+/// </para>
 /// </summary>
 public sealed class LibraryPathRepair(
     ILibraryQuery library,
+    IAdoptedFiles adopted,
+    IManagedLibrary managedLibrary,
     IImportFileSystem fileSystem,
     LibraryPathSanitizer sanitizer,
     IEventBus eventBus,
@@ -98,11 +103,11 @@ public sealed class LibraryPathRepair(
     /// </summary>
     public async Task<PathRepairReport> RepairAsync(CancellationToken cancellationToken = default)
     {
-        // A repair may not write into a root that is not mounted: every path would look absent and the
-        // pass would report a clean library while the files sat on an unmounted volume.
-        if (!fileSystem.RootAccessible(options.LibraryRoot))
+        if (await managedLibrary.FindProblemAsync(cancellationToken) is not null)
         {
-            logger.LogWarning("The library root is not accessible; no path was repaired.");
+            // Among other reasons because its disk is not mounted: every path would look absent, and the pass
+            // would report a clean library while the files sat on a volume nobody could see.
+            logger.LogWarning("The configured library may not be written to; no path was repaired.");
             return new PathRepairReport([]);
         }
 
@@ -120,11 +125,17 @@ public sealed class LibraryPathRepair(
     private async Task<List<StoredPath>> CandidatesAsync(CancellationToken cancellationToken)
     {
         var paths = await library.ListActiveVersionPathsAsync(cancellationToken);
-        return paths
-            .Select(p => (Path: p, Sanitised: sanitizer.SanitisedPathFor(p.FullPath)))
-            .Where(pair => pair.Sanitised is not null)
-            .Select(pair => new StoredPath(pair.Path.AssetId, pair.Path.FullPath, pair.Sanitised!))
-            .ToList();
+        var candidates = new List<StoredPath>();
+        foreach (var path in paths.Where(path => path.Origin != MediaFileOrigin.Adopted))
+        {
+            if (sanitizer.SanitisedPathFor(path.FullPath) is { } sanitised
+                && !await adopted.IsProtectedAsync(path.FullPath, cancellationToken))
+            {
+                candidates.Add(new StoredPath(path.AssetId, path.FullPath, sanitised));
+            }
+        }
+
+        return candidates;
     }
 
     private PathRepairOutcome Classify(StoredPath stored)
@@ -183,6 +194,18 @@ public sealed class LibraryPathRepair(
                     Path.GetDirectoryName(stored.ToPath)!, cancellationToken);
                 try
                 {
+                    // Asked again, and of the very file that is moved: a pass over a large library takes long
+                    // enough for somebody to have put another one in its place.
+                    var judged = fileSystem.Glance(stored.FromPath);
+                    if (await adopted.IsProtectedAsync(stored.FromPath, cancellationToken) || fileSystem.Glance(stored.FromPath) != judged)
+                    {
+                        logger.LogWarning(
+                            "A library path was not repaired: nothing proves any more that Cinomni put the file there. Asset {AssetId}.",
+                            stored.AssetId);
+                        return new PathRepairEntry(
+                            stored.AssetId, stored.FromPath, stored.ToPath, PathRepairOutcome.Blocked, sidecars.Count);
+                    }
+
                     await fileSystem.MoveAsync(stored.FromPath, stored.ToPath, cancellationToken);
                 }
                 catch (IOException)

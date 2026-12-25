@@ -1,3 +1,5 @@
+using Cinomni.Kernel.Audit;
+using Cinomni.Operations.Transactions;
 using System.Security.Claims;
 using Cinomni.Catalog.Application;
 using Cinomni.Catalog.Contracts;
@@ -189,6 +191,49 @@ public static class CatalogEndpoints
             });
         });
 
+        // What Home and the empty search field open on, without the list behind it.
+        group.MapGet("/works/recent", async (
+            int? limit,
+            ClaimsPrincipal principal,
+            ICatalogBrowse browse,
+            CancellationToken cancellationToken) =>
+        {
+            if (Viewer.From(principal) is not { } viewer)
+            {
+                return Results.Unauthorized();
+            }
+
+            var recent = await browse.RecentAsync(viewer, limit ?? CatalogPaging.DefaultRecent, cancellationToken);
+            return Results.Ok(new
+            {
+                featured = recent.Featured is { } featured ? ToDto(featured) : null,
+                items = recent.Items.Select(work => ToDto(work)),
+            });
+        });
+
+        // The works a page names but does not list: the goals of Activity, the entries of a history. A work the
+        // caller may not see is left out without a word, like an id that means nothing.
+        group.MapGet("/works/by-ids", async (
+            Guid[]? ids,
+            ClaimsPrincipal principal,
+            ICatalogBrowse browse,
+            CancellationToken cancellationToken) =>
+        {
+            if (Viewer.From(principal) is not { } viewer)
+            {
+                return Results.Unauthorized();
+            }
+
+            var requested = ids ?? [];
+            return requested.Length > CatalogPaging.MaxIds
+                ? Results.UnprocessableEntity(new
+                {
+                    error = "catalog.too_many",
+                    message = $"At most {CatalogPaging.MaxIds} works may be asked for at once.",
+                })
+                : Results.Ok((await browse.GetByIdsAsync(viewer, requested, cancellationToken)).Select(work => ToDto(work)));
+        });
+
         // Counts for the list's filter controls, over the same visible set the page route walks.
         group.MapGet("/works/facets", async (
             Guid? collection,
@@ -378,9 +423,24 @@ public static class CatalogEndpoints
             Guid id,
             SetAccessModeRequest request,
             ICollectionAdministration admin,
+            ClaimsPrincipal principal,
+            IAdminAudit audit,
+            IUnitOfWork unitOfWork,
             CancellationToken cancellationToken) =>
         {
-            var result = await admin.SetAccessModeAsync(new CollectionId(id), request.AccessMode, cancellationToken);
+            var result = await unitOfWork.RunAsync(async token =>
+            {
+                var changed = await admin.SetAccessModeAsync(new CollectionId(id), request.AccessMode, token);
+                if (changed.IsSuccess)
+                {
+                    await audit.RecordAsync(
+                        new AdminAuditEntry(Viewer.From(principal)?.UserId, "collection.access_mode_changed", "collection", id.ToString(),
+                            Detail: $"mode={request.AccessMode}"), token);
+                }
+
+                return changed;
+            }, cancellationToken);
+
             return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
         })
             .RequireAuthorization(AuthorizationPolicies.Administrator);
@@ -398,6 +458,8 @@ public static class CatalogEndpoints
             Guid userId,
             ClaimsPrincipal principal,
             ICollectionAdministration admin,
+            IAdminAudit audit,
+            IUnitOfWork unitOfWork,
             CancellationToken cancellationToken) =>
         {
             if (Viewer.From(principal) is not { } viewer)
@@ -405,7 +467,19 @@ public static class CatalogEndpoints
                 return Results.Unauthorized();
             }
 
-            var result = await admin.GrantAsync(new CollectionId(id), userId, viewer.UserId, cancellationToken);
+            var result = await unitOfWork.RunAsync(async token =>
+            {
+                var granted = await admin.GrantAsync(new CollectionId(id), userId, viewer.UserId, token);
+                if (granted.IsSuccess)
+                {
+                    await audit.RecordAsync(
+                        new AdminAuditEntry(viewer.UserId, "collection.access_granted", "collection", id.ToString(),
+                            Detail: $"user={userId}"), token);
+                }
+
+                return granted;
+            }, cancellationToken);
+
             return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
         })
             .RequireAuthorization(AuthorizationPolicies.Administrator);
@@ -414,9 +488,24 @@ public static class CatalogEndpoints
             Guid id,
             Guid userId,
             ICollectionAdministration admin,
+            ClaimsPrincipal principal,
+            IAdminAudit audit,
+            IUnitOfWork unitOfWork,
             CancellationToken cancellationToken) =>
         {
-            var result = await admin.RevokeAsync(new CollectionId(id), userId, cancellationToken);
+            var result = await unitOfWork.RunAsync(async token =>
+            {
+                var revoked = await admin.RevokeAsync(new CollectionId(id), userId, token);
+                if (revoked.IsSuccess)
+                {
+                    await audit.RecordAsync(
+                        new AdminAuditEntry(Viewer.From(principal)?.UserId, "collection.access_revoked", "collection", id.ToString(),
+                            Detail: $"user={userId}"), token);
+                }
+
+                return revoked;
+            }, cancellationToken);
+
             return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
         })
             .RequireAuthorization(AuthorizationPolicies.Administrator);
@@ -536,6 +625,8 @@ public static class CatalogEndpoints
         seasonCount,
         episodeCount = work.EpisodeCount,
         availableEpisodeCount = work.AvailableEpisodeCount,
+        // What had a file that is no longer where it was, so a list does not call it "not downloaded".
+        missingFileCount = work.MissingFileCount,
         collectionId = work.Collection?.ToString(),
         // Whether an administrator placed it by hand. Not hidden from a member who can already see the
         // title: the pin changes nothing they are not allowed to know, and the console reads this field.
@@ -561,6 +652,9 @@ public static class CatalogEndpoints
         title = season.Title,
         airDate = season.AirDate,
         expectedEpisodeCount = season.ExpectedEpisodeCount,
+        episodeCount = season.EpisodeCount,
+        availableEpisodeCount = season.AvailableEpisodeCount,
+        missingFileCount = season.MissingFileCount,
         posterUrl = season.PosterUrl,
         posterSmallUrl = ArtworkVariants.Resize(season.PosterUrl, ArtworkSize.PosterSmall),
     };
@@ -578,6 +672,7 @@ public static class CatalogEndpoints
         airDateTime = episode.AirDateTime,
         runtimeMinutes = episode.RuntimeMinutes,
         hasAsset = episode.HasAsset,
+        fileMissing = episode.FileMissing,
     };
 
     public sealed record AddMovieRequest(string Title, int? Year, List<ExternalId>? ExternalIds, Guid? CollectionId);

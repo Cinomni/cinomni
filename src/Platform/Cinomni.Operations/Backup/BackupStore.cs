@@ -23,6 +23,11 @@ public sealed record BackupSet(
 /// else in the directory — an operator's own copy, a nested folder, a README — is invisible to it.
 /// </para>
 /// <para>
+/// A matching name is not enough either: another installation may write to the same directory, and a set may
+/// have been copied in. What is counted and removed is what the journal proves was made here; see
+/// <see cref="BackupEvidence"/>.
+/// </para>
+/// <para>
 /// A backup is published by <b>renaming</b> a finished <c>.partial</c> file into place, so an interrupted
 /// run leaves an artefact that is not a backup and is never mistaken for one. The manifest is written
 /// last, which makes "dump plus manifest" the definition of a complete set.
@@ -40,16 +45,57 @@ public sealed partial class BackupStore(BackupOptions options, ILogger<BackupSto
     private const string StampFormat = "yyyyMMdd'T'HHmmss'Z'";
 
     /// <summary>
-    /// How long an incomplete artefact survives before retention removes it. Long enough that a dump
-    /// still being written by a slow run is never touched, short enough that a crashed run does not
-    /// leave a copy of the database on disk for ever.
+    /// How long an incomplete artefact of this installation survives before retention removes it. Long
+    /// enough that a dump still being written by a slow run is never touched, short enough that a crashed
+    /// run does not leave a copy of the database on disk for ever.
     /// </summary>
     private static readonly TimeSpan IncompleteGrace = TimeSpan.FromDays(1);
+
+    /// <summary>
+    /// The same for a <c>.partial</c> this installation did not begin. Its writer may be another installation
+    /// whose lock and time limit are not known here, so only one untouched for this long is abandoned.
+    /// </summary>
+    private static readonly TimeSpan UnknownPartialGrace = TimeSpan.FromDays(7);
 
     public string Root => options.Root;
 
     /// <summary>Reported when the backup root cannot be created, or belongs to somebody else.</summary>
     public const string RootUnwritableCode = "backup.root_unwritable";
+
+    /// <summary>
+    /// Reported when the journal knows completed backups and the root is missing or holds none of them: a drive
+    /// that is not mounted, or another folder. Nothing is written until an administrator says which.
+    /// </summary>
+    public const string FolderNotRecognizedCode = "backup.folder_not_recognized";
+
+    /// <summary>
+    /// Refuses a root that should hold backups of this installation and does not. Only looks: an unmounted
+    /// drive leaves an ordinary folder of the system disk behind, and nothing may be made or changed there.
+    /// </summary>
+    public Result VerifyRecognized(BackupEvidence evidence)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+
+        // A root that cannot be read is not judged here: preparing it reports what is wrong with it.
+        if (!evidence.ExpectsBackups
+            || TryList() is not { } sets
+            || sets.Any(set => evidence.Unfinished.Contains(set.Stamp) || IsMadeHere(set, evidence)))
+        {
+            return Result.Success();
+        }
+
+        logger.LogWarning(
+            "The backup root {BackupRoot} is missing or holds none of the {Count} backups recorded here, so "
+            + "nothing was written to it.",
+            options.Root,
+            evidence.Made.Count);
+
+        return Result.Failure(new Error(
+            FolderNotRecognizedCode,
+            "The backup folder is missing or holds none of the backups this installation made. The backup drive "
+            + "may not be mounted, or the folder was changed or emptied. Nothing was written. Mount the drive, or "
+            + "accept the folder as the new one on the console (System, Backups). Folder: " + options.Root));
+    }
 
     /// <summary>
     /// Creates the backup directory if it is absent, and keeps it to this account on Unix.
@@ -177,28 +223,99 @@ public sealed partial class BackupStore(BackupOptions options, ILogger<BackupSto
     }
 
     /// <summary>
-    /// Keeps the newest <paramref name="keepCount"/> complete sets and removes the rest, then sweeps
-    /// incomplete artefacts older than the grace period. Returns how many files were removed.
+    /// <see cref="List"/> for a reader that only reports: <c>null</c> when the folder cannot be read, which is
+    /// not the same as a folder without backups.
+    /// </summary>
+    public IReadOnlyList<BackupSet>? TryList()
+    {
+        try
+        {
+            return List();
+        }
+        catch (Exception exception) when (IsFilesystemFailure(exception))
+        {
+            logger.LogWarning(exception, "The backup root {BackupRoot} could not be read.", options.Root);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Keeps the newest <paramref name="keepCount"/> complete sets this installation made and removes the rest
+    /// of them, then sweeps incomplete artefacts older than the grace period. A set without evidence neither
+    /// counts nor goes. Returns how many files were removed.
     /// <para>
     /// Called only after a successful run, so a broken backup never costs the operator a good one, and
     /// the count is validated at composition, so this can never be asked to keep zero.
     /// </para>
     /// </summary>
-    public int ApplyRetention(int keepCount, DateTimeOffset now)
+    public int ApplyRetention(int keepCount, BackupEvidence evidence, DateTimeOffset now)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(keepCount, 1);
+        ArgumentNullException.ThrowIfNull(evidence);
 
         var removed = 0;
+        var sets = List();
+        var own = sets.Where(set => IsMadeHere(set, evidence)).ToList();
 
-        foreach (var set in List().Skip(keepCount))
+        if (own.Count < sets.Count)
         {
-            removed += Remove(set.DumpPath);
-            removed += Remove(set.ManifestPath);
+            logger.LogInformation(
+                "Retention left {Count} backup(s) in the folder that are not recorded as made by this installation.",
+                sets.Count - own.Count);
+        }
+
+        foreach (var set in own.Skip(keepCount))
+        {
+            // A dump that could not be removed keeps its manifest: the set stays whole and is tried again.
+            if (Remove(set.DumpPath) == 0)
+            {
+                continue;
+            }
+
+            removed += 1 + Remove(set.ManifestPath);
             logger.LogInformation("Retention removed backup {Backup}, taken {CreatedAt:O}.", set.Stamp, set.CreatedAt);
         }
 
-        removed += SweepIncomplete(now);
+        removed += SweepIncomplete(evidence, now);
         return removed;
+    }
+
+    /// <summary>
+    /// Whether the journal recorded this very set: its name and the hash its manifest carries. Two installations
+    /// can take a backup in the same second, so the name alone is not proof. A manifest that cannot be read
+    /// proves nothing, and the set stays.
+    /// </summary>
+    private bool IsMadeHere(BackupSet set, BackupEvidence evidence)
+    {
+        // Most foreign names are settled without opening a file.
+        if (!evidence.Made.Any(made => string.Equals(made.Stamp, set.Stamp, StringComparison.Ordinal)))
+        {
+            return false;
+        }
+
+        try
+        {
+            return BackupManifest.TryParse(File.ReadAllText(set.ManifestPath)) is { DumpSha256: { } sha256 }
+                && evidence.Made.Contains(new BackupFingerprint(set.Stamp, sha256));
+        }
+        catch (Exception exception) when (IsFilesystemFailure(exception))
+        {
+            logger.LogWarning(exception, "The manifest of backup {Backup} could not be read.", set.Stamp);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Creates a file that must not exist yet, for this account only. Never opens one that is there: in a shared
+    /// folder it can be the dump another installation is writing.
+    /// </summary>
+    public static async Task CreateNewAsync(string path, string content, CancellationToken cancellationToken = default)
+    {
+        await using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            RestrictPermissions(path);
+            await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes(content), cancellationToken);
+        }
     }
 
     /// <summary>Publishes a finished dump by renaming it into place — the moment it becomes visible.</summary>
@@ -231,7 +348,8 @@ public sealed partial class BackupStore(BackupOptions options, ILogger<BackupSto
     }
 
     /// <summary>
-    /// Removes incomplete artefacts — a crashed run's <c>.partial</c>, or a dump with no manifest.
+    /// Removes incomplete artefacts — a crashed run's <c>.partial</c>, or a dump or manifest on its own that a
+    /// run recorded as failed left. A dump can be restored without its manifest, so one of unknown origin stays.
     /// <para>
     /// Public because a run calls it <b>before</b> it writes, not only after it succeeds. Retention
     /// proper is gated on a successful run so a broken backup never costs a good one, but that same gate
@@ -241,30 +359,32 @@ public sealed partial class BackupStore(BackupOptions options, ILogger<BackupSto
     /// live run can be writing to it — so sweeping first is safe and breaks exactly that loop.
     /// </para>
     /// </summary>
-    public int SweepIncomplete(DateTimeOffset now)
+    public int SweepIncomplete(BackupEvidence evidence, DateTimeOffset now)
     {
-        var cutoff = now - IncompleteGrace;
+        ArgumentNullException.ThrowIfNull(evidence);
+
         var complete = List().Select(set => set.Stamp).ToHashSet(StringComparer.Ordinal);
         var removed = 0;
 
         foreach (var file in EnumerateOwnedFiles())
         {
-            if (file.LastWriteTimeUtc >= cutoff.UtcDateTime)
+            var age = now.UtcDateTime - file.LastWriteTimeUtc;
+
+            var isAbandoned = TryReadStamp(file.Name, PartialExtension, out var partialStamp)
+                ? !complete.Contains(partialStamp)
+                    && age > (evidence.Began(partialStamp) ? IncompleteGrace : UnknownPartialGrace)
+                : (TryReadStamp(file.Name, DumpExtension, out var stamp)
+                        || TryReadStamp(file.Name, ManifestExtension, out stamp))
+                    && !complete.Contains(stamp)
+                    && evidence.Failed.Contains(stamp)
+                    && age > IncompleteGrace;
+
+            if (!isAbandoned || Remove(file.FullName) == 0)
             {
                 continue;
             }
 
-            var isIncomplete =
-                (TryReadStamp(file.Name, PartialExtension, out var partialStamp) && !complete.Contains(partialStamp))
-                || (TryReadStamp(file.Name, DumpExtension, out var dumpStamp) && !complete.Contains(dumpStamp))
-                || (TryReadStamp(file.Name, ManifestExtension, out var manifestStamp) && !complete.Contains(manifestStamp));
-
-            if (!isIncomplete)
-            {
-                continue;
-            }
-
-            removed += Remove(file.FullName);
+            removed++;
             logger.LogInformation("Retention removed the incomplete backup artefact {File}.", file.Name);
         }
 

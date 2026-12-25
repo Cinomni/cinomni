@@ -7,9 +7,10 @@ responsible for using it only with content you have the right to download and st
 
 ### Can I use it without downloading anything, just to play my existing files?
 
-Cinomni is built around acquisition: a title enters the library by being added, and a file becomes
-playable by being imported. Scanning an existing folder of media into the library is not a feature of
-the current version.
+Yes. Install with `scripts/init-env.sh --playback-only` and add the folder from **Console → Library
+folders** (`docker-compose.media.yml` mounts it read-only). See
+[Adopt an existing library](administration/adopt-an-existing-library.md) and
+[Installation](getting-started/installation.md#playback-only).
 
 ### Do I need a VPN?
 
@@ -49,7 +50,9 @@ reasons it was accepted or rejected. See [Profiles and decisions](administration
 
 ### Where did the old file go after an upgrade?
 
-To `library/.recycle`. Nothing is deleted automatically; empty it yourself when you are sure.
+To `library/.recycle`, if Cinomni imported it and nothing else needs it; otherwise it stays where it was. Nothing
+is deleted automatically; empty the folder yourself when you are sure. See
+[Import and storage](administration/import-and-storage.md#the-recycle-folder).
 
 ### Why is my video being transcoded?
 
@@ -58,7 +61,8 @@ Select the method badge (*Transcode*) at the top of the player: it lists the rea
 
 ### How do I change my password?
 
-Not possible from the interface in this version; it is planned before the beta.
+In **Your account → Password**: enter the current one and the new one twice. Your other sessions are
+signed out. See [Your account](user-guide/account.md#passwords).
 
 ### Can a child's account be restricted?
 
@@ -68,9 +72,14 @@ Yes: with a content ceiling (an age rating limit) and with restricted collection
 ### Is my data sent anywhere?
 
 Cinomni contacts only what you configure: metadata and subtitle providers, your indexers, notification
-channels, and the torrent swarm. Telemetry is off unless you point `CINOMNI_OTLP_ENDPOINT` at your
-own collector, and even then paths, titles, addresses and keys are never exported.
+channels, and the torrent swarm; every destination is listed in
+[What Cinomni connects to](administration/networking.md#what-cinomni-connects-to). The
+[check for new releases](administration/upgrading.md#hearing-about-new-releases) is off until an
+administrator turns it on, and sends nothing about the installation when it is. Telemetry is off unless you
+point `CINOMNI_OTLP_ENDPOINT` at your own collector, and even then paths, titles, addresses and keys are
+never exported.
 
 ### How do I know which version I am running?
 
-**Console → System → Build**, or the footer of any page.
+**Console → System → Build**, or the footer of any page. To be told when there is a newer one, see
+[Hearing about new releases](administration/upgrading.md#hearing-about-new-releases).

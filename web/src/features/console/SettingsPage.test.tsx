@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import { operationsApi, playbackApi } from '@/api/endpoints'
 import type { HardwareReport, OperationsSetting } from '@/api/types'
 import { ApiError } from '@/lib/api'
-import { renderWithProviders } from '@/test/render'
+import { renderWithProviders, testQueryClient } from '@/test/render'
 import { SettingsPage } from './SettingsPage'
 
 vi.mock('@/api/endpoints', () => ({
@@ -16,6 +18,9 @@ vi.mock('@/api/endpoints', () => ({
   playbackApi: {
     hardware: vi.fn(),
     probeHardware: vi.fn(),
+    // And the prepared copies, covered in PreparedCopiesPanel.test.
+    preparedCopies: vi.fn(),
+    removePreparedCopy: vi.fn(),
   },
 }))
 
@@ -28,6 +33,16 @@ const NO_HARDWARE: HardwareReport = {
   softwareHevc: false,
   toneMapping: false,
   subtitleOverlay: false,
+  dolbyVision: {
+    supported: false,
+    device: null,
+    softwareDevice: false,
+    withVaapi: false,
+    libplacebo: null,
+    unavailable: 'The hardware test has not run yet.',
+    devices: [],
+    tests: [],
+  },
   tests: [],
 }
 
@@ -74,6 +89,7 @@ beforeEach(() => {
   vi.mocked(operationsApi.settings).mockReset()
   vi.mocked(operationsApi.updateSetting).mockReset()
   vi.mocked(playbackApi.hardware).mockResolvedValue(NO_HARDWARE)
+  vi.mocked(playbackApi.preparedCopies).mockResolvedValue({ enabled: true, spaceBytes: 0, usedBytes: 0, copies: [] })
 })
 
 describe('SettingsPage', () => {
@@ -137,7 +153,7 @@ describe('SettingsPage', () => {
 
     expect(await screen.findByRole('heading', { name: 'Metadata' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Security' })).toBeInTheDocument()
-    expect(screen.getByText('Empty means no age classification is read.', { exact: false })).toBeInTheDocument()
+    expect(screen.getByText('DE, ES, GB or US', { exact: false })).toHaveTextContent('Empty means no age rating is read')
     expect(screen.getByLabelText('Sign-in attempts per client')).toHaveValue(10)
     expect(screen.getByText('1 minute to 1 hour', { exact: false })).toBeInTheDocument()
 
@@ -488,5 +504,45 @@ describe('SettingsPage', () => {
     expect(input).toBeDisabled()
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
     expect(screen.getByText('Fixed by the environment or command line; not editable here.')).toBeInTheDocument()
+  })
+
+  it('SettingsPage_offers_the_release_channels_by_name_and_starts_with_none', async () => {
+    vi.mocked(operationsApi.settings).mockResolvedValue([
+      aSetting({ key: 'updates.channel', kind: 'Enum', value: 'off', defaultValue: 'off', allowedValues: ['off', 'stable', 'beta', 'alpha'] }),
+    ])
+
+    renderWithProviders(<SettingsPage />)
+
+    const channel = await screen.findByLabelText('Check for new releases')
+    expect(channel).toHaveValue('off')
+    expect(within(channel).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Off: ask nobody',
+      'Stable: finished releases only',
+      'Beta: stable, beta and rc',
+      'Alpha: every release',
+    ])
+  })
+
+  it('SettingsPage_brings_the_section_a_link_named_into_view_once_it_is_there', async () => {
+    // Arrange — another page links to one section. It does not exist until the settings have loaded, so
+    // the browser finds nothing to scroll to by itself. jsdom has no layout, hence the stand-in.
+    const scrolled: string[] = []
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.id)
+    }
+    vi.mocked(operationsApi.settings).mockResolvedValue(ELEVEN_SETTINGS)
+
+    // Act
+    render(
+      <QueryClientProvider client={testQueryClient()}>
+        <MemoryRouter initialEntries={['/console/settings#settings-operations']}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    // Assert
+    await screen.findByLabelText('Backups to keep')
+    expect(scrolled).toEqual(['settings-operations'])
   })
 })

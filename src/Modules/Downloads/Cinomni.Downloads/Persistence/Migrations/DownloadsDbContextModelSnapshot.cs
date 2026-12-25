@@ -18,7 +18,7 @@ namespace Cinomni.Downloads.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("downloads")
-                .HasAnnotation("ProductVersion", "10.0.10")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -102,6 +102,12 @@ namespace Cinomni.Downloads.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<bool>("DeletesFilesAfterSeeding")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("deletes_files_after_seeding");
+
                     b.Property<long>("DownloadRate")
                         .HasColumnType("bigint")
                         .HasColumnName("download_rate");
@@ -125,6 +131,16 @@ namespace Cinomni.Downloads.Persistence.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
                         .HasColumnName("last_error");
+
+                    b.Property<string>("LastFailureClass")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("last_failure_class");
+
+                    b.Property<string>("LastFailureCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("last_failure_code");
 
                     b.Property<DateTimeOffset?>("LastProgressAt")
                         .HasColumnType("timestamp with time zone")
@@ -200,6 +216,15 @@ namespace Cinomni.Downloads.Persistence.Migrations
                         .HasColumnType("character varying(20)")
                         .HasColumnName("state");
 
+                    b.Property<string>("StorageHoldReason")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("storage_hold_reason");
+
+                    b.Property<DateTimeOffset?>("StorageHoldSince")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("storage_hold_since");
+
                     b.Property<Guid>("TargetId")
                         .HasColumnType("uuid")
                         .HasColumnName("target_id");
@@ -232,6 +257,10 @@ namespace Cinomni.Downloads.Persistence.Migrations
                     b.HasIndex("NetworkHoldSince")
                         .HasDatabaseName("ix_download_tasks_network_hold")
                         .HasFilter("network_hold_since IS NOT NULL");
+
+                    b.HasIndex("StorageHoldSince")
+                        .HasDatabaseName("ix_download_tasks_storage_hold")
+                        .HasFilter("storage_hold_since IS NOT NULL");
 
                     b.HasIndex("State", "UpdatedAt")
                         .HasDatabaseName("ix_download_tasks_checkpoint_trim")
@@ -381,6 +410,68 @@ namespace Cinomni.Downloads.Persistence.Migrations
                         .HasName("pk_tunnel_state");
 
                     b.ToTable("tunnel_state", "downloads");
+                });
+
+            modelBuilder.Entity("Cinomni.Downloads.Persistence.WaitingDownload", b =>
+                {
+                    b.Property<Guid>("AttemptId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("attempt_id");
+
+                    b.Property<DateTimeOffset?>("AbandonedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("abandoned_at");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("code");
+
+                    b.Property<string>("FailureClass")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("failure_class");
+
+                    b.Property<Guid>("IntentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("intent_id");
+
+                    b.Property<DateTimeOffset>("LastTriedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_tried_at");
+
+                    b.Property<DateTimeOffset?>("NextTryAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_try_at");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("reason");
+
+                    b.Property<DateTimeOffset>("Since")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("since");
+
+                    b.Property<int>("Tries")
+                        .HasColumnType("integer")
+                        .HasColumnName("tries");
+
+                    b.Property<Guid>("WorkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("work_id");
+
+                    b.HasKey("AttemptId")
+                        .HasName("pk_waiting_downloads");
+
+                    b.HasIndex("IntentId")
+                        .HasDatabaseName("ix_waiting_downloads_intent_id");
+
+                    b.ToTable("waiting_downloads", "downloads");
                 });
 
             modelBuilder.Entity("Cinomni.Downloads.Persistence.DownloadHistoryRecord", b =>

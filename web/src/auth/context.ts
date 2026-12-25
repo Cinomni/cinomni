@@ -18,6 +18,8 @@ export type LoginOutcome =
 export interface AuthContextValue {
   status: AuthStatus
   user: CurrentUser | null
+  /** The server ended the session that was in use (an expiry, or an administrator), as opposed to the person signing out. */
+  sessionEnded: boolean
   /** Resolves to what the password bought: a session, or a challenge still to redeem. */
   login: (username: string, password: string) => Promise<LoginOutcome>
   /** Redeems a challenge with an authenticator code or a recovery code, completing the sign-in. */

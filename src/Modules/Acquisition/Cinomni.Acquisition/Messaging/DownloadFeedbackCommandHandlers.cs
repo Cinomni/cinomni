@@ -1,4 +1,5 @@
 using Cinomni.Acquisition.Contracts;
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Results;
 
@@ -10,7 +11,7 @@ public sealed class MarkDownloadStartedCommandHandler(IAcquisitionCommands comma
 {
     public async Task<Result> HandleAsync(MarkDownloadStartedCommand command, CancellationToken cancellationToken = default)
     {
-        await commands.MarkDownloadStartedAsync(command.IntentId, cancellationToken);
+        await commands.MarkDownloadStartedAsync(command.IntentId, command.AttemptId, cancellationToken);
         return Result.Success();
     }
 }
@@ -21,7 +22,7 @@ public sealed class MarkDownloadCompletedCommandHandler(IAcquisitionCommands com
 {
     public async Task<Result> HandleAsync(MarkDownloadCompletedCommand command, CancellationToken cancellationToken = default)
     {
-        await commands.MarkDownloadCompletedAsync(command.IntentId, cancellationToken);
+        await commands.MarkDownloadCompletedAsync(command.IntentId, command.AttemptId, cancellationToken);
         return Result.Success();
     }
 }
@@ -32,7 +33,9 @@ public sealed class MarkDownloadNotStartedCommandHandler(IAcquisitionCommands co
 {
     public async Task<Result> HandleAsync(MarkDownloadNotStartedCommand command, CancellationToken cancellationToken = default)
     {
-        await commands.MarkDownloadNotStartedAsync(command.IntentId, command.AttemptId, command.Reason, cancellationToken);
+        await commands.MarkDownloadNotStartedAsync(
+            command.IntentId, command.AttemptId, command.Reason,
+            FailureClasses.Parse(command.FailureClass), command.Code, cancellationToken);
         return Result.Success();
     }
 }
@@ -43,7 +46,9 @@ public sealed class MarkDownloadFailedCommandHandler(IAcquisitionCommands comman
 {
     public async Task<Result> HandleAsync(MarkDownloadFailedCommand command, CancellationToken cancellationToken = default)
     {
-        await commands.MarkDownloadFailedAsync(command.IntentId, command.Reason, cancellationToken);
+        await commands.MarkDownloadFailedAsync(
+            command.IntentId, command.Reason,
+            FailureClasses.Parse(command.FailureClass), command.Code, command.AttemptId, cancellationToken);
         return Result.Success();
     }
 }

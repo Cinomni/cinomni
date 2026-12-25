@@ -18,6 +18,13 @@ public static class MetadataErrors
     public const string NoProvider = "metadata.no_provider";
 
     /// <summary>
+    /// Providers were asked, found nothing, and at least one of them did not answer. Unlike an empty result
+    /// this does not say the title is not there, and unlike <see cref="NoProvider"/> nothing is missing from
+    /// the installation: the provider is down or slow, and asking again later may find the title.
+    /// </summary>
+    public const string ProviderUnanswered = "metadata.provider_unanswered";
+
+    /// <summary>
     /// The unanswered-question failure, phrased for whoever is looking at the screen. It names the
     /// providers that could have answered and what they lack — an API key is the only thing that makes
     /// one unavailable — so an administrator knows what to fix without reading the log. The configuration
@@ -42,6 +49,16 @@ public static class MetadataErrors
             NoProvider,
             $"Searching for {what} needs {names}, and no API key is configured for "
             + $"{(unconfigured.Count == 1 ? "it" : "them")}. An administrator can add one under Settings.");
+    }
+
+    /// <summary>The failure for a search that found nothing while <paramref name="silent"/> did not answer, naming them.</summary>
+    public static Error ProvidersDidNotAnswer(MetadataMediaKind kind, IReadOnlyCollection<string> silent)
+    {
+        var names = string.Join(" and ", silent.Select(DisplayName));
+        return new Error(
+            ProviderUnanswered,
+            $"{names} did not answer, so this search for {Describe(kind)} cannot say whether the title exists. "
+            + "Nothing was changed; try again in a few minutes.");
     }
 
     private static string Describe(MetadataMediaKind kind) =>
@@ -237,6 +254,11 @@ public sealed record MetadataSnapshot(
 /// external ids let a series search be de-duplicated across providers — the same show otherwise comes
 /// back once per provider with no way to tell the rows apart.
 /// </summary>
+/// <param name="OriginalTitle">
+/// The title in the language the work was made in, when the provider says it. A file is as likely to
+/// carry that one as the title in the installation's language.
+/// </param>
+/// <param name="PosterUrl">The provider's own poster, for a person choosing between two titles of one name.</param>
 public sealed record MetadataCandidate(
     string Provider,
     MetadataMediaKind Kind,
@@ -246,4 +268,6 @@ public sealed record MetadataCandidate(
     string? Overview,
     string? TvdbId = null,
     string? ImdbId = null,
-    string? TmdbId = null);
+    string? TmdbId = null,
+    string? OriginalTitle = null,
+    string? PosterUrl = null);

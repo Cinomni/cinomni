@@ -30,6 +30,7 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
     private readonly FakeSubtitleConverter _converter = new();
     private readonly FakeSubtitleQuery _subtitles = new();
     private readonly FakeVideoRangeProbe _videoRange = new();
+    private readonly FakeKeyframeLocator _keyframes = new();
     private readonly string _libraryDirectory = Path.Combine(Path.GetTempPath(), "cinomni-choices-" + Guid.NewGuid().ToString("N"));
     private ServiceProvider _provider = null!;
 
@@ -41,6 +42,7 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
             services.AddSingleton<ISubtitleConverter>(_converter);
             services.AddSingleton<ISubtitleQuery>(_subtitles);
             services.AddSingleton<IVideoRangeProbe>(_videoRange);
+            services.AddSingleton<IKeyframeLocator>(_keyframes);
         });
     }
 
@@ -107,6 +109,104 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
         Assert.Equal(TenMinutes, ticket.ResumePositionTicks);
         Assert.Equal(TenMinutes, ticket.Media?.StreamOffsetTicks);
         Assert.Equal(600, Assert.Single(_encoder.Requests).StartSeconds);
+    }
+
+    [Fact]
+    public async Task A_repackage_starts_at_the_keyframe_before_the_viewers_place_and_says_which()
+    {
+        var assetId = await RegisterAsync();
+        _keyframes.Keyframe = 592.5;
+
+        var ticket = await RequestAsync(
+            Uuid7.New(), assetId, new PlaybackPreferences(AudioStreamIndex: SpanishAudio, StartPositionTicks: TenMinutes));
+
+        Assert.Equal(PlaybackMethod.Remux, ticket.Method);
+        Assert.Equal(600, _keyframes.Asked);
+        Assert.Equal(TenMinutes, ticket.ResumePositionTicks);
+        Assert.Equal(TimeSpan.FromSeconds(592.5).Ticks, ticket.Media?.StreamOffsetTicks);
+        var request = Assert.Single(_encoder.Requests);
+        Assert.Equal(592.5, request.StartSeconds);
+        Assert.Null(request.ReadFromSeconds); // the file's index takes FFmpeg there
+        Assert.Equal(7.5, request.ViewerAtSeconds); // and the viewer is this far past the keyframe
+    }
+
+    /// <summary>
+    /// A transport stream has no index of its keyframes: FFmpeg is told to begin reading before the one that is
+    /// needed, and what the stream's zero is in the file is where that keyframe is stored.
+    /// </summary>
+    [Fact]
+    public async Task A_repackage_of_a_file_with_no_index_is_read_from_before_the_keyframe()
+    {
+        var assetId = await RegisterAsync();
+        _keyframes.Keyframe = 592.5;
+        _keyframes.StoredAt = 592.4;
+
+        var ticket = await RequestAsync(
+            Uuid7.New(), assetId, new PlaybackPreferences(AudioStreamIndex: SpanishAudio, StartPositionTicks: TenMinutes));
+
+        var request = Assert.Single(_encoder.Requests);
+        Assert.Equal(592.39, request.StartSeconds, precision: 3);
+        Assert.Equal(591.4, request.ReadFromSeconds!.Value, precision: 3);
+        Assert.Equal(TimeSpan.FromSeconds(request.StartSeconds).Ticks, ticket.Media?.StreamOffsetTicks);
+        Assert.Equal(TenMinutes, ticket.ResumePositionTicks);
+    }
+
+    [Theory]
+    [InlineData(".ts", 592.4, 591.4)]
+    [InlineData(".mpg", 592.4, 591.4)]
+    [InlineData(".ts", null, 585.0)] // no keyframe found: past the longest distance there is between them
+    [InlineData(".mkv", 592.4, null)] // the file's index is enough, and nobody is made to wait for the question
+    public async Task A_conversion_of_a_file_with_no_index_is_read_from_before_the_keyframe(
+        string extension, double? storedAt, double? readFrom)
+    {
+        var assetId = await RegisterAsync(extension: extension);
+        _keyframes.Keyframe = storedAt is null ? null : 592.5;
+        _keyframes.StoredAt = storedAt;
+
+        var ticket = await RequestAsync(
+            Uuid7.New(), assetId, new PlaybackPreferences(Quality: "480p", StartPositionTicks: TenMinutes));
+
+        Assert.Equal(PlaybackMethod.Transcode, ticket.Method);
+        Assert.Equal(TenMinutes, ticket.Media?.StreamOffsetTicks); // still exactly where the viewer was
+        var request = Assert.Single(_encoder.Requests);
+        Assert.Equal(600, request.StartSeconds);
+        Assert.Equal(0, request.ViewerAtSeconds);
+        Assert.Equal(readFrom, request.ReadFromSeconds is { } from ? Math.Round(from, 3) : null);
+        Assert.Equal(extension == ".mkv" ? null : 600, _keyframes.Asked);
+    }
+
+    [Theory]
+    [InlineData(600, null)]
+    [InlineData(0, 0.0)] // already at the start: nothing to look for
+    public async Task A_repackage_that_cannot_start_part_way_starts_at_the_beginning(int place, double? keyframe)
+    {
+        var assetId = await RegisterAsync();
+        _keyframes.Keyframe = keyframe;
+
+        var ticket = await RequestAsync(
+            Uuid7.New(), assetId,
+            new PlaybackPreferences(AudioStreamIndex: SpanishAudio, StartPositionTicks: TimeSpan.FromSeconds(place).Ticks));
+
+        Assert.Equal(PlaybackMethod.Remux, ticket.Method);
+        Assert.Equal(0, ticket.Media?.StreamOffsetTicks);
+        Assert.Equal(0, Assert.Single(_encoder.Requests).StartSeconds);
+    }
+
+    // Two hours long. Beginning at zero for a place in the last seconds made the viewer wait for the whole
+    // film to be converted; and no stream ever reaches a place past the end.
+    [Theory]
+    [InlineData(7190, 7190)]
+    [InlineData(9000, 7199)]
+    public async Task A_conversion_for_a_place_near_the_end_begins_half_a_minute_before_it(int asked, int place)
+    {
+        var assetId = await RegisterAsync();
+
+        var ticket = await RequestAsync(
+            Uuid7.New(), assetId, new PlaybackPreferences(Quality: "480p", StartPositionTicks: TimeSpan.FromSeconds(asked).Ticks));
+
+        Assert.Equal(TimeSpan.FromSeconds(place).Ticks, ticket.ResumePositionTicks);
+        Assert.Equal(TimeSpan.FromSeconds(7170).Ticks, ticket.Media?.StreamOffsetTicks);
+        Assert.Equal(7170, Assert.Single(_encoder.Requests).StartSeconds);
     }
 
     [Fact]
@@ -257,6 +357,8 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
         Assert.False(media.SubtitleTracks.Single(t => t.StreamIndex == EnglishText).CanBurnIn);
         var request = Assert.Single(_encoder.Requests);
         Assert.Equal(EnglishPictures, request.BurnInSubtitleIndex);
+        // The subtitle has a canvas of its own: the frame it is fitted to goes with it.
+        Assert.Equal((1920, 1080), request.SourceSize);
         Assert.Equal("libx264", request.VideoCodec);
     }
 
@@ -338,6 +440,25 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
         Assert.Contains(ticket.Plan.Decisions, d => d.Property == "dynamicRange" && d.Actual == "DoVi");
         Assert.True(Assert.Single(_encoder.Requests).ToneMap);
         Assert.Equal(VideoPath(), Assert.Single(_videoRange.Probed));
+    }
+
+    [Fact]
+    public async Task A_dolby_vision_file_reaches_the_encoder_with_the_vulkan_device_that_reads_its_colour()
+    {
+        Publish(new HardwareCapabilities([])
+        {
+            ToneMapping = true,
+            DolbyVision = new DolbyVisionCapability(new VulkanDevice(2, "Intel(R) Arc(tm) A380 Graphics (DG2)", "discrete"), WithVaapi: false),
+        });
+        var assetId = await RegisterAsync(range: VideoRangeType.DoVi);
+
+        var ticket = await RequestAsync(Uuid7.New(), assetId, new PlaybackPreferences(Quality: "720p"));
+
+        Assert.True(ticket.Plan.ToneMapped);
+        Assert.Contains(ticket.Plan.Decisions, d => d.Property == "dolbyVisionColour" && d.Verdict == "ok");
+        var request = Assert.Single(_encoder.Requests);
+        Assert.True(request.ToneMap);
+        Assert.Equal(2, request.DolbyVisionDevice);
     }
 
     [Fact]
@@ -455,7 +576,7 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
         new(["matroska"], videoCodecs.Length == 0 ? ["h264"] : videoCodecs, ["aac", "ac3"], MaxHeight: null);
 
     private async Task<Guid> RegisterAsync(
-        VideoRangeType? range = null, bool picturesAreDefault = false, string videoCodec = "h264")
+        VideoRangeType? range = null, bool picturesAreDefault = false, string videoCodec = "h264", string extension = ".mkv")
     {
         Guid workId;
         await using (var scope = _provider.CreateAsyncScope())
@@ -468,7 +589,7 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
             assetId,
             workId,
             TargetIds: [Uuid7.New()],
-            FullPath: VideoPath(),
+            FullPath: Path.ChangeExtension(VideoPath(), extension),
             Size: 18_000_000_000,
             Container: "matroska",
             Streams:
@@ -540,6 +661,22 @@ public sealed class PlaybackChoicesTests : IAsyncLifetime
     }
 
     /// <summary>Answers what the file's header would, and records which files were asked.</summary>
+    private sealed class FakeKeyframeLocator : IKeyframeLocator
+    {
+        public double? Keyframe { get; set; }
+
+        /// <summary>When the keyframe is read, as the locator says for a file with no index.</summary>
+        public double? StoredAt { get; set; }
+
+        public double? Asked { get; private set; }
+
+        public Task<Keyframe?> BeforeAsync(string path, double seconds, CancellationToken cancellationToken = default)
+        {
+            Asked = seconds;
+            return Task.FromResult(Keyframe is { } shown ? new Keyframe(shown, StoredAt) : null);
+        }
+    }
+
     private sealed class FakeVideoRangeProbe : IVideoRangeProbe
     {
         public VideoRangeType? Range { get; set; }

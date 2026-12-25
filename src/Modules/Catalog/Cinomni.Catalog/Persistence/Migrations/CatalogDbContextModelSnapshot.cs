@@ -19,7 +19,7 @@ namespace Cinomni.Catalog.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("catalog")
-                .HasAnnotation("ProductVersion", "10.0.10")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -129,6 +129,10 @@ namespace Cinomni.Catalog.Persistence.Migrations
                     b.Property<DateTimeOffset?>("AirDateTime")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("air_date_time");
+
+                    b.Property<bool>("FileMissing")
+                        .HasColumnType("boolean")
+                        .HasColumnName("file_missing");
 
                     b.Property<bool>("HasAsset")
                         .HasColumnType("boolean")
@@ -456,6 +460,10 @@ namespace Cinomni.Catalog.Persistence.Migrations
                     b.Property<Guid?>("MetadataSnapshotId")
                         .HasColumnType("uuid")
                         .HasColumnName("metadata_snapshot_id");
+
+                    b.Property<int>("MissingFileCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("missing_file_count");
 
                     b.Property<string>("OriginalLanguage")
                         .HasMaxLength(20)

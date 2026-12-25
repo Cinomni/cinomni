@@ -1,4 +1,5 @@
 using Cinomni.Kernel.Results;
+using Cinomni.Kernel.Storage;
 using Cinomni.Operations.Persistence;
 using Cinomni.Operations.Settings;
 using Microsoft.EntityFrameworkCore;
@@ -35,6 +36,7 @@ public sealed class BackupService(
     SchemaInventory inventory,
     IDatabaseDumpRunner runner,
     BackupJournal journal,
+    IStorageGuard storageGuard,
     ILogger<BackupService> logger)
 {
     /// <summary>
@@ -48,8 +50,21 @@ public sealed class BackupService(
     /// <summary>Reported when another run already holds the lock. Not an error: the other run will produce the backup.</summary>
     public const string InProgressCode = "backup.in_progress";
 
+    /// <summary>
+    /// Reported when the backup volume is below its free-space floor, or the last dump would not fit above
+    /// it. The run is refused before it writes anything, and the retry delay picks it up again once the
+    /// volume has recovered — a dump that fills the disk is worse than no dump.
+    /// </summary>
+    public const string StorageLowCode = "backup.storage_low";
+
+    /// <summary>The backup root is where the household keeps its own files.</summary>
+    public const string InLibraryFolderCode = "backup.folder_in_library";
+
     /// <summary>Reported when the dump, its hash or its manifest could not be written to the backup root.</summary>
     public const string WriteFailedCode = "backup.write_failed";
+
+    /// <summary>Reported when a set could not be checked because its files could not be read.</summary>
+    public const string SetUnreadableCode = "backup.set_unreadable";
 
     /// <summary>
     /// Takes one backup and records what became of it in <c>operations.backup_run</c>. Returns the
@@ -57,9 +72,16 @@ public sealed class BackupService(
     /// </summary>
     /// <param name="triggeredBy">One of <see cref="BackupTrigger"/>: what asked for this run.</param>
     /// <param name="cancellationToken">Cancels the run; the journal row is then closed by the next one.</param>
+    /// <param name="actorId">The account that asked for a manual run, kept on the journal row.</param>
+    /// <param name="acceptFolder">
+    /// An administrator confirmed that the folder is new or was emptied on purpose, so this run may write to one
+    /// that holds none of the backups recorded here. The next run knows the folder by the set this one makes.
+    /// </param>
     public async Task<Result<BackupManifest>> CreateAsync(
         string triggeredBy,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid? actorId = null,
+        bool acceptFolder = false)
     {
         // The lock is session-scoped, so the connection has to stay open for the whole run. EF closes
         // it after each command unless it was opened explicitly.
@@ -76,19 +98,21 @@ public sealed class BackupService(
                 // A warning, not information: this tick produced no backup, and the row below is what
                 // keeps that distinguishable from one that did.
                 logger.LogWarning("A backup is already running; this run produced nothing.");
-                await journal.RecordSkippedAsync(triggeredBy, busy, startedAt, cancellationToken);
+                await journal.RecordSkippedAsync(triggeredBy, busy, startedAt, actorId, cancellationToken);
 
                 return Result<BackupManifest>.Failure(busy);
             }
 
             try
             {
+                startedAt = await WaitForOwnSecondAsync(startedAt, cancellationToken);
+
                 // Holding the lock is proof that no other run is live, so any row still open belongs to
                 // a run that died. Closing them here needs no startup hook and cannot touch a live run.
                 await journal.CloseAbandonedAsync(startedAt, cancellationToken);
 
-                var run = await journal.BeginAsync(triggeredBy, startedAt, cancellationToken);
-                var outcome = await RunAsync(startedAt, cancellationToken);
+                var run = await journal.BeginAsync(triggeredBy, startedAt, actorId, cancellationToken);
+                var outcome = await RunAsync(startedAt, acceptFolder, cancellationToken);
 
                 if (outcome.IsSuccess)
                 {
@@ -127,8 +151,25 @@ public sealed class BackupService(
     }
 
     /// <summary>
+    /// The instant this run is named after: never the same second as the run before it. A name lasts one second,
+    /// and a file that already has this run's name is then somebody else's and is never written over.
+    /// </summary>
+    private async Task<DateTimeOffset> WaitForOwnSecondAsync(DateTimeOffset startedAt, CancellationToken cancellationToken)
+    {
+        var last = await journal.ReadLastRunAsync(cancellationToken);
+        if (last is null || BackupStore.StampFor(last.StartedAt) != BackupStore.StampFor(startedAt))
+        {
+            return startedAt;
+        }
+
+        await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+        return DateTimeOffset.UtcNow;
+    }
+
+    /// <summary>
     /// Re-reads a backup's manifest and re-hashes its dump. This is the cheap check an operator runs
-    /// before a restore, and the one that catches a truncated copy off the machine.
+    /// before a restore, and the one that catches a truncated copy off the machine. A set whose files
+    /// cannot be read has not been proven good, so that is a failed check and not an exception.
     /// </summary>
     public async Task<Result<BackupManifest>> VerifyAsync(
         BackupSet set,
@@ -136,6 +177,21 @@ public sealed class BackupService(
     {
         ArgumentNullException.ThrowIfNull(set);
 
+        try
+        {
+            return await CheckAsync(set, cancellationToken);
+        }
+        catch (Exception exception) when (BackupStore.IsFilesystemFailure(exception))
+        {
+            logger.LogWarning(exception, "The files of backup {Backup} could not be read to check it.", set.Stamp);
+
+            return Result<BackupManifest>.Failure(new Error(
+                SetUnreadableCode, $"The files of backup '{set.Stamp}' could not be read: {exception.Message}"));
+        }
+    }
+
+    private static async Task<Result<BackupManifest>> CheckAsync(BackupSet set, CancellationToken cancellationToken)
+    {
         var manifest = await ReadManifestAsync(set.ManifestPath, cancellationToken);
         if (manifest is null)
         {
@@ -175,17 +231,53 @@ public sealed class BackupService(
     /// that a bind mount handed to another account, is an operational state the journal has to keep and
     /// the CLI has to print — not a stack trace out of a background worker.
     /// </summary>
-    private async Task<Result<BackupManifest>> RunAsync(DateTimeOffset startedAt, CancellationToken cancellationToken)
+    private async Task<Result<BackupManifest>> RunAsync(
+        DateTimeOffset startedAt,
+        bool acceptFolder,
+        CancellationToken cancellationToken)
     {
+        if (storageGuard.Check(StorageArea.Backups).Reason == StorageReasons.InLibraryFolder)
+        {
+            return Result<BackupManifest>.Failure(new Error(
+                InLibraryFolderCode,
+                "The backup folder is, holds or lies inside a library folder, where Cinomni never writes. Give it a folder "
+                + "of its own in the server's configuration and restart, or remove the library folder."));
+        }
+
+        // Before the root is made: a drive that is not mounted must not get a folder on the disk below it.
+        var evidence = await journal.ReadEvidenceAsync(cancellationToken);
+        if (!acceptFolder && store.VerifyRecognized(evidence) is { IsFailure: true } unknownFolder)
+        {
+            return Result<BackupManifest>.Failure(unknownFolder.Error);
+        }
+
         var prepared = store.EnsureRoot();
         if (prepared.IsFailure)
         {
             return Result<BackupManifest>.Failure(prepared.Error);
         }
 
+        // The last dump is the best estimate of the next one. A volume that cannot be read, or whose
+        // directory is not there yet, is not refused here: EnsureRoot above has just made the directory,
+        // and an unreadable volume is not a full one.
+        var verdict = storageGuard.Check(StorageArea.Backups, await journal.ReadLastDumpSizeAsync(cancellationToken) ?? 0);
+        if (!verdict.Allowed
+            && verdict.Reason is StorageReasons.BelowFloor or StorageReasons.WouldNotFit)
+        {
+            logger.LogWarning(
+                "The backup was not started: the backup volume is below its free-space floor ({Reason}).",
+                verdict.Reason);
+
+            return Result<BackupManifest>.Failure(new Error(
+                StorageLowCode,
+                "The backup volume is below its free-space floor, so no backup was started. Free some "
+                + "space or lower the free-space floor in the settings; the next attempt follows "
+                + "automatically."));
+        }
+
         try
         {
-            return await WriteAsync(startedAt, cancellationToken);
+            return await WriteAsync(startedAt, evidence, cancellationToken);
         }
         catch (Exception exception) when (BackupStore.IsFilesystemFailure(exception))
         {
@@ -198,22 +290,26 @@ public sealed class BackupService(
         }
     }
 
-    private async Task<Result<BackupManifest>> WriteAsync(DateTimeOffset startedAt, CancellationToken cancellationToken)
+    private async Task<Result<BackupManifest>> WriteAsync(
+        DateTimeOffset startedAt,
+        BackupEvidence evidence,
+        CancellationToken cancellationToken)
     {
         // Before anything is written, not only after a run succeeds. Retention proper is gated on
         // success so a broken backup never costs a good one, but a run that never succeeds would then
         // never reclaim anything: each failed attempt leaves a partial of its own, and on a filling disk
         // the space the next success needs is the space those partials are holding.
-        store.SweepIncomplete(startedAt);
+        store.SweepIncomplete(evidence, startedAt);
 
         var stamp = BackupStore.StampFor(startedAt);
         var partialPath = store.PartialPathFor(stamp);
         var dumpPath = store.DumpPathFor(stamp);
+        var manifestPath = store.ManifestPathFor(stamp);
 
-        if (File.Exists(dumpPath))
+        if (File.Exists(dumpPath) || File.Exists(manifestPath))
         {
-            // Two runs inside the same second. The lock makes this all but impossible, and the honest
-            // answer is still to refuse rather than overwrite a backup that already exists.
+            // Another installation that shares the folder took one in the same second. The honest answer is to
+            // refuse rather than overwrite a backup that already exists.
             return Result<BackupManifest>.Failure(new Error(
                 InProgressCode, $"A backup named '{stamp}' already exists."));
         }
@@ -237,8 +333,7 @@ public sealed class BackupService(
         // tools open --file for writing without truncating the mode, so the dump is never briefly
         // world-readable while it is being written — and it is at its largest and most interesting
         // exactly then.
-        await File.WriteAllBytesAsync(partialPath, [], cancellationToken);
-        BackupStore.RestrictPermissions(partialPath);
+        await BackupStore.CreateNewAsync(partialPath, string.Empty, cancellationToken);
 
         var dump = await runner.DumpAsync(partialPath, cancellationToken);
         if (dump.IsFailure)
@@ -268,9 +363,7 @@ public sealed class BackupService(
             UnrecognizedMigrations = state.UnrecognizedMigrations,
         };
 
-        var manifestPath = store.ManifestPathFor(stamp);
-        await File.WriteAllTextAsync(manifestPath, manifest.ToJson(), cancellationToken);
-        BackupStore.RestrictPermissions(manifestPath);
+        await BackupStore.CreateNewAsync(manifestPath, manifest.ToJson(), cancellationToken);
 
         logger.LogInformation(
             "Backup {Backup} written: {Bytes} bytes covering {SchemaCount} schemas.",
@@ -292,7 +385,13 @@ public sealed class BackupService(
         // Only after a complete set exists. A failed run must never be the reason an old backup goes.
         // Read at use time, never cached: a value the settings store just accepted must be honoured by
         // the very next run, not only after a restart.
-        store.ApplyRetention(options.Current.KeepCount, DateTimeOffset.UtcNow);
+        store.ApplyRetention(
+            options.Current.KeepCount,
+            evidence.With(new BackupFingerprint(stamp, sha256)),
+            DateTimeOffset.UtcNow);
+
+        // The set that retention has just aged out takes its check with it.
+        await journal.PruneVerificationsAsync([.. store.List().Select(set => set.Stamp)], cancellationToken);
 
         return Result<BackupManifest>.Success(manifest);
     }
@@ -334,6 +433,26 @@ public sealed class BackupService(
         return digits.Length > 0 && int.TryParse(digits, System.Globalization.CultureInfo.InvariantCulture, out var major)
             ? major
             : null;
+    }
+
+    /// <summary>
+    /// Whether any session — this process's worker, a manual run, the command line — holds the backup
+    /// lock right now. Read from the lock table, so asking never takes the lock and never disturbs a run. That table
+    /// covers the whole server, while the lock belongs to one database: only this one's counts.
+    /// </summary>
+    public async Task<bool> IsRunningAsync(CancellationToken cancellationToken = default)
+    {
+        var held = await dbContext.Database
+            .SqlQuery<bool>($"""
+                SELECT EXISTS (
+                    SELECT 1 FROM pg_locks
+                    WHERE locktype = 'advisory' AND granted
+                      AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                      AND ((classid::bigint << 32) | objid::bigint) = {AdvisoryLockKey}) AS "Value"
+                """)
+            .ToListAsync(cancellationToken);
+
+        return held.Count > 0 && held[0];
     }
 
     private async Task<bool> TryAcquireLockAsync(CancellationToken cancellationToken)

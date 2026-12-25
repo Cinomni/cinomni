@@ -1,4 +1,5 @@
 ﻿using System.Globalization;
+using System.Net;
 using System.Text.Json;
 using Cinomni.Metadata.Contracts;
 using Cinomni.Metadata.Application;
@@ -67,12 +68,17 @@ public sealed class TmdbMetadataSource(
             + "all until a key is configured.");
     }
 
-    public async Task<IReadOnlyList<ProviderMetadataCandidate>> SearchAsync(MetadataProviderQuery query, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<ProviderMetadataCandidate>> SearchAsync(MetadataProviderQuery query, CancellationToken cancellationToken = default) =>
+        await TrySearchAsync(query, cancellationToken) ?? [];
+
+    public async Task<IReadOnlyList<ProviderMetadataCandidate>?> TrySearchAsync(
+        MetadataProviderQuery query,
+        CancellationToken cancellationToken = default)
     {
         if (!IsAvailable)
         {
             AnnounceUnavailable();
-            return [];
+            return null;
         }
 
         var isSeries = query.Kind == MetadataMediaKind.Series;
@@ -94,7 +100,55 @@ public sealed class TmdbMetadataSource(
         catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
         {
             logger.LogWarning(ex, "TMDB search failed for '{Term}'.", query.Term);
-            return [];
+            return null;
+        }
+    }
+
+    public bool CanLookUp(string idProvider, MetadataMediaKind kind) =>
+        idProvider is IdProviders.Tmdb or IdProviders.Imdb
+        || (idProvider == IdProviders.Tvdb && kind == MetadataMediaKind.Series);
+
+    public async Task<IReadOnlyList<ProviderMetadataCandidate>?> LookupAsync(
+        string idProvider,
+        string value,
+        MetadataMediaKind kind,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsAvailable)
+        {
+            AnnounceUnavailable();
+            return null;
+        }
+
+        var isSeries = kind == MetadataMediaKind.Series;
+        var id = Uri.EscapeDataString(value);
+        var uri = idProvider == IdProviders.Tmdb
+            ? $"{(isSeries ? "tv" : "movie")}/{id}?{Credentials()}"
+            : $"find/{id}?{Credentials()}&external_source={idProvider}_id";
+
+        try
+        {
+            using var response = await httpClient.GetAsync(uri, cancellationToken);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                return [];
+            }
+
+            response.EnsureSuccessStatusCode();
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            var items = idProvider == IdProviders.Tmdb
+                ? [document.RootElement]
+                : ProviderJson.Array(document.RootElement, isSeries ? "tv_results" : "movie_results");
+            return ParseCandidates(items, isSeries)
+                .Take(1)
+                .Select(found => found with { ExternalIds = CrossReference(found.ExternalId, idProvider, value) })
+                .ToList();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "TMDB could not be asked about a {IdProvider} id.", idProvider);
+            return null;
         }
     }
 
@@ -264,14 +318,25 @@ public sealed class TmdbMetadataSource(
         return language is "en" or "" ? "en,null" : $"{language},en,null";
     }
 
-    private IReadOnlyList<ProviderMetadataCandidate> ParseSearch(JsonElement root, bool isSeries)
+    /// <summary>The record's own id, plus the one it was found by: asking by it is what proved the two belong together.</summary>
+    private static ProviderExternalIds CrossReference(string tmdbId, string idProvider, string value) => idProvider switch
+    {
+        IdProviders.Imdb => new ProviderExternalIds(ImdbId: value, TmdbId: tmdbId),
+        IdProviders.Tvdb => new ProviderExternalIds(TvdbId: value, TmdbId: tmdbId),
+        _ => new ProviderExternalIds(TmdbId: tmdbId),
+    };
+
+    private IReadOnlyList<ProviderMetadataCandidate> ParseSearch(JsonElement root, bool isSeries) =>
+        ParseCandidates(ProviderJson.Array(root, "results"), isSeries);
+
+    private List<ProviderMetadataCandidate> ParseCandidates(IEnumerable<JsonElement> items, bool isSeries)
     {
         var titleProperty = isSeries ? "name" : "title";
         var originalTitleProperty = isSeries ? "original_name" : "original_title";
         var dateProperty = isSeries ? "first_air_date" : "release_date";
 
         var candidates = new List<ProviderMetadataCandidate>();
-        foreach (var item in ProviderJson.Array(root, "results"))
+        foreach (var item in items)
         {
             var id = ProviderJson.Int(item, "id");
             var title = ProviderJson.String(item, titleProperty) ?? ProviderJson.String(item, originalTitleProperty);
@@ -288,7 +353,9 @@ public sealed class TmdbMetadataSource(
                 title,
                 ProviderJson.Year(ProviderJson.String(item, dateProperty)),
                 ProviderJson.String(item, "overview"),
-                new ProviderExternalIds(TmdbId: externalId)));
+                new ProviderExternalIds(TmdbId: externalId),
+                ProviderJson.String(item, originalTitleProperty),
+                ImageUrl(ProviderJson.String(item, "poster_path"))));
         }
 
         return candidates;

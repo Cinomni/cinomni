@@ -122,6 +122,11 @@ Titles above the ceiling are hidden everywhere for that account: lists, search, 
 links. **Titles with no rating stay visible.** A ceiling set for one region is not applied while the
 installation uses another region; the page says so.
 
+Any other region is refused, because no ceiling could be compared with its ratings. If an earlier version
+stored one, or `Metadata__ContentRatingRegion` names one in the environment, the installation still starts and
+its ceilings are kept but not applied, as before. **Needs attention** says so until you choose a supported
+region, and the ceilings set for that region then apply again.
+
 The account holder can see the limit under **Your account → What you can watch**.
 
 ## Sign-in protection
@@ -130,3 +135,27 @@ The account holder can see the limit under **Your account → What you can watch
   a reverse proxy this only works if the proxy is declared; see
   [Networking](networking.md#tell-cinomni-about-the-proxy).
 - Each account can turn on [two-factor sign-in](../user-guide/account.md).
+
+## Recovering an account
+
+An administrator can help a member who is locked out. **Console → Users** shows **Reset password**, **Reset two-step sign-in** and **Sign out everywhere** on every account but your own, each after a confirmation:
+
+- **Reset password** sets a temporary password. It is shown once, with a **Copy** button; hand it to the member in person or over a channel you trust. The account's sessions end, and at the next sign-in the
+  member must choose a new password before anything else works.
+- **Reset two-step sign-in.** Removes the factor and its recovery codes, with the same effect on
+  sessions and the same forced password change. The button is only available for an account that uses
+  two-step sign-in. ("Two-step" is the name on screen for what the guide elsewhere calls two-factor.)
+- **Sign out everywhere.** Ends every session of the account without changing anything else.
+
+If you close the temporary password by mistake you cannot read it again: use **Reset password** once more. A member whose session was ended sees a short line about it on the sign-in screen.
+
+Both recoveries tell the member, at next sign-in, what an administrator did. You cannot do either to
+your own account, but you can to another administrator. If the only administrator is locked out, use
+`identity reset-password` or `identity reset-two-factor` on the server; see
+[DEPLOYMENT.md](../../DEPLOYMENT.md#if-you-are-locked-out-of-an-account).
+
+**Disabling** an account ends its sessions and its playback immediately. Enabling it again does not
+bring them back; the member signs in afresh. Deleting accounts is not offered: their history spans
+several modules and no complete, consistent removal exists yet.
+
+Only administrators see file paths. Members see titles and playback, never where a file lives.

@@ -1,7 +1,9 @@
 using System.ComponentModel.DataAnnotations.Schema;
 using Cinomni.Downloads.Contracts;
 using Cinomni.Downloads.Usenet;
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Identifiers;
+using Cinomni.Kernel.Storage;
 
 namespace Cinomni.Downloads.Persistence;
 
@@ -24,6 +26,7 @@ public sealed class DownloadTask
     private const int ReasonMaxLength = 500;
     private const int UrlMaxLength = 2048;
     private const int InfoHashMaxLength = 64;
+    private const int CodeMaxLength = 100;
 
     public Guid Id { get; init; }
 
@@ -78,6 +81,15 @@ public sealed class DownloadTask
 
     public string? LastError { get; private set; }
 
+    /// <summary>
+    /// Whose fault <see cref="LastError"/> was, as the name of a <see cref="FailureClass"/>. Null while the
+    /// task has not failed, and on one that failed before this was recorded, which reads as the release's.
+    /// </summary>
+    public string? LastFailureClass { get; private set; }
+
+    /// <summary>One of <see cref="DownloadFailureCodes"/>, or null as for <see cref="LastFailureClass"/>.</summary>
+    public string? LastFailureCode { get; private set; }
+
     /// <summary>The latest <c>.fastresume</c> blob — the checkpoint that survives a restart.</summary>
     public byte[]? ResumeData { get; private set; }
 
@@ -85,6 +97,12 @@ public sealed class DownloadTask
 
     /// <summary>Serialized <see cref="SeedingPolicy"/> (jsonb). Read/written through <see cref="Policy"/>.</summary>
     public string SeedingPolicyJson { get; private set; } = SeedingPolicy.Unbounded.ToJson();
+
+    /// <summary>
+    /// Whether the downloaded files go with the torrent once its seeding rule is met. Set when somebody
+    /// discards them while they still have to be seeded: the promise to the swarm is kept first.
+    /// </summary>
+    public bool DeletesFilesAfterSeeding { get; private set; }
 
     /// <summary>When the transfer first started (guards a one-time <c>DownloadStarted</c>).</summary>
     public DateTimeOffset? StartedAt { get; private set; }
@@ -98,6 +116,16 @@ public sealed class DownloadTask
 
     /// <summary>The observed reason for the hold, kept beside it so the pause is explainable.</summary>
     public string? NetworkHoldReason { get; private set; }
+
+    /// <summary>
+    /// When this task was held because the staging disk took no more writes, or null when it is not. It
+    /// is separate from the network hold because the two come and go on their own: a tunnel that comes
+    /// back must not start a download into a full disk, nor the other way round.
+    /// </summary>
+    public DateTimeOffset? StorageHoldSince { get; private set; }
+
+    /// <summary>What the storage guard answered, one of <c>StorageReasons</c>.</summary>
+    public string? StorageHoldReason { get; private set; }
 
     /// <summary>
     /// When the transfer last moved, or last started trying to: the stall clock. Null until the first
@@ -288,7 +316,7 @@ public sealed class DownloadTask
         var record = new DownloadHistoryRecord
         {
             DownloadTaskId = Id,
-            Seq = History.Count == 0 ? 0 : History[^1].Seq + 1,
+            Seq = NextSeq(),
             FromState = State,
             ToState = State,
             Trigger = "Recover",
@@ -363,7 +391,13 @@ public sealed class DownloadTask
     /// Any non-terminal state → Error. Returns true only on the first fatal error so
     /// <c>DownloadFailed</c> is emitted once; a recoverable engine warning must not call this.
     /// </summary>
-    public bool Fail(string reason, DateTimeOffset now)
+    /// <param name="failureClass">Whose fault it is; it decides whether the release is chosen again.</param>
+    /// <param name="code">One of <see cref="DownloadFailureCodes"/>.</param>
+    public bool Fail(
+        string reason,
+        DateTimeOffset now,
+        FailureClass failureClass = FailureClass.Release,
+        string? code = null)
     {
         if (IsTerminal || State is DownloadState.Removed)
         {
@@ -371,18 +405,33 @@ public sealed class DownloadTask
         }
 
         LastError = Text.Truncate(reason, ReasonMaxLength);
+        LastFailureClass = failureClass.ToWire();
+        LastFailureCode = Text.Truncate(code, CodeMaxLength);
         RecordTransition(DownloadState.Error, "Failed", now, reason);
         return true;
     }
 
+    /// <summary>Why the task failed, or null when it has not.</summary>
+    [NotMapped]
+    public Failure? LastFailure => State is not DownloadState.Error
+        ? null
+        : new Failure(
+            LastError ?? "The download failed.",
+            FailureClasses.Parse(LastFailureClass),
+            LastFailureCode ?? DownloadFailureCodes.EngineError);
+
     // -- control transitions (user/API driven; strict) -------------------------------------------
 
-    /// <summary>Holds an in-flight task. Rejected once the task has completed or been removed.</summary>
+    /// <summary>
+    /// Holds an in-flight task. Rejected once the task has completed or been removed. Pausing one that is
+    /// already stopped by a hold is a decision of its own and is written down, because the end of the
+    /// hold resumes only what the hold stopped.
+    /// </summary>
     /// <exception cref="DownloadStateConflictException">The task is past the point a pause applies to.</exception>
     public void Pause(DateTimeOffset now)
     {
         EnsureCanPause();
-        if (State is DownloadState.Paused)
+        if (State is DownloadState.Paused && !(IsHeld && LastPauseWasAHold()))
         {
             return;
         }
@@ -439,9 +488,15 @@ public sealed class DownloadTask
 
     /// <summary>The checks <see cref="Resume"/> makes, on their own, for a caller about to touch the engine.</summary>
     /// <exception cref="NetworkHoldException">The task is held and <paramref name="force"/> is false.</exception>
+    /// <exception cref="StorageHoldException">The staging disk takes no more writes. No force overrides it.</exception>
     /// <exception cref="DownloadStateConflictException">The task is not one a resume applies to.</exception>
     public void EnsureCanResume(bool force)
     {
+        if (StorageHoldSince is not null)
+        {
+            throw new StorageHoldException(Id, StorageHoldReason ?? StorageReasons.BelowFloor);
+        }
+
         if (NetworkHoldSince is not null)
         {
             if (!force)
@@ -510,84 +565,180 @@ public sealed class DownloadTask
             return false;
         }
 
-        var pausedByHold = LastPauseWasTheHold();
-
         NetworkHoldSince = null;
         NetworkHoldReason = null;
+        GoOnAfterHold("NetworkRelease", now);
+        return true;
+    }
 
-        if (pausedByHold && State is DownloadState.Paused)
+    // -- storage hold (driven by the storage guard, not by a person) ----------------------------------
+
+    /// <summary>
+    /// Holds an in-flight task because the staging disk takes no more writes: it is below its reserve, or
+    /// its mount is gone. Returns false when the task is already held for that or is not in flight.
+    /// <para>
+    /// It applies to Usenet too: unlike the tunnel, the disk is the same one. And like the network hold it
+    /// is never a failure — the release has nothing to do with it, and what is on disk is kept.
+    /// </para>
+    /// </summary>
+    public bool HoldForStorage(string reason, DateTimeOffset now)
+    {
+        if (StorageHoldSince is not null || !IsInFlight)
         {
-            RecordTransition(DownloadState.Downloading, "NetworkRelease", now, null);
-            RestartStallClock(now);
-        }
-        else
-        {
-            UpdatedAt = now;
+            return false;
         }
 
+        StorageHoldSince = now;
+        StorageHoldReason = Text.Truncate(reason, CodeMaxLength);
+
+        if (State is not DownloadState.Paused)
+        {
+            RecordTransition(DownloadState.Paused, "StorageHold", now, StorageHoldReason);
+            return true;
+        }
+
+        UpdatedAt = now;
         return true;
     }
 
     /// <summary>
-    /// Whether the most recent move into <see cref="DownloadState.Paused"/> was the hold rather than
+    /// Releases a storage hold once the disk takes writes again. Returns false when the task was not
+    /// held for it. As with the network hold, a download a person paused stays paused.
+    /// </summary>
+    public bool ReleaseStorageHold(DateTimeOffset now)
+    {
+        if (StorageHoldSince is null)
+        {
+            return false;
+        }
+
+        StorageHoldSince = null;
+        StorageHoldReason = null;
+        GoOnAfterHold("StorageRelease", now);
+        return true;
+    }
+
+    /// <summary>
+    /// Sends a task back to downloading when the hold that just ended was the last thing stopping it:
+    /// no other hold is on it, and it was a hold and not a person that paused it.
+    /// </summary>
+    private void GoOnAfterHold(string trigger, DateTimeOffset now)
+    {
+        if (!IsHeld && State is DownloadState.Paused && LastPauseWasAHold())
+        {
+            RecordTransition(DownloadState.Downloading, trigger, now, null);
+            RestartStallClock(now);
+            return;
+        }
+
+        UpdatedAt = now;
+    }
+
+    /// <summary>
+    /// Whether the most recent move into <see cref="DownloadState.Paused"/> was a hold rather than
     /// a person. Read from the history trail instead of a second column, because the trail is already
     /// the authority on how the task reached the state it is in — and it cannot drift from itself.
     /// </summary>
-    private bool LastPauseWasTheHold()
+    private bool LastPauseWasAHold()
     {
-        for (var index = History.Count - 1; index >= 0; index--)
-        {
-            if (History[index].ToState is DownloadState.Paused)
-            {
-                return History[index].Trigger == "NetworkHold";
-            }
-        }
-
-        return false;
+        // By sequence and not by position: EF Core loads an included collection in no particular order.
+        var last = History.Where(line => line.ToState is DownloadState.Paused).MaxBy(line => line.Seq);
+        return last?.Trigger is "NetworkHold" or "StorageHold";
     }
 
     /// <summary>True while this task is stopped because egress could not be verified.</summary>
     [NotMapped]
     public bool IsNetworkHeld => NetworkHoldSince is not null;
 
-    /// <summary>Removes the task from the engine (terminal). Idempotent.</summary>
-    public void Remove(DateTimeOffset now)
+    /// <summary>True while this task is stopped because the staging disk takes no more writes.</summary>
+    [NotMapped]
+    public bool IsStorageHeld => StorageHoldSince is not null;
+
+    /// <summary>True while any hold is on this task.</summary>
+    [NotMapped]
+    public bool IsHeld => IsNetworkHeld || IsStorageHeld;
+
+    /// <summary>Removes the task (terminal). Idempotent. <paramref name="note"/> says what was left in place, and why.</summary>
+    public void Remove(DateTimeOffset now, string? note = null)
     {
         if (State is DownloadState.Removed)
         {
             return;
         }
 
-        RecordTransition(DownloadState.Removed, "Remove", now, null);
+        RecordTransition(DownloadState.Removed, "Remove", now, note);
+    }
+
+    /// <summary>True while the engine holds this finished task's torrent and its rule still asks for seeding.</summary>
+    [NotMapped]
+    public bool StillOwesSeeding =>
+        !DownloadProtocols.IsUsenet(Protocol)
+        && State is (DownloadState.Completed or DownloadState.Seeding)
+        && Policy.IsBounded
+        && !Policy.IsMet(AllTimeUpload, AllTimeDownload, SeedingSeconds);
+
+    /// <summary>
+    /// Records that a finished task's files are to be deleted when it stops seeding. Returns false when that
+    /// was already decided, or the task is not one that finished and is still held by the engine.
+    /// </summary>
+    public bool DeleteFilesAfterSeeding(DateTimeOffset now)
+    {
+        if (DeletesFilesAfterSeeding || State is not (DownloadState.Completed or DownloadState.Seeding))
+        {
+            return false;
+        }
+
+        DeletesFilesAfterSeeding = true;
+        RecordTransition(State, "FilesDiscarded", now, "the files are deleted once the seeding rule is met");
+        return true;
     }
 
     /// <summary>
     /// Ends a seeding task whose seeding rule is met. The torrent leaves the engine as on a removal,
     /// but the history says why, so a rule doing its job is not mistaken for an operator's decision.
+    /// <paramref name="note"/> adds what was left in place, and why.
     /// </summary>
-    public void EndSeeding(DateTimeOffset now)
+    public void EndSeeding(DateTimeOffset now, string? note = null)
     {
         if (State is not DownloadState.Seeding)
         {
             return;
         }
 
-        RecordTransition(DownloadState.Removed, "SeedingDone", now, "the seeding rule was met");
+        RecordTransition(DownloadState.Removed, "SeedingDone", now, note is null ? "the seeding rule was met" : $"the seeding rule was met; {note}");
     }
 
     /// <summary>
-    /// Closes a finished task whose torrent the engine no longer holds — the sidecar restarted, and a
-    /// finished torrent is not re-added. Returns false for any other task. Without it the row said
+    /// Closes a finished task whose torrent the engine no longer holds and could not take back — the
+    /// sidecar restarted, and the files on disk or the checkpoint no longer allow seeding what finished.
+    /// <paramref name="reason"/> says which. Returns false for any other task. Without it the row said
     /// <c>Seeding</c> for good while nothing was, and every checkpoint pass failed on it again.
     /// </summary>
-    public bool EndSeedingLost(DateTimeOffset now)
+    public bool EndSeedingLost(DateTimeOffset now, string? reason = null)
     {
         if (State is not (DownloadState.Completed or DownloadState.Seeding))
         {
             return false;
         }
 
-        RecordTransition(DownloadState.Removed, "SeedingLost", now, "the engine no longer holds this torrent, so it stopped seeding");
+        RecordTransition(
+            DownloadState.Removed, "SeedingLost", now, reason ?? "the engine no longer holds this torrent, so it stopped seeding");
+        return true;
+    }
+
+    /// <summary>
+    /// Records that a finished task's torrent was added back to the engine, only to seed, after the
+    /// engine restarted without it. The state does not move: the task was seeding (or about to) and still
+    /// is. Returns false for any task that is not finished.
+    /// </summary>
+    public bool ResumeSeeding(DateTimeOffset now)
+    {
+        if (State is not (DownloadState.Completed or DownloadState.Seeding))
+        {
+            return false;
+        }
+
+        RecordTransition(State, "SeedingResumed", now, "the engine restarted; seeding resumed from the files on disk, never downloading");
         return true;
     }
 
@@ -607,7 +758,7 @@ public sealed class DownloadTask
             return;
         }
 
-        if (LastProgressAt is null || engineWaiting || !CanStall || NetworkHoldSince is not null)
+        if (LastProgressAt is null || engineWaiting || !CanStall || IsHeld)
         {
             RestartStallClock(now);
         }
@@ -615,7 +766,27 @@ public sealed class DownloadTask
 
     /// <summary>True when the task has been trying and failing to move for at least <paramref name="timeout"/>.</summary>
     public bool HasStalled(TimeSpan timeout, DateTimeOffset now) =>
-        CanStall && NetworkHoldSince is null && LastProgressAt is { } last && now - last >= timeout;
+        StillSince is { } last && now - last >= timeout;
+
+    /// <summary>
+    /// Since when a transfer that should be moving has not, or null when it is not expected to move: it
+    /// is paused, held, finished, or being checked.
+    /// </summary>
+    [NotMapped]
+    public DateTimeOffset? StillSince => CanStall && !IsHeld ? LastProgressAt : null;
+
+    /// <summary>
+    /// Whether the torrent has not said yet what it contains. Before that nothing can be downloaded, and
+    /// the engine reports no name either.
+    /// </summary>
+    [NotMapped]
+    public bool AwaitsMetadata =>
+        !DownloadProtocols.IsUsenet(Protocol)
+        && (State is DownloadState.ResolvingMetadata || (CanStall && Name.Length == 0 && BestProgress <= 0));
+
+    /// <summary>How long this task may stay still: the metadata limit until its content is known, and no longer than a stall.</summary>
+    public TimeSpan PatienceFor(TimeSpan stallTimeout, TimeSpan metadataTimeout) =>
+        AwaitsMetadata && metadataTimeout < stallTimeout ? metadataTimeout : stallTimeout;
 
     /// <summary>
     /// The states in which a transfer is expected to be moving. <see cref="DownloadState.Checking"/>
@@ -641,8 +812,10 @@ public sealed class DownloadTask
         DateTimeOffset now)
     {
         Progress = progress;
-        DownloadRate = downloadRate;
-        UploadRate = uploadRate;
+        // The engine's last sample before a transfer finished or stopped is a real figure of a moment
+        // that is over: kept, it would show a download that is done still arriving at full speed.
+        DownloadRate = IsInFlight && State is not DownloadState.Paused ? downloadRate : 0;
+        UploadRate = State is DownloadState.Paused or DownloadState.Removed or DownloadState.Error ? 0 : uploadRate;
         NumPeers = numPeers;
         NumSeeds = numSeeds;
         AllTimeUpload = allTimeUpload;
@@ -710,13 +883,28 @@ public sealed class DownloadTask
             return false;
         }
 
+        if (State is DownloadState.ResolvingMetadata)
+        {
+            // Knowing its content is getting somewhere: the time spent finding out does not count
+            // against the transfer that starts now.
+            RestartStallClock(now);
+        }
+
         RecordTransition(to, trigger, now, null);
         return true;
     }
 
+    /// <summary>
+    /// The seq of the next history line: one past the highest loaded, never one past the last in the list.
+    /// EF Core loads an included collection in no particular order, and two lines written at the same
+    /// moment came back out of order — numbering after the last row then reused a seq that existed, the
+    /// save failed on the key every time, and the change it carried never landed.
+    /// </summary>
+    private int NextSeq() => History.Count == 0 ? 0 : History.Max(h => h.Seq) + 1;
+
     private void RecordTransition(DownloadState to, string trigger, DateTimeOffset now, string? note)
     {
-        var seq = History.Count == 0 ? 0 : History[^1].Seq + 1;
+        var seq = NextSeq();
         History.Add(new DownloadHistoryRecord
         {
             DownloadTaskId = Id,
@@ -729,5 +917,21 @@ public sealed class DownloadTask
         });
         State = to;
         UpdatedAt = now;
+        StopRates(to);
+    }
+
+    /// <summary>Clears the figures of a transfer that has stopped, because nothing will report them again.</summary>
+    private void StopRates(DownloadState state)
+    {
+        if (state is DownloadState.Completed or DownloadState.Seeding or DownloadState.Paused
+            or DownloadState.Removed or DownloadState.Error)
+        {
+            DownloadRate = 0;
+        }
+
+        if (state is DownloadState.Paused or DownloadState.Removed or DownloadState.Error)
+        {
+            UploadRate = 0;
+        }
     }
 }

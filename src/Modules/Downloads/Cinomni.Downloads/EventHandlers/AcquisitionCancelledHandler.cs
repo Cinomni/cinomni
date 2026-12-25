@@ -14,7 +14,7 @@ public sealed class AcquisitionCancelledHandler(ICommandQueue commandQueue) : IE
 {
     public Task HandleAsync(AcquisitionCancelled domainEvent, CancellationToken cancellationToken = default) =>
         commandQueue.EnqueueAsync(
-            new RemoveGoalDownloadsCommand(domainEvent.IntentId, domainEvent.DeleteFiles),
+            new RemoveGoalDownloadsCommand(domainEvent.IntentId, domainEvent.DeleteFiles, LastAttemptId: domainEvent.AttemptId),
             idempotencyKey: $"remove-goal-downloads:{domainEvent.IntentId}",
             cancellationToken);
 }

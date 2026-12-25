@@ -19,6 +19,7 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
 {
     private readonly List<(string Match, HttpStatusCode Status, string Body)> _routes = [];
     private readonly List<(string Match, HttpStatusCode Status)> _once = [];
+    private readonly List<(string Match, string Location)> _redirects = [];
 
     /// <summary>Every request path+query the adapter issued, in order.</summary>
     public List<string> Requests { get; } = [];
@@ -47,6 +48,13 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
         return this;
     }
 
+    /// <summary>Answers a matching request with a permanent redirect, which the hardened client never follows.</summary>
+    public FakeHttpMessageHandler Redirect(string match, string location)
+    {
+        _redirects.Add((match, location));
+        return this;
+    }
+
     /// <summary>How many recorded requests contain <paramref name="match"/>.</summary>
     public int CountOf(string match) => Requests.Count(request => request.Contains(match, StringComparison.Ordinal));
 
@@ -67,6 +75,16 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
             var status = _once[once].Status;
             _once.RemoveAt(once);
             return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(string.Empty) });
+        }
+
+        foreach (var (match, location) in _redirects)
+        {
+            if (pathAndQuery.Contains(match, StringComparison.Ordinal))
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.MovedPermanently) { Content = new StringContent(string.Empty) };
+                redirect.Headers.Location = new Uri(location, UriKind.RelativeOrAbsolute);
+                return Task.FromResult(redirect);
+            }
         }
 
         foreach (var (match, status, body) in _routes)

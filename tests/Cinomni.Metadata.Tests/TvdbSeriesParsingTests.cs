@@ -202,6 +202,7 @@ public sealed class TvdbSeriesParsingTests
         Assert.Equal("2", candidate.ExternalIds!.TvdbId);
         Assert.Equal("tt9000001", candidate.ExternalIds.ImdbId);
         Assert.Equal("777", candidate.ExternalIds.TmdbId);
+        Assert.Equal("https://images.example/tvdb.jpg", candidate.PosterUrl);
     }
 
     [Fact]

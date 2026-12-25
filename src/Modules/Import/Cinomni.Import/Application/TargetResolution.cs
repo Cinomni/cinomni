@@ -1,4 +1,5 @@
 using Cinomni.Catalog.Contracts;
+using Cinomni.Import.Persistence;
 using Microsoft.Extensions.Logging;
 
 namespace Cinomni.Import.Application;
@@ -62,11 +63,22 @@ public sealed class TargetResolution(
         CancellationToken cancellationToken = default)
     {
         var numbering = fileParser.Parse(filePath, contentRoot);
-        if (numbering is null)
-        {
-            return Unresolved(filePath, "the file name carries no episode numbering");
-        }
+        return numbering is null
+            ? Unresolved(filePath, "the file name carries no episode numbering")
+            : await ResolveNumberingAsync(workId, filePath, numbering, scope, cancellationToken);
+    }
 
+    /// <summary>
+    /// <see cref="ResolveFileAsync"/> for a file whose numbering is already known: read from its folders,
+    /// or given by an administrator.
+    /// </summary>
+    public async Task<ResolvedUnits> ResolveNumberingAsync(
+        Guid workId,
+        string filePath,
+        EpisodeFileNumbering numbering,
+        IReadOnlyList<Guid> scope,
+        CancellationToken cancellationToken = default)
+    {
         var episodes = await ResolveEpisodesAsync(new WorkId(workId), numbering, cancellationToken);
         if (episodes.Count == 0)
         {
@@ -91,14 +103,50 @@ public sealed class TargetResolution(
             return Unresolved(filePath, "the episode it covers is outside the requested units");
         }
 
-        var ordered = inScope.OrderBy(e => e.SeasonNumber).ThenBy(e => e.Number).ToList();
-        return new ResolvedUnits(
-            [.. ordered.Select(e => e.Id.Value)],
-            ordered[0].SeasonNumber,
-            [.. ordered.Select(e => e.Number)],
-            ordered[0].Title,
-            Reason: null);
+        return Describe([.. inScope.OrderBy(e => e.SeasonNumber).ThenBy(e => e.Number)]);
     }
+
+    /// <summary>
+    /// What an administrator said a file is, with the numbers and title its name is made of. Read again
+    /// rather than trusted as stored: an episode can have been renumbered, or have left the catalog, between
+    /// the choice and the import.
+    /// </summary>
+    public async Task<ResolvedUnits> DescribeChosenAsync(
+        Guid workId, WorkKind kind, ImportFileMatch match, CancellationToken cancellationToken = default)
+    {
+        if (kind != WorkKind.Series)
+        {
+            return new ResolvedUnits(match.UnitIds, null, [], null, null);
+        }
+
+        var episodes = await FindEpisodesAsync(workId, match.UnitIds, cancellationToken);
+        return episodes.Count != match.UnitIds.Length || episodes.Select(e => e.SeasonNumber).Distinct().Count() != 1
+            ? Unresolved(match.SourcePath, "the episodes chosen for it are no longer in the catalog as they were")
+            : Describe(episodes);
+    }
+
+    /// <summary>The episodes of a work with these ids, in order. One that is not an episode of it is simply absent.</summary>
+    public async Task<IReadOnlyList<EpisodeSummary>> FindEpisodesAsync(
+        Guid workId, IReadOnlyCollection<Guid> unitIds, CancellationToken cancellationToken = default)
+    {
+        var found = new List<EpisodeSummary>(unitIds.Count);
+        foreach (var unitId in unitIds)
+        {
+            if (await seriesQuery.GetEpisodeAsync(new WorkId(workId), new EpisodeId(unitId), cancellationToken) is { } episode)
+            {
+                found.Add(episode);
+            }
+        }
+
+        return [.. found.OrderBy(e => e.SeasonNumber).ThenBy(e => e.Number)];
+    }
+
+    private static ResolvedUnits Describe(IReadOnlyList<EpisodeSummary> ordered) => new(
+        [.. ordered.Select(e => e.Id.Value)],
+        ordered[0].SeasonNumber,
+        [.. ordered.Select(e => e.Number)],
+        ordered[0].Title,
+        Reason: null);
 
     private async Task<IReadOnlyList<EpisodeSummary>> ResolveEpisodesAsync(
         WorkId workId,

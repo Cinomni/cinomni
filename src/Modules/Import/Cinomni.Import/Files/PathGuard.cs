@@ -98,7 +98,8 @@ public static class PathGuard
         return canonicalCandidate.StartsWith(prefix, Comparison) ? canonicalCandidate : null;
     }
 
-    private static StringComparison Comparison =>
+    /// <summary>Paths compare the way the host filesystem does.</summary>
+    internal static StringComparison Comparison =>
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     /// <summary>How many links one path may pass through before it is treated as a loop.</summary>
@@ -130,7 +131,7 @@ public static class PathGuard
     /// points; the part that does not exist yet (a destination about to be created) is kept as written.
     /// Null when a link cannot be followed.
     /// </summary>
-    private static string? RealPath(string fullPath)
+    internal static string? RealPath(string fullPath)
     {
         try
         {

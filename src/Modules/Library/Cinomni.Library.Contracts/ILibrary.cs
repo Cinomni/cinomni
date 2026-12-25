@@ -40,6 +40,7 @@ public sealed record ReleaseQuality(string? Source, string? Resolution, string? 
 /// </param>
 /// <param name="DurationSeconds">The probed runtime; null when unknown. Trailing optional.</param>
 /// <param name="Bitrate">The probed overall bitrate in bits per second; null when unknown. Trailing optional.</param>
+/// <param name="LandedAt">When the file landed; null when that is not known, and then it counts as the latest. Trailing optional.</param>
 public sealed record RegisterMediaAssetRequest(
     Guid AssetId,
     Guid WorkId,
@@ -50,6 +51,30 @@ public sealed record RegisterMediaAssetRequest(
     IReadOnlyList<MediaStreamInput> Streams,
     IReadOnlyList<Guid>? UnitIds = null,
     ReleaseQuality? Quality = null,
+    double? DurationSeconds = null,
+    long? Bitrate = null,
+    DateTimeOffset? LandedAt = null);
+
+/// <summary>
+/// The file behind an asset, as a scan of the disk found it. Unlike <see cref="RegisterMediaAssetRequest"/>
+/// it may arrive for an asset the library already has: the content changed, another copy took over, or a
+/// missing file is back.
+/// </summary>
+/// <param name="Revision">
+/// Counts what has happened to the file behind this asset. A request that is not newer than the last one
+/// applied changes nothing, which makes repeated and late deliveries harmless.
+/// </param>
+public sealed record AttachMediaFileRequest(
+    Guid AssetId,
+    Guid WorkId,
+    IReadOnlyList<Guid> UnitIds,
+    string FullPath,
+    long Size,
+    IReadOnlyList<MediaStreamInput> Streams,
+    int Revision,
+    MediaFileOrigin Origin,
+    ReleaseQuality? Quality = null,
+    string? Edition = null,
     double? DurationSeconds = null,
     long? Bitrate = null);
 
@@ -67,6 +92,11 @@ public interface ILibraryCommands
     /// Idempotent but <b>not</b> a bare no-op when the asset already exists: any link the request
     /// carries and the asset does not yet hold is added. Returning early instead would silently drop
     /// the second episode of a multi-episode file whose links arrived in two deliveries.
+    /// </para>
+    /// <para>
+    /// An asset that landed before one the library already plays for the same units is put on record as
+    /// replaced by it, and <c>MediaAssetOvertaken</c> is emitted instead: the later landing plays, whichever
+    /// of the two arrives first.
     /// </para>
     /// </summary>
     Task RegisterMediaAssetAsync(RegisterMediaAssetRequest request, CancellationToken cancellationToken = default);
@@ -90,17 +120,41 @@ public interface ILibraryCommands
     /// applied blindly, so a redelivery after the row is already correct changes nothing, and a
     /// version pointing somewhere else entirely is left alone.
     /// </summary>
+    /// <param name="revision">Counted like any other report about the asset's file when a scan made it; zero for a repair.</param>
     Task RelocateAssetFileAsync(
         Guid assetId,
         string fromPath,
         string toPath,
+        int revision = 0,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Points an asset at a file found on the disk, creating the asset when there is none and making it
+    /// playable again when there was. Any other live asset serving the same units is retired, exactly as
+    /// an import retires what it replaces. No file is touched.
+    /// </summary>
+    Task AttachMediaFileAsync(AttachMediaFileRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The disk no longer has the asset's file. The asset stays, with its streams, and is active again
+    /// when the file is attached again.
+    /// </summary>
+    Task MarkFileMissingAsync(Guid assetId, int revision, CancellationToken cancellationToken = default);
+
+    /// <summary>The asset's folder is no longer the library's concern: the asset leaves it for good.</summary>
+    Task ForgetFileAsync(Guid assetId, int revision, CancellationToken cancellationToken = default);
 }
 
 /// <summary>Read model of media assets, their versions and streams.</summary>
 public interface ILibraryQuery
 {
     Task<IReadOnlyList<MediaAssetSummary>> ListAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// How many assets the library holds. The default lists them; the library's own implementation counts
+    /// in the database, which is what a status page that only needs a number should cost.
+    /// </summary>
+    async Task<int> CountAsync(CancellationToken cancellationToken = default) => (await ListAsync(cancellationToken)).Count;
 
     Task<MediaAssetDetail?> GetAsync(MediaAssetId id, CancellationToken cancellationToken = default);
 
@@ -122,6 +176,13 @@ public interface ILibraryQuery
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// What the library has for every catalog unit it has ever had a file for. One read over the whole library,
+    /// for comparing it with the catalogue, not for showing a title.
+    /// </summary>
+    Task<IReadOnlyCollection<UnitHolding>> ListUnitHoldingsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyCollection<UnitHolding>>([]);
+
+    /// <summary>
     /// The quality of what is currently playable for a unit (an episode, or a movie's work), so a
     /// decision about acquiring a better release can be made against it. Null when nothing is on disk
     /// for it, which is the ordinary missing case and not an error.
@@ -131,6 +192,15 @@ public interface ILibraryQuery
     /// </para>
     /// </summary>
     Task<ReleaseQuality?> GetCurrentQualityAsync(Guid unitId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// What the file each of these assets was registered with turned out to be, whatever became of it since. An
+    /// asset the library does not know is absent. The default knows none.
+    /// </summary>
+    Task<IReadOnlyList<RegisteredQuality>> GetRegisteredQualitiesAsync(
+        IReadOnlyCollection<Guid> assetIds,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<RegisteredQuality>>([]);
 
     /// <summary>
     /// Every path the library currently believes a playable file sits at. Active assets only: an
@@ -151,4 +221,20 @@ public interface ILibraryQuery
     /// before it lands in a title's folder: a folder another title already has files in is not shared.
     /// </summary>
     Task<IReadOnlyList<Guid>> FindActiveWorksUnderAsync(string directory, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// What the library holds at each of <paramref name="fullPaths"/>, whatever state it is in; a path it
+    /// has never held is simply absent. A live version answers before a retired one, and then the one that was
+    /// live last: an asset can be older than another and have had the file after it.
+    /// </summary>
+    Task<IReadOnlyList<TrackedMediaFile>> FindFilesAsync(
+        IReadOnlyCollection<string> fullPaths,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<TrackedMediaFile>>([]);
+
+    /// <summary>The file behind each of <paramref name="assetIds"/>, whatever state it is in.</summary>
+    Task<IReadOnlyList<TrackedMediaFile>> FindFilesOfAssetsAsync(
+        IReadOnlyCollection<Guid> assetIds,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<TrackedMediaFile>>([]);
 }

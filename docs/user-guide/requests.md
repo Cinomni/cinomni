@@ -22,8 +22,11 @@ available or are rejected.
 | **Available** | It is in the library and ready to play. |
 | **Rejected** | An administrator declined it, optionally with a reason. |
 
-When a title becomes ready to watch, a notification appears under the bell. A rejection shows its
-reason on the **Requests** page.
+Each request says in a sentence where it stands, and a rejection shows its reason. When it is decided or
+the title becomes ready to watch, a notification appears under the bell; you are told about your own
+requests only, and never see anyone else's. Asking again for a title you already asked for is harmless: it
+is the same request. If somebody else already asked for it, Cinomni says it has been requested without
+saying who.
 
 Some accounts have **Requests skip approval**: their requests are approved the moment they are made.
 

@@ -5,11 +5,14 @@ using Cinomni.Identity.Events;
 using Cinomni.Identity.Messaging;
 using Cinomni.Identity.Persistence;
 using Cinomni.Identity.Security;
+using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Security;
 using Cinomni.Metadata.Contracts;
 using Cinomni.Operations;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -35,12 +38,15 @@ public static class IdentityModule
     {
         // Shares the kernel's scoped connection so writes and outbox events are atomic.
         services.AddModuleDbContext<IdentityDbContext>();
+        // Where the operations module is composed it replaces this with the real writer.
+        services.TryAddScoped<IAdminAudit, NullAdminAudit>();
         // Metadata replaces this when it is composed. Without it, a ceiling cannot be set and none applies.
         services.TryAddSingleton<IContentRatingRegion, UnsetContentRatingRegion>();
 
         services.AddIntegrationEvent<UserCreated>(IdentityEventNames.UserCreated);
         services.AddIntegrationEvent<UserAuthenticated>(IdentityEventNames.UserAuthenticated);
         services.AddIntegrationEvent<PasswordChanged>(IdentityEventNames.PasswordChanged);
+        services.AddIntegrationEvent<AccountAccessRevoked>(IdentityContractEventNames.AccountAccessRevoked);
 
         var retention = new SessionRetentionOptions();
         configureRetention?.Invoke(retention);
@@ -66,6 +72,7 @@ public static class IdentityModule
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<ITwoFactorService, TwoFactorService>();
         services.AddScoped<IPasswordChangeService, PasswordChangeService>();
+        services.AddScoped<IAccountRecovery, AccountRecovery>();
 
         return services;
     }
@@ -81,12 +88,23 @@ public static class IdentityModule
             .AddScheme<AuthenticationSchemeOptions, OpaqueTokenAuthenticationHandler>(
                 OpaqueTokenAuthenticationHandler.SchemeName, configureOptions: null);
 
+        services.AddSingleton<IAuthorizationHandler, PasswordChangeHandler>();
+        services.AddSingleton<IAuthorizationMiddlewareResultHandler, PasswordChangeResultHandler>();
+
         services.AddAuthorization(options =>
         {
+            // The default policy is what a bare RequireAuthorization() means, and it carries the same
+            // requirement the named ones do: a session that must change its password reaches nothing else.
+            options.DefaultPolicy = new AuthorizationPolicyBuilder()
+                .RequireAuthenticatedUser()
+                .AddRequirements(new PasswordChangeRequirement())
+                .Build();
+
             options.AddPolicy(
                 AuthorizationPolicies.Administrator,
                 policy => policy
                     .RequireAuthenticatedUser()
+                    .AddRequirements(new PasswordChangeRequirement())
                     .RequireClaim(AuthorizationClaims.Administrator, "true"));
 
             // An administrator may always request; a member needs the permission.
@@ -94,6 +112,7 @@ public static class IdentityModule
                 AuthorizationPolicies.CanRequest,
                 policy => policy
                     .RequireAuthenticatedUser()
+                    .AddRequirements(new PasswordChangeRequirement())
                     .RequireAssertion(context =>
                         context.User.HasClaim(AuthorizationClaims.Administrator, "true")
                         || context.User.HasClaim(AuthorizationClaims.CanRequest, "true")));

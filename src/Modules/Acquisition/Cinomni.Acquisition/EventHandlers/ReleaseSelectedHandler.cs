@@ -45,7 +45,8 @@ public sealed class ReleaseSelectedHandler(
                 domainEvent.Release is { } release
                     ? new AttemptRelease(release.Title, release.IndexerName, release.Seeders, release.Leechers)
                     : null,
-                domainEvent.Release?.Protocol),
+                domainEvent.Release?.Protocol,
+                domainEvent.ChosenByHand),
             idempotencyKey: $"select-candidate:{domainEvent.EvaluationId}:{targetId}",
             cancellationToken);
     }

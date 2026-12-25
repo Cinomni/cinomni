@@ -21,7 +21,7 @@ public sealed record ComposedNotification(
 /// </summary>
 public static class NotificationComposer
 {
-    public static ComposedNotification Compose(NotificationKind kind, string? workTitle, string? detail)
+    public static ComposedNotification Compose(NotificationKind kind, string? workTitle, string? detail, string? note = null)
     {
         var title = workTitle ?? "a title";
         return kind switch
@@ -83,9 +83,35 @@ public static class NotificationComposer
                 "Downloads held during the outage have resumed from where they stopped.",
                 AdminOnly: true),
 
+            // The two outcomes below are addressed to the account that asked and nobody else; the
+            // detail is the title as they requested it and the note is the reason, when one was given.
+            NotificationKind.MediaRequestApproved => new ComposedNotification(
+                "request-approved",
+                NotificationSeverity.Success,
+                $"Your request for {detail ?? "a title"} was approved",
+                "It will show up in your library once it has been downloaded."),
+
+            NotificationKind.MediaRequestRejected => new ComposedNotification(
+                "request-rejected",
+                NotificationSeverity.Warning,
+                $"Your request for {detail ?? "a title"} was not approved",
+                string.IsNullOrWhiteSpace(note) ? "No reason was given." : $"Reason: {note.Trim()}"),
+
             _ => new ComposedNotification("notification", NotificationSeverity.Info, "Notification", string.Empty),
         };
     }
+
+    /// <summary>
+    /// A notice that something needs a person. The words come from whoever noticed, who knows the cause; this
+    /// only fixes the audience, which is administrators only, because nobody else can do anything about it.
+    /// </summary>
+    public static ComposedNotification ComposeAttention(string? title, string? body, string? severity) =>
+        new(
+            "needs-attention",
+            Enum.TryParse<NotificationSeverity>(severity, out var parsed) ? parsed : NotificationSeverity.Warning,
+            string.IsNullOrWhiteSpace(title) ? "Something needs attention" : title,
+            body ?? string.Empty,
+            AdminOnly: true);
 
     private static string Capitalize(string value) =>
         value.Length == 0 ? value : char.ToUpperInvariant(value[0]) + value[1..];

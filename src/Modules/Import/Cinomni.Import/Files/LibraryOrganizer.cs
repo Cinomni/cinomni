@@ -41,6 +41,9 @@ public sealed class LibraryOrganizer(ImportOptions options)
     /// </summary>
     private const int MovieSegmentLength = 200;
 
+    /// <summary>How many folders of its own a title may have. Each one after the first is there because of a correction.</summary>
+    private const int MaxOwnerTags = 9;
+
     /// <summary>
     /// The shipped movie layout, unchanged: <c>&lt;library&gt;/&lt;name&gt;/&lt;name&gt;.&lt;ext&gt;</c>.
     /// <para>
@@ -121,6 +124,13 @@ public sealed class LibraryOrganizer(ImportOptions options)
     public static string OwnerTag(Guid workId) => workId.ToString("N")[^8..];
 
     /// <summary>
+    /// The tags a title's files may land under, in the order they are tried. More than one is needed when
+    /// the file under the first plays something else by now, which takes an administrator who said so twice.
+    /// </summary>
+    public static IEnumerable<string> OwnerTags(Guid workId) =>
+        Enumerable.Range(1, MaxOwnerTags).Select(number => number == 1 ? OwnerTag(workId) : $"{OwnerTag(workId)}-{number}");
+
+    /// <summary>
     /// The series layout. Returns <see langword="null"/> when the naming is unusable (no episode
     /// number) or the composed path will not confine to the library root.
     /// </summary>
@@ -148,6 +158,27 @@ public sealed class LibraryOrganizer(ImportOptions options)
         var fileName = PathGuard.SanitizeName(EpisodeFileName(naming), stemBudget) + extension;
 
         return ConfineWithinLengthLimit(Path.Combine(options.LibraryRoot, seriesFolder, seasonFolder, fileName));
+    }
+
+    /// <summary>How many same-named copies may be set aside at one instant before the next is refused instead.</summary>
+    private const int MaxRecycleCopies = 100;
+
+    /// <summary>
+    /// The recycle path for a superseded file, never one that is already taken: the bin keeps every copy it
+    /// is given. Null when there is none, and then the file stays where it is.
+    /// </summary>
+    public string? FreeRecyclePath(string existingPath, DateTimeOffset stamp, Func<string, bool> isTaken)
+    {
+        for (var copy = 1; copy <= MaxRecycleCopies; copy++)
+        {
+            var candidate = BuildRecyclePath(existingPath, stamp, copy);
+            if (candidate is null || !isTaken(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

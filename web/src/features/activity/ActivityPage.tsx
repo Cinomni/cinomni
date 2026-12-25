@@ -1,23 +1,27 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
-import { acquisitionApi, catalogApi, downloadsApi, monitoringApi } from '@/api/endpoints'
+import { downloadsApi, monitoringApi } from '@/api/endpoints'
 import type {
   AcquisitionIntentSummary,
   DownloadTaskSummary,
-  IntentState,
   MonitoredTarget,
   TunnelEgressStatus,
+  WaitingDownload,
   Work,
 } from '@/api/types'
 import { PageHeader } from '@/components/PageHeader'
 import { PosterArt } from '@/components/media/MediaPoster'
 import { PipelineSteps } from '@/components/media/PipelineSteps'
+import { Badge } from '@/ui/Badge'
 import { TransferPanel } from '@/features/downloads/TransferPanel'
+import { useWorksById } from '@/features/library/useWorks'
 import { errorMessage } from '@/lib/api'
-import { formatEpisodeCode } from '@/lib/format'
+import { formatEpisodeCode, formatRelative } from '@/lib/format'
+import { failureClassLabel, failureClassTone, failureText, formatDue } from '@/lib/recovery'
 import { workPath } from '@/lib/routes'
 import { intentLabel, intentPipeline } from '@/lib/status'
+import { useByIds } from '@/lib/useByIds'
 import { useFallbackRefetchInterval } from '@/realtime/useRealtimeStatus'
 import { Alert } from '@/ui/Alert'
 import { Button, ButtonLink } from '@/ui/Button'
@@ -25,67 +29,22 @@ import { ActivityIcon } from '@/ui/icons'
 import { EmptyState } from '@/ui/EmptyState'
 import { ErrorState } from '@/ui/ErrorState'
 import { Skeleton } from '@/ui/Skeleton'
+import { GoalStatus } from './GoalStatus'
 import { IntentDetail } from './IntentDetail'
+import { useGoals, type GoalGroup } from './useGoals'
 
-type Group = 'attention' | 'progress' | 'done'
-
-/** Which heading an intent sits under. Failure first: it is the only group that needs a person. */
-const GROUP_OF: Record<IntentState, Group> = {
-  Exhausted: 'attention',
-  Requested: 'progress',
-  Planned: 'progress',
-  Searching: 'progress',
-  CandidateSelected: 'progress',
-  Downloading: 'progress',
-  Importing: 'progress',
-  Available: 'done',
-  Cancelled: 'done',
-}
-
-const GROUPS: readonly { key: Group; title: string; description: string }[] = [
+const GROUPS: readonly { key: GoalGroup; title: string; description: string }[] = [
   {
     key: 'attention',
     title: 'Needs attention',
-    description: 'Every attempt was used without an acceptable release. Open the attempts to see why, or search yourself.',
+    description:
+      'These gave up, or used every attempt without an acceptable release, and are not searched again until somebody retries. Open one to see why, retry it, or search yourself.',
   },
   { key: 'progress', title: 'In progress', description: 'Searching, downloading or importing right now.' },
   { key: 'done', title: 'Done', description: 'Reached the library.' },
 ]
 
 export function ActivityPage() {
-  // Every acquisition step announces itself on the live stream; the interval is the fallback for when
-  // that stream is not up.
-  const {
-    data: intents,
-    isPending: intentsPending,
-    isError: intentsError,
-    error: intentsErrorObj,
-    refetch: refetchIntents,
-  } = useQuery({
-    queryKey: ['intents'],
-    queryFn: acquisitionApi.intents,
-    refetchInterval: useFallbackRefetchInterval(4_000),
-  })
-  const {
-    data: works,
-    isError: worksError,
-    error: worksErrorObj,
-    refetch: refetchWorks,
-  } = useQuery({ queryKey: ['works', null], queryFn: () => catalogApi.list() })
-
-  // An intent only carries a work id, so the destination depends on the work's kind: a series has its
-  // own page and linking it to the movie-shaped one would hide its seasons entirely.
-  const workFor = useMemo(() => {
-    const map = new Map(works?.map((w) => [w.id, w]))
-    return (workId: string) => map.get(workId) ?? null
-  }, [works])
-
-  // Which episode or season an intent is for: a series fans out one intent per episode, and a page of
-  // rows that all read "Severance" says nothing. An enrichment only — without it a row still names
-  // its title and state.
-  const { data: targets } = useQuery({ queryKey: ['monitoring', 'targets'], queryFn: monitoringApi.targets })
-  const targetById = useMemo(() => new Map(targets?.map((t) => [t.id, t])), [targets])
-
   // The torrents behind those titles. Their figures arrive on the live stream, which writes straight
   // into this cache entry; the interval is only what happens when that stream is down. A failure here
   // costs the figures, never the titles — the page still says where every goal stands.
@@ -102,21 +61,48 @@ export function ActivityPage() {
     refetchInterval: useFallbackRefetchInterval(15_000),
   })
 
+  // Releases that were chosen and are not a download yet because the engine, the indexer, the tunnel or
+  // the disk is in the way. They have no transfer to show, so without this list they would look lost.
+  const waiting = useQuery({
+    queryKey: ['downloads', 'waiting'],
+    queryFn: downloadsApi.waiting,
+    refetchInterval: useFallbackRefetchInterval(5_000),
+  })
+
+  // A transfer or a wait belongs under its goal, so the goals they name are read even when they are older
+  // than the pages shown.
+  const goals = useGoals([
+    ...(transfers.data ?? []).flatMap((task) => task.intentIds),
+    ...(waiting.data ?? []).map((row) => row.intentId),
+  ])
+  const waitingByIntent = new Map((waiting.data ?? []).map((row) => [row.intentId, row]))
+  // Only one whose goal is gone needs a place of its own, so it is not lost.
+  const waitingRows = (waiting.data ?? []).filter((row) => !goals.mayExist(row.intentId))
+
   // Which torrents each goal is waiting on. A season pack serves several goals, so it appears under
-  // each of them; a torrent no listed goal claims still has to be reachable, so it is kept aside.
-  const { transfersFor, unclaimed } = useMemo(() => {
+  // each of them; a torrent no goal claims still has to be reachable, so it is kept aside.
+  const transfersByIntent = useMemo(() => {
     const byIntent = new Map<string, DownloadTaskSummary[]>()
     for (const task of transfers.data ?? []) {
       for (const intentId of task.intentIds) {
         byIntent.set(intentId, [...(byIntent.get(intentId) ?? []), task])
       }
     }
-    const listed = new Set(intents?.map((intent) => intent.id))
-    return {
-      transfersFor: (intentId: string) => byIntent.get(intentId) ?? [],
-      unclaimed: (transfers.data ?? []).filter((task) => !task.intentIds.some((id) => listed.has(id))),
-    }
-  }, [transfers.data, intents])
+    return byIntent
+  }, [transfers.data])
+  const unclaimed = (transfers.data ?? []).filter((task) => !task.intentIds.some(goals.mayExist))
+
+  const listed = GROUPS.flatMap((group) => goals.groups[group.key].rows)
+  // What each row is about: its title, and for a series which episode or season, since a page of rows that
+  // all read "Severance" says nothing. The second is an enrichment only — without it a row still names its
+  // title and state.
+  const works = useWorksById([...listed, ...waitingRows].map((row) => row.workId))
+  const targets = useByIds(
+    ['monitoring', 'targets', 'by-ids'],
+    listed.map((intent) => intent.targetId),
+    monitoringApi.targetsByIds,
+  )
+  const titleOf = (workId: string) => works.find(workId)?.title ?? (works.isLoading ? 'Loading title' : 'Unknown title')
 
   const [selectedIntent, setSelectedIntent] = useState<AcquisitionIntentSummary | null>(null)
 
@@ -134,27 +120,25 @@ export function ActivityPage() {
         </Alert>
       )}
 
-      {intentsPending ? (
+      {waiting.isError && (
+        <Alert tone="warning" className="mb-6">
+          {errorMessage(waiting.error, 'What is waiting to start could not be read.')}
+        </Alert>
+      )}
+
+      {goals.isPending ? (
         <div role="status" aria-label="Loading activity" className="space-y-4">
           {Array.from({ length: 4 }, (_, index) => (
             <Skeleton key={index} className="h-16" />
           ))}
         </div>
-      ) : intentsError ? (
-        <ErrorState
-          title="Could not load activity"
-          message={errorMessage(intentsErrorObj)}
-          onRetry={() => void refetchIntents()}
-        />
-      ) : worksError ? (
-        // Titles come from the works list; without it we cannot say which work an intent belongs to,
+      ) : goals.isError ? (
+        <ErrorState title="Could not load activity" message={errorMessage(goals.error)} onRetry={goals.refetch} />
+      ) : works.isError ? (
+        // A goal only carries the id of its title; without the titles we cannot say which one it is about,
         // so this must not silently degrade into "Unknown title" rows.
-        <ErrorState
-          title="Could not load titles"
-          message={errorMessage(worksErrorObj)}
-          onRetry={() => void refetchWorks()}
-        />
-      ) : intents.length === 0 && unclaimed.length === 0 ? (
+        <ErrorState title="Could not load titles" message={errorMessage(works.error)} onRetry={works.refetch} />
+      ) : listed.length === 0 && unclaimed.length === 0 && waitingRows.length === 0 ? (
         <EmptyState
           icon={<ActivityIcon className="size-9" />}
           title="Nothing in progress"
@@ -168,7 +152,7 @@ export function ActivityPage() {
       ) : (
         <div className="space-y-12">
           {GROUPS.map((group) => {
-            const rows = intents.filter((intent) => GROUP_OF[intent.state] === group.key)
+            const { rows, total, hasOlder, isLoadingOlder, isOlderError, loadOlder } = goals.groups[group.key]
             if (rows.length === 0) return null
             return (
               <section key={group.key} aria-labelledby={`activity-${group.key}`}>
@@ -176,7 +160,7 @@ export function ActivityPage() {
                   <h2 id={`activity-${group.key}`} className="text-section text-fg">
                     {group.title}
                   </h2>
-                  <span className="text-meta tabular-nums text-faint">{rows.length}</span>
+                  <span className="text-meta tabular-nums text-faint">{total}</span>
                 </div>
                 <p className="mb-4 text-meta text-muted">{group.description}</p>
                 <ul className="divide-y divide-line-soft">
@@ -184,18 +168,63 @@ export function ActivityPage() {
                     <IntentRow
                       key={intent.id}
                       intent={intent}
-                      work={workFor(intent.workId)}
-                      target={targetById.get(intent.targetId)}
-                      transfers={transfersFor(intent.id)}
+                      work={works.find(intent.workId) ?? null}
+                      name={titleOf(intent.workId)}
+                      target={targets.find(intent.targetId)}
+                      waiting={waitingByIntent.get(intent.id)}
+                      transfers={transfersByIntent.get(intent.id) ?? []}
                       transfersKnown={transfers.isSuccess}
                       tunnel={tunnel.data}
                       onOpen={() => setSelectedIntent(intent)}
                     />
                   ))}
                 </ul>
+                {hasOlder && (
+                  <div className="mt-6 flex justify-center">
+                    <Button variant="subtle" loading={isLoadingOlder} onClick={loadOlder}>
+                      Show older
+                      <span className="sr-only"> under {group.title}</span>
+                    </Button>
+                  </div>
+                )}
+                {isOlderError && (
+                  <Alert tone="danger" className="mt-4">
+                    Older entries could not be loaded. Try again.
+                  </Alert>
+                )}
               </section>
             )
           })}
+
+          {waitingRows.length > 0 && (
+            <section aria-labelledby="activity-waiting">
+              <div className="mb-2 flex items-baseline gap-3">
+                <h2 id="activity-waiting" className="text-section text-fg">
+                  Waiting to start
+                </h2>
+                <span className="text-meta tabular-nums text-faint">{waitingRows.length}</span>
+              </div>
+              <p className="mb-4 text-meta text-muted">
+                A release was chosen but cannot be handed to the download client yet, and its goal is not listed above. Each one is tried again
+                by itself, and nothing is set aside while the cause is outside the release.
+              </p>
+              <ul className="divide-y divide-line-soft">
+                {waitingRows.map((row) => (
+                  <li key={row.attemptId} className="space-y-1 py-4 text-meta">
+                    <p className="text-card font-semibold text-fg">{titleOf(row.workId)}</p>
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-fg">
+                      <Badge tone={failureClassTone[row.failure.class]}>{failureClassLabel[row.failure.class]}</Badge>
+                      <span className="min-w-0 break-words">{failureText(row.failure)}</span>
+                    </p>
+                    <p className="text-muted">
+                      Waiting since {formatRelative(row.since)}, tried {row.tries} {row.tries === 1 ? 'time' : 'times'}.{' '}
+                      {row.nextTryAt ? `Next try ${formatDue(row.nextTryAt)}.` : 'It is tried again soon.'}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {unclaimed.length > 0 && (
             <section aria-labelledby="activity-other-transfers">
@@ -223,7 +252,7 @@ export function ActivityPage() {
       {selectedIntent && (
         <IntentDetail
           intentId={selectedIntent.id}
-          title={[workFor(selectedIntent.workId)?.title ?? 'Unknown title', unitLabel(targetById.get(selectedIntent.targetId))]
+          title={[titleOf(selectedIntent.workId), unitLabel(targets.find(selectedIntent.targetId))]
             .filter(Boolean)
             .join(' ')}
           open
@@ -245,7 +274,9 @@ function unitLabel(target: MonitoredTarget | undefined): string | null {
 function IntentRow({
   intent,
   work,
+  name,
   target,
+  waiting,
   transfers,
   transfersKnown,
   tunnel,
@@ -253,7 +284,11 @@ function IntentRow({
 }: {
   intent: AcquisitionIntentSummary
   work: Work | null
+  /** The title's name, or what to say instead of it. */
+  name: string
   target: MonitoredTarget | undefined
+  /** Set while the chosen release cannot be handed to the download client yet. */
+  waiting: WaitingDownload | undefined
   transfers: readonly DownloadTaskSummary[]
   /** Whether the transfer list was read; only then can "none" be stated rather than assumed. */
   transfersKnown: boolean
@@ -261,13 +296,29 @@ function IntentRow({
   onOpen: () => void
 }) {
   const unit = unitLabel(target)
-  const title = unit ? `${work?.title ?? 'Unknown title'} ${unit}` : (work?.title ?? 'Unknown title')
+  const title = unit ? `${name} ${unit}` : name
   // The goal says Downloading, yet the client holds nothing for it: the torrent was removed or lost.
   // Left silent, the row reads as a download that simply shows no figures.
   const isMissingTransfer = intent.state === 'Downloading' && transfersKnown && transfers.length === 0
   return (
     <li className="py-4">
-      <IntentSummaryLine intent={intent} work={work} unit={unit} title={title} onOpen={onOpen} />
+      <IntentSummaryLine intent={intent} work={work} name={name} unit={unit} title={title} onOpen={onOpen} />
+      {/* Why it is not further on and what it does next, indented to the text column past the poster. */}
+      <div className="mt-3 sm:pl-15">
+        <GoalStatus intent={intent} compact />
+        {waiting && (
+          <div className="mt-1 space-y-1 text-meta">
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-fg">
+              <Badge tone={failureClassTone[waiting.failure.class]}>{failureClassLabel[waiting.failure.class]}</Badge>
+              <span className="min-w-0 break-words">Not started: {failureText(waiting.failure)}</span>
+            </p>
+            <p className="text-muted">
+              Waiting since {formatRelative(waiting.since)}, tried {waiting.tries} {waiting.tries === 1 ? 'time' : 'times'}.{' '}
+              {waiting.nextTryAt ? `Next try ${formatDue(waiting.nextTryAt)}.` : 'It is tried again soon.'}
+            </p>
+          </div>
+        )}
+      </div>
       {isMissingTransfer && (
         <Alert tone="warning" className="mt-4 sm:ml-15">
           No torrent is running for this title in the download client, so there is nothing to show progress
@@ -291,12 +342,14 @@ function IntentRow({
 function IntentSummaryLine({
   intent,
   work,
+  name,
   unit,
   title,
   onOpen,
 }: {
   intent: AcquisitionIntentSummary
   work: Work | null
+  name: string
   unit: string | null
   title: string
   onOpen: () => void
@@ -312,7 +365,7 @@ function IntentSummaryLine({
             to={workPath(work ?? { id: intent.workId, kind: 'Movie' })}
             className="block truncate text-card font-semibold text-fg hover:text-accent-strong"
           >
-            {work?.title ?? 'Unknown title'}
+            {name}
           </Link>
           {unit && <p className="truncate font-mono text-meta text-fg/80">{unit}</p>}
           <p className={intent.state === 'Exhausted' ? 'text-meta text-danger' : 'text-meta text-muted'}>

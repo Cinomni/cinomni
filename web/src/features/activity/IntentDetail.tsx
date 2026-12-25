@@ -1,23 +1,29 @@
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { acquisitionApi, monitoringApi } from '@/api/endpoints'
+import { acquisitionApi, decisionApi, monitoringApi } from '@/api/endpoints'
 import type {
   AcquisitionAttempt,
   AcquisitionIntentSummary,
   AttemptRelease,
   AttemptState,
   StateHistoryEntry,
+  TargetExclusion,
 } from '@/api/types'
 import { errorMessage } from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
+import { failureClassLabel, failureClassTone, codeText } from '@/lib/recovery'
 import { intentTone } from '@/lib/status'
+import { InteractiveSearchDialog } from '@/features/search/InteractiveSearchDialog'
 import { ReleaseSource } from '@/features/search/ReleaseSource'
 import { Alert } from '@/ui/Alert'
 import { Badge, type Tone } from '@/ui/Badge'
 import { Button } from '@/ui/Button'
 import { Card } from '@/ui/Card'
+import { Checkbox } from '@/ui/Checkbox'
 import { ErrorState } from '@/ui/ErrorState'
 import { LoadingBlock } from '@/ui/LoadingBlock'
 import { Modal } from '@/ui/Modal'
+import { GoalStatus } from './GoalStatus'
 
 const ATTEMPT_TONE: Record<AttemptState, Tone> = {
   Started: 'neutral',
@@ -63,7 +69,8 @@ export function IntentDetail({
         />
       ) : (
         <div className="space-y-5">
-          <IntentSummary intent={data.intent} />
+          <IntentSummary intent={data.intent} title={title} />
+          <Exclusions intent={data.intent} />
           <AttemptList attempts={data.attempts} />
           <HistoryList history={data.history} />
         </div>
@@ -74,14 +81,19 @@ export function IntentDetail({
 
 /** The states a goal can be retried from: the backend refuses the others, so the button is not offered. */
 const RETRYABLE = new Set<AcquisitionIntentSummary['state']>(['Searching', 'Exhausted'])
+/** The states with an attempt in progress that can be called off; the backend answers 409 for the others. */
+const CANCELLABLE = new Set<AcquisitionIntentSummary['state']>(['CandidateSelected', 'Downloading', 'Importing'])
 
-function IntentSummary({ intent }: { intent: AcquisitionIntentSummary }) {
+function IntentSummary({ intent, title }: { intent: AcquisitionIntentSummary; title: string }) {
   const isExhausted = intent.state === 'Exhausted'
   const isAvailable = intent.state === 'Available'
   const isCancelled = intent.state === 'Cancelled'
+  // A release can be chosen by hand in any state where the goal still wants one.
+  const canChoose = !isAvailable && !isCancelled
+  const [choosing, setChoosing] = useState(false)
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone={intentTone[intent.state]}>{intent.state}</Badge>
         <span className="text-sm text-muted">
@@ -89,22 +101,155 @@ function IntentSummary({ intent }: { intent: AcquisitionIntentSummary }) {
         </span>
       </div>
 
-      {RETRYABLE.has(intent.state) && <RetryNow intent={intent} />}
-
       {isCancelled ? (
         <Alert tone="info">This title was removed from the catalog, so nothing more will be tried for it.</Alert>
       ) : isExhausted ? (
         <Alert tone="danger" title="Stopped retrying">
-          This intent used all {intent.maxAttempts} of its allowed attempts and will not search again on its
-          own. That is different from still being in progress — see the attempts below for what each one
-          tried and why it did not land.
+          This goal used all {intent.maxAttempts} of its allowed attempts, or kept failing for reasons outside
+          the release, and will not search again on its own until somebody retries it. See what it last ran
+          into and each attempt below.
         </Alert>
       ) : !isAvailable ? (
         <Alert tone="info">
-          Still retrying: {intent.attemptCount} of {intent.maxAttempts} attempts used so far.
+          Still retrying: {intent.attemptCount} of {intent.maxAttempts} attempts used so far. Only a failure that
+          is the release&apos;s own uses one.
         </Alert>
       ) : null}
+
+      <GoalStatus intent={intent} />
+
+      {(RETRYABLE.has(intent.state) || CANCELLABLE.has(intent.state) || canChoose) && (
+        <div className="flex flex-wrap items-start gap-2">
+          {RETRYABLE.has(intent.state) && <RetryNow intent={intent} />}
+          {CANCELLABLE.has(intent.state) && <CancelAttempt intent={intent} />}
+          {canChoose && (
+            <Button size="sm" variant="subtle" onClick={() => setChoosing(true)}>
+              Choose another release
+            </Button>
+          )}
+        </div>
+      )}
+
+      {choosing && (
+        <InteractiveSearchDialog targetId={intent.targetId} title={title} open onClose={() => setChoosing(false)} />
+      )}
     </div>
+  )
+}
+
+/**
+ * Calls off the attempt in progress. The transfer goes, the goal goes back to searching, and meanwhile it
+ * takes only a release somebody chooses. Whether the release itself is set aside is the person's call:
+ * a download that was merely slow should come back, one that was fake should not.
+ */
+function CancelAttempt({ intent }: { intent: AcquisitionIntentSummary }) {
+  const queryClient = useQueryClient()
+  const [confirming, setConfirming] = useState(false)
+  const [excludeRelease, setExcludeRelease] = useState(false)
+  const cancel = useMutation({
+    mutationFn: () => acquisitionApi.cancelAttempt(intent.id, excludeRelease),
+    onSuccess: () => {
+      setConfirming(false)
+      for (const key of [['intents'], ['downloads'], ['attention'], ['imports'], ['evaluations']]) {
+        void queryClient.invalidateQueries({ queryKey: key })
+      }
+    },
+  })
+
+  function close() {
+    setConfirming(false)
+    setExcludeRelease(false)
+    cancel.reset()
+  }
+
+  return (
+    <>
+      <Button size="sm" variant="danger" onClick={() => setConfirming(true)}>
+        Cancel this attempt
+      </Button>
+      <Modal open={confirming} onClose={close} title="Cancel this attempt">
+        <div className="space-y-4">
+          <p className="text-sm text-fg">
+            The {intent.state === 'Importing' ? 'import' : 'download'} in progress is called off and its transfer is
+            removed. The goal goes back to searching by itself later; until then it only takes a release you choose.
+          </p>
+          <Checkbox
+            label="This release is bad: never offer it for this title again"
+            checked={excludeRelease}
+            onChange={(event) => setExcludeRelease(event.target.checked)}
+          />
+          <p className="text-meta text-muted">
+            {excludeRelease
+              ? 'It counts as one of the goal’s attempts, and the release is held back from this title.'
+              : 'It costs no attempt and the release can be chosen again.'}
+          </p>
+          {cancel.isError && <Alert tone="danger">{errorMessage(cancel.error, 'The attempt could not be called off.')}</Alert>}
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={close} disabled={cancel.isPending}>
+              Keep it
+            </Button>
+            <Button variant="danger" loading={cancel.isPending} onClick={() => cancel.mutate()}>
+              Cancel attempt
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </>
+  )
+}
+
+/** Releases held back from this goal's target after a failed attempt, each of which can be let back in. */
+function Exclusions({ intent }: { intent: AcquisitionIntentSummary }) {
+  const queryClient = useQueryClient()
+  const exclusions = useQuery({
+    queryKey: ['decision', 'exclusions', intent.targetId],
+    queryFn: () => decisionApi.exclusions(intent.targetId),
+  })
+  const lift = useMutation({
+    mutationFn: (exclusion: TargetExclusion) => decisionApi.liftExclusion(exclusion.id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['decision', 'exclusions', intent.targetId] })
+    },
+  })
+
+  if (exclusions.isPending) return null
+  if (exclusions.isError) {
+    return (
+      <Alert tone="warning">{errorMessage(exclusions.error, 'The releases held back could not be read.')}</Alert>
+    )
+  }
+  if (exclusions.data.length === 0) return null
+
+  return (
+    <section>
+      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">Releases held back</h3>
+      <p className="mb-2 text-xs text-faint">
+        A release whose own failure ended an attempt is not offered to this title again. Letting it back in is
+        safe; the goal still judges it like any other.
+      </p>
+      <ul className="space-y-2">
+        {exclusions.data.map((exclusion) => (
+          <Card as="li" key={exclusion.id} padding="sm" className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="break-all font-mono text-xs text-fg">{exclusion.releaseGuid}</p>
+              <p className="break-words text-xs text-muted">
+                {exclusion.reason} · {formatDateTime(exclusion.createdAt)}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="subtle"
+              loading={lift.isPending && lift.variables?.id === exclusion.id}
+              onClick={() => lift.mutate(exclusion)}
+            >
+              Let it back in
+              <span className="sr-only"> {exclusion.releaseGuid}</span>
+            </Button>
+          </Card>
+        ))}
+      </ul>
+      {lift.isError && <Alert tone="danger" className="mt-2">{errorMessage(lift.error, 'It could not be let back in.')}</Alert>}
+    </section>
   )
 }
 
@@ -175,7 +320,12 @@ function AttemptCard({ attempt }: { attempt: AcquisitionAttempt }) {
     <Card as="li" padding="sm" className="space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm font-medium text-fg">Attempt {attempt.ordinal}</span>
-        <Badge tone={ATTEMPT_TONE[attempt.state]}>{attempt.state}</Badge>
+        <span className="flex flex-wrap items-center gap-1.5">
+          {attempt.failureClass && (
+            <Badge tone={failureClassTone[attempt.failureClass]}>{failureClassLabel[attempt.failureClass]}</Badge>
+          )}
+          <Badge tone={ATTEMPT_TONE[attempt.state]}>{attempt.state}</Badge>
+        </span>
       </div>
       {attempt.release ? (
         <ReleaseLine release={attempt.release} />
@@ -189,6 +339,12 @@ function AttemptCard({ attempt }: { attempt: AcquisitionAttempt }) {
       {attempt.failureReason && (
         // Rendered in full, not truncated: the failure reason is the point of this whole view.
         <p className="whitespace-pre-wrap break-words text-sm text-danger">{attempt.failureReason}</p>
+      )}
+      {attempt.failureCode && (
+        <p className="break-all font-mono text-xs text-faint">
+          {attempt.failureCode}
+          {codeText(attempt.failureCode) ? ` · ${codeText(attempt.failureCode)}` : ''}
+        </p>
       )}
     </Card>
   )

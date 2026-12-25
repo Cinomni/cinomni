@@ -24,13 +24,18 @@ public sealed class SessionCloser(SessionUpdates updates, ActiveTranscodes trans
 
     /// <summary>
     /// The row half of a close: jobs Cleaned, session Completed with <paramref name="reason"/>, and
-    /// <c>PlaybackCompleted</c> once. A session that had already ended keeps the reason it ended with.
+    /// <c>PlaybackCompleted</c> once. A session that had already ended keeps the reason it ended with, unless its
+    /// viewer took the stream away while it still ran.
     /// </summary>
     internal static IReadOnlyList<IDomainEvent>? Close(PlaybackSession session, PlaybackEndReason reason)
     {
         var now = DateTimeOffset.UtcNow;
         var released = session.ReleaseTranscode(now);
         var stopped = session.Stop(now, reason);
+        if (released && !stopped && reason == PlaybackEndReason.EndedElsewhere)
+        {
+            session.EndCreditsElsewhere(now);
+        }
 
         return stopped
             ? [new PlaybackCompleted(session.Id, session.UserId, session.AssetId)]

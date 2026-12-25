@@ -40,6 +40,7 @@ internal sealed class RetentionConfiguration(IConfiguration configuration)
             _section, "CompletedCommandRetention", options.CompletedCommandRetention);
         options.FailedCommandRetention = Duration(
             _section, "FailedCommandRetention", options.FailedCommandRetention);
+        options.AuditRetention = Duration(_section, "AuditRetention", options.AuditRetention);
         options.BatchSize = Number(_section, "BatchSize", options.BatchSize);
         options.Interval = Duration(_section, "Interval", options.Interval);
     }

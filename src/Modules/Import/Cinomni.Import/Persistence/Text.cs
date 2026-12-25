@@ -7,6 +7,15 @@ namespace Cinomni.Import.Persistence;
 /// </summary>
 internal static class Text
 {
-    public static string? Truncate(string? value, int maxLength) =>
-        value is null || value.Length <= maxLength ? value : value[..maxLength];
+    public static string? Truncate(string? value, int maxLength)
+    {
+        if (value is null || value.Length <= maxLength)
+        {
+            return value;
+        }
+
+        // Never through the middle of a surrogate pair: half of one is not text PostgreSQL accepts.
+        var cut = maxLength > 0 && char.IsHighSurrogate(value[maxLength - 1]) ? maxLength - 1 : maxLength;
+        return value[..cut];
+    }
 }

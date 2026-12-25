@@ -5,7 +5,7 @@
 // operator-only control, or its supporting request, in front of a member; nothing more.
 import { describe, expect, it, vi } from 'vitest'
 import { screen } from '@testing-library/react'
-import { requestsApi, notificationsApi } from '@/api/endpoints'
+import { requestsApi, notificationsApi, operationsApi } from '@/api/endpoints'
 import { useAuth } from '@/auth/useAuth'
 import type { AuthContextValue } from '@/auth/context'
 import { aCurrentUser, anAuthContext } from '@/test/factories'
@@ -16,6 +16,7 @@ vi.mock('@/auth/useAuth', () => ({ useAuth: vi.fn() }))
 vi.mock('@/api/endpoints', () => ({
   requestsApi: { pendingCount: vi.fn() },
   notificationsApi: { unreadCount: vi.fn() },
+  operationsApi: { attention: vi.fn() },
   // The layout renders the build footer. Left unmocked it would still pass — the footer swallows a
   // failed read by design — but the test would be passing for the wrong reason.
   systemApi: { info: vi.fn() },
@@ -119,5 +120,31 @@ describe('AppLayout', () => {
     // Assert — a member's client never dispatches the operator-only request in the first place.
     await screen.findAllByRole('link', { name: 'Requests' })
     expect(requestsApi.pendingCount).not.toHaveBeenCalled()
+  })
+
+  it('AppLayout_shows_how_many_things_need_attention_on_the_administration_link_for_an_administrator', async () => {
+    signedInAs(true)
+    vi.mocked(requestsApi.pendingCount).mockResolvedValue({ count: 0 })
+    vi.mocked(notificationsApi.unreadCount).mockResolvedValue({ count: 0 })
+    vi.mocked(operationsApi.attention).mockResolvedValue({
+      generatedAt: '2026-07-30T10:00:00Z',
+      count: 3,
+      counts: { goal_exhausted: 3 },
+      items: [],
+    })
+
+    renderWithProviders(<AppLayout />)
+
+    expect(await screen.findByRole('link', { name: 'Administration, 3 things need attention' })).toBeInTheDocument()
+  })
+
+  it('AppLayout_never_asks_a_member_what_needs_attention', async () => {
+    signedInAs(false)
+    vi.mocked(notificationsApi.unreadCount).mockResolvedValue({ count: 0 })
+
+    renderWithProviders(<AppLayout />)
+
+    await screen.findAllByRole('link', { name: 'Requests' })
+    expect(operationsApi.attention).not.toHaveBeenCalled()
   })
 })

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import type HlsType from 'hls.js'
 import { playbackApi } from '@/api/endpoints'
@@ -9,21 +10,34 @@ import { secondsToTicks, ticksToSeconds } from '@/lib/format'
 import { tokenStore } from '@/lib/token'
 import { PlayIcon } from '@/ui/icons'
 import { Spinner } from '@/ui/Spinner'
+import { PictureInPictureControls } from './PictureInPictureControls'
 import { PlayerControls } from './PlayerControls'
-import { narrowPictureArea } from './pictureFrame'
 import { PlayerSettings, SUBTITLE_SIZES, type SubtitleSize } from './PlayerSettings'
 import { SubtitleOverlay } from './SubtitleOverlay'
 import { usePictureFrame } from './usePictureFrame'
 import { usePlayerKeys } from './usePlayerKeys'
+import { useSessionPictureArea } from './useSessionPictureArea'
+import { useStageFullscreen } from './useStageFullscreen'
+import { useStagePictureInPicture } from './useStagePictureInPicture'
 import { seekableEnd, useVideoState } from './useVideoState'
 
-const PROGRESS_INTERVAL_MS = 10_000
+/** How often a playing film tells the server where it is. The user guide states the same number. */
+export const PROGRESS_INTERVAL_MS = 10_000
+/** A seek is reported once the viewer has stopped moving, not on every step of a drag. */
+const SEEK_REPORT_DEBOUNCE_MS = 800
+/** Reloads hls.js gets for a stream that stopped answering — the first at once — before the whole session is reopened. */
+const HLS_NETWORK_RETRY_DELAYS_MS: readonly number[] = [0, 1_000, 2_000]
+/** From this far from the end, a series offers its next episode as a button. There is no credit detection. */
+const NEXT_BUTTON_SECONDS = 90
 const HIDE_CONTROLS_MS = 3_000
 /**
  * How far past what a conversion has produced a seek may land and still wait for it, rather than start
  * the conversion again from there.
  */
 const WAIT_FOR_CONVERSION_SECONDS = 30
+/** How often a stream that is waited for is asked how far it has got, and how long it may stand still. */
+const RESUME_POLL_MS = 500
+const RESUME_PATIENCE_MS = 15_000
 const SUBTITLE_SIZE_KEY = 'cinomni.player.subtitleSize'
 
 function readSubtitleSize(): SubtitleSize {
@@ -43,13 +57,24 @@ function writeSubtitleSize(size: SubtitleSize): void {
   }
 }
 
-interface IosVideo extends HTMLVideoElement {
-  webkitEnterFullscreen?: () => void
-}
-
 interface VideoStageProps {
   ticket: PlaybackTicket
-  onPlaybackError: () => void
+  /**
+   * The stream is gone; the first argument is where the viewer was and what they were watching with, the second
+   * whether they are asking for it back themselves, by pressing play.
+   */
+  onPlaybackError: (resume: PlaybackPreferences, askedFor?: boolean) => void
+  /** Playback is under way (a frame has played): whatever was failing before has recovered. */
+  onPlaying?: () => void
+  /** The file ended. The last position is reported before this is called. */
+  onEnded?: () => void
+  /** Shown over the picture while the file is at its end. */
+  endOverlay?: ReactNode
+  /** Previous and next episode of a series; absent where there is none to go to. */
+  onPrevious?: () => void
+  onNext?: () => void
+  /** The viewer picked a quality in the settings. */
+  onQualityChosen?: (quality: string) => void
   /** Opens a new session with these preferences — an audio or quality change, or a seek past the conversion. */
   onRestart: (preferences: PlaybackPreferences) => void
   /**
@@ -67,8 +92,24 @@ interface VideoStageProps {
  * part way through (the ticket's stream offset) plays from its own zero, so every position read off the
  * element is shifted back before it is shown, reported or compared with a subtitle cue.
  */
-export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer }: VideoStageProps) {
+export function VideoStage({
+  ticket,
+  onPlaybackError,
+  onPlaying,
+  onEnded,
+  endOverlay,
+  onPrevious,
+  onNext,
+  onQualityChosen,
+  onRestart,
+  header,
+  footer,
+}: VideoStageProps) {
   const containerRef = useRef<HTMLDivElement>(null)
+  // The picture (video, crop and subtitles) lives in `hostRef`, the only child of `slotRef`: it is the
+  // node that moves into a picture-in-picture window and back, so nothing else may sit beside it.
+  const slotRef = useRef<HTMLDivElement>(null)
+  const hostRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const queryClient = useQueryClient()
   const settingsId = useId()
@@ -76,21 +117,45 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
   // Read through a ref so a new callback identity does not tear down and re-attach the stream.
   const failRef = useRef(onPlaybackError)
   failRef.current = onPlaybackError
+  const playingRef = useRef(onPlaying)
+  playingRef.current = onPlaying
+  const endedRef = useRef(onEnded)
+  endedRef.current = onEnded
+  const [ended, setEnded] = useState(false)
 
   const media = ticket.media ?? null
   // Black bars the file carries inside its frame are cropped away, so the film fills the stage the way
-  // it would without them. The server decides where they are; this only fits the picture it names.
-  const pictureArea = narrowPictureArea(media?.pictureArea)
-  const frame = usePictureFrame(containerRef, videoRef, pictureArea)
+  // it would without them. The server decides where they are and whether its conversion already took
+  // them out of the stream; this only fits the picture it names, and may learn it part way through.
+  const { area: pictureArea } = useSessionPictureArea(ticket)
   const offset = ticksToSeconds(media?.streamOffsetTicks ?? 0)
   const duration = media?.durationTicks
     ? ticksToSeconds(media.durationTicks)
     : Number.isFinite(video.duration)
       ? offset + video.duration
       : Number.NaN
-  const position = offset + video.currentTime
+  // The resume point (stream time) until the stream reaches it. Nothing plays before then, because what
+  // would play is the start of the film; and the place is the viewer's, never the zero the element is at,
+  // which reported as theirs would lose it if they left in the meantime.
+  const resumeAt = ticksToSeconds(ticket.resumePositionTicks) - offset
+  const [resuming, setResuming] = useState<number | null>(resumeAt > 1 ? resumeAt : null)
+  const resumingRef = useRef(resuming)
+  resumingRef.current = resuming
+  const position = offset + (resuming ?? video.currentTime)
   const positionRef = useRef(position)
   positionRef.current = position
+  // What a reopened session needs to carry on where this one is; set once the choices below are known.
+  const resumePreferencesRef = useRef<() => PlaybackPreferences>(() => ({}))
+  // Paused by the viewer, as opposed to not playing yet; and a stream that is gone behind that pause.
+  const heldRef = useRef(false)
+  const lostRef = useRef(false)
+  // The stream is gone: the server took a long silence for a dead player, its viewer ended it from elsewhere, or
+  // nothing answers for it any more. A film that is playing is brought back at once. One the viewer has paused
+  // waits for them to press play: a pause nobody is looking at must not take a slot, nor start by itself.
+  const loseStream = useCallback(() => {
+    if (heldRef.current) lostRef.current = true
+    else failRef.current(resumePreferencesRef.current())
+  }, [])
   // Where a seek is waiting for the stream to reach it (stream time): the resume point, or a seek just
   // past what a conversion has produced.
   const pendingSeek = useRef<number | null>(null)
@@ -103,23 +168,61 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
     burnedIn ?? (displayable.some((t) => t.index === ticket.selection.subtitle) ? ticket.selection.subtitle : null)
   const [subtitle, setSubtitle] = useState<number | null>(initialSubtitle)
   const lastSubtitle = useRef<number | null>(
-    initialSubtitle ?? displayable.find((t) => t.isDefault)?.index ?? displayable[0]?.index ?? burnable[0]?.index ?? null,
+    initialSubtitle ??
+      displayable.find((t) => t.isDefault)?.index ??
+      displayable[0]?.index ??
+      burnable[0]?.index ??
+      null,
   )
   const [subtitleSize, setSubtitleSize] = useState<SubtitleSize>(readSubtitleSize)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // Closing the settings with the keyboard hands focus back to the button that opened them.
+  const closeSettings = () => {
+    setSettingsOpen(false)
+    containerRef.current?.querySelector<HTMLButtonElement>('button[aria-controls="' + settingsId + '"]')?.focus()
+  }
   const [controlsShown, setControlsShown] = useState(true)
-  const [fullscreen, setFullscreen] = useState(false)
   const hideTimer = useRef<number | undefined>(undefined)
+
+  const play = useCallback(() => void videoRef.current?.play().catch(() => undefined), [])
+  const finishResuming = useCallback(() => {
+    if (resumingRef.current === null) return
+    resumingRef.current = null
+    setResuming(null)
+    play()
+  }, [play])
 
   const applyPendingSeek = useCallback(() => {
     const element = videoRef.current
     const target = pendingSeek.current
     if (!element || target === null) return
-    const ready = ticket.method === 'DirectPlay' ? Number.isFinite(element.duration) : seekableEnd(element) >= target
+    // A file that states no length has an endless one, and can be sought all the same.
+    const ready = ticket.method === 'DirectPlay' ? !Number.isNaN(element.duration) : seekableEnd(element) >= target
     if (!ready) return
     pendingSeek.current = null
     if (ticket.method !== 'DirectPlay' || target < element.duration - 5) element.currentTime = target
-  }, [ticket.method])
+    finishResuming()
+  }, [ticket.method, finishResuming])
+
+  // The element's events say when there is more, but a browser may load nothing more until it plays, and a
+  // file can end before the length on record. A stream that stands still is played from as near as it got.
+  useEffect(() => {
+    if (resuming === null) return
+    let furthest = 0
+    let waited = 0
+    const timer = window.setInterval(() => {
+      applyPendingSeek()
+      const element = videoRef.current
+      if (!element || resumingRef.current === null) return
+      const reached = seekableEnd(element)
+      waited = reached > furthest ? 0 : waited + RESUME_POLL_MS
+      furthest = Math.max(furthest, reached)
+      if (reached === 0 || waited < RESUME_PATIENCE_MS) return
+      element.currentTime = Math.max(0, reached - 1)
+      finishResuming()
+    }, RESUME_POLL_MS)
+    return () => window.clearInterval(timer)
+  }, [resuming, applyPendingSeek, finishResuming])
 
   // Attach the source: native file for Direct Play, hls.js (with bearer auth) for HLS. hls.js is a
   // large dependency, so it is loaded lazily and only when a session actually needs it.
@@ -129,12 +232,13 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
 
     let destroyed = false
     let hls: HlsType | null = null
-    const resume = ticksToSeconds(ticket.resumePositionTicks) - offset
-    pendingSeek.current = resume > 1 ? resume : null
+    let reloadTimer: number | undefined
+    pendingSeek.current = resumingRef.current
+    element.autoplay = resumingRef.current === null
 
     const onLoaded = () => {
       applyPendingSeek()
-      void element.play().catch(() => undefined)
+      if (resumingRef.current === null) play()
     }
     element.addEventListener('loadedmetadata', onLoaded)
     element.addEventListener('durationchange', applyPendingSeek)
@@ -165,7 +269,12 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
         // decode error and a network error each get one recovery attempt, which is what hls.js offers
         // for them; a second, or anything else fatal, ends on the "Playback stopped" screen.
         let recoveredMedia = false
-        let reloadedNetwork = false
+        let reloads = 0
+        // A segment that arrives shows the stream is healthy again: the next drop starts its tries afresh.
+        hls.on(Hls.Events.FRAG_LOADED, () => {
+          recoveredMedia = false
+          reloads = 0
+        })
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal) return
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
@@ -173,12 +282,16 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
             hls?.recoverMediaError()
             return
           }
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !reloadedNetwork) {
-            reloadedNetwork = true
-            hls?.startLoad()
+          const delay = HLS_NETWORK_RETRY_DELAYS_MS[reloads]
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && delay !== undefined) {
+            reloads++
+            window.clearTimeout(reloadTimer)
+            if (delay === 0) hls?.startLoad()
+            else reloadTimer = window.setTimeout(() => hls?.startLoad(), delay)
             return
           }
-          failRef.current()
+          window.clearTimeout(reloadTimer)
+          loseStream()
         })
         hls.loadSource(ticket.streamUrl)
         hls.attachMedia(element)
@@ -190,9 +303,10 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
       element.removeEventListener('loadedmetadata', onLoaded)
       element.removeEventListener('durationchange', applyPendingSeek)
       element.removeEventListener('progress', applyPendingSeek)
+      window.clearTimeout(reloadTimer)
       hls?.destroy()
     }
-  }, [ticket, offset, applyPendingSeek])
+  }, [ticket, offset, applyPendingSeek, play, loseStream])
 
   // Report progress on a cadence and on pause, and end the session on leave. Positions are the file's.
   // The runtime reported is the server's, or the file's own when the browser plays it directly. A
@@ -209,47 +323,124 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
     const element = videoRef.current
     if (!element) return
 
-    const report = (): Promise<unknown> => {
-      if (!Number.isFinite(positionRef.current)) return Promise.resolve()
-      return playbackApi
-        .progress(ticket.sessionId, {
-          positionTicks: secondsToTicks(positionRef.current),
-          durationTicks: secondsToTicks(durationRef.current),
-          isPaused: element.paused,
-        })
-        .catch(() => undefined)
+    // Raised with every report of this session: a slow one that arrives after a newer one is ignored by
+    // the server, so it cannot move the position back.
+    let sequence = 0
+    const body = (isHidden = document.visibilityState === 'hidden') => ({
+      positionTicks: secondsToTicks(positionRef.current),
+      durationTicks: secondsToTicks(durationRef.current),
+      isPaused: element.paused,
+      sequence: ++sequence,
+      isHidden,
+    })
+    let left = false
+    const report = async (): Promise<void> => {
+      if (!Number.isFinite(positionRef.current)) return
+      const receipt = await playbackApi.progress(ticket.sessionId, body()).catch(() => undefined)
+      if (receipt?.streamEnded && !left && !finished) loseStream()
     }
     const reportNow = () => void report()
+    // For a page that is going away or hidden: the request must outlive it, so it is a keepalive fetch.
+    const reportOnLeave = (): Promise<void> =>
+      Number.isFinite(positionRef.current)
+        ? playbackApi.progressOnUnload(ticket.sessionId, body(true))
+        : Promise.resolve()
+
+    let seekTimer: number | undefined
+    const reportAfterSeek = () => {
+      window.clearTimeout(seekTimer)
+      seekTimer = window.setTimeout(reportNow, SEEK_REPORT_DEBOUNCE_MS)
+    }
+    let finished = false
+    const onEnded = () => {
+      // Two `ended` events (some browsers fire a second after a seek to the end) are one ending.
+      if (finished) return
+      finished = true
+      setEnded(true)
+      void report().then(() => endedRef.current?.())
+    }
+    const onPause = () => {
+      heldRef.current = true
+      reportNow()
+    }
+    const onPlay = () => {
+      heldRef.current = false
+      if (lostRef.current) {
+        lostRef.current = false
+        failRef.current(resumePreferencesRef.current(), true)
+        return
+      }
+      if (!finished) return
+      finished = false
+      setEnded(false)
+    }
+    // The first report does not wait for its turn: until there is one, the server cannot tell a player that died
+    // from one in the background, and keeps its stream for longer.
+    let announced = false
+    const onPictureMoving = () => {
+      playingRef.current?.()
+      if (announced) return
+      announced = true
+      reportNow()
+    }
+    // In sight again, it says so at once: a page suspended for long finds out here that its stream is over.
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') void reportOnLeave()
+      else reportNow()
+    }
+    // Not sendBeacon: a beacon cannot carry the Authorization header, so the token went in the URL.
+    const onPageHide = (event: PageTransitionEvent) => {
+      void reportOnLeave()
+      // A page the browser keeps for Back keeps its player too: closing the session now would leave it
+      // showing a stream the server has ended. Coming back is handled as a drop below.
+      if (!event.persisted) void playbackApi.stopOnUnload(ticket.sessionId)
+    }
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) loseStream()
+    }
 
     const timer = window.setInterval(reportNow, PROGRESS_INTERVAL_MS)
-    element.addEventListener('pause', reportNow)
-
-    // Not sendBeacon: a beacon cannot carry the Authorization header, so the token went in the URL.
-    const stopBeacon = () => playbackApi.stopOnUnload(ticket.sessionId)
-    window.addEventListener('pagehide', stopBeacon)
+    element.addEventListener('pause', onPause)
+    element.addEventListener('seeked', reportAfterSeek)
+    element.addEventListener('ended', onEnded)
+    element.addEventListener('play', onPlay)
+    element.addEventListener('playing', onPictureMoving)
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pageshow', onPageShow)
 
     return () => {
+      left = true
       window.clearInterval(timer)
-      element.removeEventListener('pause', reportNow)
-      window.removeEventListener('pagehide', stopBeacon)
-      const lastReport = report()
-      void playbackApi.stop(ticket.sessionId).catch(() => undefined)
+      window.clearTimeout(seekTimer)
+      element.removeEventListener('pause', onPause)
+      element.removeEventListener('seeked', reportAfterSeek)
+      element.removeEventListener('ended', onEnded)
+      element.removeEventListener('play', onPlay)
+      element.removeEventListener('playing', onPictureMoving)
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('pageshow', onPageShow)
+      // Leaving the player is often followed at once by leaving the page, which cancels an ordinary request:
+      // the place was not saved, and the stream kept its slot until it was found idle minutes later.
+      const lastReport = reportOnLeave()
+      void playbackApi.stopOnUnload(ticket.sessionId)
       // Where the viewer lands next (Home, the title's page) reads resume positions: once the final
       // position is recorded, those reads are out of date.
       void lastReport.then(() =>
-        Promise.all([
-          queryClient.invalidateQueries({ queryKey: ['playback', 'in-progress'] }),
-          queryClient.invalidateQueries({ queryKey: ['playback', 'progress'] }),
-        ]),
+        Promise.all(
+          [
+            ['playback', 'in-progress'],
+            ['playback', 'progress'],
+            ['playback', 'continue'],
+            ['playback', 'history'],
+            ['playback', 'watch-states'],
+            ['series'],
+          ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+        ),
       )
     }
-  }, [ticket.sessionId, queryClient])
-
-  useEffect(() => {
-    const onChange = () => setFullscreen(document.fullscreenElement === containerRef.current)
-    document.addEventListener('fullscreenchange', onChange)
-    return () => document.removeEventListener('fullscreenchange', onChange)
-  }, [])
+  }, [ticket.sessionId, queryClient, loseStream])
 
   // The controls fade away while the film plays untouched, and come back on any movement.
   const revealControls = useCallback(() => {
@@ -262,19 +453,26 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
   useEffect(() => {
     if (!video.paused) revealControls()
   }, [video.paused, revealControls])
-  const controlsVisible = controlsShown || video.paused || settingsOpen
+  const paused = video.paused && resuming === null
+  const controlsVisible = controlsShown || paused || settingsOpen
 
+  // What is playing now, carried over to the next stream. It is continuity, not a choice: the server must
+  // not remember it, so the caller that does mean a pick overrides the matching keep flag.
   const currentPreferences = (): PlaybackPreferences => ({
+    keepAudio: true,
+    keepSubtitles: true,
     audioStreamIndex: ticket.selection.audio ?? undefined,
     quality: media?.quality,
     ...(subtitle === null ? { subtitlesOff: true } : { subtitleStreamIndex: subtitle }),
     startPositionTicks: secondsToTicks(positionRef.current),
   })
 
+  resumePreferencesRef.current = currentPreferences
+
   const togglePlay = () => {
     const element = videoRef.current
-    if (!element) return
-    if (element.paused) void element.play().catch(() => undefined)
+    if (!element || resuming !== null) return
+    if (element.paused) play()
     else element.pause()
   }
 
@@ -284,22 +482,30 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
     const file = Math.max(0, Number.isFinite(duration) ? Math.min(target, duration - 1) : target)
     const local = file - offset
     if (ticket.method === 'DirectPlay') {
+      pendingSeek.current = null
       element.currentTime = Math.max(0, local)
+      finishResuming()
       return
     }
     const reached = seekableEnd(element)
-    // A conversion only reaches as far as it has got. Just ahead of that, wait for it; further ahead or
-    // behind where it started, start it again from there.
-    if (ticket.method === 'Transcode' && (local < 0 || local > reached + WAIT_FOR_CONVERSION_SECONDS)) {
-      onRestart({ ...currentPreferences(), startPositionTicks: secondsToTicks(file) })
+    // A stream made for this session only reaches as far as it has got. Just ahead of that, wait for it;
+    // further ahead or behind where it started, or once it is gone, start it again from there.
+    if (local < 0 || local > reached + WAIT_FOR_CONVERSION_SECONDS || lostRef.current) {
+      onRestart({
+        ...currentPreferences(),
+        startPositionTicks: secondsToTicks(file),
+      })
       return
     }
     if (local > reached) {
       pendingSeek.current = local
-      element.currentTime = Math.max(0, reached - 1)
+      if (resuming !== null) setResuming(local)
+      else element.currentTime = Math.max(0, reached - 1)
       return
     }
+    pendingSeek.current = null
     element.currentTime = Math.max(0, local)
+    finishResuming()
   }
 
   const setVolume = (volume: number) => {
@@ -323,7 +529,9 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
     if ((track && track.url === null && track.canBurnIn) || (burnedIn !== null && index !== burnedIn)) {
       onRestart({
         ...currentPreferences(),
-        ...(index === null ? { subtitlesOff: true, subtitleStreamIndex: undefined } : { subtitlesOff: undefined, subtitleStreamIndex: index }),
+        ...(index === null
+          ? { subtitlesOff: true, subtitleStreamIndex: undefined, keepSubtitles: false }
+          : { subtitlesOff: undefined, subtitleStreamIndex: index, keepSubtitles: false }),
       })
       return
     }
@@ -335,39 +543,45 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
 
   const toggleSubtitles = () => chooseSubtitle(subtitle === null ? lastSubtitle.current : null)
 
-  const toggleFullscreen = () => {
-    const container = containerRef.current
-    const element: IosVideo | null = videoRef.current
-    if (document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => undefined)
-    } else if (container?.requestFullscreen) {
-      void container.requestFullscreen().catch(() => undefined)
-    } else {
-      // iOS Safari only lets the video element itself go full screen, with its own controls.
-      element?.webkitEnterFullscreen?.()
-    }
-  }
-
-  const canPictureInPicture = typeof document !== 'undefined' && document.pictureInPictureEnabled === true
-  const togglePictureInPicture = () => {
-    if (document.pictureInPictureElement) void document.exitPictureInPicture().catch(() => undefined)
-    else void videoRef.current?.requestPictureInPicture().catch(() => undefined)
-  }
+  const fullscreen = useStageFullscreen({
+    containerRef,
+    videoRef,
+    cropped: pictureArea !== null,
+  })
+  const pictureInPicture = useStagePictureInPicture({
+    slotRef,
+    hostRef,
+    videoRef,
+    area: pictureArea,
+    // The window has keyboard focus of its own; the one key a film needs there is play and pause. A key a
+    // focused button takes for itself never reaches this.
+    onKey: (event) => {
+      if (event.key !== ' ' && event.key.toLowerCase() !== 'k') return
+      event.preventDefault()
+      togglePlay()
+    },
+  })
+  const documentWindow = pictureInPicture.documentWindow
+  // Measured where the picture is: in the stage, or in the picture-in-picture window it was moved to.
+  const frame = usePictureFrame(hostRef, videoRef, pictureArea, documentWindow?.window ?? null)
 
   usePlayerKeys({
     onTogglePlay: togglePlay,
     onSkip: (delta) => seekTo(positionRef.current + delta),
     onVolume: (delta) => setVolume((videoRef.current?.volume ?? 1) + delta),
     onToggleMute: toggleMute,
-    onToggleFullscreen: toggleFullscreen,
+    onToggleFullscreen: fullscreen.toggle,
     onToggleSubtitles: displayable.length + burnable.length > 0 ? toggleSubtitles : undefined,
-    onEscape: settingsOpen ? () => setSettingsOpen(false) : undefined,
+    onPrevious,
+    onNext,
+    onEscape: settingsOpen ? closeSettings : fullscreen.fullWindow ? fullscreen.exitFullWindow : undefined,
     onActivity: revealControls,
   })
 
   // The picture, or the black around it: with the bars cropped away, much of the stage is not the video.
   const isPicture = (event: { target: EventTarget; currentTarget: EventTarget }) =>
-    event.target === videoRef.current || event.target === event.currentTarget
+    event.target === event.currentTarget ||
+    (event.target instanceof Node && hostRef.current?.contains(event.target) === true)
 
   const onStagePointerUp = (event: PointerEvent<HTMLDivElement>) => {
     if (!isPicture(event)) return
@@ -387,47 +601,62 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
   return (
     <div
       ref={containerRef}
-      className={cn('relative flex h-full w-full items-center justify-center bg-black', !controlsVisible && 'cursor-none')}
+      className={cn(
+        // Filling the window stands in for full screen where only the bare video could go full screen.
+        fullscreen.fullWindow ? 'fixed inset-0 z-50 h-dvh w-dvw' : 'relative h-full w-full',
+        'flex items-center justify-center bg-black',
+        !controlsVisible && 'cursor-none',
+      )}
       onPointerMove={revealControls}
       onPointerUp={onStagePointerUp}
       onDoubleClick={(event) => {
-        if (isPicture(event)) toggleFullscreen()
+        if (isPicture(event)) fullscreen.toggle()
       }}
     >
-      {pictureArea ? (
-        // Always this wrapper when there is an area, measured or not, so the <video> keeps its place in
-        // the tree and the stream attached to it survives the frame arriving.
-        <div
-          className={frame ? 'relative shrink-0 overflow-hidden' : 'flex h-full w-full items-center justify-center'}
-          style={frame ? { width: frame.box.width, height: frame.box.height } : undefined}
-        >
-          <video
-            ref={videoRef}
-            autoPlay
-            playsInline
-            onError={onPlaybackError}
-            className={frame ? 'absolute max-h-none max-w-none bg-black object-fill' : 'max-h-full w-full bg-black'}
-            style={frame?.video}
-            aria-label="Video player"
-          />
+      <div ref={slotRef} className="contents">
+        <div ref={hostRef} className="relative flex h-full w-full items-center justify-center bg-black">
+          {/* Always this wrapper, measured or not, cropped or not, so the <video> keeps its place in the
+              tree and the stream attached to it survives a frame arriving, even part way through. */}
+          <div
+            className={frame ? 'relative shrink-0 overflow-hidden' : 'flex h-full w-full items-center justify-center'}
+            style={frame ? { width: frame.box.width, height: frame.box.height } : undefined}
+          >
+            <video
+              ref={videoRef}
+              playsInline
+              onError={loseStream}
+              className={frame ? 'absolute max-h-none max-w-none bg-black object-fill' : 'max-h-full w-full bg-black'}
+              style={frame?.video}
+              aria-label="Video player"
+            />
+          </div>
+          {media && <SubtitleOverlay url={subtitleUrl} time={position} size={subtitleSize} raised={controlsVisible} />}
         </div>
-      ) : (
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          onError={onPlaybackError}
-          className="max-h-full w-full bg-black"
-          aria-label="Video player"
-        />
-      )}
+      </div>
 
-      {media && <SubtitleOverlay url={subtitleUrl} time={position} size={subtitleSize} raised={controlsVisible} />}
+      {/* Always in the page, so a screen reader hears it when the picture leaves for its window. */}
+      <p
+        role="status"
+        className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-sm text-muted"
+      >
+        {documentWindow ? 'Playing in picture-in-picture' : ''}
+      </p>
+      {documentWindow &&
+        createPortal(
+          <PictureInPictureControls
+            paused={paused}
+            onTogglePlay={togglePlay}
+            onReturn={pictureInPicture.toggle}
+          />,
+          documentWindow.controls,
+        )}
 
       {header && (
         <div
           className={cn(
             'absolute inset-x-0 top-0 z-20 transition-opacity duration-300 motion-reduce:transition-none',
+            fullscreen.fullWindow &&
+              'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
             controlsVisible ? 'opacity-100' : 'pointer-events-none opacity-0',
           )}
           onFocusCapture={revealControls}
@@ -436,12 +665,31 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
         </div>
       )}
 
-      {video.waiting && !video.paused ? (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+      {onNext &&
+        !ended &&
+        Number.isFinite(duration) &&
+        duration - position <= NEXT_BUTTON_SECONDS &&
+        duration - position > 0 && (
+          // Opaque, or Firefox takes the click for its own button over the picture (see PlayerSettings).
+          <button
+            type="button"
+            onClick={onNext}
+            className="absolute bottom-28 right-4 z-10 rounded-control bg-white px-4 py-2 text-sm font-semibold text-black shadow-[var(--shadow-lift)] hover:bg-fg focus-visible:outline-2 focus-visible:outline-accent sm:right-6"
+          >
+            Next episode
+          </button>
+        )}
+
+      {(resuming !== null || (video.waiting && !video.paused)) && !ended ? (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-4">
           <Spinner className="size-12 text-fg/80" />
+          {resuming !== null && resuming > WAIT_FOR_CONVERSION_SECONDS && (
+            <p className="text-sm text-fg/80">Getting to where you left off…</p>
+          )}
         </div>
       ) : (
-        video.paused &&
+        paused &&
+        !ended &&
         controlsVisible && (
           <button
             type="button"
@@ -457,12 +705,14 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
       <div
         className={cn(
           'absolute inset-x-0 bottom-0 transition-opacity duration-300 motion-reduce:transition-none',
+          fullscreen.fullWindow &&
+            'pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]',
           controlsVisible ? 'opacity-100' : 'pointer-events-none opacity-0',
         )}
         onFocusCapture={revealControls}
       >
         <PlayerControls
-          paused={video.paused}
+          paused={paused}
           position={position}
           duration={duration}
           bufferedEnd={offset + video.bufferedEnd}
@@ -473,8 +723,9 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
           subtitlesOn={subtitle !== null}
           settingsOpen={settingsOpen}
           settingsId={settingsId}
-          fullscreen={fullscreen}
-          canPictureInPicture={canPictureInPicture}
+          fullscreen={fullscreen.fullscreen}
+          canPictureInPicture={pictureInPicture.available}
+          pictureInPicture={pictureInPicture.active}
           onTogglePlay={togglePlay}
           onSeek={seekTo}
           onSkip={(delta) => seekTo(position + delta)}
@@ -482,8 +733,10 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
           onToggleMute={toggleMute}
           onToggleSubtitles={toggleSubtitles}
           onToggleSettings={() => setSettingsOpen((open) => !open)}
-          onToggleFullscreen={toggleFullscreen}
-          onPictureInPicture={togglePictureInPicture}
+          onToggleFullscreen={fullscreen.toggle}
+          onPictureInPicture={pictureInPicture.toggle}
+          onPrevious={onPrevious}
+          onNext={onNext}
           settings={
             media ? (
               <PlayerSettings
@@ -493,9 +746,18 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
                 subtitle={subtitle}
                 rate={video.playbackRate}
                 subtitleSize={subtitleSize}
-                onAudio={(index) => onRestart({ ...currentPreferences(), audioStreamIndex: index })}
+                onAudio={(index) =>
+                  onRestart({
+                    ...currentPreferences(),
+                    audioStreamIndex: index,
+                    keepAudio: false,
+                  })
+                }
                 onSubtitle={chooseSubtitle}
-                onQuality={(id) => onRestart({ ...currentPreferences(), quality: id })}
+                onQuality={(id) => {
+                  onQualityChosen?.(id)
+                  onRestart({ ...currentPreferences(), quality: id })
+                }}
                 onRate={(rate) => {
                   if (videoRef.current) videoRef.current.playbackRate = rate
                 }}
@@ -510,6 +772,8 @@ export function VideoStage({ ticket, onPlaybackError, onRestart, header, footer 
         {/* The controls' gradient ends at black/90; the footer carries that on so it reads over any picture. */}
         {footer && <div className="bg-black/90">{footer}</div>}
       </div>
+
+      {ended && endOverlay}
     </div>
   )
 }

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
-import { catalogApi, notificationsApi } from '@/api/endpoints'
+import { notificationsApi } from '@/api/endpoints'
 import type { AppNotification, NotificationSeverity } from '@/api/types'
 import { errorMessage } from '@/lib/api'
 import { cn } from '@/lib/cn'
@@ -63,14 +63,6 @@ function NotificationPanel({ open, onClose }: { open: boolean; onClose: () => vo
     enabled: open,
   })
 
-  // A notification carries only a work id, and a series has its own detail page. This shares the
-  // library's cache entry, so opening the panel usually costs nothing.
-  const { data: works } = useQuery({
-    queryKey: ['works', null],
-    queryFn: () => catalogApi.list(),
-    enabled: open,
-  })
-
   const invalidate = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: ['notifications', 'list'] }),
@@ -85,9 +77,9 @@ function NotificationPanel({ open, onClose }: { open: boolean; onClose: () => vo
   function onOpen(notification: AppNotification) {
     if (!notification.read) markRead.mutate(notification.id)
     if (notification.workId) {
-      const work = works?.find((w) => w.id === notification.workId)
       onClose()
-      navigate(workPath(work ?? { id: notification.workId, kind: 'Movie' }))
+      // A notification says which title it is about, not of what kind; the title's page forwards a series to its own.
+      navigate(workPath({ id: notification.workId, kind: 'Movie' }))
     }
   }
 

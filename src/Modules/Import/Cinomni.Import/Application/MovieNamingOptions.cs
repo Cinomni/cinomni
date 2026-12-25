@@ -29,7 +29,7 @@ public sealed class MovieNamingOptions
             yield return new SettingError(
                 [FormatKey],
                 "settings.invalid_value",
-                $"{nameof(Format)} is not a known movie naming format.");
+                "That is not one of the ways to name movie files.");
         }
     }
 }

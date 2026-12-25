@@ -64,6 +64,7 @@ public sealed class LibraryBrowse(LibraryDbContext dbContext, IContentAccess acc
             .AsNoTracking()
             .Include(a => a.Versions).ThenInclude(v => v.Streams)
             .Include(a => a.TargetLinks)
+            .Include(a => a.UnitLinks)
             .FirstOrDefaultAsync(a => a.Id == id.Value, cancellationToken);
 
         // Not yours reads exactly like not found.

@@ -7,6 +7,7 @@ using Cinomni.Downloads.Engine;
 using Cinomni.Downloads.Persistence;
 using Cinomni.Import;
 using Cinomni.Import.Application;
+using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Files;
 using Cinomni.Import.Persistence;
@@ -194,5 +195,8 @@ internal static class RecoveryHost
         await services.GetRequiredService<DownloadsDbContext>().Database.MigrateAsync();
         await services.GetRequiredService<ImportDbContext>().Database.MigrateAsync();
         await services.GetRequiredService<LibraryDbContext>().Database.MigrateAsync();
+
+        // As the start does: the library is on record, and marked, before anything looks for it.
+        await services.GetRequiredService<LibraryRootService>().EnsureManagedAsync();
     }
 }

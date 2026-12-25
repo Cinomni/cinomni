@@ -7,6 +7,7 @@ public static class CatalogCommandNames
 {
     public const string MarkWorkAvailable = "catalog.mark-work-available";
     public const string MarkEpisodeAvailable = "catalog.mark-episode-available";
+    public const string MarkUnitsUnavailable = "catalog.mark-units-unavailable";
     public const string AttachMetadataSnapshot = "catalog.attach-metadata-snapshot";
     public const string SyncSeriesStructure = "catalog.sync-series-structure";
     public const string UpdateWorkArtwork = "catalog.update-work-artwork";
@@ -33,6 +34,13 @@ public sealed record MarkWorkAvailableCommand(Guid WorkId, Guid TargetId) : ICom
 /// pack into a single command and only the first episode would ever be marked.
 /// </summary>
 public sealed record MarkEpisodeAvailableCommand(Guid EpisodeId, Guid AssetId, Guid TargetId) : ICommand;
+
+/// <summary>
+/// Takes availability away from units nothing in the library plays any more — enqueued by Library's
+/// <c>MediaAssetAvailabilityChanged</c> reaction, and at the start for whatever the catalogue and the library
+/// do not agree on. Idempotent by asset and revision.
+/// </summary>
+public sealed record MarkUnitsUnavailableCommand(Guid WorkId, IReadOnlyList<Guid> UnitIds) : ICommand;
 
 /// <summary>
 /// Attaches a metadata snapshot to a work — enqueued by Metadata's <c>MetadataRefreshed</c> reaction. The

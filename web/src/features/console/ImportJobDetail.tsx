@@ -11,12 +11,14 @@ import type {
 } from '@/api/types'
 import { errorMessage } from '@/lib/api'
 import { formatBytes, formatDateTime, formatEpisodeCode } from '@/lib/format'
+import { failureClassLabel, failureClassTone, codeText, formatDue } from '@/lib/recovery'
 import { Alert } from '@/ui/Alert'
 import { Badge, type Tone } from '@/ui/Badge'
 import { DataTable, type Column } from '@/ui/DataTable'
 import { ErrorState } from '@/ui/ErrorState'
 import { LoadingBlock } from '@/ui/LoadingBlock'
 import { Modal } from '@/ui/Modal'
+import { ImportActions } from './ImportActions'
 
 /** A job's own lifecycle state. Exported so the jobs list on `ImportsPage` uses the same mapping. */
 export const IMPORT_JOB_STATE_TONE: Record<ImportJobState, Tone> = {
@@ -35,6 +37,7 @@ const FILE_MATCH_STATE_TONE: Record<ImportFileMatchState, Tone> = {
   Operated: 'info',
   Probed: 'info',
   Registered: 'success',
+  AlreadyRegistered: 'neutral',
   Failed: 'danger',
   Unresolved: 'warning',
 }
@@ -83,7 +86,14 @@ const FILE_COLUMNS: Column<ImportFileMatch>[] = [
     key: 'reason',
     header: 'Reason',
     width: '16rem',
-    render: (file) => (file.reason ? <span className="text-fg">{file.reason}</span> : <span className="text-faint">—</span>),
+    render: (file) =>
+      file.duplicateOfAssetId ? (
+        <span className="text-fg">The same content is in the library already; nothing was added.</span>
+      ) : file.reason ? (
+        <span className="text-fg">{file.reason}</span>
+      ) : (
+        <span className="text-faint">—</span>
+      ),
   },
 ]
 
@@ -135,7 +145,7 @@ export function ImportJobDetail({ jobId, open, onClose }: { jobId: string; open:
         />
       ) : (
         <div className="space-y-5">
-          <JobSummary job={data.job} />
+          <JobSummary job={data.job} files={data.files} />
           <FilesSection files={data.files} />
           <OperationsSection operations={data.operations} />
           <HistorySection history={data.history} />
@@ -145,7 +155,7 @@ export function ImportJobDetail({ jobId, open, onClose }: { jobId: string; open:
   )
 }
 
-function JobSummary({ job }: { job: ImportJobSummary }) {
+function JobSummary({ job, files }: { job: ImportJobSummary; files: ImportFileMatch[] }) {
   const isMultiFile = job.fileCount > 1
 
   return (
@@ -159,16 +169,51 @@ function JobSummary({ job }: { job: ImportJobSummary }) {
 
       <p className="break-all font-mono text-xs text-muted">{job.sourcePath}</p>
 
-      {job.reason && <p className="text-sm text-fg">{job.reason}</p>}
+      <JobWaiting job={job} />
+
+      <ImportActions job={job} files={files} />
 
       {isMultiFile ? (
         <Alert tone="info">
-          This job landed {job.fileCount} files — a season pack still lands as one job. The target path and
+          This job covers {job.fileCount} files — a season pack still lands as one job. The target path and
           asset this job summary carries name only the first of them; see the files trail below for what
           happened to every one.
         </Alert>
       ) : (
         job.targetPath && <p className="break-all font-mono text-xs text-faint">→ {job.targetPath}</p>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Why the job is not done and what happens next. A wait names its cause, since when, and when it is
+ * tried again; an ended job names why and, when a person has to choose, says nobody will try it again.
+ */
+function JobWaiting({ job }: { job: ImportJobSummary }) {
+  const known = codeText(job.reasonCode)
+  const waiting = job.waitingSince !== null && job.nextAttemptAt !== null
+  if (!job.reason && !known && !waiting) return null
+  return (
+    <div className="space-y-1">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-fg">
+        {job.failureClass && (
+          <Badge tone={failureClassTone[job.failureClass]}>{failureClassLabel[job.failureClass]}</Badge>
+        )}
+        <span className="min-w-0 break-words">{job.reason ?? known}</span>
+      </p>
+      {job.reasonCode && <p className="break-all font-mono text-xs text-faint">{job.reasonCode}</p>}
+      {waiting && job.waitingSince && job.nextAttemptAt && (
+        <p className="text-sm text-muted">
+          Waiting since {formatDateTime(job.waitingSince)}, put off {job.deferrals}{' '}
+          {job.deferrals === 1 ? 'time' : 'times'}. It tries again {formatDue(job.nextAttemptAt)}; nothing is
+          lost meanwhile.
+        </p>
+      )}
+      {!waiting && job.actions.length > 0 && (
+        <p className="text-sm text-muted">
+          Nothing will happen until somebody decides.
+        </p>
       )}
     </div>
   )

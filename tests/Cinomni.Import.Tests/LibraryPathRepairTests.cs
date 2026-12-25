@@ -74,13 +74,21 @@ public sealed class LibraryPathRepairTests
     }
 
     private static (LibraryPathRepair Repair, FakeImportFileSystem Files, RecordingEventBus Events) Build(
-        params MediaVersionPath[] stored)
+        params MediaVersionPath[] stored) => Build(new FakeAdoptedFiles(), new FakeManagedLibrary(), stored);
+
+    private static (LibraryPathRepair Repair, FakeImportFileSystem Files, RecordingEventBus Events) Build(
+        IAdoptedFiles adopted, params MediaVersionPath[] stored) => Build(adopted, new FakeManagedLibrary(), stored);
+
+    private static (LibraryPathRepair Repair, FakeImportFileSystem Files, RecordingEventBus Events) Build(
+        IAdoptedFiles adopted, IManagedLibrary managedLibrary, params MediaVersionPath[] stored)
     {
         var options = new ImportOptions { LibraryRoot = LibraryRoot };
         var files = new FakeImportFileSystem();
         var events = new RecordingEventBus();
         var repair = new LibraryPathRepair(
             new FakeLibraryPaths(stored),
+            adopted,
+            managedLibrary,
             files,
             new LibraryPathSanitizer(options),
             events,
@@ -89,6 +97,64 @@ public sealed class LibraryPathRepairTests
             NullLogger<LibraryPathRepair>.Instance);
 
         return (repair, files, events);
+    }
+
+    [Fact]
+    public async Task A_file_somebody_already_had_keeps_the_name_they_gave_it()
+    {
+        // One the library records as adopted, and one it wrongly believes Import landed: the folder it is
+        // in, or the file itself, says otherwise.
+        var recorded = Under("Alien: Cut", "Alien: Cut.mkv");
+        var mistaken = Under("Aliens: Cut", "Aliens: Cut.mkv");
+        var (repair, files, events) = Build(
+            new FakeAdoptedFiles(mistaken),
+            new MediaVersionPath(Guid.NewGuid(), Guid.NewGuid(), recorded, MediaFileOrigin.Adopted),
+            new MediaVersionPath(Guid.NewGuid(), Guid.NewGuid(), mistaken));
+        files.SeedContent(Path.GetDirectoryName(recorded)!, new ImportFileEntry(recorded, 1000));
+        files.SeedContent(Path.GetDirectoryName(mistaken)!, new ImportFileEntry(mistaken, 1000));
+
+        Assert.Empty((await repair.PreviewAsync()).Entries);
+        Assert.Empty((await repair.RepairAsync()).Entries);
+        Assert.Empty(files.Moved);
+        Assert.Empty(events.Published);
+    }
+
+    /// <summary>Cinomni's when it is first asked about, and somebody's by the time its turn comes.</summary>
+    private sealed class ReplacedMeanwhile(string path) : IAdoptedFiles
+    {
+        private int _asked;
+
+        public Task<bool> IsProtectedAsync(string fullPath, CancellationToken cancellationToken = default) =>
+            Task.FromResult(fullPath == path && _asked++ > 0);
+    }
+
+    [Fact]
+    public async Task A_file_replaced_by_hand_during_the_pass_keeps_its_name()
+    {
+        var path = Under("Aliens: Cut", "Aliens: Cut.mkv");
+        var (repair, files, events) = Build(new ReplacedMeanwhile(path), new MediaVersionPath(Guid.NewGuid(), Guid.NewGuid(), path));
+        files.SeedContent(Path.GetDirectoryName(path)!, new ImportFileEntry(path, 1000));
+
+        var entry = Assert.Single((await repair.RepairAsync()).Entries);
+
+        Assert.Equal(PathRepairOutcome.Blocked, entry.Outcome);
+        Assert.Empty(files.Moved);
+        Assert.Empty(events.Published);
+    }
+
+    [Fact]
+    public async Task Nothing_is_renamed_while_the_library_may_not_be_written_to()
+    {
+        var from = Under("Alien: Cut", "Alien: Cut.mkv");
+        var (repair, files, events) = Build(
+            new FakeAdoptedFiles(),
+            new FakeManagedLibrary(isConflicting: true),
+            new MediaVersionPath(Guid.NewGuid(), Guid.NewGuid(), from));
+        files.SeedContent(Path.GetDirectoryName(from)!, new ImportFileEntry(from, 1000));
+
+        Assert.Empty((await repair.RepairAsync()).Entries);
+        Assert.Empty(files.Moved);
+        Assert.Empty(events.Published);
     }
 
     [Fact]
@@ -249,9 +315,9 @@ public sealed class LibraryPathRepairTests
         // Every path would read as absent on an unmounted volume, and the pass would report a clean
         // library while the files sat on the mount that is missing.
         var from = Under("Movie", "Film: Cut.mkv");
-        var (repair, files, _) = Build(new MediaVersionPath(Guid.NewGuid(), Guid.NewGuid(), from));
+        var (repair, files, _) = Build(
+            new FakeAdoptedFiles(), new FakeManagedLibrary(isAway: true), new MediaVersionPath(Guid.NewGuid(), Guid.NewGuid(), from));
         files.SeedContent(Path.GetDirectoryName(from)!, new ImportFileEntry(from, 1000));
-        files.RootIsAccessible = false;
 
         Assert.Empty((await repair.RepairAsync()).Entries);
         Assert.Empty(files.Moved);

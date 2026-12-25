@@ -40,6 +40,7 @@ function aCandidate(overrides: Partial<MetadataCandidate> = {}): MetadataCandida
     tvdbId: null,
     imdbId: null,
     tmdbId: null,
+    posterUrl: null,
     ...overrides,
   }
 }
@@ -93,7 +94,7 @@ describe('Add pages request kind', () => {
     signedInAsMember()
     vi.mocked(metadataApi.search).mockResolvedValue([aCandidate()])
     vi.mocked(catalogApi.getByExternalId).mockResolvedValue(null)
-    vi.mocked(requestsApi.submit).mockResolvedValue({ requestId: 'req-1' })
+    vi.mocked(requestsApi.submit).mockResolvedValue({ requestId: 'req-1', alreadyRequested: false })
 
     renderWithProviders(<AddMoviePage />)
     await search(user, 'Matrix')
@@ -111,7 +112,7 @@ describe('Add pages request kind', () => {
       aCandidate({ kind: 'Series', externalId: '1399', title: 'Game of Thrones', year: 2011 }),
     ])
     vi.mocked(catalogApi.getByExternalId).mockResolvedValue(null)
-    vi.mocked(requestsApi.submit).mockResolvedValue({ requestId: 'req-2' })
+    vi.mocked(requestsApi.submit).mockResolvedValue({ requestId: 'req-2', alreadyRequested: false })
 
     renderWithProviders(<AddSeriesPage />)
     await search(user, 'Thrones')
@@ -160,6 +161,51 @@ describe('AddMoviePage duplicate detection', () => {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ['catalog', 'work-by-external'] }),
     )
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['works'] })
+  })
+
+  it.each([
+    { page: 'AddMoviePage', Page: AddMoviePage, kind: 'Movie' as const, href: '/works/work-42' },
+    { page: 'AddSeriesPage', Page: AddSeriesPage, kind: 'Series' as const, href: '/series/work-42' },
+  ])('$page leaves a title that arrived since the search as it is, and shows where it is', async ({ Page, kind, href }) => {
+    // Arrange — searched here, then added and set up from another tab: the row still offers Add.
+    const user = userEvent.setup()
+    vi.mocked(metadataApi.search).mockResolvedValue([aCandidate({ kind })])
+    vi.mocked(catalogApi.getByExternalId)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue(aWork({ id: 'work-42', kind, title: 'The Matrix' }))
+    vi.mocked(catalogApi.add).mockResolvedValue({ workId: 'work-42' })
+    vi.mocked(catalogApi.addSeries).mockResolvedValue({ workId: 'work-42' })
+    renderWithProviders(<Page />)
+    await search(user, 'Matrix')
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Add' }))
+
+    // Assert — the row says it is there and links to it, and what was chosen for it is not overwritten.
+    expect(await screen.findByText('In library')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'View' })).toHaveAttribute('href', href)
+    expect(monitoringApi.applyPolicy).not.toHaveBeenCalled()
+  })
+
+  it('AddSeriesPage_leaves_a_show_the_library_knows_by_another_providers_id_as_it_is', async () => {
+    // Arrange — the row asks about the first of the show's ids only; the library has it under the second.
+    const user = userEvent.setup()
+    vi.mocked(metadataApi.search).mockResolvedValue([
+      aCandidate({ kind: 'Series', provider: 'tvdb', externalId: '81189', tvdbId: '81189', tmdbId: '1396' }),
+    ])
+    vi.mocked(catalogApi.getByExternalId).mockImplementation((provider) =>
+      Promise.resolve(provider === 'Tmdb' ? aWork({ id: 'work-42', kind: 'Series', title: 'The Matrix' }) : null),
+    )
+    vi.mocked(catalogApi.addSeries).mockResolvedValue({ workId: 'work-42' })
+    renderWithProviders(<AddSeriesPage />)
+    await search(user, 'Matrix')
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Add' }))
+
+    // Assert
+    expect(await screen.findByRole('link', { name: 'View' })).toHaveAttribute('href', '/series/work-42')
+    expect(monitoringApi.applyPolicy).not.toHaveBeenCalled()
   })
 
   it('AddMoviePage_still_offers_to_add_when_the_duplicate_lookup_fails', async () => {
@@ -242,6 +288,27 @@ describe('Add pages search failure', () => {
     // Assert — the fact reaches everyone; server configuration is an administrator's business.
     expect(await screen.findByText('No metadata provider configured')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Settings > Metadata' })).not.toBeInTheDocument()
+  })
+
+  it('AddMoviePage_names_the_provider_that_did_not_answer_instead_of_saying_nothing_matched', async () => {
+    // Arrange — the server says who stayed quiet; an empty list would have read as "no such title".
+    const user = userEvent.setup()
+    vi.mocked(metadataApi.search).mockRejectedValue(
+      new ApiError(
+        503,
+        'metadata.provider_unanswered',
+        'TMDB did not answer, so this search for movies cannot say whether the title exists. Nothing was changed; try again in a few minutes.',
+      ),
+    )
+
+    // Act
+    renderWithProviders(<AddMoviePage />)
+    await search(user, 'Matrix')
+
+    // Assert
+    expect(await screen.findByText('A provider did not answer')).toBeInTheDocument()
+    expect(screen.getByText(/TMDB did not answer/)).toBeInTheDocument()
+    expect(screen.queryByText(/No results/i)).not.toBeInTheDocument()
   })
 
   it('AddMoviePage_reports_an_unreachable_provider_as_a_failed_search_not_a_missing_one', async () => {

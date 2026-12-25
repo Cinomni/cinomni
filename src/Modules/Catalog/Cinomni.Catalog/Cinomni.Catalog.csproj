@@ -13,6 +13,10 @@
     <!-- Event dep (⇠e): Import's MediaAvailable tells us a work now has a playable asset.
          Contracts-only — no cycle (Import references neither Catalog nor its contracts). -->
     <ProjectReference Include="..\..\Import\Cinomni.Import.Contracts\Cinomni.Import.Contracts.csproj" />
+    <!-- Event dep (⇠e): Library's MediaAssetAvailabilityChanged says which units a missing file leaves
+         with nothing to play. Contracts-only, and never its query interface: Library asks Catalog what a
+         viewer may see, so asking back would close an interface cycle. -->
+    <ProjectReference Include="..\..\Library\Cinomni.Library.Contracts\Cinomni.Library.Contracts.csproj" />
     <!-- Event dep (⇠e) + interface dep (→i): consumes Metadata's MetadataRefreshed and reads the
          snapshot via IMetadataQuery to enrich the work (ACL). Contracts-only — Metadata never
          references Catalog, so there is no cycle. -->

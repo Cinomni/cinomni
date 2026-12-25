@@ -144,6 +144,12 @@ public sealed class Work
     /// <summary>Rollup: how many of those episodes have a playable asset. 0 for a movie.</summary>
     public int AvailableEpisodeCount { get; set; }
 
+    /// <summary>
+    /// Rollup: how many of those episodes had a file that is no longer where it was; for a movie, 1 when that is so
+    /// of its own file. None of them is counted as available, and nothing downloads because of it.
+    /// </summary>
+    public int MissingFileCount { get; set; }
+
     public DateTimeOffset AddedAt { get; init; }
 
     /// <summary>

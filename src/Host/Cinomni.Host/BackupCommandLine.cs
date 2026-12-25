@@ -1,4 +1,5 @@
 using System.Globalization;
+using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Operations.Backup;
 using Cinomni.Operations.Persistence;
 
@@ -95,6 +96,9 @@ internal sealed record BackupCommandLine(string Verb, string? Name, string[] Hos
 
     private static async Task<int> CreateAsync(IServiceProvider scope, CancellationToken cancellationToken)
     {
+        // A process of its own, that has not compared its folders yet: a backup folder inside an adopted one is
+        // refused here as it is by the server.
+        await scope.GetRequiredService<ReservedFolderCheck>().RefreshAsync(cancellationToken);
         var service = scope.GetRequiredService<BackupService>();
         var outcome = await service.CreateAsync(BackupTrigger.Manual, cancellationToken);
 

@@ -32,7 +32,9 @@ internal static class WorkListFilter
 
         if (!string.IsNullOrEmpty(query.Genre))
         {
-            works = works.Where(w => w.Genres.Contains(query.Genre));
+            // No genre has a NUL in its name, and PostgreSQL refuses to be asked for one.
+            var genre = query.Genre.Replace("\0", string.Empty);
+            works = genre.Length == query.Genre.Length ? works.Where(w => w.Genres.Contains(genre)) : works.Where(w => false);
         }
 
         if (query.Pinned is { } pinned)
@@ -51,16 +53,23 @@ internal static class WorkListFilter
             WorkAvailability.Partial => works.Where(w =>
                 w.Kind == WorkKind.Series && w.EpisodeCount > 0
                 && w.AvailableEpisodeCount > 0 && w.AvailableEpisodeCount < w.EpisodeCount),
-            WorkAvailability.None => works.Where(w =>
-                ((w.Kind != WorkKind.Series || w.EpisodeCount == 0) && !w.HasAsset)
-                || (w.Kind == WorkKind.Series && w.EpisodeCount > 0 && w.AvailableEpisodeCount <= 0)),
+            WorkAvailability.None => NothingToPlay(works).Where(w => w.MissingFileCount <= 0),
+            WorkAvailability.Missing => NothingToPlay(works).Where(w => w.MissingFileCount > 0),
             _ => works,
         };
     }
 
+    private static IQueryable<Work> NothingToPlay(IQueryable<Work> works) => works.Where(w =>
+        ((w.Kind != WorkKind.Series || w.EpisodeCount == 0) && !w.HasAsset)
+        || (w.Kind == WorkKind.Series && w.EpisodeCount > 0 && w.AvailableEpisodeCount <= 0));
+
     /// <summary>Every order ends on the id, so equal keys never let a work sit on two pages or on none.</summary>
-    public static IOrderedQueryable<Work> Order(IQueryable<Work> works, WorkSort sort) => sort switch
+    public static IOrderedQueryable<Work> Order(IQueryable<Work> works, WorkListQuery query) => query.Sort switch
     {
+        WorkSort.Relevance when Literal(query.Term) is { } term => works
+            .OrderBy(w => EF.Functions.ILike(w.Title, term + "%", @"\") ? 0 : 1)
+            .ThenBy(w => w.SortTitle)
+            .ThenBy(w => w.Id),
         WorkSort.Year => works
             .OrderBy(w => w.Year == null)
             .ThenByDescending(w => w.Year)
@@ -74,9 +83,12 @@ internal static class WorkListFilter
     /// A contains-pattern for <c>ILIKE</c> with the caller's text taken literally: <c>%</c>, <c>_</c> and the
     /// escape character itself are escaped, so "100%" finds "100%" and not everything. Null for no search.
     /// </summary>
-    internal static string? Pattern(string? term)
+    internal static string? Pattern(string? term) => Literal(term) is { } literal ? $"%{literal}%" : null;
+
+    private static string? Literal(string? term)
     {
-        var trimmed = term?.Trim();
+        // PostgreSQL has no text with a NUL in it and refuses the query.
+        var trimmed = term?.Replace("\0", string.Empty).Trim();
         if (string.IsNullOrEmpty(trimmed))
         {
             return null;
@@ -84,10 +96,10 @@ internal static class WorkListFilter
 
         if (trimmed.Length > MaxTermLength)
         {
-            trimmed = trimmed[..MaxTermLength];
+            // Never half a character: what is outside the basic plane takes two places.
+            trimmed = trimmed[..(char.IsHighSurrogate(trimmed[MaxTermLength - 1]) ? MaxTermLength - 1 : MaxTermLength)];
         }
 
-        var escaped = trimmed.Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_");
-        return $"%{escaped}%";
+        return trimmed.Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_");
     }
 }

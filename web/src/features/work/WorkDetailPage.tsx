@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Navigate, useParams } from 'react-router'
+import { Link, Navigate, useParams } from 'react-router'
 import { catalogApi, libraryApi, metadataApi, monitoringApi, playbackApi } from '@/api/endpoints'
 import type { MediaAssetSummary, MediaVersion, Work } from '@/api/types'
 import { useAuth } from '@/auth/useAuth'
@@ -15,8 +15,10 @@ import { cn } from '@/lib/cn'
 import { formatBytes } from '@/lib/format'
 import { refreshSourceFor } from '@/lib/providers'
 import { InteractiveSearchDialog } from '@/features/search/InteractiveSearchDialog'
+import { useSetWatched, watchedMenuItem } from '@/features/viewing/useWatched'
 import { SubtitlePanel } from '@/features/subtitles/SubtitlePanel'
 import { Alert } from '@/ui/Alert'
+import { Badge } from '@/ui/Badge'
 import { Button, ButtonLink } from '@/ui/Button'
 import { Disclosure } from '@/ui/Disclosure'
 import { EmptyState } from '@/ui/EmptyState'
@@ -62,7 +64,11 @@ export function WorkDetailPage() {
     },
   })
 
-  const playableAsset = assets.data?.find((a) => a.state === 'Active') ?? assets.data?.[0]
+  // A file the library lists but the disk lost is not offered to play; the file panel says what to do.
+  const playableAsset = assets.data?.find((a) => a.state === 'Active')
+  // The title was in the library and its file is gone: that is not the same as never having been downloaded.
+  // The files, once they are here, are the closest word on it; until then the title itself says the same.
+  const fileLost = !playableAsset && (assets.data?.some((a) => a.state === 'Missing') ?? false)
 
   // Where this viewer stopped, so the hero can offer to resume rather than start over.
   const resume = useQuery({
@@ -71,6 +77,8 @@ export function WorkDetailPage() {
     enabled: playableAsset != null,
   })
 
+
+  const setWatched = useSetWatched()
 
   const monitor = useMutation({
     mutationFn: async () => {
@@ -132,25 +140,39 @@ export function WorkDetailPage() {
   const action = primaryActionFor({
     work,
     playableAssetId: playableAsset?.id,
-    resumePositionTicks: resume.data?.positionTicks,
+    progress: resume.data,
   })
   const canPlay = action.kind !== 'details'
 
-  const menuItems: MenuItem[] = isAdmin
-    ? [
-        // Searching needs a target: it is what carries the criterion and the goal.
-        ...(target.data && canPlay
-          ? [{ label: 'Find a better release', icon: <SearchIcon />, onSelect: () => setSearching(true) }]
-          : []),
-        ...(refreshTarget
-          ? [{ label: 'Refresh metadata', icon: <RefreshIcon />, onSelect: () => refresh.mutate(refreshTarget), disabled: refresh.isPending }]
-          : []),
-        ...(work.metadataSnapshotId
-          ? [{ label: 'Change artwork', icon: <ImageIcon />, onSelect: () => setPickingArtwork(true) }]
-          : []),
-        { label: 'Remove movie', icon: <TrashIcon />, onSelect: () => setRemoving(true), danger: true },
-      ]
-    : []
+  const watched = resume.data?.played ?? false
+  const menuItems: MenuItem[] = [
+    // Every viewer may mark what they have a file for; the rest of the menu is the administrator's.
+    ...(playableAsset
+      ? [
+          watchedMenuItem({
+            played: watched,
+            icon: watched ? <EyeOffIcon /> : <EyeIcon />,
+            disabled: setWatched.isPending,
+            onSelect: (played) => setWatched.mutate({ assetIds: [playableAsset.id], played }),
+          }),
+        ]
+      : []),
+    ...(isAdmin
+      ? [
+          // Searching needs a target: it is what carries the criterion and the goal.
+          ...(target.data && canPlay
+            ? [{ label: 'Find a better release', icon: <SearchIcon />, onSelect: () => setSearching(true) }]
+            : []),
+          ...(refreshTarget
+            ? [{ label: 'Refresh metadata', icon: <RefreshIcon />, onSelect: () => refresh.mutate(refreshTarget), disabled: refresh.isPending }]
+            : []),
+          ...(work.metadataSnapshotId
+            ? [{ label: 'Change artwork', icon: <ImageIcon />, onSelect: () => setPickingArtwork(true) }]
+            : []),
+          { label: 'Remove movie', icon: <TrashIcon />, onSelect: () => setRemoving(true), danger: true },
+        ]
+      : []),
+  ]
 
   return (
     <>
@@ -162,7 +184,8 @@ export function WorkDetailPage() {
         overview={work.overview}
         status={
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <WorkAvailability work={work} />
+            {fileLost ? <MediaStatus state="missing" label="File missing" /> : <WorkAvailability work={work} />}
+            {watched && <Badge tone="success">Watched</Badge>}
             {/* An operator reads this off the Monitor toggle itself. */}
             {!isAdmin && isMonitored && <MediaStatus state="monitored" label="Monitored" />}
           </div>
@@ -172,6 +195,11 @@ export function WorkDetailPage() {
             {canPlay && (
               <ButtonLink to={action.href} size="lg" icon={<PlayIcon className="size-5" />}>
                 {action.label}
+              </ButtonLink>
+            )}
+            {action.startOverHref && (
+              <ButtonLink to={action.startOverHref} variant="overlay" size="lg">
+                Start from the beginning
               </ButtonLink>
             )}
             {/* Nothing on disk yet: finding a release is the most useful thing an operator can do here. */}
@@ -199,6 +227,11 @@ export function WorkDetailPage() {
         }
       >
         <AwaitingMetadataNotice work={work} />
+        {setWatched.isError && (
+          <Alert tone="danger" className="mt-4">
+            {errorMessage(setWatched.error, 'This title could not be marked.')}
+          </Alert>
+        )}
         {monitor.isError && (
           <Alert tone="danger" className="mt-4">
             {errorMessage(monitor.error, 'Could not update monitoring for this title.')}
@@ -307,6 +340,7 @@ function AssetPanel({ assets, work, isAdmin }: { assets: AssetsQueryView; work: 
   }
 
   const versions = detail.data?.versions ?? []
+  const fileMissing = asset.state === 'Missing'
   const primary = versions[0]
   const quality = primary ? summarizeStreams(primary.streams) : null
 
@@ -316,6 +350,7 @@ function AssetPanel({ assets, work, isAdmin }: { assets: AssetsQueryView; work: 
         <h2 id="playback-heading" className="text-section text-fg">
           Playback
         </h2>
+        {fileMissing && <MissingFileNotice isAdmin={isAdmin} />}
         {detail.isPending ? (
           <div role="status" aria-label="Loading file details" className="grid gap-4 sm:grid-cols-3">
             <Skeleton className="h-12" />
@@ -333,7 +368,10 @@ function AssetPanel({ assets, work, isAdmin }: { assets: AssetsQueryView; work: 
         ) : (
           <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-3">
             <Fact term="Picture" value={quality.video ?? 'Unknown'} />
-            <Fact term="Sound" value={quality.audio ?? 'Unknown'} />
+            <Fact
+              term="Sound"
+              value={[quality.audio ?? 'Unknown', ...(quality.otherAudio.length > 0 ? [`also ${quality.otherAudio.join(', ')}`] : [])].join(' · ')}
+            />
             <Fact
               term="Subtitles"
               value={quality.subtitles.length > 0 ? quality.subtitles.join(', ') : 'None in the file'}
@@ -380,6 +418,28 @@ function AssetPanel({ assets, work, isAdmin }: { assets: AssetsQueryView; work: 
   )
 }
 
+/** The file is registered and the disk does not have it. It is not fetched again by itself. */
+function MissingFileNotice({ isAdmin }: { isAdmin: boolean }) {
+  return (
+    <Alert tone="warning" title="The file is missing">
+      {isAdmin ? (
+        <>
+          Cinomni cannot find this title&apos;s file on the disk, so it cannot be played. Put the file back where
+          it was and it plays again, with its watch progress, after the next scan. If it was moved, scan its
+          folder under{' '}
+          <Link to="/console/library" className="font-medium underline underline-offset-2">
+            Library folders
+          </Link>
+          . Nothing is downloaded again by itself: finding a release or monitoring the title are choices of
+          yours.
+        </>
+      ) : (
+        "This title's file is not available right now. Ask an administrator to check the library."
+      )}
+    </Alert>
+  )
+}
+
 function Fact({ term, value }: { term: string; value: string }) {
   return (
     <div>
@@ -399,7 +459,9 @@ function VersionDetail({ version, current }: { version: MediaVersion; current: b
         <span className="text-muted">{formatBytes(version.size)}</span>
         {version.releaseGroup && <span className="text-muted">Release group {version.releaseGroup}</span>}
       </p>
-      <p className="break-all font-mono text-meta text-muted">{version.fullPath ?? version.relativePath}</p>
+      {(version.fullPath ?? version.relativePath) && (
+        <p className="break-all font-mono text-meta text-muted">{version.fullPath ?? version.relativePath}</p>
+      )}
       <ul className="flex flex-col gap-1 font-mono text-meta text-faint">
         {version.streams.map((stream) => (
           <li key={stream.streamIndex}>

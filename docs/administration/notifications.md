@@ -14,6 +14,10 @@ reloading.
 | Someone requested a title | Administrators |
 | A metadata provider is failing | Administrators |
 | The VPN tunnel stopped carrying torrent traffic, or started again | Administrators |
+| Something needs a person: a title gave up, an import waits for a decision, a download does not move, an indexer is down, a disk takes no writes, a backup failed, a background task failed | Administrators |
+
+The last one is kept in step with `GET /api/operations/attention`: one notification for each condition, however
+long it lasts, and it is removed from the inbox once the cause is put right. It is checked every five minutes.
 
 ## Channels
 

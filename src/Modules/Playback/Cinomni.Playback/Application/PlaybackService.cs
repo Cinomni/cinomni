@@ -5,6 +5,7 @@ using Cinomni.Kernel.Diagnostics;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Results;
 using Cinomni.Kernel.Security;
+using Cinomni.Kernel.Storage;
 using Cinomni.Library.Contracts;
 using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Settings;
@@ -32,7 +33,7 @@ namespace Cinomni.Playback.Application;
 /// so no FFmpeg is ever left running that nothing can stop.
 /// </para>
 /// </summary>
-public sealed class PlaybackService(
+public sealed partial class PlaybackService(
     PlaybackDbContext dbContext,
     IUnitOfWork unitOfWork,
     IEventBus eventBus,
@@ -42,10 +43,15 @@ public sealed class PlaybackService(
     IMediaEncoder encoder,
     ActiveTranscodes transcodes,
     SessionCloser closer,
+    StreamSlots slots,
     PlaybackOptions options,
-    IVideoRangeProbe videoRange,
+    PlaybackSourceReader sources,
+    StreamStarts starts,
+    IMediaFiles files,
+    PreparedCopies copies,
     HardwareCapabilitiesCache hardware,
     ILiveOptions<TranscodingOptions> transcoding,
+    IStorageGuard guard,
     ILogger<PlaybackService> logger) : IPlaybackSessionCommands
 {
     public async Task<Result<PlaybackTicket>> RequestPlaybackAsync(
@@ -53,7 +59,8 @@ public sealed class PlaybackService(
         Guid assetId,
         ClientCapability capability,
         PlaybackPreferences? preferences = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        PlaybackContinuation? continues = null)
     {
         var userId = viewer.UserId;
 
@@ -63,24 +70,46 @@ public sealed class PlaybackService(
         // same shape, no oracle. Access is checked here and again on every file the streamer serves.
         // Only an active asset plays. One that was upgraded away names a version that is history — its
         // replacement usually lands on the very same path, so planning from the old streams would serve
-        // the new file under the old file's description.
+        // the new file under the old file's description. One whose file has gone from the disk is still in
+        // the library, so a viewer who may see it is told that instead.
         if (asset is null
-            || asset.Asset.State != MediaAssetState.Active
+            || asset.Asset.State is not (MediaAssetState.Active or MediaAssetState.Missing)
             || asset.Versions.Count == 0
             || !await access.CanSeeWorkAsync(viewer, asset.Asset.WorkId, cancellationToken))
         {
             return Result<PlaybackTicket>.Failure(new Error(PlaybackErrors.AssetNotFound, "No playable asset was found."));
         }
 
+        if (continues is not null && !await LeaveAsync(userId, continues, cancellationToken))
+        {
+            return Result<PlaybackTicket>.Failure(new Error(
+                PlaybackErrors.StreamEnded,
+                "You ended this stream from another device or tab. Press Retry to watch here again, from where you were."));
+        }
+
         var version = PrimaryVersion(asset);
+
+        // Before anything is opened: no session row, no FFmpeg for a file that is not there. A viewer is told
+        // it is the server's file that is missing; an administrator is told where to look.
+        if (asset.Asset.State == MediaAssetState.Missing || !files.Exists(version.FullPath))
+        {
+            return Result<PlaybackTicket>.Failure(new Error(PlaybackErrors.SourceMissing, SourceMissingMessage(viewer)));
+        }
+
         var progress = await dbContext.Progress
             .AsNoTracking()
             .FirstOrDefaultAsync(p => p.UserId == userId && p.AssetId == assetId, cancellationToken);
+        var workId = asset.Asset.WorkId;
+        var isSeries = IsSeriesFile(asset);
+        var defaults = await ReadDefaultsAsync(userId, isSeries ? workId : null, cancellationToken);
 
         var quality = QualityLadder.Find(preferences?.Quality, out var knownQuality);
         if (!knownQuality
-            || !PlaybackTracks.TrySelectAudio(version, preferences?.AudioStreamIndex, progress?.AudioStreamIndex, out var audioIndex)
-            || !PlaybackTracks.TrySelectSubtitle(version, preferences, progress?.SubtitleStreamIndex, out var subtitleIndex))
+            || !PlaybackTracks.TrySelectAudio(
+                version, preferences?.AudioStreamIndex, progress?.AudioStreamIndex, out var audioIndex, defaults)
+            || !PlaybackTracks.TrySelectSubtitle(
+                version, preferences, progress?.SubtitleStreamIndex, out var subtitleIndex,
+                progress?.SubtitleChoiceMade == true, defaults, audioIndex))
         {
             return Result<PlaybackTicket>.Failure(
                 new Error(PlaybackErrors.InvalidPreference, "That track or quality is not available for this title."));
@@ -93,51 +122,107 @@ public sealed class PlaybackService(
             && !PlaybackTracks.CanDisplay(chosenStream)
                 ? chosen
                 : (int?)null;
-        var source = await BuildSourceAsync(version, audioIndex, imageSubtitle, cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        var video = VideoOf(version);
+        // Read before planning: a conversion crops black bars the file carries out of the stream itself.
+        var pictureArea = await ReadPictureAreaAsync(version.Id.Value, cancellationToken);
+        var source = await sources.ReadAsync(
+            version, audioIndex, imageSubtitle, PictureAreaRules.Usable(pictureArea.Row, video?.Width, video?.Height),
+            cancellationToken);
         var plan = planner.Plan(source, capability, quality);
+
+        // A file this server cannot convert as fast as it plays may have a copy made for it ahead of time.
+        // Ready, it is played as it is instead of converting; still being made, the viewer is told when.
+        PreparedCopy? copy = null;
+        if (plan.Method == PlaybackMethod.Transcode && plan.BurnInSubtitleIndex is null && PreparedCopyPlans.Plays(capability))
+        {
+            copy = await copies.ReadyAsync(version.Id.Value, audioIndex, version.Size, cancellationToken);
+            if (copy is not null)
+            {
+                plan = PreparedCopyPlans.ForSession(
+                    plan, copy.CompletedAt ?? DateTimeOffset.UtcNow, copy.Reason, viewerChoseQuality: quality is not null,
+                    streamCrop: copy.PlanJson is { } converted ? PlaybackPlan.FromJson(converted).StreamCrop : null);
+            }
+            else if (plan.Backend == EncoderBackend.Software
+                && copies.Enabled
+                && await copies.ProgressAsync(version.Id.Value, audioIndex, cancellationToken) is { } preparing)
+            {
+                return Result<PlaybackTicket>.Failure(
+                    new Error(PlaybackErrors.Preparing, PlaybackFailureExplainer.Preparing(plan, preparing)));
+            }
+        }
+        var durationTicks = DurationTicksOf(version, progress);
         var resumePosition = preferences?.StartPositionTicks is { } start
             ? Math.Max(0, start)
-            : progress is { Played: false } ? progress.PositionTicks : 0;
-        var durationTicks = DurationTicksOf(version, progress);
+            : progress is { Resumable: true } ? progress.PositionTicks : 0;
+        if (durationTicks is { } runtime)
+        {
+            // A place past the end is one no stream ever reaches, and the player would wait for it.
+            resumePosition = Math.Min(resumePosition, runtime - Math.Min(TimeSpan.TicksPerSecond, runtime / 100));
+        }
 
-        // Only a conversion starts part way into the file. A file played as-is is seeked by the player,
-        // and a repackage copies from the keyframe before the position, which would put the stream's
-        // zero somewhere other than where the player is told it is.
-        var streamOffset = plan.Method == PlaybackMethod.Transcode && !NearTheEnd(resumePosition, durationTicks)
-            ? resumePosition
-            : 0;
-        var now = DateTimeOffset.UtcNow;
+        var streamStart = await starts.FindAsync(
+            plan.Method, version.FullPath, NoLaterThanTheLastPart(resumePosition, durationTicks), cancellationToken);
 
         var session = PlaybackSession.Create(
             userId, assetId, asset.Asset.WorkId, version.Id.Value, version.FullPath, ContainerOf(version.FullPath),
-            plan, audioIndex, subtitleIndex, resumePosition, playSessionId: null, now, durationTicks ?? 0);
+            plan, audioIndex, subtitleIndex, resumePosition, playSessionId: null, now, durationTicks ?? 0, copy?.Id);
         session.Begin(now);
 
         var events = new List<IDomainEvent> { new PlaybackStarted(session.Id, userId, assetId, plan.Method.ToString()) };
-        var video = VideoOf(version);
         var canBurnIn = transcoding.Current.BurnInImageSubtitles && hardware.Current.SubtitleOverlay;
-        var pictureArea = await PictureAreaAsync(
-            assetId, version.Id.Value, video, plan.BurnInSubtitleIndex, now, cancellationToken);
+        // A row that could not be read costs the crop, never the film: the frame is shown whole.
+        var crop = pictureArea.Read
+            ? PictureAreaRules.Present(
+                pictureArea.Row,
+                video?.Width,
+                video?.Height,
+                plan.BurnInSubtitleIndex,
+                croppedInStream: plan.StreamCrop is not null,
+                reencodes: plan.Method == PlaybackMethod.Transcode)
+            : new PictureCropView(PictureCrop.None, null);
         var media = new PlaybackMediaView(
             PlaybackTracks.Audio(version),
             PlaybackTracks.Subtitles(version, canBurnIn),
             QualityLadder.OfferedFor(video?.Width, video?.Height),
             quality?.Id ?? QualityLadder.Original,
-            streamOffset,
+            streamStart.Ticks,
             durationTicks,
             plan.BurnInSubtitleIndex,
-            pictureArea);
+            crop.Area,
+            crop.Crop);
         var ticket = new PlaybackTicket(
             new PlaybackSessionId(session.Id), plan.Method, plan.ToView(),
             new StreamSelectionView(audioIndex, subtitleIndex), resumePosition, media);
 
+        // Only a session that really started remembers what the viewer asked for: a refusal did not play it.
+        Task RememberChoicesAsync() => RememberExplicitChoicesAsync(
+            userId, asset, version, isSeries, preferences, audioIndex, subtitleIndex, now, cancellationToken);
+
         if (!PlaybackMetrics.IsEncoded(plan.Method))
         {
             await PersistAsync(session, events, cancellationToken);
+            await RememberChoicesAsync();
+            await WantPictureAreaAsync(pictureArea, assetId, version.Id.Value, now, cancellationToken);
+            if (copy is not null)
+            {
+                await copies.MarkPlayedAsync(copy.Id, cancellationToken);
+            }
+
             return Result<PlaybackTicket>.Success(ticket);
         }
 
-        var admission = transcodes.TryAdmit(session.Id, userId);
+        // Below the floor nothing new is converted, and a session that was never admitted leaves no row and
+        // no process. Direct play returned above and streams already running are not asked.
+        var room = guard.Check(StorageArea.Transcodes);
+        if (!room.Allowed)
+        {
+            PlaybackMetrics.RecordRefused(plan.Method.ToString());
+            logger.LogInformation("Refused a {Method} for session {SessionId}: {Reason}.", plan.Method, session.Id, room.Reason);
+            return Result<PlaybackTicket>.Failure(new Error(PlaybackErrors.StorageLow, StorageLowMessage(room)));
+        }
+
+        var admission = await slots.AdmitAsync(session.Id, userId, cancellationToken);
         if (admission != TranscodeAdmission.Admitted)
         {
             PlaybackMetrics.RecordRefused(plan.Method.ToString());
@@ -148,7 +233,7 @@ public sealed class PlaybackService(
         try
         {
             var failure = await StartTranscodeAsync(
-                session, plan, source, audioIndex, subtitleIndex, streamOffset, events, now, cancellationToken);
+                session, plan, source, audioIndex, subtitleIndex, streamStart, events, now, cancellationToken);
             if (failure is not null)
             {
                 // The slot and any partial output go now; the failed session row is history worth keeping.
@@ -156,7 +241,14 @@ public sealed class PlaybackService(
             }
 
             await PersistAsync(session, events, cancellationToken);
-            return failure is { } error ? Result<PlaybackTicket>.Failure(error) : Result<PlaybackTicket>.Success(ticket);
+            if (failure is { } error)
+            {
+                return Result<PlaybackTicket>.Failure(error);
+            }
+
+            await RememberChoicesAsync();
+            await WantPictureAreaAsync(pictureArea, assetId, version.Id.Value, now, cancellationToken);
+            return Result<PlaybackTicket>.Success(ticket);
         }
         catch
         {
@@ -167,54 +259,116 @@ public sealed class PlaybackService(
         }
     }
 
-    public async Task ReportProgressAsync(
+    /// <summary>
+    /// Ends the session a player is moving on from, before the new one asks for a slot. The player also stops it
+    /// itself, but the two requests leave together and in no order: at the limit, a change of quality or a
+    /// reconnection was refused because of the very stream it replaced.
+    /// </summary>
+    /// <returns>False when the player must not go on by itself: its viewer ended the stream from elsewhere.</returns>
+    private async Task<bool> LeaveAsync(Guid userId, PlaybackContinuation continues, CancellationToken cancellationToken)
+    {
+        var earlier = await dbContext.Sessions
+            .AsNoTracking()
+            .Where(s => s.Id == continues.SessionId.Value && s.UserId == userId)
+            .Select(s => new { s.Id, s.EndReason })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (earlier is null)
+        {
+            return true; // unknown, or somebody else's: nothing to leave
+        }
+
+        if (continues.IsAutomatic && earlier.EndReason == PlaybackEndReason.EndedElsewhere)
+        {
+            return false;
+        }
+
+        await closer.CloseAsync(earlier.Id, PlaybackEndReason.Stopped, cancellationToken);
+        return true;
+    }
+
+    public async Task<bool> ReportProgressAsync(
         Viewer viewer,
         PlaybackSessionId sessionId,
         long positionTicks,
         long durationTicks,
         bool isPaused,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        long? sequence = null,
+        bool? isHidden = null)
     {
-        var session = await dbContext.Sessions.FirstOrDefaultAsync(s => s.Id == sessionId.Value, cancellationToken);
-        if (session is null || session.UserId != viewer.UserId)
+        for (var attempt = 1; ; attempt++)
         {
-            return; // unknown session or not the caller's
-        }
-
-        // Access again, on every report, like every segment the streamer serves. A viewer who may no
-        // longer see the title does not get to keep its stream alive — and its slot — by reporting: the
-        // session is closed now instead of when it goes idle.
-        if (session.WorkId is not { } workId || !await access.CanSeeWorkAsync(viewer, workId, cancellationToken))
-        {
-            await closer.CloseAsync(session.Id, PlaybackEndReason.AccessRevoked, cancellationToken);
-            return;
-        }
-
-        // A report is the viewer saying they are still there, whatever it says about the position.
-        transcodes.Touch(session.Id);
-
-        var now = DateTimeOffset.UtcNow;
-        var completed = session.ReportProgress(positionTicks, durationTicks, isPaused, now);
-        if (session.State == PlaybackState.Starting)
-        {
-            return; // a report before Begin — nothing to persist
-        }
-
-        // Watched past the threshold completes the session, but the stream stays on the gauge until it
-        // really ends: the credits are still being converted and served. The runtime recorded is the
-        // session's, never the report's: see PlaybackSession.DurationTicks.
-        await UpsertProgressAsync(session, positionTicks, session.DurationTicks, completed, now, cancellationToken);
-
-        await unitOfWork.ExecuteAsync(async token =>
-        {
-            await dbContext.SaveChangesAsync(token);
-            await eventBus.PublishAsync(
-                new PlaybackProgressUpdated(session.Id, session.PositionTicks, isPaused, session.ProgressSeq), token);
-            if (completed)
+            dbContext.ChangeTracker.Clear();
+            var session = await dbContext.Sessions.FirstOrDefaultAsync(s => s.Id == sessionId.Value, cancellationToken);
+            if (session is null || session.UserId != viewer.UserId)
             {
-                await eventBus.PublishAsync(new PlaybackCompleted(session.Id, session.UserId, session.AssetId), token);
+                return true; // unknown session or not the caller's: nothing is said about it
             }
-        }, cancellationToken);
+
+            // Access again, on every report, like every segment the streamer serves. A viewer who may no
+            // longer see the title does not get to keep its stream alive — and its slot — by reporting: the
+            // session is closed now instead of when it goes idle.
+            if (session.WorkId is not { } workId || !await access.CanSeeWorkAsync(viewer, workId, cancellationToken))
+            {
+                await closer.CloseAsync(session.Id, PlaybackEndReason.AccessRevoked, cancellationToken);
+                return false;
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            var progress = await dbContext.Progress.FirstOrDefaultAsync(
+                p => p.UserId == session.UserId && p.AssetId == session.AssetId, cancellationToken);
+            var isLate = progress?.IsStale(session.Id, session.StartedAt, sequence, now) == true;
+
+            // A report is the viewer saying they are still there, whatever it says about the position. A late one
+            // is not believed when it says that the page is in sight: it may have been hidden since.
+            transcodes.Touch(session.Id, onScreen: isLate && isHidden == false ? null : !isHidden);
+
+            // A player that was away long enough to be taken for gone is told so, rather than left to play what
+            // it has and find out from a segment that is not there. One whose stream failed finds out why there.
+            var hasStream = !PlaybackMetrics.IsEncoded(session.Method)
+                || session.State != PlaybackState.Completed
+                || transcodes.IsTracked(session.Id);
+
+            // A late or repeated report must not take the position back from a newer one — nor move the
+            // session, whose own position the sweep and the failure screens read.
+            if (isLate)
+            {
+                return hasStream;
+            }
+
+            var completed = session.ReportProgress(positionTicks, durationTicks, isPaused, now);
+            if (session.State == PlaybackState.Starting)
+            {
+                return hasStream; // a report before Begin — nothing to persist
+            }
+
+            // Watched past the threshold completes the session, but the stream stays on the gauge until it
+            // really ends: the credits are still being converted and served. The runtime recorded is the
+            // session's, never the report's: see PlaybackSession.DurationTicks.
+            await UpsertProgressAsync(
+                session, progress, positionTicks, session.DurationTicks, completed, sequence, now, cancellationToken);
+
+            try
+            {
+                await unitOfWork.ExecuteAsync(async token =>
+                {
+                    await dbContext.SaveChangesAsync(token);
+                    await eventBus.PublishAsync(
+                        new PlaybackProgressUpdated(session.Id, session.PositionTicks, isPaused, session.ProgressSeq), token);
+                    if (completed)
+                    {
+                        await eventBus.PublishAsync(new PlaybackCompleted(session.Id, session.UserId, session.AssetId), token);
+                    }
+                }, cancellationToken);
+                return hasStream;
+            }
+            catch (Exception ex) when (ex is DbUpdateException && attempt < 3)
+            {
+                // The session row (its version) or the progress row (a first report racing another) was saved
+                // by someone else in between — the player's last report and its stop land together. Read both
+                // again and judge the report against what is there now.
+            }
+        }
     }
 
     public async Task<bool> ChooseSubtitleAsync(
@@ -229,22 +383,37 @@ public sealed class PlaybackService(
             return false;
         }
 
-        if (subtitleStreamIndex is { } index)
+        var asset = await library.GetAsync(new MediaAssetId(session.AssetId), cancellationToken);
+        var version = asset?.Versions.FirstOrDefault(v => v.Id.Value == session.VersionId);
+        if (subtitleStreamIndex is { } index
+            && version?.Streams.Any(s => s.StreamIndex == index && s.Type == MediaStreamType.Subtitle) != true)
         {
-            var asset = await library.GetAsync(new MediaAssetId(session.AssetId), cancellationToken);
-            var version = asset?.Versions.FirstOrDefault(v => v.Id.Value == session.VersionId);
-            if (version?.Streams.Any(s => s.StreamIndex == index && s.Type == MediaStreamType.Subtitle) != true)
-            {
-                return false;
-            }
+            return false;
         }
 
         session.ChooseSubtitle(subtitleStreamIndex, DateTimeOffset.UtcNow);
         await unitOfWork.ExecuteAsync(token => dbContext.SaveChangesAsync(token), cancellationToken);
+
+        // Remembered now, not at the next report: a viewer who switches and closes the tab has still chosen.
+        if (asset is not null && version is not null)
+        {
+            await RememberExplicitChoicesAsync(
+                session.UserId, asset, version, IsSeriesFile(asset),
+                subtitleStreamIndex is null ? new PlaybackPreferences(SubtitlesOff: true) : new PlaybackPreferences(SubtitleStreamIndex: subtitleStreamIndex),
+                audioIndex: null, subtitleIndex: subtitleStreamIndex, DateTimeOffset.UtcNow, cancellationToken);
+        }
+
         return true;
     }
 
-    public async Task StopPlaybackAsync(Guid userId, PlaybackSessionId sessionId, CancellationToken cancellationToken = default)
+    public Task StopPlaybackAsync(Guid userId, PlaybackSessionId sessionId, CancellationToken cancellationToken = default) =>
+        CloseOwnAsync(userId, sessionId, PlaybackEndReason.Stopped, cancellationToken);
+
+    public Task EndStreamAsync(Guid userId, PlaybackSessionId sessionId, CancellationToken cancellationToken = default) =>
+        CloseOwnAsync(userId, sessionId, PlaybackEndReason.EndedElsewhere, cancellationToken);
+
+    private async Task CloseOwnAsync(
+        Guid userId, PlaybackSessionId sessionId, PlaybackEndReason reason, CancellationToken cancellationToken)
     {
         var owner = await dbContext.Sessions
             .AsNoTracking()
@@ -256,13 +425,21 @@ public sealed class PlaybackService(
             return; // unknown session or not the caller's: nothing is stopped
         }
 
-        await closer.CloseAsync(sessionId.Value, PlaybackEndReason.Stopped, cancellationToken);
+        await closer.CloseAsync(sessionId.Value, reason, cancellationToken);
     }
+
+    private static string StorageLowMessage(StorageVerdict verdict) => verdict.Reason is StorageReasons.Missing or StorageReasons.InLibraryFolder
+        ? "The folder where converted streams are written cannot be used right now, so this video cannot be converted. "
+            + "Videos that play without conversion still work. Ask the administrator to check the server's storage."
+        : "The server is low on disk space, so this video cannot be converted right now. "
+            + "Videos that play without conversion still work, and streams already running are not affected. "
+            + "Ask the administrator to free some space.";
 
     private static Error Refusal(TranscodeAdmission admission) => admission == TranscodeAdmission.AccountFull
         ? new Error(
             PlaybackErrors.TranscodeLimit,
-            "You already have as many streams being converted as your account allows. Stop one and try again.")
+            "You already have as many streams being converted as your account allows. End one of them to start this one; "
+            + "one that was left open by a closed device ends by itself within a few minutes.")
         : new Error(
             PlaybackErrors.TranscodeLimit,
             "The server is converting as many streams as it can right now. Try again when one of them ends.");
@@ -273,7 +450,7 @@ public sealed class PlaybackService(
         PlaybackSource source,
         int? audioIndex,
         int? subtitleIndex,
-        long streamOffsetTicks,
+        StreamStart start,
         List<IDomainEvent> events,
         DateTimeOffset now,
         CancellationToken cancellationToken)
@@ -281,7 +458,7 @@ public sealed class PlaybackService(
         var copy = plan.Method == PlaybackMethod.Remux;
         var hevcOut = !copy && plan.OutputCodec == VideoOutputCodec.Hevc;
         var videoCodec = copy ? "copy" : hevcOut ? "libx265" : "libx264";
-        var audioCodec = copy ? "copy" : "aac";
+        var audioCodec = copy && !plan.AudioConverted ? "copy" : "aac";
         var job = TranscodeJob.Prepare(session.Id, videoCodec, audioCodec, hls: true, now);
         session.AddTranscodeJob(job);
         events.Add(new TranscodeStarted(job.Id, session.Id, plan.TranscodeReasons));
@@ -302,17 +479,25 @@ public sealed class PlaybackService(
                 new TranscodeRequest(
                     session.FullPath, outputDirectory, videoCodec, audioCodec, plan.Backend, plan.DecodeAccelerated,
                     audioIndex, subtitleIndex, plan.TargetMaxWidth, plan.TargetMaxHeight, plan.TargetBitrateKbps,
-                    TimeSpan.FromTicks(streamOffsetTicks).TotalSeconds)
+                    start.Seconds)
                 {
+                    ReadFromSeconds = start.ReadFromSeconds,
+                    ViewerAtSeconds = Math.Max(0, TimeSpan.FromTicks(session.PositionTicks).TotalSeconds - start.Seconds),
                     ToneMap = plan.ToneMapped,
+                    DolbyVisionDevice = plan.DolbyVisionDevice,
                     BurnInSubtitleIndex = plan.BurnInSubtitleIndex,
+                    SourceSize = source is { VideoWidth: > 0 and var width, VideoHeight: > 0 and var height } ? (width, height) : null,
                     AudioChannels = plan.AudioChannels,
                     // A browser plays HEVC only from fragmented MP4 — a conversion to it, or a copy of it.
-                    Fmp4Segments = hevcOut || (copy && string.Equals(source.VideoCodec, "hevc", StringComparison.OrdinalIgnoreCase)),
+                    // So it does a copy of AV1 or VP9.
+                    Fmp4Segments = hevcOut || (copy && StreamFormat.NeedsFragmentedMp4(source.VideoCodec)),
+                    CopiedVideo = copy ? source.VideoCodec : null,
                     Tuning = EncodeTuning.From(transcoding.Current),
+                    // Never on a copy: there is no frame to crop when the video is not decoded.
+                    Crop = copy ? null : plan.StreamCrop,
                 },
                 cancellationToken);
-            if (!transcodes.Attach(session.Id, output.Process))
+            if (!transcodes.Attach(session.Id, output.Process, reencodes: !copy))
             {
                 // The slot was ended while FFmpeg was starting (the host is stopping, or the start took
                 // longer than the idle timeout): this process has no owner but us.
@@ -376,14 +561,14 @@ public sealed class PlaybackService(
 
     private async Task UpsertProgressAsync(
         PlaybackSession session,
+        PlaybackProgress? progress,
         long positionTicks,
         long durationTicks,
         bool completed,
+        long? sequence,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        var progress = await dbContext.Progress.FirstOrDefaultAsync(
-            p => p.UserId == session.UserId && p.AssetId == session.AssetId, cancellationToken);
         if (progress is null)
         {
             progress = PlaybackProgress.Create(session.UserId, session.AssetId, now);
@@ -392,7 +577,9 @@ public sealed class PlaybackService(
 
         await CorrelateAsync(progress, session.AssetId, cancellationToken);
 
-        progress.Record(positionTicks, durationTicks, session.AudioStreamIndex, session.SubtitleStreamIndex, now);
+        progress.Record(
+            positionTicks, durationTicks, session.AudioStreamIndex, session.SubtitleStreamIndex, now,
+            session.Id, session.StartedAt, sequence);
         if (completed)
         {
             progress.CountPlay(now);
@@ -436,96 +623,62 @@ public sealed class PlaybackService(
         return progress is { DurationTicks: > 0 } ? progress.DurationTicks : null;
     }
 
-    /// <summary>A start this close to the end would convert nothing worth watching; the stream starts at zero instead.</summary>
-    private static bool NearTheEnd(long positionTicks, long? durationTicks) =>
-        durationTicks is { } duration && positionTicks >= duration - TimeSpan.FromSeconds(30).Ticks;
+    /// <summary>
+    /// A runtime on record can be a little longer than the file, and a stream asked to begin after its last
+    /// frame has nothing in it and fails to start. So none begins in the last half minute: the player seeks
+    /// the rest of the way, which takes a moment. Beginning at zero instead made it wait for the whole film.
+    /// </summary>
+    private static long NoLaterThanTheLastPart(long positionTicks, long? durationTicks) =>
+        durationTicks is { } duration
+            ? Math.Min(positionTicks, Math.Max(0, duration - TimeSpan.FromSeconds(30).Ticks))
+            : positionTicks;
 
     private static MediaVersionSummary PrimaryVersion(MediaAssetDetail asset) =>
         asset.Versions.FirstOrDefault(v => v.Id == asset.Asset.PrimaryVersionId) ?? asset.Versions[0];
 
     /// <summary>
-    /// The picture area this stream is cropped to, or null to show the frame whole. A file never looked at
-    /// is queued for <see cref="PictureAreaWorker"/> and plays whole until it has been. Never fails the
-    /// session: a database hiccup here costs the crop, not the film.
+    /// What is known about black bars in the file, read once per session. Never fails the session: a
+    /// database hiccup here costs the crop, not the film, and comes back as not <c>Read</c>.
     /// </summary>
-    private async Task<PictureAreaView?> PictureAreaAsync(
-        Guid assetId,
-        Guid versionId,
-        MediaStreamSummary? video,
-        int? burnedInSubtitle,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
+    private async Task<(PictureArea? Row, bool Read)> ReadPictureAreaAsync(Guid versionId, CancellationToken cancellationToken)
     {
         try
         {
             var row = await dbContext.PictureAreas.AsNoTracking()
                 .FirstOrDefaultAsync(r => r.VersionId == versionId, cancellationToken);
-            if (row is null)
-            {
-                await PictureAreaRequests.RequestAsync(dbContext, versionId, assetId, now, cancellationToken);
-            }
-
-            return PictureAreaRules.ForTicket(row, video?.Width, video?.Height, burnedInSubtitle);
+            return (row, true);
         }
         catch (Exception ex) when (ex is DbException or InvalidOperationException)
         {
             logger.LogWarning(ex, "Could not read the picture area of version {VersionId}; it plays whole.", versionId);
-            return null;
+            return (null, false);
         }
     }
-
-    private static MediaStreamSummary? VideoOf(MediaVersionSummary version) =>
-        version.Streams.FirstOrDefault(s => s.Type == MediaStreamType.Video);
 
     /// <summary>
-    /// The planner's view of the file, with the audio that will actually play: only the selected track's
-    /// codec has to be one the client decodes — another track it cannot play is never sent to it.
+    /// Puts a file not looked at yet at the front of <see cref="PictureAreaWorker"/>'s queue, once its
+    /// session has actually started: a request refused for want of a slot, or one whose conversion would
+    /// not start, is nobody watching. Never fails the session, which is already under way.
     /// </summary>
-    private async Task<PlaybackSource> BuildSourceAsync(
-        MediaVersionSummary version, int? audioIndex, int? imageSubtitle, CancellationToken cancellationToken)
+    private async Task WantPictureAreaAsync(
+        (PictureArea? Row, bool Read) pictureArea, Guid assetId, Guid versionId, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var video = VideoOf(version);
-        var selected = version.Streams.FirstOrDefault(s => s.Type == MediaStreamType.Audio && s.StreamIndex == audioIndex);
-        IReadOnlyList<string> audioCodecs = selected?.Codec is { } codec ? [codec] : [];
-
-        // Library knows the range of anything Import read since it started reading it; for the rest the
-        // file's own header is asked once, and the answer kept. A Dolby Vision file is asked for its
-        // profile even when the range is already known: Library does not store the profile, and profile 5
-        // must not be tone-mapped as if it had an HDR10 base layer.
-        var range = video?.VideoRangeType;
-        int? dolbyVisionProfile = null;
-        if (video is not null && (range is null || range == VideoRangeType.DoVi))
+        if (!pictureArea.Read || pictureArea.Row is { State: not PictureAreaOutcome.Pending })
         {
-            if (range is null)
-            {
-                range = await videoRange.ProbeAsync(version.Id.Value, version.FullPath, cancellationToken);
-            }
-
-            if (range == VideoRangeType.DoVi)
-            {
-                dolbyVisionProfile = await videoRange.DolbyVisionProfileAsync(
-                    version.Id.Value, version.FullPath, cancellationToken);
-            }
+            return;
         }
 
-        return new PlaybackSource(
-            ContainerOf(version.FullPath), video?.Codec, video?.Height, audioCodecs, video?.Width, version.Bitrate,
-            SelectedAudioIsDefault: audioIndex == PlaybackTracks.DefaultAudio(version),
-            VideoRange: range,
-            AudioChannels: selected?.Channels,
-            ImageSubtitleIndex: imageSubtitle,
-            DolbyVisionProfile: dolbyVisionProfile);
+        try
+        {
+            await PictureAreaRequests.WantAsync(dbContext, versionId, assetId, now, cancellationToken);
+        }
+        catch (Exception ex) when (ex is DbException or InvalidOperationException)
+        {
+            logger.LogWarning(ex, "Could not queue the picture area of version {VersionId}; it is asked for at the next start.", versionId);
+        }
     }
 
-    /// <summary>Maps a file extension to the ffprobe-style container name the client capabilities use.</summary>
-    private static string ContainerOf(string path) => Path.GetExtension(path).ToLowerInvariant() switch
-    {
-        ".mkv" => "matroska",
-        ".mp4" or ".m4v" => "mp4",
-        ".webm" => "webm",
-        ".mov" => "mov",
-        ".avi" => "avi",
-        ".ts" => "mpegts",
-        var other => other.TrimStart('.'),
-    };
+    private static MediaStreamSummary? VideoOf(MediaVersionSummary version) => PlaybackSourceReader.VideoOf(version);
+
+    private static string ContainerOf(string path) => PlaybackSourceReader.ContainerOf(path);
 }

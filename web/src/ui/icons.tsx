@@ -266,3 +266,15 @@ export const PictureInPictureIcon = (p: IconProps) => (
     <rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor" stroke="none" />
   </Icon>
 )
+export const SkipPreviousIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M6 5v14" />
+    <path d="M19 6v12l-9-6z" />
+  </Icon>
+)
+export const SkipNextIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M18 5v14" />
+    <path d="M5 6v12l9-6z" />
+  </Icon>
+)

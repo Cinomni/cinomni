@@ -1,5 +1,7 @@
 using System.Text;
+using Cinomni.Import.Contracts;
 using Cinomni.Library.Contracts;
+using Cinomni.Subtitles.Application;
 using Cinomni.Subtitles.Contracts;
 using Cinomni.Subtitles.Files;
 
@@ -34,7 +36,8 @@ public sealed class SubtitleSyncAnalyzer(
     ILibraryQuery library,
     ISubtitleFileStore fileStore,
     ISpeechActivitySource speech,
-    SubtitleSyncOptions options)
+    SubtitleSyncOptions options,
+    IAdoptedFiles? adopted = null)
 {
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
@@ -58,6 +61,11 @@ public sealed class SubtitleSyncAnalyzer(
         if (version is null)
         {
             return Keep(SubtitleSyncOutcome.Unsupported, "Not synchronized: the video is no longer in the library.");
+        }
+
+        if (await adopted.IsAdoptedAsync(version, cancellationToken))
+        {
+            return Keep(SubtitleSyncOutcome.Unsupported, "Not synchronized: the copy would be written into a folder Cinomni only reads.");
         }
 
         if (SyncAudioTrack.Choose(version.Streams, subject.Language) is not { } audioStream)
@@ -94,6 +102,15 @@ public sealed class SubtitleSyncAnalyzer(
             ? new SyncAnalysis(verdict, Encode(document.Shift(verdict.OffsetMs, verdict.Ratio), bytes))
             : new SyncAnalysis(verdict, null);
     }
+
+    /// <summary>
+    /// What a pass over <paramref name="original"/> writes for a verdict, or null when it cannot be parsed. It
+    /// depends on nothing else, so it also tells whether a copy still holds what was written to it.
+    /// </summary>
+    public static byte[]? Rewrite(byte[] original, SubtitleFormat format, long offsetMs, double ratio) =>
+        SubtitleTimingDocument.TryParse(SubtitleTextDecoder.Decode(original), format, out var document, out _)
+            ? Encode(document!.Shift(offsetMs, ratio), original)
+            : null;
 
     /// <summary>
     /// The copy is always UTF-8, whatever the download was decoded from — every player reads it, and a

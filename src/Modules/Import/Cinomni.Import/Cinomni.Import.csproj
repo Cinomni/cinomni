@@ -6,6 +6,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Cinomni.Import.Tests" />
+    <InternalsVisibleTo Include="Cinomni.Host.Tests" />
+    <InternalsVisibleTo Include="Cinomni.LibraryAdoption.Tests" />
   </ItemGroup>
 
   <ItemGroup>
@@ -13,6 +15,10 @@
     <!-- Event dep (⇠e): Downloads' DownloadCompleted hands a completed transfer to us. Contracts-only —
          Import touches no Downloads internals, and echoes the correlation ids back in its own events. -->
     <ProjectReference Include="..\..\Downloads\Cinomni.Downloads.Contracts\Cinomni.Downloads.Contracts.csproj" />
+    <!-- Event dep (⇠e): Acquisition says when an attempt is over, so an import that was still waiting does
+         not land files nobody asked for any more. Events only: Acquisition reads this module's queries, so
+         this one never reads Acquisition's. -->
+    <ProjectReference Include="..\..\Acquisition\Cinomni.Acquisition.Contracts\Cinomni.Acquisition.Contracts.csproj" />
     <!-- Interface dep (→i): resolving a landed FILE to the catalog units it serves. Contracts-only and
          acyclic — Cinomni.Catalog references Cinomni.Import.Contracts for the reverse (event) direction,
          the same shape as the shipped Subtitles→Library.Contracts / Library→Subtitles.Contracts pair. -->
@@ -25,6 +31,9 @@
          naming rules, so the pass belongs here; Library owns the rows and corrects them by command.
          Contracts-only and acyclic — the same shape as the shipped Subtitles→Library.Contracts pair. -->
     <ProjectReference Include="..\..\Library\Cinomni.Library.Contracts\Cinomni.Library.Contracts.csproj" />
+    <!-- Interface dep (→i): asking the providers what a file found on the disk is, and for the record of
+         the title once it is adopted. Contracts-only and acyclic: Metadata knows nothing about files. -->
+    <ProjectReference Include="..\..\Metadata\Cinomni.Metadata.Contracts\Cinomni.Metadata.Contracts.csproj" />
     <ProjectReference Include="..\..\..\Platform\Cinomni.Kernel\Cinomni.Kernel.csproj" />
     <ProjectReference Include="..\..\..\Platform\Cinomni.Operations\Cinomni.Operations.csproj" />
   </ItemGroup>

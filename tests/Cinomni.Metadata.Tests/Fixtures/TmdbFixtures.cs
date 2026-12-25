@@ -84,7 +84,7 @@ internal static class TmdbFixtures
         {
           "page": 1,
           "results": [
-            { "id": 3, "name": "Fake Frontier", "original_name": "Fake Frontier", "first_air_date": "2024-01-08", "overview": "A synthetic series." }
+            { "id": 3, "name": "Fake Frontier", "original_name": "Frontera Falsa", "poster_path": "/search-poster.jpg", "first_air_date": "2024-01-08", "overview": "A synthetic series." }
           ],
           "total_results": 1
         }

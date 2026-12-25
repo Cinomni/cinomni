@@ -5,6 +5,9 @@ import { EmptyState } from '@/ui/EmptyState'
 /** The server's code for a search no provider could be asked to answer (see `MetadataErrors.NoProvider`). */
 const NO_PROVIDER = 'metadata.no_provider'
 
+/** A search that found nothing while a provider did not answer: the title may exist, so this is not "no results". */
+const PROVIDER_UNANSWERED = 'metadata.provider_unanswered'
+
 /** Where the provider keys are entered: the Metadata card of the console's settings page. */
 const METADATA_SETTINGS = '/console/settings#settings-metadata'
 
@@ -32,6 +35,11 @@ export function SearchFailure({ error, isAdministrator }: { error: unknown; isAd
         }
       />
     )
+  }
+
+  if (error instanceof ApiError && error.code === PROVIDER_UNANSWERED) {
+    // The server names who did not answer; the sentence is its own and says nothing was changed.
+    return <EmptyState title="A provider did not answer" description={error.message} />
   }
 
   return (

@@ -6,6 +6,10 @@ namespace Cinomni.Downloads.Application;
 /// How long a transfer may go without moving, and how long a finished one keeps seeding. Both used
 /// to be unbounded: a release nobody was sharing sat in <c>Downloading</c> for ever, holding its
 /// acquisition goal with it, and a finished one seeded until the engine happened to restart.
+/// <para>
+/// The two timeouts are what the installation starts with; <see cref="TransferLimits"/> is what is in
+/// force, and can be changed from the console.
+/// </para>
 /// </summary>
 public sealed class TransferOptions
 {
@@ -15,6 +19,13 @@ public sealed class TransferOptions
     /// engine-queued transfer is waiting, not stalled, and the clock starts again when it runs.
     /// </summary>
     public TimeSpan StallTimeout { get; set; } = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// How long a magnet may take to say what it contains before it fails. Shorter than
+    /// <see cref="StallTimeout"/> on purpose; one set longer than it changes nothing, because the stall
+    /// timeout ends the transfer first.
+    /// </summary>
+    public TimeSpan MetadataTimeout { get; set; } = TimeSpan.FromHours(2);
 
     /// <summary>
     /// Upload-to-download ratio at which a new download stops seeding. Null means no bound on ratio.
@@ -35,6 +46,12 @@ public sealed class TransferOptions
         {
             throw new InvalidOperationException(
                 $"Downloads:Transfers:{nameof(StallTimeout)} must be a positive duration (configured: {StallTimeout}).");
+        }
+
+        if (MetadataTimeout <= TimeSpan.Zero)
+        {
+            throw new InvalidOperationException(
+                $"Downloads:Transfers:{nameof(MetadataTimeout)} must be a positive duration (configured: {MetadataTimeout}).");
         }
 
         if (SeedRatioLimit is { } ratio && (double.IsNaN(ratio) || ratio <= 0))

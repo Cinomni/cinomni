@@ -55,7 +55,12 @@ public sealed record UserPermissions(
 }
 
 /// <summary>Authenticated user (minimal projection exposed to other modules).</summary>
-public sealed record AuthenticatedUser(UserId Id, string Username, UserRole Role, UserPermissions Permissions)
+public sealed record AuthenticatedUser(
+    UserId Id,
+    string Username,
+    UserRole Role,
+    UserPermissions Permissions,
+    bool MustChangePassword = false)
 {
     public bool IsAdministrator => Role == UserRole.Administrator;
 }
@@ -68,7 +73,8 @@ public sealed record UserAccount(
     UserPermissions Permissions,
     bool IsDisabled,
     DateTimeOffset CreatedAt,
-    DateTimeOffset? LastLoginAt)
+    DateTimeOffset? LastLoginAt,
+    bool TwoFactorEnabled = false)
 {
     public bool IsAdministrator => Role == UserRole.Administrator;
 }

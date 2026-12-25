@@ -1,4 +1,5 @@
 using Cinomni.Import.Contracts;
+using Cinomni.Import.Files;
 
 namespace Cinomni.Import.Persistence;
 
@@ -27,11 +28,59 @@ public sealed class FileOperation
 
     public required string FromPath { get; init; }
 
-    public required string ToPath { get; init; }
+    public string ToPath { get; private set; } = string.Empty;
 
     public FileOperationState State { get; private set; } = FileOperationState.Planned;
 
     public bool Verified { get; private set; }
+
+    /// <summary>
+    /// When a file goes to the recycle folder, which is when it starts to age there. Null for any other
+    /// operation, and for one an earlier version wrote.
+    /// </summary>
+    public DateTimeOffset? RecycledAt { get; private set; }
+
+    /// <summary>
+    /// The content of a file that goes to the recycle folder. By it the file is known again when somebody takes
+    /// it out and puts it back in the library, under whatever name. Null like <see cref="RecycledAt"/>.
+    /// </summary>
+    public string? Fingerprint { get; private set; }
+
+    /// <summary>When that content had been written.</summary>
+    public DateTimeOffset? ContentWrittenAt { get; private set; }
+
+    /// <summary>A move to the recycle folder that is made now, and not when its import was opened.</summary>
+    public static FileOperation PlanRecycling(
+        Guid importJobId, int seq, string fromPath, string toPath, FileContent content, DateTimeOffset now) =>
+        new()
+        {
+            ImportJobId = importJobId,
+            Seq = seq,
+            Type = FileOperationType.Recycle,
+            FromPath = Text.Truncate(fromPath, PathMaxLength)!,
+            ToPath = Text.Truncate(toPath, PathMaxLength)!,
+            RecycledAt = now.ToUniversalTime(),
+            Fingerprint = content.Fingerprint,
+            ContentWrittenAt = content.WrittenAt.ToUniversalTime(),
+        };
+
+    /// <summary>
+    /// Plans a move to the recycle folder again that was never made. The file starts to age there when it gets
+    /// there, and not when somebody first tried.
+    /// </summary>
+    public void PlanRecyclingAgain(string toPath, FileContent content, DateTimeOffset now)
+    {
+        if (Type is not FileOperationType.Recycle || Verified)
+        {
+            throw new InvalidOperationException($"Operation {Seq} of job {ImportJobId} is not a recycling that is still to be made.");
+        }
+
+        ToPath = Text.Truncate(toPath, PathMaxLength)!;
+        RecycledAt = now.ToUniversalTime();
+        Fingerprint = content.Fingerprint;
+        ContentWrittenAt = content.WrittenAt.ToUniversalTime();
+        State = FileOperationState.Planned;
+    }
 
     public static FileOperation Plan(Guid importJobId, int seq, FileOperationType type, string fromPath, string toPath) =>
         new()
@@ -62,5 +111,9 @@ public sealed class FileOperation
 
     public void MarkFailed() => State = FileOperationState.Failed;
 
-    public void MarkRolledBack() => State = FileOperationState.RolledBack;
+    public void MarkRolledBack()
+    {
+        State = FileOperationState.RolledBack;
+        Verified = false;
+    }
 }

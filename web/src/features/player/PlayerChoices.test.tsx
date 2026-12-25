@@ -26,8 +26,11 @@ vi.mock('@/api/endpoints', () => ({
   playbackApi: {
     start: vi.fn(),
     progress: vi.fn(),
-    stop: vi.fn(),
     stopOnUnload: vi.fn(),
+    progressOnUnload: vi.fn(),
+    settings: vi.fn(),
+    nextAfter: vi.fn(),
+    previousBefore: vi.fn(),
     subtitles: vi.fn(),
     chooseSubtitle: vi.fn(),
   },
@@ -93,6 +96,15 @@ function aTicket(overrides: Partial<PlaybackTicket> = {}): PlaybackTicket {
 }
 
 beforeEach(() => {
+  vi.mocked(playbackApi.settings).mockResolvedValue({
+    audioLanguage: null,
+    subtitleMode: 'Forced',
+    subtitleLanguage: null,
+    autoplayNext: true,
+    saved: false,
+  })
+  vi.mocked(playbackApi.nextAfter).mockResolvedValue(undefined)
+  vi.mocked(playbackApi.previousBefore).mockResolvedValue(undefined)
   vi.mocked(libraryApi.asset).mockResolvedValue({
     asset: {
       id: 'asset-1',
@@ -108,7 +120,8 @@ beforeEach(() => {
   })
   vi.mocked(catalogApi.get).mockResolvedValue(aWork({ id: 'work-1', kind: 'Movie', title: 'A Title' }))
   vi.mocked(playbackApi.progress).mockResolvedValue(undefined)
-  vi.mocked(playbackApi.stop).mockResolvedValue(undefined)
+  vi.mocked(playbackApi.stopOnUnload).mockResolvedValue(undefined)
+  vi.mocked(playbackApi.progressOnUnload).mockResolvedValue(undefined)
   vi.mocked(playbackApi.chooseSubtitle).mockResolvedValue(undefined)
 })
 
@@ -136,7 +149,24 @@ describe('PlayerPage choices', () => {
       quality: 'original',
       subtitlesOff: true,
       startPositionTicks: 0,
+      // The audio is the viewer's pick; the subtitles only come along.
+      keepAudio: false,
+      keepSubtitles: true,
     })
+  })
+
+  it('PlayerPage_opens_settings_nothing_shows_through_so_Firefox_leaves_their_clicks_alone', async () => {
+    // Arrange
+    const user = userEvent.setup()
+    vi.mocked(playbackApi.start).mockResolvedValue(aTicket())
+    renderWithProviders(<PlayerPage />)
+
+    // Act
+    const settings = await openSettings(user)
+
+    // Assert — Firefox has a button of its own over the picture, and takes clicks through anything translucent.
+    expect(settings).toHaveClass('bg-surface')
+    expect(settings.className).not.toMatch(/\bbg-\S+\/\d|\bopacity-/)
   })
 
   it('PlayerPage_asks_the_server_for_the_quality_the_viewer_picks_from_the_offered_ladder', async () => {

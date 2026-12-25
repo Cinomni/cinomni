@@ -4,6 +4,8 @@ using Cinomni.Catalog.EventHandlers;
 using Cinomni.Catalog.Messaging;
 using Cinomni.Catalog.Persistence;
 using Cinomni.Import.Contracts;
+using Cinomni.Kernel.Audit;
+using Cinomni.Library.Contracts;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Metadata.Contracts;
 using Cinomni.Operations;
@@ -24,6 +26,8 @@ public static class CatalogModule
     public static IServiceCollection AddCatalogModule(this IServiceCollection services)
     {
         services.AddModuleDbContext<CatalogDbContext>();
+        // Where the operations module is composed it replaces this with the real writer.
+        services.TryAddScoped<IAdminAudit, NullAdminAudit>();
 
         TrendingListOptions BindTrending(SettingsView view) => new()
         {
@@ -46,6 +50,7 @@ public static class CatalogModule
 
         services.AddCommand<MarkWorkAvailableCommand>(CatalogCommandNames.MarkWorkAvailable);
         services.AddCommand<MarkEpisodeAvailableCommand>(CatalogCommandNames.MarkEpisodeAvailable);
+        services.AddCommand<MarkUnitsUnavailableCommand>(CatalogCommandNames.MarkUnitsUnavailable);
         services.AddCommand<AttachMetadataSnapshotCommand>(CatalogCommandNames.AttachMetadataSnapshot);
         services.AddCommand<SyncSeriesStructureCommand>(CatalogCommandNames.SyncSeriesStructure);
         services.AddCommand<UpdateWorkArtworkCommand>(CatalogCommandNames.UpdateWorkArtwork);
@@ -73,6 +78,7 @@ public static class CatalogModule
 
         services.AddScoped<ICommandHandler<MarkWorkAvailableCommand>, MarkWorkAvailableCommandHandler>();
         services.AddScoped<ICommandHandler<MarkEpisodeAvailableCommand>, MarkEpisodeAvailableCommandHandler>();
+        services.AddScoped<ICommandHandler<MarkUnitsUnavailableCommand>, MarkUnitsUnavailableCommandHandler>();
         services.AddScoped<ICommandHandler<AttachMetadataSnapshotCommand>, AttachMetadataSnapshotCommandHandler>();
         services.AddScoped<ICommandHandler<SyncSeriesStructureCommand>, SyncSeriesStructureCommandHandler>();
         services.AddScoped<ICommandHandler<UpdateWorkArtworkCommand>, UpdateWorkArtworkCommandHandler>();
@@ -84,6 +90,15 @@ public static class CatalogModule
         // Consumes Import's MediaAvailable → enqueue MarkWorkAvailable (movie) or one
         // MarkEpisodeAvailable per landed unit (series).
         services.AddScoped<IEventHandler<MediaAvailable>, MediaAvailableHandler>();
+
+        // Consumes Import's LibraryFileAdopted the same way, and Library's word on files that went missing
+        // or came back.
+        services.AddScoped<IEventHandler<LibraryFileAdopted>, LibraryFileAdoptedHandler>();
+        services.AddScoped<IEventHandler<MediaAssetAvailabilityChanged>, MediaAssetAvailabilityChangedHandler>();
+
+        // Files that were missing before the catalogue counted them; nothing announces those again.
+        services.AddScoped<MissingFileCatchUp>();
+        services.AddHostedService<MissingFileCatchUpService>();
 
         // Consumes Metadata's MetadataRefreshed → enqueue AttachMetadataSnapshot (the ACL) and, for a
         // series, SyncSeriesStructure.

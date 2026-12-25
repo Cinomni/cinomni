@@ -1,4 +1,5 @@
 using Cinomni.Acquisition.Contracts;
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Results;
 
@@ -10,7 +11,7 @@ public sealed class MarkImportedCommandHandler(IAcquisitionCommands commands)
 {
     public async Task<Result> HandleAsync(MarkImportedCommand command, CancellationToken cancellationToken = default)
     {
-        await commands.MarkImportedAsync(command.IntentId, cancellationToken);
+        await commands.MarkImportedAsync(command.IntentId, command.AttemptId, command.AssetId, cancellationToken);
         return Result.Success();
     }
 }
@@ -21,7 +22,9 @@ public sealed class MarkImportFailedCommandHandler(IAcquisitionCommands commands
 {
     public async Task<Result> HandleAsync(MarkImportFailedCommand command, CancellationToken cancellationToken = default)
     {
-        await commands.MarkImportFailedAsync(command.IntentId, command.Reason, cancellationToken);
+        await commands.MarkImportFailedAsync(
+            command.IntentId, command.Reason,
+            FailureClasses.Parse(command.FailureClass), command.Code, command.AttemptId, cancellationToken);
         return Result.Success();
     }
 }

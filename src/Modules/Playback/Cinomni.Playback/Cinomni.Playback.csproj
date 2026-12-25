@@ -15,6 +15,7 @@
     <!-- Interface dep (→i): Playback reads assets/streams from Library to plan and serve.
          Contracts-only — it queries by interface and never mutates Library's tables. -->
     <ProjectReference Include="..\..\Library\Cinomni.Library.Contracts\Cinomni.Library.Contracts.csproj" />
+    <ProjectReference Include="..\..\Identity\Cinomni.Identity.Contracts\Cinomni.Identity.Contracts.csproj" />
     <!-- Interface dep (→i): "next up" needs the season/episode ORDERING, which belongs to Catalog.
          Contracts-only and acyclic — Cinomni.Catalog.Contracts depends on the Kernel and nothing else. -->
     <ProjectReference Include="..\..\Catalog\Cinomni.Catalog.Contracts\Cinomni.Catalog.Contracts.csproj" />

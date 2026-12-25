@@ -3,6 +3,7 @@ using Cinomni.Acquisition.Contracts;
 using Cinomni.Decision.Contracts;
 using Cinomni.Downloads.Contracts;
 using Cinomni.Import.Contracts;
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Library.Contracts;
 using Cinomni.Monitoring.Contracts;
@@ -53,6 +54,75 @@ public sealed class WirePayloadCompatibilityTests
     }
 
     [Fact]
+    public void Failures_stored_before_they_had_a_class_are_still_the_release_s_fault()
+    {
+        // The rule every consumer applies: no class on the wire means the release was to blame, which is
+        // what the version that wrote the row meant.
+        string Envelope(string members) =>
+            $$"""{ {{members}}, "eventId": "{{EventId}}", "occurredAt": "{{OccurredAt}}", "idempotencyKey": "k" }""";
+        const string Goal = $"\"intentId\": \"{IntentId}\"";
+        const string Attempt = $"\"attemptId\": \"{AttemptId}\"";
+        const string Reason = "\"reason\": \"dead torrent\"";
+
+        var download = Deserialize<DownloadFailed>(
+            Envelope($"\"downloadTaskId\": \"{DownloadTaskId}\", {Goal}, {Attempt}, {Reason}"));
+        var notStarted = Deserialize<DownloadNotStarted>(Envelope($"{Goal}, {Attempt}, {Reason}"));
+        var import = Deserialize<ImportFailed>(
+            Envelope($"\"importJobId\": \"{ImportJobId}\", {Goal}, {Attempt}, {Reason}"));
+        var attempt = Deserialize<AcquisitionAttemptFailed>(
+            Envelope($"{Goal}, \"targetId\": \"{TargetId}\", {Attempt}, \"releaseGuid\": \"g\", {Reason}"));
+        var gaveUp = Deserialize<AcquisitionFailed>(
+            Envelope($"{Goal}, \"workId\": \"{WorkId}\", {Reason}, \"attemptCount\": 5"));
+        var retrying = Deserialize<AcquisitionRetrying>(
+            Envelope($"{Goal}, \"targetId\": \"{TargetId}\", {Reason}, \"nextAttempt\": 2"));
+
+        Assert.All(
+            new[]
+            {
+                download.FailureClass, notStarted.FailureClass, import.FailureClass,
+                attempt.FailureClass, gaveUp.FailureClass, retrying.FailureClass,
+            },
+            wire =>
+            {
+                Assert.Null(wire);
+                Assert.Equal(FailureClass.Release, FailureClasses.Parse(wire));
+            });
+        Assert.Null(retrying.NextActionAt);
+
+        // And the key such an event was deduplicated by has not changed under it.
+        Assert.Equal($"acquisition-failed:{IntentId}:5", gaveUp.IdempotencyKey);
+        Assert.Equal("dead torrent", download.Reason);
+        Assert.Equal(Guid.Parse(AttemptId), import.AttemptId);
+    }
+
+    [Fact]
+    public void A_goal_that_ended_before_its_attempt_was_named_reads_none_and_keeps_its_key()
+    {
+        var succeeded = Deserialize<AcquisitionSucceeded>(
+            $$"""{ "intentId": "{{IntentId}}", "workId": "{{WorkId}}", "eventId": "{{EventId}}", "occurredAt": "{{OccurredAt}}", "idempotencyKey": "k" }""");
+        var cancelled = Deserialize<AcquisitionCancelled>(
+            $$"""{ "intentId": "{{IntentId}}", "workId": "{{WorkId}}", "deleteFiles": true, "eventId": "{{EventId}}", "occurredAt": "{{OccurredAt}}", "idempotencyKey": "k" }""");
+
+        Assert.Null(succeeded.AttemptId);
+        Assert.Equal(Guid.Parse(WorkId), succeeded.WorkId);
+        Assert.Equal($"acquisition-succeeded:{IntentId}", succeeded.IdempotencyKey);
+        Assert.Null(cancelled.AttemptId);
+        Assert.True(cancelled.DeleteFiles);
+        Assert.Equal($"acquisition-cancelled:{IntentId}", cancelled.IdempotencyKey);
+    }
+
+    [Theory]
+    [InlineData("Environment", FailureClass.Environment)]
+    [InlineData("Provider", FailureClass.Provider)]
+    [InlineData("Manual", FailureClass.Manual)]
+    [InlineData("SomethingNewer", FailureClass.Release)]
+    [InlineData("2", FailureClass.Environment)]
+    [InlineData("77", FailureClass.Release)]
+    [InlineData("", FailureClass.Release)]
+    public void A_failure_class_is_read_by_name_and_an_unknown_one_means_the_release(string wire, FailureClass expected) =>
+        Assert.Equal(expected, FailureClasses.Parse(wire));
+
+    [Fact]
     public void The_new_members_survive_a_round_trip_through_the_outbox_serializer()
     {
         // The mirror image of the guard above: the series members must actually reach the wire, or
@@ -85,8 +155,10 @@ public sealed class WirePayloadCompatibilityTests
 
         var media = RoundTrip(new MediaAvailable(
             Guid.Parse(AssetId), unit, [Guid.Parse(TargetId)], Guid.Parse(ImportJobId), Guid.Parse(DownloadTaskId),
-            "/data/library/x.mkv", 10, MediaInfo.Empty, UnitIds: [unit], SeasonNumber: 2, EpisodeNumbers: [5, 6]));
+            "/data/library/x.mkv", 10, MediaInfo.Empty, UnitIds: [unit], SeasonNumber: 2, EpisodeNumbers: [5, 6],
+            LandedAt: DateTimeOffset.Parse(OccurredAt, CultureInfo.InvariantCulture)));
         Assert.Equal(2, media.SeasonNumber);
+        Assert.Equal(DateTimeOffset.Parse(OccurredAt, CultureInfo.InvariantCulture), media.LandedAt);
         Assert.Equal([5, 6], media.EpisodeNumbers!);
 
         var registered = RoundTrip(new MediaAssetRegistered(
@@ -296,6 +368,7 @@ public sealed class WirePayloadCompatibilityTests
         Assert.Null(restored.UnitIds);
         Assert.Null(restored.SeasonNumber);
         Assert.Null(restored.EpisodeNumbers);
+        Assert.Null(restored.LandedAt);
     }
 
     private void AssertMediaAssetRegistered()

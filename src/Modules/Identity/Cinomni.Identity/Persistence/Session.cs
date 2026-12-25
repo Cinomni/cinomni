@@ -14,6 +14,13 @@ public sealed class Session
     /// <summary>Hex-encoded SHA-256 of the opaque token.</summary>
     public required string TokenHash { get; init; }
 
+    /// <summary>
+    /// A short description of where the session was opened, such as "Firefox on Linux". Derived from
+    /// the user agent at sign-in and the only thing kept of it: neither the raw string nor the
+    /// address is stored.
+    /// </summary>
+    public string? Label { get; init; }
+
     public DateTimeOffset CreatedAt { get; init; }
 
     public DateTimeOffset ExpiresAt { get; init; }

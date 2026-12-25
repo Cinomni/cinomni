@@ -2,6 +2,7 @@ using Cinomni.Acquisition.Contracts;
 using Cinomni.Downloads.Contracts;
 using Cinomni.Import.Contracts;
 using Cinomni.Kernel.Diagnostics;
+using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Net;
 using Cinomni.Metadata.Contracts;
@@ -15,6 +16,7 @@ using Cinomni.Operations;
 using Cinomni.Requests.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Cinomni.Notifications;
 
@@ -46,6 +48,8 @@ public static class NotificationsModule
         Action<NotificationRetentionOptions>? configureRetention = null)
     {
         services.AddModuleDbContext<NotificationsDbContext>();
+        // Where the operations module is composed it replaces this with the real writer.
+        services.TryAddScoped<IAdminAudit, NullAdminAudit>();
 
         services.AddIntegrationEvent<NotificationRaised>(NotificationEventNames.NotificationRaised);
 
@@ -66,6 +70,7 @@ public static class NotificationsModule
         services.AddScoped<INotificationQuery>(sp => sp.GetRequiredService<NotificationInboxService>());
         services.AddScoped<INotificationInbox>(sp => sp.GetRequiredService<NotificationInboxService>());
         services.AddScoped<INotificationChannels, ChannelService>();
+        services.AddScoped<IAttentionNotices, AttentionNotices>();
 
         services.AddScoped<ICommandHandler<RaiseNotificationCommand>, RaiseNotificationCommandHandler>();
 
@@ -74,6 +79,8 @@ public static class NotificationsModule
         services.AddScoped<IEventHandler<AcquisitionFailed>, AcquisitionFailedHandler>();
         services.AddScoped<IEventHandler<ProviderDegraded>, ProviderDegradedHandler>();
         services.AddScoped<IEventHandler<MediaRequested>, MediaRequestedHandler>();
+        services.AddScoped<IEventHandler<MediaRequestApproved>, MediaRequestApprovedHandler>();
+        services.AddScoped<IEventHandler<MediaRequestRejected>, MediaRequestRejectedHandler>();
         services.AddScoped<IEventHandler<TunnelEgressLost>, TunnelEgressLostHandler>();
         services.AddScoped<IEventHandler<TunnelEgressRestored>, TunnelEgressRestoredHandler>();
 

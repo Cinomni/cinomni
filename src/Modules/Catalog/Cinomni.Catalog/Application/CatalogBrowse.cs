@@ -46,7 +46,7 @@ public sealed class CatalogBrowse(CatalogDbContext dbContext, ContentAccess acce
 
         var total = await matching.CountAsync(cancellationToken);
 
-        var works = await WorkListFilter.Order(matching, query.Sort)
+        var works = await WorkListFilter.Order(matching, query)
             .Include(w => w.ExternalIdentifiers)
             .AsNoTracking()
             .Skip(skip)
@@ -83,6 +83,44 @@ public sealed class CatalogBrowse(CatalogDbContext dbContext, ContentAccess acce
             kinds.FirstOrDefault(k => k.Kind == WorkKind.Movie)?.Count ?? 0,
             kinds.FirstOrDefault(k => k.Kind == WorkKind.Series)?.Count ?? 0,
             genres.Select(g => new GenreCount(g.Genre, g.Count)).ToList());
+    }
+
+    public async Task<RecentWorks> RecentAsync(Viewer viewer, int limit, CancellationToken cancellationToken = default)
+    {
+        // Ids are UUIDv7: their order is the order the works were added in, and it is the primary key's.
+        var newest = access.Visible(viewer).Include(w => w.ExternalIdentifiers).AsNoTracking().OrderByDescending(w => w.Id);
+        var items = await newest.Take(Math.Clamp(limit, 1, CatalogPaging.MaxRecent)).ToListAsync(cancellationToken);
+        if (items.Count == 0)
+        {
+            return new RecentWorks(null, []);
+        }
+
+        var pictured = newest.Where(w => w.BackdropUrl != null && w.BackdropUrl != "");
+        var featured =
+            await pictured.FirstOrDefaultAsync(w => w.HasAsset || w.AvailableEpisodeCount > 0, cancellationToken)
+            ?? await pictured.FirstOrDefaultAsync(cancellationToken)
+            ?? items[0];
+        return new RecentWorks(ToSummary(featured), items.Select(ToSummary).ToList());
+    }
+
+    public async Task<IReadOnlyList<WorkSummary>> GetByIdsAsync(
+        Viewer viewer,
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        var works = await access.Visible(viewer)
+            .Include(w => w.ExternalIdentifiers)
+            .AsNoTracking()
+            .Where(w => ids.Contains(w.Id))
+            .OrderBy(w => w.SortTitle)
+            .ThenBy(w => w.Id)
+            .ToListAsync(cancellationToken);
+        return works.Select(ToSummary).ToList();
     }
 
     public async Task<WorkSummary?> GetByIdAsync(Viewer viewer, WorkId id, CancellationToken cancellationToken = default)
@@ -159,5 +197,6 @@ public sealed class CatalogBrowse(CatalogDbContext dbContext, ContentAccess acce
         work.RuntimeMinutes,
         work.Genres,
         work.AwaitingMetadata,
-        work.CollectionPinned);
+        work.CollectionPinned,
+        work.MissingFileCount);
 }

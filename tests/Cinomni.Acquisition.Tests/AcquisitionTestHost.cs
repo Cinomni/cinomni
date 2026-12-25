@@ -20,7 +20,8 @@ internal static class AcquisitionTestHost
 
     public static async Task<ServiceProvider> CreateAsync(
         string database,
-        Action<IServiceCollection>? configure = null)
+        Action<IServiceCollection>? configure = null,
+        bool keepDatabase = false)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -33,7 +34,11 @@ internal static class AcquisitionTestHost
         await using (var scope = provider.CreateAsyncScope())
         {
             var operationsDb = scope.ServiceProvider.GetRequiredService<OperationsDbContext>();
-            await operationsDb.Database.EnsureDeletedAsync();
+            if (!keepDatabase) // a restart comes back to the data it left
+            {
+                await operationsDb.Database.EnsureDeletedAsync();
+            }
+
             await operationsDb.Database.MigrateAsync();
             await scope.ServiceProvider.GetRequiredService<AcquisitionDbContext>().Database.MigrateAsync();
         }

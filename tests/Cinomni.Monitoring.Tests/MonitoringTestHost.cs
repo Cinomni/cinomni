@@ -1,3 +1,4 @@
+using Cinomni.Acquisition.Contracts;
 using Cinomni.Catalog;
 using Cinomni.Catalog.Persistence;
 using Cinomni.Decision.Contracts;
@@ -34,7 +35,9 @@ internal static class MonitoringTestHost
         // outbox (in the Host, Import registers it). Catalog already registers WorkAdded and
         // SeriesStructureChanged, the other two events Monitoring subscribes to.
         services.AddIntegrationEvent<MediaAvailable>(ImportEventNames.MediaAvailable);
+        services.AddIntegrationEvent<LibraryFileAdopted>(LibraryFolderEventNames.LibraryFileAdopted);
         services.AddIntegrationEvent<UpgradeAssessed>(DecisionEventNames.UpgradeAssessed);
+        services.AddIntegrationEvent<AcquisitionSearchDue>(AcquisitionEventNames.AcquisitionSearchDue);
 
         configure?.Invoke(services);
 

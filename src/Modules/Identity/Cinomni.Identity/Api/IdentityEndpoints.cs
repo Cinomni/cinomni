@@ -4,9 +4,11 @@ using Cinomni.Catalog.Contracts;
 using Cinomni.Identity.Application;
 using Cinomni.Identity.Contracts;
 using Cinomni.Identity.Persistence;
+using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Results;
 using Cinomni.Kernel.Security;
 using Cinomni.Metadata.Contracts;
+using Cinomni.Operations.Transactions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -29,9 +31,22 @@ public static class IdentityEndpoints
         group.MapPost("/setup", async (
             SetupRequest request,
             IUserProvisioning provisioning,
+            IAdminAudit audit,
+            IUnitOfWork unitOfWork,
             CancellationToken cancellationToken) =>
         {
-            var result = await provisioning.CreateAdminAsync(request.Username, request.Password, cancellationToken);
+            var result = await unitOfWork.RunAsync(async token =>
+            {
+                var created = await provisioning.CreateAdminAsync(request.Username, request.Password, token);
+                if (created.IsSuccess)
+                {
+                    await audit.RecordAsync(
+                        new AdminAuditEntry(created.Value.Value, "setup.completed", "user", created.Value.ToString()), token);
+                }
+
+                return created;
+            }, cancellationToken);
+
             return result.IsSuccess
                 ? Results.Ok(new { userId = result.Value.ToString() })
                 : FailureResult(result.Error);
@@ -43,6 +58,7 @@ public static class IdentityEndpoints
         // Local login: validate credentials, then issue an opaque session token.
         group.MapPost("/login", async (
             LoginRequest request,
+            HttpContext context,
             IAuthenticator authenticator,
             ISessionService sessions,
             ITwoFactorService twoFactor,
@@ -75,7 +91,7 @@ public static class IdentityEndpoints
             }
 
             await authenticator.CompleteSignInAsync(authentication.Value.Id, cancellationToken);
-            var issued = await sessions.IssueAsync(authentication.Value.Id, cancellationToken);
+            var issued = await sessions.IssueAsync(authentication.Value.Id, Label(context), cancellationToken);
             return Results.Ok(new { twoFactorRequired = false, token = issued.Token, expiresAt = issued.ExpiresAt });
         })
             // The one route an unauthenticated caller can spend real resources on. Every attempt costs
@@ -89,6 +105,7 @@ public static class IdentityEndpoints
         // session — and throttled for the same reason the first step is.
         group.MapPost("/login/two-factor", async (
             TwoFactorLoginRequest request,
+            HttpContext context,
             IAuthenticator authenticator,
             ISessionService sessions,
             ITwoFactorService twoFactor,
@@ -103,7 +120,7 @@ public static class IdentityEndpoints
             }
 
             await authenticator.CompleteSignInAsync(redeemed.Value, cancellationToken);
-            var issued = await sessions.IssueAsync(redeemed.Value, cancellationToken);
+            var issued = await sessions.IssueAsync(redeemed.Value, Label(context), cancellationToken);
             return Results.Ok(new { twoFactorRequired = false, token = issued.Token, expiresAt = issued.ExpiresAt });
         })
             .RequireRateLimiting(RateLimitPolicies.AnonymousCredentials);
@@ -115,6 +132,8 @@ public static class IdentityEndpoints
             TwoFactorEnrollRequest request,
             ClaimsPrincipal principal,
             ITwoFactorService twoFactor,
+            IAdminAudit audit,
+            IUnitOfWork unitOfWork,
             CancellationToken cancellationToken) =>
         {
             if (Viewer.From(principal) is not { } viewer)
@@ -122,8 +141,16 @@ public static class IdentityEndpoints
                 return Results.Unauthorized();
             }
 
-            var enrollment = await twoFactor.BeginEnrollmentAsync(
-                new UserId(viewer.UserId), request.Password, cancellationToken);
+            var enrollment = await unitOfWork.RunAsync(async token =>
+            {
+                var begun = await twoFactor.BeginEnrollmentAsync(new UserId(viewer.UserId), request.Password, token);
+                if (begun.IsSuccess)
+                {
+                    await audit.RecordAsync(Own(viewer, "account.two_factor_enrollment_started"), token);
+                }
+
+                return begun;
+            }, cancellationToken);
 
             return enrollment.IsSuccess
                 ? Results.Ok(new { secret = enrollment.Value.Secret, enrollmentUri = enrollment.Value.EnrollmentUri })
@@ -138,6 +165,8 @@ public static class IdentityEndpoints
             TwoFactorCodeRequest request,
             ClaimsPrincipal principal,
             ITwoFactorService twoFactor,
+            IAdminAudit audit,
+            IUnitOfWork unitOfWork,
             CancellationToken cancellationToken) =>
         {
             if (Viewer.From(principal) is not { } viewer)
@@ -145,8 +174,16 @@ public static class IdentityEndpoints
                 return Results.Unauthorized();
             }
 
-            var confirmed = await twoFactor.ConfirmEnrollmentAsync(
-                new UserId(viewer.UserId), request.Code, cancellationToken);
+            var confirmed = await unitOfWork.RunAsync(async token =>
+            {
+                var result = await twoFactor.ConfirmEnrollmentAsync(new UserId(viewer.UserId), request.Code, token);
+                if (result.IsSuccess)
+                {
+                    await audit.RecordAsync(Own(viewer, "account.two_factor_enabled"), token);
+                }
+
+                return result;
+            }, cancellationToken);
 
             return confirmed.IsSuccess
                 ? Results.Ok(new { recoveryCodes = confirmed.Value })
@@ -164,6 +201,8 @@ public static class IdentityEndpoints
             HttpContext context,
             ClaimsPrincipal principal,
             ITwoFactorService twoFactor,
+            IAdminAudit audit,
+            IUnitOfWork unitOfWork,
             CancellationToken cancellationToken) =>
         {
             if (Viewer.From(principal) is not { } viewer)
@@ -172,8 +211,17 @@ public static class IdentityEndpoints
             }
 
             var token = BearerTokens.Extract(context.Request.Headers.Authorization.ToString());
-            var disabled = await twoFactor.DisableAsync(
-                new UserId(viewer.UserId), request.Password, request.Code, token ?? string.Empty, cancellationToken);
+            var disabled = await unitOfWork.RunAsync(async inner =>
+            {
+                var result = await twoFactor.DisableAsync(
+                    new UserId(viewer.UserId), request.Password, request.Code, token ?? string.Empty, inner);
+                if (result.IsSuccess)
+                {
+                    await audit.RecordAsync(Own(viewer, "account.two_factor_disabled"), inner);
+                }
+
+                return result;
+            }, cancellationToken);
 
             return disabled.IsSuccess ? Results.NoContent() : FailureResult(disabled.Error);
         })
@@ -188,6 +236,8 @@ public static class IdentityEndpoints
             HttpContext context,
             ClaimsPrincipal principal,
             IPasswordChangeService passwords,
+            IAdminAudit audit,
+            IUnitOfWork unitOfWork,
             CancellationToken cancellationToken) =>
         {
             if (Viewer.From(principal) is not { } viewer)
@@ -196,8 +246,17 @@ public static class IdentityEndpoints
             }
 
             var token = BearerTokens.Extract(context.Request.Headers.Authorization.ToString());
-            var changed = await passwords.ChangeAsync(
-                new UserId(viewer.UserId), request.CurrentPassword, request.NewPassword, token ?? string.Empty, cancellationToken);
+            var changed = await unitOfWork.RunAsync(async inner =>
+            {
+                var result = await passwords.ChangeAsync(
+                    new UserId(viewer.UserId), request.CurrentPassword, request.NewPassword, token ?? string.Empty, inner);
+                if (result.IsSuccess)
+                {
+                    await audit.RecordAsync(Own(viewer, "account.password_changed"), inner);
+                }
+
+                return result;
+            }, cancellationToken);
 
             return changed.IsSuccess ? Results.NoContent() : FailureResult(changed.Error);
         })
@@ -208,6 +267,7 @@ public static class IdentityEndpoints
         group.MapGet("/me", async (
             ClaimsPrincipal principal,
             ITwoFactorService twoFactor,
+            IAccountRecovery recovery,
             IContentRatingRegion region,
             CancellationToken cancellationToken) =>
         {
@@ -248,6 +308,15 @@ public static class IdentityEndpoints
                 // claim would go stale the moment somebody turned the factor on.
                 twoFactorEnabled = Viewer.From(principal) is { } viewer
                     && await twoFactor.IsEnabledAsync(new UserId(viewer.UserId), cancellationToken),
+                // True while somebody else set the password: the only thing this session may do is
+                // choose a new one (POST /password), read this, or sign out.
+                mustChangePassword = principal.FindFirstValue(AuthorizationClaims.MustChangePassword) == "true",
+                // What an administrator did to the account since the member last chose a password, so
+                // the next sign-in can say it. Null otherwise.
+                recoveryNotice = Viewer.From(principal) is { } who
+                    && await recovery.GetNoticeAsync(new UserId(who.UserId), cancellationToken) is { } notice
+                        ? new { kind = notice.Kind, at = notice.At }
+                        : null,
             });
         })
             .RequireAuthorization();
@@ -262,15 +331,28 @@ public static class IdentityEndpoints
 
         group.MapPost("/users", async (
             CreateUserRequest request,
+            ClaimsPrincipal principal,
             IUserProvisioning provisioning,
+            IAdminAudit audit,
+            IUnitOfWork unitOfWork,
             CancellationToken cancellationToken) =>
         {
             var permissions = request.Permissions is { } p
                 ? new UserPermissions(p.CanRequest, p.RequestsAutoApproved, p.OpenRequestLimit, p.ContentCeiling)
                 : UserPermissions.Default;
 
-            var result = await provisioning.CreateUserAsync(
-                request.Username, request.Password, request.Role, permissions, cancellationToken);
+            var result = await unitOfWork.RunAsync(async token =>
+            {
+                var created = await provisioning.CreateUserAsync(
+                    request.Username, request.Password, request.Role, permissions, token);
+                if (created.IsSuccess)
+                {
+                    await audit.RecordAsync(
+                        Admin(principal, "account.created", created.Value.ToString(), $"role={request.Role}"), token);
+                }
+
+                return created;
+            }, cancellationToken);
 
             return result.IsSuccess
                 ? Results.Created($"/api/identity/users/{result.Value}", new { userId = result.Value.ToString() })
@@ -283,10 +365,23 @@ public static class IdentityEndpoints
         group.MapPut("/users/{id:guid}/role", async (
             Guid id,
             SetRoleRequest request,
+            ClaimsPrincipal principal,
             IUserProvisioning provisioning,
+            IAdminAudit audit,
+            IUnitOfWork unitOfWork,
             CancellationToken cancellationToken) =>
         {
-            var result = await provisioning.SetRoleAsync(new UserId(id), request.Role, cancellationToken);
+            var result = await unitOfWork.RunAsync(async token =>
+            {
+                var changed = await provisioning.SetRoleAsync(new UserId(id), request.Role, token);
+                if (changed.IsSuccess)
+                {
+                    await audit.RecordAsync(Admin(principal, "account.role_changed", id.ToString(), $"role={request.Role}"), token);
+                }
+
+                return changed;
+            }, cancellationToken);
+
             return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
         })
             .RequireAuthorization(AuthorizationPolicies.Administrator);
@@ -294,13 +389,26 @@ public static class IdentityEndpoints
         group.MapPut("/users/{id:guid}/permissions", async (
             Guid id,
             SetPermissionsRequest request,
+            ClaimsPrincipal principal,
             IUserProvisioning provisioning,
+            IAdminAudit audit,
+            IUnitOfWork unitOfWork,
             CancellationToken cancellationToken) =>
         {
-            var result = await provisioning.SetPermissionsAsync(
-                new UserId(id),
-                new UserPermissions(request.CanRequest, request.RequestsAutoApproved, request.OpenRequestLimit, request.ContentCeiling),
-                cancellationToken);
+            var result = await unitOfWork.RunAsync(async token =>
+            {
+                var changed = await provisioning.SetPermissionsAsync(
+                    new UserId(id),
+                    new UserPermissions(request.CanRequest, request.RequestsAutoApproved, request.OpenRequestLimit, request.ContentCeiling),
+                    token);
+                if (changed.IsSuccess)
+                {
+                    await audit.RecordAsync(Admin(principal, "account.permissions_changed", id.ToString()), token);
+                }
+
+                return changed;
+            }, cancellationToken);
+
             return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
         })
             .RequireAuthorization(AuthorizationPolicies.Administrator);
@@ -308,13 +416,143 @@ public static class IdentityEndpoints
         group.MapPut("/users/{id:guid}/disabled", async (
             Guid id,
             SetDisabledRequest request,
+            ClaimsPrincipal principal,
             IUserProvisioning provisioning,
+            IAdminAudit audit,
+            IUnitOfWork unitOfWork,
             CancellationToken cancellationToken) =>
         {
-            var result = await provisioning.SetDisabledAsync(new UserId(id), request.Disabled, cancellationToken);
+            var result = await unitOfWork.RunAsync(async token =>
+            {
+                var changed = await provisioning.SetDisabledAsync(new UserId(id), request.Disabled, token);
+                if (changed.IsSuccess)
+                {
+                    await audit.RecordAsync(
+                        Admin(principal, request.Disabled ? "account.disabled" : "account.enabled", id.ToString()), token);
+                }
+
+                return changed;
+            }, cancellationToken);
+
             return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
         })
             .RequireAuthorization(AuthorizationPolicies.Administrator);
+
+        // Recovering somebody else's account. All three end every session the account holds and the
+        // sign-ins waiting on a code, and say so in the activity log (written by the recovery itself, in its transaction). Never on your own account: the
+        // normal password change and the sessions list are the way to do that, and a slip here would
+        // otherwise lock the administrator who made it out of their own session.
+        group.MapPost("/users/{id:guid}/password-reset", async (
+            Guid id,
+            ResetPasswordRequest? request,
+            ClaimsPrincipal principal,
+            IAccountRecovery recovery,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await recovery.ResetPasswordAsync(
+                new UserId(id), Viewer.From(principal) is { } actor ? new UserId(actor.UserId) : null,
+                request?.TemporaryPassword, cancellationToken: cancellationToken);
+            // The temporary password is in this reply and nowhere else, ever: the audit and the log
+            // carry only the fact.
+            return result.IsSuccess
+                ? Results.Ok(new { temporaryPassword = result.Value })
+                : FailureResult(result.Error);
+        })
+            .RequireAuthorization(AuthorizationPolicies.Administrator);
+
+        group.MapPost("/users/{id:guid}/two-factor/reset", async (
+            Guid id,
+            ClaimsPrincipal principal,
+            IAccountRecovery recovery,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await recovery.ResetTwoFactorAsync(
+                new UserId(id), Viewer.From(principal) is { } actor ? new UserId(actor.UserId) : null, cancellationToken: cancellationToken);
+            return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
+        })
+            .RequireAuthorization(AuthorizationPolicies.Administrator);
+
+        group.MapPost("/users/{id:guid}/sessions/revoke", async (
+            Guid id,
+            ClaimsPrincipal principal,
+            IAccountRecovery recovery,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await recovery.SignOutEverywhereAsync(
+                new UserId(id), Viewer.From(principal) is { } actor ? new UserId(actor.UserId) : null, cancellationToken: cancellationToken);
+            return result.IsSuccess ? Results.NoContent() : FailureResult(result.Error);
+        })
+            .RequireAuthorization(AuthorizationPolicies.Administrator);
+
+        // The caller's own sessions: where they are signed in, and a way to end the ones they do not
+        // recognise. The raw user agent and the address are not kept, so the list shows a short label.
+        group.MapGet("/sessions", async (
+            HttpContext context,
+            ClaimsPrincipal principal,
+            ISessionService sessions,
+            CancellationToken cancellationToken) =>
+        {
+            if (Viewer.From(principal) is not { } viewer
+                || BearerTokens.Extract(context.Request.Headers.Authorization.ToString()) is not { } token)
+            {
+                return Results.Unauthorized();
+            }
+
+            var live = await sessions.ListAsync(new UserId(viewer.UserId), token, cancellationToken);
+            return Results.Ok(live.Select(s => new
+            {
+                id = s.Id.ToString(),
+                label = s.Label,
+                createdAt = s.CreatedAt,
+                lastActiveAt = s.LastActivityAt,
+                expiresAt = s.ExpiresAt,
+                isCurrent = s.IsCurrent,
+            }));
+        })
+            .RequireAuthorization();
+
+        // Somebody else's session id and one that does not exist answer alike.
+        group.MapDelete("/sessions/{id:guid}", async (
+            Guid id,
+            ClaimsPrincipal principal,
+            ISessionService sessions,
+            CancellationToken cancellationToken) =>
+        {
+            if (Viewer.From(principal) is not { } viewer)
+            {
+                return Results.Unauthorized();
+            }
+
+            return await sessions.RevokeOneAsync(new UserId(viewer.UserId), id, cancellationToken)
+                ? Results.NoContent()
+                : Results.Json(
+                    new { error = "identity.session_not_found", message = "That session is not signed in any more." },
+                    statusCode: StatusCodes.Status404NotFound);
+        })
+            .RequireAuthorization();
+
+        group.MapPost("/sessions/revoke-others", async (
+            HttpContext context,
+            ClaimsPrincipal principal,
+            ISessionService sessions,
+            IAdminAudit audit,
+            CancellationToken cancellationToken) =>
+        {
+            if (Viewer.From(principal) is not { } viewer
+                || BearerTokens.Extract(context.Request.Headers.Authorization.ToString()) is not { } token)
+            {
+                return Results.Unauthorized();
+            }
+
+            var ended = await sessions.RevokeOthersAsync(new UserId(viewer.UserId), token, cancellationToken);
+            if (ended > 0)
+            {
+                await audit.RecordAsync(Own(viewer, "account.other_sessions_ended"), cancellationToken);
+            }
+
+            return Results.Ok(new { ended });
+        })
+            .RequireAuthorization();
 
         // Revoke the presented session token.
         group.MapPost("/logout", async (HttpContext context, ISessionService sessions, CancellationToken cancellationToken) =>
@@ -332,12 +570,21 @@ public static class IdentityEndpoints
         return endpoints;
     }
 
+    private static string Label(HttpContext context) => SessionLabels.From(context.Request.Headers.UserAgent.ToString());
+
+    private static AdminAuditEntry Own(Viewer viewer, string action) =>
+        new(viewer.UserId, action, "user", viewer.UserId.ToString());
+
+    private static AdminAuditEntry Admin(ClaimsPrincipal principal, string action, string subjectId, string? detail = null) =>
+        new(Viewer.From(principal)?.UserId, action, "user", subjectId, Detail: detail);
+
     private static IResult FailureResult(Error error)
     {
         var status = error.Code switch
         {
             "identity.user_not_found" => StatusCodes.Status404NotFound,
             "identity.setup_already_completed" or "identity.username_taken" or "identity.last_administrator"
+                or "identity.recovery_on_self"
                 or "identity.two_factor_already_enabled" => StatusCodes.Status409Conflict,
             // The request was valid and the installation is what cannot honour it, exactly as the
             // indexer credential store answers when the master key is missing.
@@ -370,6 +617,7 @@ public static class IdentityEndpoints
         isDisabled = user.IsDisabled,
         createdAt = user.CreatedAt,
         lastLoginAt = user.LastLoginAt,
+        twoFactorEnabled = user.TwoFactorEnabled,
     };
 
     // Required on the wire: a body missing one of these was bound as null into a non-nullable string
@@ -415,6 +663,12 @@ public static class IdentityEndpoints
         bool RequestsAutoApproved,
         int? OpenRequestLimit = null,
         string? ContentCeiling = null);
+
+    /// <param name="TemporaryPassword">
+    /// The password to put on the account. Omit it and the server makes one up, which is the better
+    /// choice: it is random, and nobody had to think of it.
+    /// </param>
+    public sealed record ResetPasswordRequest(string? TemporaryPassword = null);
 
     public sealed record SetDisabledRequest([property: JsonRequired] bool Disabled);
 }

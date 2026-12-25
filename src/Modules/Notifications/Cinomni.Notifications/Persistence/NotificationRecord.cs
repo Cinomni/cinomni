@@ -34,6 +34,13 @@ public sealed class NotificationRecord
     /// <summary>Operator concern: only administrators ever see it in the inbox.</summary>
     public bool AdminOnly { get; init; }
 
+    /// <summary>
+    /// The one account this is for (the outcome of their own request), or null for a household or
+    /// operator notification. Nobody else reads it, administrators included, and no outbound channel
+    /// carries it.
+    /// </summary>
+    public Guid? RecipientUserId { get; init; }
+
     public DateTimeOffset CreatedAt { get; init; }
 
     public static NotificationRecord Create(
@@ -44,7 +51,8 @@ public sealed class NotificationRecord
         string body,
         Guid? workId,
         bool adminOnly,
-        DateTimeOffset now) => new()
+        DateTimeOffset now,
+        Guid? recipientUserId = null) => new()
     {
         Id = Uuid7.New(),
         DedupKey = Text.Truncate(dedupKey, DedupKeyMax),
@@ -54,6 +62,7 @@ public sealed class NotificationRecord
         Body = Text.Truncate(body, BodyMax),
         WorkId = workId,
         AdminOnly = adminOnly,
+        RecipientUserId = recipientUserId,
         CreatedAt = now,
     };
 

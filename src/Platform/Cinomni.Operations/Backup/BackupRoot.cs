@@ -8,8 +8,7 @@ namespace Cinomni.Operations.Backup;
 /// own settings file, and the question being answered is "did they put the dumps somewhere that will
 /// hurt them later". Import's <c>PathGuard</c> answers the different, hostile-input question, and it
 /// stays where <c>SECURITY.md</c> puts it — the platform kernel may not reference a module, so reaching
-/// for it here is not available in any case. The handoff records folding the two together in the kernel
-/// as follow-up work.
+/// for it here is not available in any case.
 /// </para>
 /// <para>
 /// The store itself never accepts a caller-supplied path at all: it enumerates its own root and matches
@@ -61,7 +60,7 @@ public static class BackupRoot
     /// containment that really exists.
     /// <para>
     /// What it still cannot see is bind-mount aliasing: two container paths backed by the same host
-    /// directory are different paths and different inodes to everything reachable from here. In the
+    /// directory are different paths to everything compared here. In the
     /// packaged deployment the container's paths are fixed, so keeping the <em>host</em> path out of the
     /// media tree is the operator's own decision — <c>DEPLOYMENT.md</c> says so plainly rather than
     /// implying a guarantee this cannot make.
@@ -89,8 +88,9 @@ public static class BackupRoot
 
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-        return canonicalCandidate.Equals(canonicalRoot, comparison)
-            || canonicalCandidate.StartsWith(canonicalRoot + Path.DirectorySeparatorChar, comparison);
+        // The root of a filesystem is the one folder that keeps its separator, and it holds everything.
+        var prefix = Path.EndsInDirectorySeparator(canonicalRoot) ? canonicalRoot : canonicalRoot + Path.DirectorySeparatorChar;
+        return canonicalCandidate.Equals(canonicalRoot, comparison) || canonicalCandidate.StartsWith(prefix, comparison);
     }
 
     /// <summary>

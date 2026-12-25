@@ -40,6 +40,20 @@ updates:
         patterns: ['*']
         update-types: [minor, patch]
 
+  # The browser journeys. Playwright is pinned exactly; a bump also changes the provenance table in
+  # tests/e2e/README.md (CONTRIBUTING.md, "Third-party components").
+  - package-ecosystem: npm
+    directory: /tests/e2e
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: chore
+    groups:
+      e2e-dependencies:
+        patterns: ['*']
+        update-types: [minor, patch]
+
   # No packages.lock.json in the repository, so Dependabot reads the projects it finds and moves their
   # versions in src/Directory.Packages.props. /src, not /: the NuGet updater looks for a solution or
   # project in the configured directory only, not below it. At the root it found none, so it kept

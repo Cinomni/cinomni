@@ -3,8 +3,12 @@ using Cinomni.Catalog;
 using Cinomni.Decision;
 using Cinomni.Discovery;
 using Cinomni.Downloads;
+using Cinomni.Host.Operations;
+using Cinomni.Host.Operations.Attention;
+using Cinomni.Host.Updates;
 using Cinomni.Identity;
 using Cinomni.Import;
+using Cinomni.Import.Application.LibraryFolders;
 using Cinomni.Library;
 using Cinomni.Metadata;
 using Cinomni.Monitoring;
@@ -76,6 +80,7 @@ internal static class CinomniModules
         services.AddConfiguredDownloadsAdapters(configuration);
         services.AddImportModule();
         services.AddConfiguredImportAdapters(configuration);
+        services.AddSingleton<IReservedFolders, LibraryReservedFolders>();
         services.AddLibraryModule();
         services.AddPlaybackModule();
         services.AddConfiguredPlaybackAdapters(configuration, retention.Playback);
@@ -85,6 +90,15 @@ internal static class CinomniModules
         services.AddNotificationsModule(retention.Notifications);
         services.AddNotificationAdapters();
         services.AddRealTimeModule();
+
+        // The one settings rule that needs two modules at once.
+        services.AddClassificationRegionCheck();
+
+        // What needs a person, read from every module above, and the watch that tells the administrators.
+        services.AddAttention();
+
+        // Whether there is a newer release. Off until an administrator turns it on, and then it only tells.
+        services.AddReleaseCheck();
 
         return services;
     }

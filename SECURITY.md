@@ -41,6 +41,14 @@ traversal**, **command/argument injection** into external processes, **XXE** in 
   `IndexerDefinitionParser` with strict selectors, and no `session` login block. An invalid manifest
   is rejected entirely and the previous snapshot is kept. Refresh outcomes carry fixed messages and
   status codes, never the response body; the fetch exception goes to the operator log only.
+- The check for new releases (`Cinomni.Host/Updates`) is **off by default and then makes no request at
+  all**. Turned on by an administrator, it makes one GET to a constant address, this project's releases on
+  `api.github.com`, on `SsrfSafeHttpHandler`: no redirect, proxy or cookie, 15 s for headers and body
+  together, 4 MiB counted while reading. It sends a generic `User-Agent` and nothing about the
+  installation. The answer is hostile input: a release counts only when its tag is exactly a semantic
+  version that agrees with its prerelease flag, and only the version and date are kept. The link the
+  console shows is written from that version, never taken from the answer, and the notes are not shown.
+  Never make the address configurable, and never let this path download or install anything.
 - FlareSolverr is a separate hostile-content boundary. In production it has only the internal
   `indexer-control` network and explicitly uses `indexer-egress` for each browser request. The guard
   rejects non-public IPv4 and IPv6 DNS answers and opens the outbound socket to the validated numeric
@@ -82,6 +90,10 @@ traversal**, **command/argument injection** into external processes, **XXE** in 
 - A stream cannot hold its slot for ever: access to the title is checked again on every progress
   report (a viewer who lost it has the session closed at once), and every stream ends at
   `Playback:MaxTranscodeLifetime` however busy its client keeps it.
+- An account lists and ends only its own streams, administrators included. Ending somebody else's answers
+  exactly like ending one that never existed, and a refusal because the server is full says neither who is
+  watching nor what. What a player reports of itself (in sight or not) can only shorten how long its own
+  stream outlives it: a client that lies gets the ordinary idle timeout at most.
 - The transcode root is a directory Playback deletes in on its own initiative, so it must not share
   a tree with the library or the staging area: startup refuses it (`TranscodeRootStartup`), and a
   session-named directory no row names is removed only when it holds nothing but HLS output.
@@ -98,7 +110,8 @@ traversal**, **command/argument injection** into external processes, **XXE** in 
   `Playback:Ffmpeg:BinaryPath`), read from configuration at startup; it is not a live setting, so the
   settings API cannot point it at another program.
 - Finding black bars a file carries inside its frame runs FFmpeg's `cropdetect` from Playback's own
-  worker (`FfmpegPictureAreaDetector`), one file at a time and never while a conversion runs. The argv
+  worker (`FfmpegPictureAreaDetector`), one file at a time and never while a conversion decodes and
+  encodes video (a remux, which only copies it, does not hold it back). The argv
   is a fixed vocabulary plus the library path Library holds (one argument, never inside a filter
   string) and a seek time the module formats itself. FFmpeg logs only errors, because its ordinary log
   quotes the path and a hostile file name could print a line of its own; the answer is read from the
@@ -106,7 +119,16 @@ traversal**, **command/argument injection** into external processes, **XXE** in 
   describing a rectangle inside the frame are believed. stderr is drained and dropped unread. Each sample
   has a timeout and the file a total budget, the process tree is killed past either, and only numbers and
   a fixed reason word are stored — never the path, never anything FFmpeg wrote. A missing FFmpeg, or a
-  file it cannot read, is a recorded outcome that shows the picture whole.
+  file it cannot read, is a recorded outcome that shows the picture whole. A conversion that crops the
+  bars out of the stream puts that stored rectangle into its filter chain as four integers the module
+  rounds to even pixels and formats itself (`crop=w:h:x:y`), and only when the verdict was made for a
+  frame of the size Library records for the file. A player whose session started before its file was
+  looked at, and plays it without converting it, may ask again
+  (`GET /api/playback/sessions/{id}/picture-area`): read-only, answered only to the session's own viewer
+  while they may still see the title (anyone else gets a 404), `no-store`, and the browser asks every
+  5 seconds for at most 3 minutes and 36 requests. A session that converts the file is never told to
+  ask, since its own conversion keeps the detector waiting until it ends. The browser treats the answer
+  as hostile too: a value that is not a plain fraction inside the frame shows the picture whole.
 - The subtitle file a pass re-times is a provider's download, so it is parsed as hostile: read only
   through the file store (one handle for the size check and the read, never more than 8 MiB read
   through it; a file that is itself a symbolic link is refused — the check covers the file, not the
@@ -116,11 +138,17 @@ traversal**, **command/argument injection** into external processes, **XXE** in 
   timestamp past 48 hours or minutes or seconds past 59 is left as it was, and an inverted cue is left
   out of the analysis. The rewrite changes only the timing lines, clamps a cue moved before zero to
   zero, and never writes to the original.
+- A downloaded subtitle lands the same way as a synchronized copy: whole under a temporary name, then a
+  rename that refuses to replace anything. A file, link or directory that already has the name is the
+  household's and stays, and the download is dropped with the reason on record; a file there is taken
+  for the download only when it holds exactly the same bytes. Whether the video is still on the disk and
+  its folder is not one Cinomni only reads is asked again right before each of these writes.
 - A synchronized copy is written beside the original under a name no file has yet
   (`<name>.<lang>.synced-<12 hex>.<ext>`), through a temporary file and a rename that refuses to replace
   anything, so it can never overwrite the copy being played or a file the household keeps under a
-  `.synced` name of its own. Only a file named exactly that way, and sitting beside the subtitle's
-  original, is ever removed by this module. Every change to which file a subtitle plays — a pass
+  `.synced` name of its own. Only a file named exactly that way, sitting beside the subtitle's
+  original, outside every adopted folder and still holding exactly what the pass wrote, is ever removed
+  by this module. Every change to which file a subtitle plays — a pass
   recording its verdict, Import's relocation, a revert, a re-sync — locks the subtitle's row first, and
   a pass re-checks under that lock that the original is still where it analyzed it, so a video moved
   mid-pass can never leave the row pointing at a copy that was not moved with it.
@@ -131,8 +159,13 @@ traversal**, **command/argument injection** into external processes, **XXE** in 
   bounded: a magnet is never passed as it arrived but rebuilt from its info-hash, a separator-free
   display name and announce URLs that pass the sidecar's tracker rule (plus no `@`, `#` or `\`,
   where .NET and the torrent engine parse a URL differently); a fetched `.torrent` is capped at
-  8 MiB; the save path is pinned (`autoTMM=false`); and a torrent the household added to the client
-  itself is never adopted, only one that already saves into the staging area.
+  8 MiB; and the save path is pinned (`autoTMM=false`) to a folder named after the attempt. The household
+  may use the client too, so an info-hash never says whose torrent it is: one already in the client is
+  adopted only when it saves into that exact folder, or into the folder on record of a live download with
+  the same hash. Being inside the staging area is no proof. Before a torrent is removed the client is asked
+  where it saves: anywhere but the download's own folder, torrent and files are left alone and the
+  history says so. A download that failed or was removed never asks any engine to delete files by hash; only
+  its own leftovers, strictly inside its folder in staging, are deleted.
 
 ### Filesystem
 - Confine every path to its allowed root with `PathGuard` (`Confine` / `SanitizeName`): reject
@@ -318,10 +351,9 @@ written down because a gap nobody records is indistinguishable from one nobody n
   anonymous, as it has to be, and it creates the administrator for whoever calls it first. An
   installation published before its owner completes setup can be claimed by a stranger.
 
-A reverse proxy supplies all four, which is what makes this a documented deployment requirement
+A reverse proxy answers the last two, which is what makes this a documented deployment requirement
 rather than an open defect: see *Publishing beyond loopback* in [DEPLOYMENT.md](./DEPLOYMENT.md) for
-what it has to do. Two of them belong in the application eventually (rate limiting on the anonymous
-routes, and the response headers) and are on the post-MVP backlog rather than done.
+what it has to do. The other two the application does itself, and a proxy only adds to them.
 
 ## The short version
 

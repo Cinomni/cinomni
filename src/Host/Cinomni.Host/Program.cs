@@ -17,6 +17,7 @@ using Cinomni.Notifications;
 using Cinomni.Host;
 using Cinomni.Host.Health;
 using Cinomni.Host.Observability;
+using Cinomni.Host.Storage;
 using Cinomni.Operations;
 using Cinomni.ReleaseParsing;
 using Cinomni.Requests;
@@ -25,7 +26,11 @@ using Cinomni.Requests;
 // configuration command line so only real overrides reach the builder. Null means a normal start.
 var backupCommand = BackupCommandLine.TryParse(args);
 
-var builder = WebApplication.CreateBuilder(backupCommand?.HostArguments ?? args);
+// Same for `identity reset-password` and `identity reset-two-factor`, the way back for a locked-out
+// administrator. They run once the identity schema is current (see below).
+var identityCommand = IdentityCommandLine.TryParse(args);
+
+var builder = WebApplication.CreateBuilder(backupCommand?.HostArguments ?? identityCommand?.HostArguments ?? args);
 
 // Telemetry first, so a startup failure is already correlated. Log correlation is always on and costs
 // nothing; the OpenTelemetry providers are registered only when an OTLP endpoint is configured, so a
@@ -55,6 +60,8 @@ builder.Services.AddCinomniHealthChecks(observability);
 // same settings catalogue every module contributes to.
 builder.Services.AddCinomniRateLimiting();
 
+builder.Services.AddCinomniResponseCompression();
+
 var app = builder.Build();
 
 // Pure path arithmetic, so it runs in every environment: a backup root that overlaps a media root would
@@ -82,7 +89,7 @@ if (backupCommand is not null)
 // configuration is wrong. The application is disposed first so the logging providers flush that line
 // before the process goes. Everything above this point still crashes as it always did — a composition or
 // binding failure is a bug, and its stack trace is the answer to it.
-if (StartupChecks.VerifyRuntimeContract(app) is { } contractExitCode)
+if (await StartupChecks.VerifyRuntimeContractAsync(app) is { } contractExitCode)
 {
     await app.DisposeAsync();
     return contractExitCode;
@@ -92,23 +99,18 @@ BackupStartup.ReportBackupContract(
     app.Services,
     app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(BackupStartup)));
 
+StorageStartup.ReportSimulation(
+    app.Services,
+    app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(StorageStartup)));
+
 // Same reasoning as the backup tool check above: this can only ever produce a log line, so it runs
 // in every environment rather than only Production.
 await StartupChecks.ReportHardwareCapabilitiesAsync(
     app.Services,
     app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(StartupChecks)));
 
-// Every module has now registered its settings catalogue: a duplicate key across two modules is a
-// composition bug and must stop the Host here, named, rather than surface as an unhandled 500 on the
-// first PUT that happens to touch it.
-Cinomni.Operations.Settings.SettingsCatalogueStartup.VerifyUniqueKeys(app.Services);
-
-// The settings store's master-key contract: an installation without CINOMNI_SECRET_KEY still starts
-// (secret settings just become unwritable, and any already stored read as unreadable), so this is a
-// warning naming the variable, never a startup failure.
-Cinomni.Operations.Settings.SettingsSecretsStartup.ReportSecretsContract(
-    app.Services,
-    app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(Cinomni.Operations.Settings.SettingsSecretsStartup)));
+// Duplicate settings keys and the master-key contract; see HostStartup for why they run here.
+HostStartup.VerifySettingsContracts(app.Services);
 
 // Startup sequence: migrate every schema, then
 // recover before serving traffic — the platform first (requeue orphaned commands, upsert scheduled
@@ -123,66 +125,18 @@ Cinomni.Operations.Settings.SettingsSecretsStartup.ReportSecretsContract(
 // Neither module recovery can stop the installation from starting. The sidecar is a separate process
 // and is routinely absent, and a download left un-imported for one more start is a far better outcome
 // than a backend that refuses to serve the library over it.
-await app.Services.MigrateOperationsAsync();
+await HostStartup.MigrateFoundationAsync(app.Services);
 
-// The settings store's read path: loads whatever operations.setting held at boot into the in-process
-// cache before any module resolves an ILiveOptions<T>. No module registers one yet, so this is inert
-// today; it exists here because it must run after the operations schema is migrated and before the
-// Host serves traffic, exactly like the migrate/recover sequence around it.
-await app.Services.LoadSettingsAsync();
+// An `identity` verb needs the accounts table and the outbox, and nothing else: it ends here without
+// starting the rest of the installation, so it can run beside a running one.
+if (identityCommand is not null)
+{
+    return await identityCommand.RunAsync(app.Services, Console.In);
+}
 
-await app.Services.MigrateIdentityAsync();
-await app.Services.MigrateCatalogAsync();
-await app.Services.MigrateMetadataAsync();
-await app.Services.MigrateMonitoringAsync();
-await app.Services.MigrateDiscoveryAsync();
-await app.Services.MigrateReleaseParsingAsync();
-await app.Services.MigrateDecisionAsync();
-await app.Services.MigrateAcquisitionAsync();
-await app.Services.MigrateDownloadsAsync();
-await app.Services.MigrateImportAsync();
-await app.Services.MigrateLibraryAsync();
-await app.Services.MigratePlaybackAsync();
-await app.Services.MigrateSubtitlesAsync();
-await app.Services.MigrateRequestsAsync();
-await app.Services.MigrateNotificationsAsync();
-await app.Services.RecoverOperationsAsync();
-await app.Services.RecoverDownloadsAsync();
-await app.Services.RecoverImportsAsync();
+await HostStartup.MigrateModulesAndRecoverAsync(app.Services);
 
-// First, before anything reads an address: whether X-Forwarded-For may be believed decides which
-// client the rate limiter is counting, and getting it wrong is not a small error in either direction.
-app.UseCinomniForwardedHeaders(
-    builder.Configuration, app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Cinomni.Host"));
-
-// Immediately after, so every response the Host writes carries them — the web client bundle above all,
-// since that is the origin whose scripts can read the session token out of localStorage.
-app.UseCinomniSecurityHeaders();
-
-// Right after, so it wraps everything that can throw, and its answers carry the headers above.
-app.UseCinomniApiErrors();
-
-// The built web client ships in wwwroot. UseStaticFiles (not MapStaticAssets) reads that directory at
-// runtime, so the bundle can be laid down by a packaging step after the backend was published.
-// WebClientFiles decides how long a browser may keep each file — see it for why an upgrade depends on it.
-app.UseStaticFiles(WebClientFiles.Options());
-
-// Before authentication, not after. The opaque-token handler runs on every request — it accepts a
-// token from the query string as well as the header — so authenticating first would spend a pooled
-// database connection and a session query on requests this is about to refuse, which is most of what
-// a flood costs. This limiter reads the connection address and never the principal; the policy that
-// counts a signed-in account is the second UseRateLimiter after this pair.
-app.UseRateLimiter();
-
-app.UseAuthentication();
-app.UseAuthorization();
-
-// After authorization, so the second-factor routes are counted against the account a session belongs
-// to — a stolen session can come from any address.
-app.UseCinomniAccountRateLimiter();
-
-// The HTTP surface lives in CinomniApi, so the authorization test enumerates what the Host really maps.
-app.MapCinomniEndpoints();
+HostStartup.UseCinomniPipeline(app, builder.Configuration);
 
 app.Run();
 

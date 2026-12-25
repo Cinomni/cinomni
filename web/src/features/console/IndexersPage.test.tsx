@@ -704,4 +704,51 @@ describe('IndexersPage', () => {
     expect(await dialog.findByText('The catalog is empty')).toBeInTheDocument()
     expect(dialog.queryByText('No catalog sources')).not.toBeInTheDocument()
   })
+
+  it('IndexersPage_says_when_an_indexer_is_left_out_of_searches_and_tests_it_on_request', async () => {
+    const user = userEvent.setup()
+    const until = new Date(Date.now() + 30 * 60_000).toISOString()
+    vi.mocked(discoveryApi.indexers).mockResolvedValue([
+      anIndexer({
+        health: {
+          consecutiveFailures: 4,
+          lastFailureAt: new Date(Date.now() - 60_000).toISOString(),
+          lastFailureCode: 'discovery.indexer_timeout',
+          lastSuccessAt: null,
+          nextAttemptAt: until,
+          degraded: true,
+        },
+      }),
+    ])
+    vi.mocked(discoveryApi.testIndexer).mockResolvedValue(successfulTest)
+    renderWithProviders(<IndexersPage />)
+
+    expect(await screen.findByText('Not answering')).toBeInTheDocument()
+    expect(screen.getByText(/4 in a row failed/)).toBeInTheDocument()
+    expect(screen.getByText(/Searches leave it out until/)).toBeInTheDocument()
+    // The address and the error text never appear in this line; only the stable code does.
+    expect(screen.getByText(/discovery\.indexer_timeout/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Test now/ }))
+    await waitFor(() => expect(discoveryApi.testIndexer).toHaveBeenCalledWith('indexer-1'))
+  })
+
+  it('IndexersPage_shows_a_well_indexer_as_answering_without_a_test_button', async () => {
+    vi.mocked(discoveryApi.indexers).mockResolvedValue([
+      anIndexer({
+        health: {
+          consecutiveFailures: 0,
+          lastFailureAt: null,
+          lastFailureCode: null,
+          lastSuccessAt: new Date().toISOString(),
+          nextAttemptAt: null,
+          degraded: false,
+        },
+      }),
+    ])
+    renderWithProviders(<IndexersPage />)
+
+    expect(await screen.findByText('Answering')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Test now/ })).not.toBeInTheDocument()
+  })
 })

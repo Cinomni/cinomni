@@ -24,7 +24,8 @@ public sealed class ExecuteSearchCommandHandler(
         var outcome = await releaseSearch.SearchAsync(command.Criterion, origin, cancellationToken);
 
         await eventBus.PublishAsync(
-            new SearchCompleted(outcome.ExecutionId.Value, command.TargetId, outcome.Candidates.Count),
+            new SearchCompleted(
+                outcome.ExecutionId.Value, command.TargetId, outcome.Candidates.Count, outcome.NoIndexerAnswered),
             cancellationToken);
 
         return Result.Success();

@@ -105,6 +105,24 @@ public sealed class StartupChecksTests : IDisposable
     }
 
     [Fact]
+    public void A_missing_folder_with_downloads_in_progress_is_not_made_and_does_not_stop_the_start()
+    {
+        var staging = Path.Combine(_workingDirectory, "downloads");
+        var logger = new RecordingLogger();
+        using var services = Container(Path.Combine(_workingDirectory, "library"), staging, Path.Combine(_workingDirectory, "transcodes"));
+
+        StartupChecks.VerifyRuntimeContract(services, Configuration([]), logger, hasDownloads: true);
+
+        Assert.False(Directory.Exists(staging));
+        Assert.Contains(logger.Records, record => record.Level == LogLevel.Error && record.Message.Contains(staging, StringComparison.Ordinal));
+
+        Directory.CreateDirectory(staging);
+        logger.Records.Clear();
+        StartupChecks.VerifyRuntimeContract(services, Configuration([]), logger, hasDownloads: true);
+        Assert.DoesNotContain(logger.Records, record => record.Level == LogLevel.Error);
+    }
+
+    [Fact]
     public void A_transcode_root_that_cannot_be_written_warns_rather_than_stopping_the_installation()
     {
         // Scratch space, and the transcode volume is the one root a container commonly gets wrong: it is a
@@ -166,7 +184,7 @@ public sealed class StartupChecksTests : IDisposable
             Path.Combine(_workingDirectory, "downloads"),
             Path.Combine(_workingDirectory, "transcodes"));
 
-        var exitCode = StartupChecks.VerifyRuntimeContract(app);
+        var exitCode = await StartupChecks.VerifyRuntimeContractAsync(app);
 
         // Non-zero is the requirement a supervisor reads: this installation did not start. The value
         // says why — EX_CONFIG, the configuration is wrong — and it is not a signal.
@@ -192,7 +210,7 @@ public sealed class StartupChecksTests : IDisposable
             Path.Combine(_workingDirectory, "media", "downloads"),
             Path.Combine(_workingDirectory, "media", "transcodes"));
 
-        Assert.Null(StartupChecks.VerifyRuntimeContract(app));
+        Assert.Null(await StartupChecks.VerifyRuntimeContractAsync(app));
         Assert.DoesNotContain(logger.Records, record => record.Level == LogLevel.Critical);
     }
 
@@ -212,7 +230,7 @@ public sealed class StartupChecksTests : IDisposable
             Path.Combine(_workingDirectory, "development", "transcodes"),
             environment: "Development");
 
-        Assert.Null(StartupChecks.VerifyRuntimeContract(app));
+        Assert.Null(await StartupChecks.VerifyRuntimeContractAsync(app));
         Assert.False(Directory.Exists(library));
         Assert.Empty(logger.Records);
     }
@@ -587,7 +605,12 @@ public sealed class StartupChecksTests : IDisposable
     {
         services.AddSingleton(new ImportOptions { LibraryRoot = libraryRoot });
         services.AddSingleton(new SidecarOptions { StagingPath = stagingPath });
-        services.AddSingleton(new PlaybackOptions { TranscodeRoot = transcodeRoot });
+        // Beside the transcode root, so the prepared copy root stays inside this test's own directory.
+        services.AddSingleton(new PlaybackOptions
+        {
+            TranscodeRoot = transcodeRoot,
+            PreparedRoot = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(transcodeRoot))!, "prepared"),
+        });
         services.AddSingleton(new FfprobeOptions { BinaryPath = ffprobePath });
         services.AddSingleton(new FfmpegEncoderOptions());
         // No tunnel, which is the packaged default and what every installation without one has.

@@ -18,4 +18,15 @@ public interface IDownloadQuery
     /// the last observation, so it costs one row and is safe to poll.
     /// </summary>
     Task<TunnelEgressStatus> GetTunnelStatusAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// What became of each of these acquisition attempts: whether a download is working on it, or how it
+    /// ended. An attempt this module knows nothing about is simply absent, which is how Acquisition learns
+    /// that nobody is working on a goal that believes otherwise.
+    /// </summary>
+    Task<IReadOnlyList<AttemptDownload>> FindByAttemptsAsync(
+        IReadOnlyCollection<Guid> attemptIds, CancellationToken cancellationToken = default);
+
+    /// <summary>The releases handed over that are not downloads yet, oldest first, and what each waits for.</summary>
+    Task<IReadOnlyList<WaitingDownloadSummary>> ListWaitingAsync(CancellationToken cancellationToken = default);
 }

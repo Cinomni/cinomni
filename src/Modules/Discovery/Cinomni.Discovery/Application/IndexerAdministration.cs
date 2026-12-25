@@ -260,6 +260,16 @@ public sealed class IndexerAdministration(
         indexer.LastTestSucceeded = test.Succeeded;
         indexer.LastTestCode = test.Code;
         indexer.LastTestMessage = test.Message;
+
+        // A test is the administrator saying "try it now": whatever the outcome, searches stop leaving the
+        // indexer out, and an indexer that answers has nothing left to wait for.
+        indexer.NextAttemptAt = null;
+        if (test.Succeeded)
+        {
+            indexer.ConsecutiveFailures = 0;
+            indexer.LastSuccessAt = test.TestedAt;
+        }
+
         await unitOfWork.ExecuteAsync(dbContext.SaveChangesAsync, cancellationToken);
         return Result<IndexerTestResult>.Success(test);
     }
@@ -751,7 +761,10 @@ public sealed class IndexerAdministration(
             DeclaresLogin: sessionDeclared,
             SessionState: SessionStateFor(sessionDeclared, i, credentialState, session),
             LastLoginAt: session?.CapturedAt,
-            CatalogSourceId: i.CatalogSourceId is Guid sourceId ? new IndexerCatalogSourceId(sourceId) : null);
+            CatalogSourceId: i.CatalogSourceId is Guid sourceId ? new IndexerCatalogSourceId(sourceId) : null,
+            Health: new IndexerHealth(
+                i.ConsecutiveFailures, i.LastFailureAt, i.LastFailureCode, i.LastSuccessAt, i.NextAttemptAt,
+                i.ConsecutiveFailures >= IndexerBackoff.DegradedAfter));
     }
 
     private static IndexerSessionState SessionStateFor(

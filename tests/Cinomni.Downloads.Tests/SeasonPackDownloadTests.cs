@@ -135,6 +135,64 @@ public sealed class SeasonPackDownloadTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_goal_that_no_longer_needs_a_shared_transfer_lets_go_of_its_claim_and_the_last_one_ends_it()
+    {
+        // Arrange — two goals on one torrent still moving.
+        _engine.PinInfoHash = true;
+        var firstIntent = await QueueDownloadAsync(Uuid7.New(), Uuid7.New(), "pack", NewUnits(2));
+        await DrainAsync();
+        var secondIntent = await QueueDownloadAsync(Uuid7.New(), Uuid7.New(), "pack", NewUnits(1));
+        await DrainAsync();
+
+        // Act — the first is met some other way: nothing is dropped, the second still needs it.
+        await ReleaseAsync(firstIntent);
+        await ReleaseAsync(firstIntent); // delivered twice
+
+        Assert.Empty(_engine.Removed);
+        await using (var scope = _provider.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DownloadsDbContext>();
+            var task = await db.Tasks.Include(t => t.Claims).SingleAsync();
+            Assert.Equal(DownloadState.Queued, task.State);
+            Assert.Equal(secondIntent, Assert.Single(task.Claims).IntentId);
+        }
+
+        // Act — the second is met too: nothing is left that needs the transfer.
+        await ReleaseAsync(secondIntent);
+
+        // Assert
+        Assert.Single(_engine.Removed);
+        await using (var scope = _provider.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DownloadsDbContext>();
+            Assert.Equal(DownloadState.Removed, (await db.Tasks.SingleAsync()).State);
+        }
+    }
+
+    [Fact]
+    public async Task A_goal_met_some_other_way_leaves_a_finished_download_alone()
+    {
+        var infoHash = _engine.NextInfoHash;
+        var intentId = await QueueDownloadAsync(Uuid7.New(), Uuid7.New(), "movie", NewUnits(1));
+        await DrainAsync();
+        await ApplyStatusAsync(FakeTorrentEngine.Snapshot(infoHash, "downloading"));
+        await DrainAsync();
+        await ApplyStatusAsync(FakeTorrentEngine.Snapshot(infoHash, "seeding", progress: 1.0, isFinished: true));
+        await DrainAsync();
+
+        await ReleaseAsync(intentId);
+
+        Assert.Empty(_engine.Removed);
+    }
+
+    private async Task ReleaseAsync(Guid intentId)
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<DownloadService>()
+            .RemoveForGoalAsync(intentId, deleteFiles: false, attemptId: null, inFlightOnly: true);
+    }
+
+    [Fact]
     public async Task Removing_a_finished_download_leaves_its_goal_where_the_completion_put_it()
     {
         // Arrange — the completion was already reported; taking the torrent out afterwards (to stop

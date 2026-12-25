@@ -1,20 +1,23 @@
 using System.Security.Claims;
+using Cinomni.Host.Operations.Attention;
 using Cinomni.Kernel.Security;
 using Cinomni.Operations.Diagnostics;
+using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Settings;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 
 namespace Cinomni.Host.Operations;
 
 /// <summary>
-/// Read-only HTTP surface of the platform kernel: is the outbox/command backlog stuck, are the
+/// HTTP surface of the platform kernel: is the outbox/command backlog stuck, are the
 /// scheduled jobs due, what is currently failing, and what retention the installation is configured
 /// to keep. Answers "is the platform actually working" for an operator console without shell access.
 /// <para>
 /// The whole group is administrator-only: it exposes queue depth, job schedules and failure detail,
-/// none of which a regular account has a use for. Nothing here writes.
+/// none of which a regular account has a use for. What it writes is a setting or a retry, both audited.
 /// </para>
 /// </summary>
 public static class OperationsEndpoints
@@ -32,6 +35,20 @@ public static class OperationsEndpoints
         group.MapGet("/commands/failed", async (int? limit, OperationsQuery query, CancellationToken cancellationToken) =>
             Results.Ok((await query.GetFailedCommandsAsync(limit, cancellationToken)).Select(ToDto)));
 
+        // Gives a failed command a fresh set of attempts, once the cause has been put right.
+        group.MapPost("/commands/{id:guid}/retry", async (
+            Guid id, ClaimsPrincipal principal, FailedCommandRetry retry, CancellationToken cancellationToken) =>
+        {
+            var result = await retry.RetryAsync(id, Viewer.From(principal)?.UserId, cancellationToken);
+            return result.IsSuccess
+                ? Results.Accepted()
+                : Results.Json(
+                    new { error = result.Error.Code, message = result.Error.Message },
+                    statusCode: result.Error.Code == FailedCommandErrors.NotFound
+                        ? StatusCodes.Status404NotFound
+                        : StatusCodes.Status409Conflict);
+        });
+
         group.MapGet("/retention", (OperationsQuery query) => Results.Ok(ToDto(query.GetRetention())));
 
         group.MapGet("/settings", async (SettingsQuery query, CancellationToken cancellationToken) =>
@@ -43,6 +60,7 @@ public static class OperationsEndpoints
             ClaimsPrincipal principal,
             ISettingsAdministration administration,
             SettingsQuery query,
+            [FromServices] IEnumerable<SettingDefinition> definitions,
             CancellationToken cancellationToken) =>
         {
             // RequireAuthorization(Administrator) above already refuses an unauthenticated or
@@ -60,12 +78,20 @@ public static class OperationsEndpoints
             var result = await administration.ApplyAsync([change], viewer.Value.UserId, cancellationToken);
             if (result.IsFailure)
             {
-                return SettingsFailureResult(result.Errors);
+                return SettingsFailureResult(result.Errors, definitions);
             }
 
             var summary = await query.GetAsync(key, cancellationToken);
             return summary is null ? Results.NotFound() : Results.Ok(ToDto(summary));
         });
+
+        group.MapAttentionEndpoints();
+        group.MapStorageReport();
+        group.MapBackupEndpoints();
+        group.MapAuditEndpoints();
+        group.MapDiagnosticsEndpoints();
+        group.MapSetupEndpoints();
+        group.MapUpdateEndpoints();
 
         return endpoints;
     }
@@ -104,6 +130,7 @@ public static class OperationsEndpoints
         failedCommandRetentionSeconds = retention.FailedCommandRetentionSeconds,
         batchSize = retention.BatchSize,
         intervalSeconds = retention.IntervalSeconds,
+        auditRetentionSeconds = retention.AuditRetentionSeconds,
     };
 
     private static object ToDto(SettingSummary setting) => new
@@ -126,9 +153,9 @@ public static class OperationsEndpoints
     /// Maps a rejected <see cref="ISettingsAdministration.ApplyAsync"/> batch to the standard
     /// <c>{ error, message }</c> envelope, extended additively with <c>keys</c> — useful because a
     /// cross-key invariant such as <see cref="Cinomni.Operations.Retention.RetentionOptions.Check"/>'s
-    /// names more than one key at once.
+    /// names more than one key at once. The message is for a person and calls each setting by its name.
     /// </summary>
-    private static IResult SettingsFailureResult(IReadOnlyList<SettingError> errors)
+    private static IResult SettingsFailureResult(IReadOnlyList<SettingError> errors, IEnumerable<SettingDefinition> definitions)
     {
         var first = errors[0];
         var status = first.Code switch
@@ -144,7 +171,8 @@ public static class OperationsEndpoints
             : string.Join(" ", errors.Select(error => error.Message));
         var keys = errors.SelectMany(error => error.Keys).Distinct(StringComparer.Ordinal).ToArray();
 
-        return Results.Json(new { error = first.Code, message, keys }, statusCode: status);
+        return Results.Json(
+            new { error = first.Code, message = SettingNames.InWords(message, definitions), keys }, statusCode: status);
     }
 }
 

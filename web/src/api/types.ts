@@ -97,6 +97,26 @@ export interface CurrentUser {
    * that was issued before the account enrolled — which is every session that enrols.
    */
   twoFactorEnabled: boolean
+  /**
+   * True while an administrator set this account's password: every route but this one, the password
+   * change and sign-out answers 403 `identity.password_change_required` until a new password is chosen.
+   */
+  mustChangePassword: boolean
+  /** What an administrator did to the account since its member last chose a password; null otherwise. */
+  recoveryNotice: RecoveryNotice | null
+}
+export interface RecoveryNotice {
+  kind: 'PasswordReset' | 'TwoFactorReset' | 'BothReset'
+  at: string
+}
+/** One signed-in browser of the caller's own account. The label is a short derived name, never the raw agent. */
+export interface AccountSession {
+  id: string
+  label: string
+  createdAt: string
+  lastActiveAt: string
+  expiresAt: string
+  isCurrent: boolean
 }
 export interface UserAccount {
   id: string
@@ -107,6 +127,7 @@ export interface UserAccount {
   isDisabled: boolean
   createdAt: string
   lastLoginAt: string | null
+  twoFactorEnabled: boolean
 }
 export interface CreateUserRequest {
   username: string
@@ -141,6 +162,11 @@ export interface Work {
   seasonCount: number
   episodeCount: number
   availableEpisodeCount: number
+  /**
+   * What had a file that is no longer where it was, with no other copy to play: episodes of a series, 0 or
+   * 1 for a movie. The library still expects it back, so this is not the same as never having had one.
+   */
+  missingFileCount: number
   collectionId: string | null
   /**
    * Placed on its shelf by hand. Rules leave a pinned title alone until the pin is released.
@@ -177,7 +203,12 @@ export interface WorkPage {
   offset: number
   limit: number
 }
-export type WorkAvailabilityFilter = 'Complete' | 'Partial' | 'None'
+export type WorkAvailabilityFilter = 'Complete' | 'Partial' | 'None' | 'Missing'
+/** The newest titles, and the one a landing page opens on: null only when there is nothing to see. */
+export interface RecentWorks {
+  featured: Work | null
+  items: Work[]
+}
 export type WorkSortKey = 'Title' | 'Year' | 'Added'
 /** The server-side filters of the paged list; every one optional, combined with AND. */
 export interface WorkPageQuery {
@@ -188,7 +219,8 @@ export interface WorkPageQuery {
   availability?: WorkAvailabilityFilter
   /** A provider genre label, matched exactly. */
   genre?: string
-  sort?: WorkSortKey
+  /** `Relevance` is for a search: titles that begin with `q` first. */
+  sort?: WorkSortKey | 'Relevance'
   /**
    * When set, only titles placed by hand (`true`) or only titles the rules may still move (`false`).
    * Omitted does not filter.
@@ -326,6 +358,12 @@ export interface Season {
   title: string | null
   airDate: string | null
   expectedEpisodeCount: number | null
+  /** Episodes known for the season; zero until they are synchronised. */
+  episodeCount: number
+  /** How many of them have a file to play right now. */
+  availableEpisodeCount: number
+  /** How many of them had a file that is no longer where it was. */
+  missingFileCount: number
   posterUrl: string | null
   /** A 342 px rendition of `posterUrl` where the provider offers one; otherwise the same url. */
   posterSmallUrl: string | null
@@ -346,6 +384,8 @@ export interface Episode {
   airDateTime: string | null
   runtimeMinutes: number | null
   hasAsset: boolean
+  /** It had a file, and the file is not where it was. Never true together with `hasAsset`. */
+  fileMissing: boolean
 }
 
 // --- Metadata -----------------------------------------------------------------------------------
@@ -366,6 +406,8 @@ export interface MetadataCandidate {
   tvdbId: string | null
   imdbId: string | null
   tmdbId: string | null
+  /** A poster the provider offers for this result, or null when it has none. */
+  posterUrl: string | null
 }
 export interface MetadataArtwork {
   id: string
@@ -421,6 +463,7 @@ export interface CalendarEntry {
   airDateTime: string | null
   monitored: boolean
   isMissing: boolean
+  posterSmallUrl: string | null
 }
 
 export interface ImportListEntry {
@@ -503,7 +546,8 @@ export interface MediaStream {
 }
 export interface MediaVersion {
   id: string
-  relativePath: string
+  /** Path inside the library: only present for administrators. */
+  relativePath: string | null
   /** Server-side path: only present for administrators. */
   fullPath: string | null
   size: number
@@ -589,6 +633,8 @@ export type PlaybackEndReason =
   | 'TooSlow'
   /** The system killed the conversion, almost always for running out of memory. */
   | 'ResourceKilled'
+  /** The viewer ended it from another of their devices or tabs. */
+  | 'EndedElsewhere'
 
 /**
  * Why a session could not play, already worded for the viewer, and what an administrator can change.
@@ -627,6 +673,10 @@ export interface PlaybackPlan {
   toneMapped?: boolean
   burnInSubtitleIndex?: number | null
   audioChannels?: number | null
+  /** The picture a conversion cropped black bars away to; null or absent when it kept the frame whole. */
+  streamCrop?: StreamCrop | null
+  /** True when the session plays a copy prepared ahead of time instead of the library file. */
+  preparedCopy?: boolean
 }
 export interface TrackSelection {
   audio: number | null
@@ -672,6 +722,24 @@ export interface PictureArea {
   width: number
   height: number
 }
+/**
+ * Where black bars a file carries inside its frame are taken away for one stream: by the player (to
+ * `pictureArea`), already in the stream by the conversion, nowhere, or not known yet (`Pending`: the
+ * player may ask again during the session).
+ */
+export type PictureCrop = 'None' | 'Player' | 'Stream' | 'Pending'
+/** A session's answer when the player asks again about the bars. */
+export interface PictureCropStatus {
+  pictureCrop: PictureCrop
+  pictureArea: PictureArea | null
+}
+/** The rectangle a conversion cropped the frame to, in the source frame's own pixels. */
+export interface StreamCrop {
+  x: number
+  y: number
+  width: number
+  height: number
+}
 export interface PlaybackMedia {
   audioTracks: AudioTrack[]
   subtitleTracks: SubtitleTrack[]
@@ -683,6 +751,8 @@ export interface PlaybackMedia {
   burnedInSubtitle?: number | null
   /** The picture inside bars the file carries, to crop to; absent or null shows the frame whole. */
   pictureArea?: PictureArea | null
+  /** Where the bars are taken away; absent from servers before it was sent, read from `pictureArea` then. */
+  pictureCrop?: PictureCrop
 }
 export interface PlaybackTicket {
   sessionId: string
@@ -700,6 +770,10 @@ export interface PlaybackPreferences {
   subtitlesOff?: boolean
   quality?: string
   startPositionTicks?: number
+  /** The audio track is only what was playing: used, not remembered as the viewer's pick. */
+  keepAudio?: boolean
+  /** The same for the subtitle choice, "off" included. */
+  keepSubtitles?: boolean
 }
 /** One test the hardware probe ran against the real device. */
 export interface HardwareProbeTest {
@@ -708,6 +782,51 @@ export interface HardwareProbeTest {
   codec: string
   passed: boolean
   failure: string | null
+}
+/**
+ * Whether Dolby Vision colour is read from a file's own metadata (libplacebo on Vulkan), on which device,
+ * and — when it is not — the reason the operator can act on.
+ */
+export interface DolbyVisionReport {
+  supported: boolean
+  device: string | null
+  /** The device is a CPU implementation (llvmpipe): the colour is right, the conversion slow. */
+  softwareDevice: boolean
+  withVaapi: boolean
+  libplacebo: string | null
+  unavailable: string | null
+  devices: { index: number; name: string; kind: string }[]
+  tests: { target: string; passed: boolean; failure: string | null }[]
+}
+export type PreparedCopyState = 'Queued' | 'Preparing' | 'Ready' | 'Failed'
+/** One copy of a library file prepared ahead of time, because this server cannot convert it as fast as it plays. */
+export interface PreparedCopy {
+  id: string
+  assetId: string
+  /** The title the file belongs to; null when Library or Catalog no longer knows it. */
+  title: string | null
+  versionId: string
+  audioStreamIndex: number | null
+  state: PreparedCopyState
+  /** Why it was asked for, in words. */
+  reason: string
+  failure: string | null
+  durationSeconds: number
+  preparedSeconds: number
+  speed: number | null
+  /** How long until it should be ready, the copies ahead of it included; null unless queued or preparing. */
+  remainingSeconds: number | null
+  sizeBytes: number | null
+  requestedAt: string
+  completedAt: string | null
+  lastPlayedAt: string | null
+}
+/** The prepared copies and the space they may take (administrators). */
+export interface PreparedCopyReport {
+  enabled: boolean
+  spaceBytes: number
+  usedBytes: number
+  copies: PreparedCopy[]
 }
 /** What this host can transcode with, as the last hardware probe found it. */
 export interface HardwareReport {
@@ -719,12 +838,18 @@ export interface HardwareReport {
   softwareHevc: boolean
   toneMapping: boolean
   subtitleOverlay: boolean
+  dolbyVision: DolbyVisionReport
   tests: HardwareProbeTest[]
 }
 export interface RequestPlaybackBody {
   assetId: string
   capability: ClientCapability
   preferences?: PlaybackPreferences
+  /**
+   * The session this one takes over from, which the server ends first. `automatic` when the player asks by
+   * itself, to get a dropped stream back: refused if its viewer has ended that stream from elsewhere.
+   */
+  continues?: { sessionId: string; automatic: boolean }
 }
 export interface PlaybackSessionDetail {
   session: {
@@ -744,6 +869,26 @@ export interface ProgressBody {
   positionTicks: number
   durationTicks: number
   isPaused: boolean
+  /** Raised with every report of a session, so the server can tell a late one from a newer one. */
+  sequence?: number
+  /**
+   * The page is out of sight, where the browser slows it down or suspends it. On the screen a player that
+   * goes quiet has died, and its stream is given back sooner.
+   */
+  isHidden?: boolean
+}
+/** The answer to a report whose stream is over, although nothing went wrong with it; there is none otherwise. */
+export interface ProgressReceipt {
+  streamEnded: boolean
+}
+/** One of the caller's own streams that takes up a slot. */
+export interface HeldStream {
+  sessionId: string
+  assetId: string
+  isPaused: boolean
+  startedAt: string
+  /** How long the server has heard nothing from its player. */
+  silentSeconds: number
 }
 export interface PlaybackProgressView {
   assetId: string
@@ -757,6 +902,10 @@ export interface PlaybackProgressView {
   /** The catalog work the row belongs to; null for rows written before the series slice. */
   workId: string | null
   updatedAt: string | null
+  /** The server's answer to "offer Resume?": part way in on a title not finished. */
+  resumable: boolean
+  /** When the viewer last finished it; kept while a later watch is under way. */
+  finishedAt: string | null
 }
 /** The episode a viewer should watch next in a series. Null for a movie. */
 export interface NextUpEpisode {
@@ -766,7 +915,81 @@ export interface NextUpEpisode {
   seasonNumber: number
   episodeNumber: number
   episodeTitle: string | null
+  /** Where it resumes; 0 when it starts from the beginning. */
   resumePositionTicks: number
+}
+
+export type SubtitleMode = 'Off' | 'Forced' | 'Always'
+/** A viewer's playback settings. Languages are codes (`en`, `spa`, `pt-BR`); null plays whatever the file does. */
+export interface PlaybackSettings {
+  audioLanguage: string | null
+  subtitleMode: SubtitleMode
+  subtitleLanguage: string | null
+  autoplayNext: boolean
+  /** False until the viewer saves once; the file's own defaults apply until then. */
+  saved: boolean
+}
+/** One "continue watching" tile: a title part way through, or the next episode of a series just finished. */
+export interface ContinueWatchingItem {
+  workId: string
+  assetId: string
+  unitId: string
+  seasonNumber: number | null
+  episodeNumber: number | null
+  episodeTitle: string | null
+  positionTicks: number
+  durationTicks: number
+  isNextUp: boolean
+  updatedAt: string
+  work: ContinueWatchingWork
+}
+/** What a "continue watching" tile draws of its title. */
+export interface ContinueWatchingWork {
+  kind: WorkKind
+  title: string
+  posterSmallUrl: string | null
+  backdropSmallUrl: string | null
+}
+export interface HistoryEntry {
+  assetId: string
+  workId: string
+  unitId: string | null
+  seasonNumber: number | null
+  episodeNumber: number | null
+  episodeTitle: string | null
+  played: boolean
+  resumable: boolean
+  positionTicks: number
+  durationTicks: number
+  playCount: number
+  watchedAt: string
+}
+export interface HistoryPage {
+  entries: HistoryEntry[]
+  nextCursor: string | null
+}
+/** Where the viewer stands on one work, for a badge on a card. */
+export interface WorkWatchState {
+  workId: string
+  assetId: string
+  played: boolean
+  resumable: boolean
+  positionTicks: number
+  durationTicks: number
+}
+
+// --- Failures -----------------------------------------------------------------------------------
+/**
+ * Whose fault a failure is, which is what decides what happens next. `Release`: another one is looked
+ * for. `Environment` (a disk, a mount, the engine, the network) and `Provider` (an indexer): the same
+ * thing is tried again later. `Manual`: a person stopped it.
+ */
+export type FailureClass = 'Release' | 'Environment' | 'Provider' | 'Manual'
+/** `code` is a stable name such as `downloads.stalled`; null for a failure recorded before codes existed. */
+export interface Failure {
+  reason: string
+  class: FailureClass
+  code: string | null
 }
 
 // --- Downloads ----------------------------------------------------------------------------------
@@ -803,6 +1026,33 @@ export interface DownloadTaskSummary {
    * same torrent (a season pack). It is how Activity puts a transfer under the title it serves.
    */
   intentIds: string[]
+  /** Paused because the staging disk is full or away. It goes on by itself; can be true with `networkHeld`. */
+  storageHeld?: boolean
+  /** What holds it: `downloads.storage_low`, `downloads.storage_unavailable` or `downloads.network_held`. */
+  holdCode?: string | null
+  heldSince?: string | null
+  /** Since when a transfer that should be moving has not; null while it moves or waits for something else. */
+  stalledSince?: string | null
+  /** When a stalled transfer is given up if it does not move before. Null with `stalledSince`. */
+  givesUpAt?: string | null
+  /** Why it failed; null for any task that has not. */
+  failure?: Failure | null
+  /** Its import was discarded with its files: they go as soon as nothing is owed to the swarm. */
+  deletesFilesAfterSeeding?: boolean
+}
+/**
+ * A release that was chosen and is not a download yet: the engine, the indexer, the tunnel or the disk
+ * is in the way. There is no task to pause or remove, and it is tried again by itself.
+ */
+export interface WaitingDownload {
+  attemptId: string
+  intentId: string
+  workId: string
+  failure: Failure
+  since: string
+  tries: number
+  /** Null when the next try depends on how often it was already tried. */
+  nextTryAt: string | null
 }
 export interface DownloadFile {
   index: number
@@ -870,6 +1120,25 @@ export interface AcquisitionIntentSummary {
   attemptCount: number
   maxAttempts: number
   selectedReleaseGuid: string | null
+  /** The last thing that went wrong, kept until the goal is met. Null when nothing did. */
+  lastFailure?: GoalFailure | null
+  nextAction?: GoalAction
+  /** When `nextAction` is due; null when it comes with the next regular search or with whoever is working on it. */
+  nextActionAt?: string | null
+  /** How many times in a row it failed for reasons outside the release. They spend no attempt. */
+  outsideFailures?: number
+}
+/** One page of the goals in some states, the newest first; `total` counts all of them. */
+export interface AcquisitionIntentPage {
+  items: AcquisitionIntentSummary[]
+  total: number
+  offset: number
+  limit: number
+}
+/** What a goal does next by itself. `None`: it has its content, it gave up, or its title was removed. */
+export type GoalAction = 'None' | 'Search' | 'WaitForDownload' | 'WaitForImport'
+export interface GoalFailure extends Failure {
+  at: string
 }
 
 // --- Decision -----------------------------------------------------------------------------------
@@ -953,6 +1222,26 @@ export interface InteractiveSearchResult {
   /** What was searched for, as a person reads it ("Season 2", "S02E05", "Movie"). */
   label: string
   candidates: EvaluatedCandidate[]
+  /** How each indexer took part, so "nothing found" can be told from "nobody could look". */
+  indexers?: SearchIndexerNote[] | null
+}
+
+export type SearchIndexerStatus = 'Answered' | 'Failed' | 'BackingOff' | 'QuotaExhausted'
+export interface SearchIndexerNote {
+  name: string
+  status: SearchIndexerStatus
+  /** The stable name of the failure; never the indexer's address. */
+  code: string | null
+  nextAttemptAt: string | null
+}
+
+/** A release held against one target after an attempt with it failed. */
+export interface TargetExclusion {
+  id: string
+  targetId: string
+  releaseGuid: string
+  reason: string
+  createdAt: string
 }
 
 /** Echo of a hand-picked release, so the UI can say what it just queued. */
@@ -1010,6 +1299,18 @@ export type IndexerCredentialState = 'None' | 'Readable' | 'MasterKeyMissing' | 
  * session signs in with the stored credential and is re-created by the next search whenever the site
  * expires it — 'Active' says a session exists now, not that it will still work later.
  */
+export interface IndexerHealth {
+  /** Searches that failed since it last answered; zero when it is well. */
+  consecutiveFailures: number
+  lastFailureAt: string | null
+  lastFailureCode: string | null
+  lastSuccessAt: string | null
+  /** While in the future, searches leave it out. */
+  nextAttemptAt: string | null
+  /** Failed often enough in a row to be reported. */
+  degraded: boolean
+}
+
 export type IndexerSessionState = 'None' | 'NotLoggedIn' | 'Active' | 'Failed'
 export interface IndexerSummary {
   id: string
@@ -1027,6 +1328,11 @@ export interface IndexerSummary {
   lastTestSucceeded: boolean | null
   lastTestCode: string | null
   lastTestMessage: string | null
+  /**
+   * How it has been answering real searches, as against the one test above. Optional because an older
+   * server does not send it. Never carries an address or the error text.
+   */
+  health?: IndexerHealth | null
   capabilities: IndexerCapabilities
   /** The declarative definition this indexer runs on. Set only for the 'Definition' protocol. */
   definitionId: string | null
@@ -1225,6 +1531,11 @@ export interface MediaRequest {
   requestedAt: string
   decidedAt: string | null
 }
+export interface SubmitRequestResult {
+  requestId: string
+  /** True when this account had already asked for the title: the answer is that request, not a new one. */
+  alreadyRequested: boolean
+}
 export interface SubmitRequestBody {
   title: string
   year: number | null
@@ -1287,7 +1598,16 @@ export type ImportJobState =
   | 'Registered'
   | 'Rejected'
   | 'Unmatched'
-export type ImportFileMatchState = 'Planned' | 'Operated' | 'Probed' | 'Registered' | 'Failed' | 'Unresolved'
+export type ImportFileMatchState =
+  | 'Planned'
+  | 'Operated'
+  | 'Probed'
+  | 'Registered'
+  | 'AlreadyRegistered'
+  | 'Failed'
+  | 'Unresolved'
+/** What an administrator can do about an import now. */
+export type ImportAction = 'Retry' | 'Rematch' | 'Discard'
 export type ImportOperationType = 'Hardlink' | 'Copy' | 'Move' | 'Rename' | 'Recycle' | 'Unknown'
 export type ImportOperationState = 'Planned' | 'Executing' | 'Verified' | 'RolledBack' | 'Failed'
 export type ImportMediaStreamKind = 'Video' | 'Audio' | 'Subtitle'
@@ -1305,8 +1625,24 @@ export interface ImportJobSummary {
   sourcePath: string
   targetPath: string | null
   assetId: string | null
+  /** Why it ended without landing everything, or what it waits for while `nextAttemptAt` is set. */
   reason: string | null
   fileCount: number
+  /** The stable name of `reason`, such as `import.storage_low`. Null when there is none, or on an old job. */
+  reasonCode: string | null
+  failureClass: FailureClass | null
+  /** Since when it waits for something outside it. Null while it does not. */
+  waitingSince: string | null
+  /** When it is tried again by itself. Null when it is not going to be. */
+  nextAttemptAt: string | null
+  /** How many times in a row it has been put off. */
+  deferrals: number
+  attemptId: string
+  workId: string
+  createdAt: string
+  updatedAt: string
+  /** Empty when there is nothing to decide. */
+  actions: ImportAction[]
 }
 export interface ImportFileMatch {
   seq: number
@@ -1319,6 +1655,14 @@ export interface ImportFileMatch {
   episodeNumbers: number[]
   state: ImportFileMatchState
   reason: string | null
+  reasonCode: string | null
+  /** Set when the same content was in the library already, and nothing was landed for this file. */
+  duplicateOfAssetId: string | null
+}
+/** What one file of an import is: the title itself for a film, episodes of one season for a series. */
+export interface RematchFile {
+  seq: number
+  unitIds: string[]
 }
 export interface ImportMediaStream {
   index: number
@@ -1411,6 +1755,9 @@ export interface AcquisitionAttempt {
   startedAt: string
   closedAt: string | null
   failureReason: string | null
+  /** Null while it has not failed, and for one that failed before this was recorded. */
+  failureClass?: FailureClass | null
+  failureCode?: string | null
   /** Null for an attempt opened before this was recorded. */
   release: AttemptRelease | null
 }
@@ -1445,6 +1792,42 @@ export interface FailedCommand {
   maxAttempts: number
   lastAttemptAt: string | null
   error: string | null
+}
+export type AttentionKind =
+  | 'goal_exhausted'
+  | 'import_needs_person'
+  | 'transfer_stalled'
+  | 'indexer_down'
+  | 'storage_paused'
+  | 'library_conflict'
+  | 'backup_failing'
+  | 'command_failed'
+  | 'setting_without_effect'
+/** Go to the place where it is dealt with (`link`, a console route), or make an API call (`post`). */
+export interface AttentionAction {
+  kind: 'link' | 'post'
+  label: string
+  target: string
+}
+/** One thing that needs a person: what, why, since when, what happens next without anybody, and what to do. */
+export interface AttentionItem {
+  /** Names this occurrence: the same while the condition lasts, new when it comes back. */
+  key: string
+  kind: AttentionKind
+  severity: 'Error' | 'Warning'
+  title: string
+  cause: string
+  code: string | null
+  since: string | null
+  next: string
+  nextAt: string | null
+  action: AttentionAction | null
+}
+export interface AttentionReport {
+  generatedAt: string
+  count: number
+  counts: Partial<Record<AttentionKind, number>>
+  items: AttentionItem[]
 }
 export interface RetentionWindows {
   outboxRetentionSeconds: number
@@ -1507,4 +1890,396 @@ export interface SystemInfo {
   informationalVersion: string
   commit: string | null
   buildDate: string | null
+}
+
+// --- Administration surface: setup, storage, backups, activity, diagnostics -----------------------
+export type SetupStepState = 'done' | 'todo' | 'skipped' | 'unavailable'
+export interface SetupStep {
+  id: string
+  state: SetupStepState
+  /** A code that says why the step is not done; null when it is. */
+  reason: string | null
+  /** The console route where the step is dealt with. */
+  link: string
+  group: 'core' | 'acquisition'
+  skippable: boolean
+}
+export interface SetupChecklist {
+  /** Playback only, because the operator said so or because the installation has no download engine. */
+  playbackOnly: boolean
+  /** The installation itself has no download engine, so this cannot be undone from the console. */
+  playbackOnlyByConfiguration: boolean
+  complete: boolean
+  steps: SetupStep[]
+}
+
+export type StorageAreaState = 'Ample' | 'Low' | 'Missing' | 'Unreadable' | (string & {})
+export interface StorageUsage {
+  logicalBytes: number
+  physicalBytes: number
+  files: number
+}
+export interface StorageArea {
+  area: string
+  label: string
+  state: StorageAreaState
+  freeBytes: number | null
+  totalBytes: number | null
+  floorBytes: number
+  sampledAt: string
+  writesPaused: boolean
+  pausedSince: string | null
+  recoveredAt: string | null
+  simulated: boolean
+  usage: StorageUsage | null
+}
+export interface StorageReport {
+  generatedAt: string
+  floorBytes: number
+  simulationActive: boolean
+  scan: {
+    running: boolean
+    runningSince: string | null
+    lastCompletedAt: string | null
+    complete: boolean | null
+    hardlinksDetected: boolean | null
+  }
+  areas: StorageArea[]
+  recycle: { present: boolean; files: number; logicalBytes: number; physicalBytes: number; oldestAt: string | null }
+  preparedCopies: { copies: number; bytes: number }
+  totals: { logicalBytes: number; physicalBytes: number } | null
+}
+
+export interface RecycleSummary {
+  present: boolean
+  files: number
+  bytes: number
+  oldestAt: string | null
+  retentionDays: number
+  preview: {
+    olderThanDays: number
+    files: number
+    bytes: number
+    oldestAt: string | null
+    truncated: boolean
+    names: { name: string; bytes: number; recycledAt: string }[]
+  }
+}
+export interface RecyclePurgeResult {
+  removed: number
+  removedBytes: number
+  failed: number
+}
+
+export type BackupVerificationState = 'never' | 'verified' | 'failed' | 'unknown'
+/** What the server knows about the newest backup. Taking one, checking it and restoring it are different facts. */
+export type BackupState = 'none' | 'unchecked' | 'verified' | 'check_failed' | 'missing' | 'unknown'
+export interface BackupNewest {
+  state: BackupState
+  name: string | null
+  createdAt: string | null
+  sizeBytes: number | null
+  ageSeconds: number | null
+  checkedAt: string | null
+  reasonCode: string | null
+  nextAction: string | null
+}
+export interface BackupSet {
+  name: string
+  createdAt: string
+  sizeBytes: number
+  verification: { state: BackupVerificationState; at: string | null; by: string | null; reasonCode: string | null }
+}
+export interface BackupRun {
+  startedAt: string
+  completedAt: string | null
+  trigger: string
+  outcome: string
+  stamp: string | null
+  sizeBytes: number | null
+  reasonCode: string | null
+  /** Whether the set it made is still in the folder; null when it made none or the folder cannot be read. */
+  setPresent: boolean | null
+}
+export interface BackupStatus {
+  enabled: boolean
+  running: boolean
+  intervalSeconds: number
+  keepCount: number
+  nextDueAt: string | null
+  newest: BackupNewest
+  /** The newest set still there whose last check was good. It need not be the newest set. */
+  lastVerified: { name: string; createdAt: string; checkedAt: string } | null
+  /** Always unknown: a restore runs with the application stopped, so no installation can say one was done. */
+  restoration: 'unknown'
+  /** The newest run that wrote a set, which says nothing about whether the set is good. */
+  lastSuccess: { stamp: string | null; at: string; sizeBytes: number | null; ageSeconds: number } | null
+  lastFailure: { at: string; reasonCode: string; nextAction: string; recoveredSince: boolean } | null
+  recentRuns: BackupRun[]
+  sets: BackupSet[]
+  /** False when the backup folder could not be read: `sets` is then empty and means nothing. */
+  setsAvailable: boolean
+  /** False when the record of runs and checks could not be read. */
+  historyAvailable: boolean
+}
+export interface BackupVerifyResult {
+  name: string
+  state: string
+  at: string
+  reasonCode: string | null
+  nextAction: string | null
+}
+
+export interface AuditLine {
+  id: string
+  at: string
+  actorId: string | null
+  /** Where the line came from: an administrative action or a setting change. */
+  source: string
+  action: string
+  subjectType: string
+  subjectId: string | null
+  subjectLabel: string | null
+  outcome: string
+  detail: string | null
+}
+export interface AuditPage {
+  items: AuditLine[]
+  nextCursor: string | null
+}
+
+export type ReleaseCheckState =
+  | 'Off'
+  | 'NotChecked'
+  | 'NothingInChannel'
+  | 'UpToDate'
+  | 'UpdateAvailable'
+  | 'InstalledIsNewer'
+  | 'InstalledIsUnknown'
+  | 'AnswerIsOld'
+export interface ReleaseCheckFailure {
+  /** A code the console has words for, never shown raw. */
+  reason: string
+  status: number | null
+}
+/** What is known about new releases. The server compares the versions and keeps the last answer it got. */
+export interface ReleaseCheckStatus {
+  channel: 'Off' | 'Stable' | 'Beta' | 'Alpha'
+  state: ReleaseCheckState
+  installed: string
+  /** The newest release of the channel, from the last check that worked. */
+  newest: { version: string; publishedAt: string; notesUrl: string } | null
+  lastAttemptAt: string | null
+  lastSuccessAt: string | null
+  /** Why the last attempt did not work; null once one has. */
+  failure: ReleaseCheckFailure | null
+  nextCheckAt: string | null
+}
+
+/**
+ * The diagnostic report. Typed only where the console reads it; the export shows and saves the whole
+ * document exactly as the server built it.
+ */
+export interface DiagnosticsReport {
+  generatedAt: string
+  version: string
+  uptimeSeconds: number
+  [section: string]: unknown
+}
+
+// --- Library folders ----------------------------------------------------------------------------
+export type LibraryRootKind = 'Managed' | 'Adopted'
+export type LibraryScanState = 'Queued' | 'Running' | 'Completed' | 'Cancelled' | 'Failed'
+export type LibraryScanPhase = 'Waiting' | 'Reading' | 'Reconciling' | 'Done'
+export type LibraryScanTrigger = 'Manual' | 'Scheduled'
+export type LibraryFileState =
+  | 'Matched'
+  | 'NeedsReview'
+  | 'Adopting'
+  | 'Registered'
+  | 'Duplicate'
+  | 'Ignored'
+  | 'Missing'
+  | 'Failed'
+export type LibraryFileKind = 'Movie' | 'Series'
+export type LibraryMatchConfidence = 'None' | 'Low' | 'High'
+export type LibraryDuplicateKind = 'SameContent' | 'OtherQuality' | 'OtherEdition' | 'OtherEpisodes'
+
+/** One pass over a folder. Counters are cumulative while it runs; `expected` is null on a first scan. */
+export interface LibraryScan {
+  id: string
+  rootId: string
+  trigger: LibraryScanTrigger
+  state: LibraryScanState
+  phase: LibraryScanPhase
+  cancelRequested: boolean
+  expected: number | null
+  seen: number
+  added: number
+  changed: number
+  moved: number
+  unchanged: number
+  matched: number
+  needsReview: number
+  duplicates: number
+  skipped: number
+  links: number
+  missing: number
+  failed: number
+  adopted: number
+  /** Files the scan did not find but did not mark either, because too many were gone at once. */
+  missingUnconfirmed: number
+  reason: string | null
+  detail: string | null
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
+}
+
+/** Why a scan skipped an entry of the folder. */
+export type LibrarySkipReason =
+  | 'TooSmall'
+  | 'Settling'
+  | 'ExtraFile'
+  | 'ExtraFolder'
+  | 'OtherName'
+  | 'Link'
+  | 'TooDeep'
+  | 'ReservedFolder'
+  | 'SystemFolder'
+  | 'Hidden'
+  | 'PartialDownload'
+  | 'NotVideo'
+  | 'SpecialFile'
+
+/**
+ * What a scan skipped. Totals are exact; `paths` holds the first `namesPerReason` names of each reason,
+ * relative to the folder. `complete` is false when part of the scan ran before the names were kept.
+ */
+export interface LibraryScanSkipped {
+  total: number
+  namesPerReason: number
+  complete: boolean
+  reasons: { reason: LibrarySkipReason; total: number; paths: string[] }[]
+}
+
+/** File counts by state, keyed by the state's name with a lower-case first letter. */
+export type LibraryStateCounts = Record<
+  'matched' | 'needsReview' | 'adopting' | 'registered' | 'duplicate' | 'ignored' | 'missing' | 'failed',
+  number
+>
+
+export interface LibraryRoot {
+  id: string
+  name: string
+  path: string
+  kind: LibraryRootKind
+  enabled: boolean
+  autoAdopt: boolean
+  readOnly: boolean
+  removing: boolean
+  /** On the library itself: why nothing is written to it. Its `path` is then the last good one, not the configured one. */
+  problem: { error: string; message: string; canConfirm: boolean } | null
+  createdAt: string
+  lastScan: LibraryScan | null
+  counts: LibraryStateCounts
+}
+
+export interface LibraryFolderSuggestion {
+  name: string
+  path: string
+  added: boolean
+  problem: { error: string; message: string } | null
+}
+export interface LibraryFolderSuggestions {
+  adoptionBase: string
+  folders: LibraryFolderSuggestion[]
+}
+
+export interface LibraryFileMatch {
+  title: string
+  year: number | null
+  provider: string | null
+  externalId: string | null
+  workId: string | null
+  source: string
+  confidence: LibraryMatchConfidence
+  locked: boolean
+}
+export interface LibraryFileCandidate {
+  kind: LibraryFileKind
+  title: string
+  year: number | null
+  provider: string | null
+  externalId: string | null
+  workId: string | null
+  overview: string | null
+  posterUrl: string | null
+}
+export interface LibraryFile {
+  id: string
+  rootId: string
+  /** Relative to its folder. */
+  path: string
+  size: number
+  modifiedAt: string
+  state: LibraryFileState
+  reason: string | null
+  detail: string | null
+  origin: 'Imported' | 'Adopted'
+  kind: LibraryFileKind
+  parsedTitle: string | null
+  parsedYear: number | null
+  season: number | null
+  episodes: number[]
+  absoluteNumbers: number[]
+  airDate: string | null
+  edition: string | null
+  match: LibraryFileMatch | null
+  candidates: LibraryFileCandidate[]
+  duplicate: {
+    kind: LibraryDuplicateKind
+    ofFileId: string | null
+    ofPath: string | null
+    /** The folder `ofPath` is relative to. */
+    ofRootId: string | null
+    ofFolder: string | null
+  } | null
+  video: { width: number | null; height: number | null; codec: string | null } | null
+  durationSeconds: number | null
+  assetId: string | null
+  firstSeenAt: string
+  missingSince: string | null
+}
+export interface LibraryFilesPage {
+  items: LibraryFile[]
+  total: number
+  offset: number
+  limit: number
+}
+export interface LibraryFileQuery {
+  rootId: string
+  states?: LibraryFileState[]
+  text?: string
+  offset?: number
+  limit?: number
+}
+
+/** What a bulk action did: how many files it applied to, and the ones it left alone with the reason. */
+export interface LibraryActionResult {
+  accepted: number
+  skipped: { fileId: string; error: string; message: string }[]
+}
+export interface LibraryAssignRequest {
+  fileIds: string[]
+  kind: LibraryFileKind
+  workId?: string | null
+  provider?: string | null
+  externalId?: string | null
+  title?: string | null
+  year?: number | null
+  season?: number | null
+  episodes?: number[] | null
+  /** Register the file now instead of only proposing the identity. */
+  adopt?: boolean
 }

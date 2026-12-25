@@ -50,9 +50,11 @@ function channelLabel(channels: number | null): string | null {
 }
 
 function languageName(code: string | null): string | null {
-  if (!code) return null
+  // "und" is a file that does not say, and the runtime calls it "root".
+  if (!code || code === 'und') return null
   try {
-    return new Intl.DisplayNames(undefined, { type: 'language' }).of(code) ?? code
+    // In the language of the interface, like the player's own menus, and not in the browser's.
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code
   } catch {
     // Not a BCP 47 tag the runtime knows (three-letter ISO 639-2 codes often are not): show it as-is.
     return code
@@ -64,6 +66,8 @@ export interface QualitySummary {
   video: string | null
   /** "English · Dolby Digital+ · 5.1" */
   audio: string | null
+  /** The languages of the other audio tracks, once each, without the main one's. */
+  otherAudio: string[]
   /** Distinct subtitle languages, in stream order. */
   subtitles: string[]
 }
@@ -76,6 +80,11 @@ export interface QualitySummary {
 export function summarizeStreams(streams: readonly MediaStream[]): QualitySummary {
   const video = streams.find((stream) => stream.type === 'Video')
   const audio = streams.find((stream) => stream.type === 'Audio' && stream.isDefault) ?? streams.find((stream) => stream.type === 'Audio')
+  const mainLanguage = audio ? languageName(audio.language) : null
+  const otherAudio = streams
+    .filter((stream) => stream.type === 'Audio' && stream !== audio)
+    .map((stream) => languageName(stream.language))
+    .filter((language): language is string => language != null && language !== mainLanguage)
   const subtitleLanguages = streams
     .filter((stream) => stream.type === 'Subtitle')
     .map((stream) => languageName(stream.language))
@@ -90,7 +99,8 @@ export function summarizeStreams(streams: readonly MediaStream[]): QualitySummar
     video: video
       ? join([resolutionLabel(video.height), codecLabel(video.codec), video.videoRangeType ? RANGE_LABEL[video.videoRangeType] : null])
       : null,
-    audio: audio ? join([languageName(audio.language), codecLabel(audio.codec), channelLabel(audio.channels)]) : null,
+    audio: audio ? join([mainLanguage, codecLabel(audio.codec), channelLabel(audio.channels)]) : null,
+    otherAudio: [...new Set(otherAudio)],
     subtitles: [...new Set(subtitleLanguages)],
   }
 }

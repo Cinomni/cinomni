@@ -1,14 +1,23 @@
 import { useQuery } from '@tanstack/react-query'
-import { catalogApi, playbackApi } from '@/api/endpoints'
-import type { MediaAssetSummary, Work } from '@/api/types'
+import { catalogApi, libraryApi, playbackApi } from '@/api/endpoints'
+import type { Work } from '@/api/types'
 import { MediaHero } from '@/components/media/MediaHero'
 import { primaryActionFor } from '@/components/media/primaryAction'
 import { WorkAvailability, WorkEyebrow } from '@/components/media/WorkFacts'
 import { seriesKeys } from '@/features/series/useSeries'
 import { workPath } from '@/lib/routes'
+import { availabilityOf, type Availability } from '@/lib/status'
 import { ButtonLink } from '@/ui/Button'
 import { ArrowRightIcon, PlayIcon } from '@/ui/icons'
 import type { ContinueItem } from './useHomeData'
+
+/** Why the page opens on this title. One whose file is gone is neither ready nor new, so its state leads. */
+const EYEBROW: Record<Availability, string> = {
+  complete: 'Ready to watch',
+  partial: 'Ready to watch',
+  missing: 'In your library',
+  none: 'Just added',
+}
 
 /**
  * The home page's featured title, with the action that fits where this viewer stands with it: resume
@@ -17,11 +26,9 @@ import type { ContinueItem } from './useHomeData'
  */
 export function HomeHero({
   work,
-  assets,
   continueItems,
 }: {
   work: Work
-  assets: readonly MediaAssetSummary[]
   continueItems: readonly ContinueItem[]
 }) {
   const isSeries = work.kind === 'Series'
@@ -36,17 +43,23 @@ export function HomeHero({
     enabled: isSeries,
   })
 
-  const playableAssetId = isSeries
-    ? null
-    : (assets.find((asset) => asset.workId === work.id && asset.state === 'Active')?.id ??
-      assets.find((asset) => asset.workId === work.id)?.id ??
-      null)
+  // Only this film's files, under the key its own page reads. A file that is missing is not offered to play.
+  const assets = useQuery({
+    queryKey: ['assets', 'work', work.id],
+    queryFn: () => libraryApi.assets(work.id),
+    enabled: !isSeries && work.hasAsset,
+  })
+  const playableAssetId = isSeries ? null : (assets.data?.find((asset) => asset.state === 'Active')?.id ?? null)
   const resume = continueItems.find((item) => item.work.id === work.id)
 
   const action = primaryActionFor({
     work,
     playableAssetId,
-    resumePositionTicks: resume?.assetId === playableAssetId ? resume?.positionTicks : null,
+    // A film appears in Continue watching only while it can be resumed, so its tile is the proof.
+    progress:
+      resume && resume.assetId === playableAssetId && !resume.isNextUp
+        ? { played: false, resumable: true, positionTicks: resume.positionTicks }
+        : null,
     nextUp: nextUp.data,
   })
 
@@ -58,7 +71,7 @@ export function HomeHero({
       eyebrow={
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-label uppercase text-accent">
-            {work.hasAsset || work.availableEpisodeCount > 0 ? 'Ready to watch' : 'Just added'}
+            {EYEBROW[availabilityOf(work)]}
           </span>
           <WorkEyebrow work={work} />
         </div>

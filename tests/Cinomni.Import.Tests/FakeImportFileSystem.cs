@@ -15,12 +15,23 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
     private readonly ConcurrentDictionary<string, long> _files = new();
     private readonly ConcurrentDictionary<string, List<ImportFileEntry>> _contents = new();
     private readonly ConcurrentDictionary<string, string> _fingerprints = new();
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _writtenAt = new();
+    private readonly ConcurrentDictionary<string, Guid> _marks = new();
+
+    /// <summary>When a file was written that no test gave a time to.</summary>
+    public static readonly DateTimeOffset LongAgo = new(2020, 5, 17, 12, 0, 0, TimeSpan.Zero);
 
     public List<(string From, string To)> Linked { get; } = [];
 
     public List<string> Deleted { get; } = [];
 
     public bool RootIsAccessible { get; set; } = true;
+
+    /// <summary>Roots whose disk is not mounted: the folder is not there at all.</summary>
+    public HashSet<string> MissingRoots { get; } = [];
+
+    /// <summary>Roots whose disk is not mounted, where the empty folder it is mounted on shows instead.</summary>
+    public HashSet<string> EmptyRoots { get; } = [];
 
     /// <summary>When true, a hardlink/copy does not produce the destination, so verify fails (rollback path).</summary>
     public bool FailVerify { get; set; }
@@ -52,7 +63,10 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
 
     public void SetFingerprint(string path, string fingerprint) => _fingerprints[path] = fingerprint;
 
-    public bool DirectoryExists(string path) => _contents.ContainsKey(path);
+    /// <summary>Says when the content of a file was written, which a link, a copy and a move all keep.</summary>
+    public void SetWrittenAt(string path, DateTimeOffset writtenAt) => _writtenAt[path] = writtenAt;
+
+    public bool DirectoryExists(string path) => _contents.ContainsKey(path) && !IsOnAnAbsentRoot(path);
 
     /// <summary>Paths that exist as far as the import can tell, without being files it could move.</summary>
     public Func<string, bool>? AlsoExists { get; set; }
@@ -60,7 +74,20 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
     /// <summary>Paths whose content cannot be read, the way a file on a failing disk cannot.</summary>
     public HashSet<string> Unreadable { get; } = [];
 
-    public bool FileExists(string path) => _files.ContainsKey(path) || AlsoExists?.Invoke(path) == true;
+    public bool FileExists(string path) =>
+        (_files.ContainsKey(path) && !IsOnAnAbsentRoot(path)) || AlsoExists?.Invoke(path) == true;
+
+    private bool IsOnAnAbsentRoot(string path) =>
+        MissingRoots.Concat(EmptyRoots).Any(root => path.StartsWith(root + "/", StringComparison.Ordinal));
+
+    /// <summary>Takes a download's files away for good, as somebody deleting them by hand does.</summary>
+    public void RemoveContent(string contentPath)
+    {
+        if (_contents.TryRemove(contentPath, out var entries))
+        {
+            entries.ForEach(entry => _files.TryRemove(entry.Path, out _));
+        }
+    }
 
     public Task<bool> HasSameContentAsync(string first, string second, CancellationToken cancellationToken = default)
     {
@@ -75,7 +102,19 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
             && Fingerprint(first) == Fingerprint(second));
     }
 
-    public bool RootAccessible(string root) => RootIsAccessible;
+    public bool RootAccessible(string root) => RootIsAccessible && !MissingRoots.Contains(root);
+
+    public bool RootIsEmpty(string root) => EmptyRoots.Contains(root);
+
+    /// <summary>The mark lies on the disk, so it is not there while the disk is not.</summary>
+    public Guid? ReadLibraryMark(string root) =>
+        EmptyRoots.Contains(root) || !_marks.TryGetValue(root, out var mark) ? null : mark;
+
+    public bool WriteLibraryMark(string root, Guid mark) => _marks.TryAdd(root, mark);
+
+    public FileGlance? Glance(string path) => !FileExists(path) ? null : new FileGlance(GetSize(path), WrittenAt(path), Identity: null);
+
+    private DateTimeOffset WrittenAt(string path) => _writtenAt.TryGetValue(path, out var writtenAt) ? writtenAt : LongAgo;
 
     public long GetSize(string path) => _files.TryGetValue(path, out var size) ? size : 0;
 
@@ -91,15 +130,28 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
             : [];
     }
 
-    public Task<string> ComputeFingerprintAsync(string path, CancellationToken cancellationToken = default) =>
-        Task.FromResult(Fingerprint(path));
+    /// <summary>Runs right after a file was read to tell what it is, before anything is decided from that.</summary>
+    public Action<string>? AfterFingerprint { get; set; }
+
+    public Task<string> ComputeFingerprintAsync(string path, CancellationToken cancellationToken = default)
+    {
+        if (Unreadable.Contains(path))
+        {
+            throw new IOException("The file could not be read.");
+        }
+
+        var fingerprint = Fingerprint(path);
+        AfterFingerprint?.Invoke(path);
+        return Task.FromResult(fingerprint);
+    }
 
     private string Fingerprint(string path) => _fingerprints.TryGetValue(path, out var hash) ? hash : $"fp-{path}";
 
     /// <summary>Puts a file at a path directly — something already there before the import ran.</summary>
-    public void SeedFile(string path, long size, string? fingerprint = null)
+    public void SeedFile(string path, long size, string? fingerprint = null, DateTimeOffset? writtenAt = null)
     {
         _files[path] = size;
+        _writtenAt[path] = writtenAt ?? LongAgo;
         if (fingerprint is not null)
         {
             _fingerprints[path] = fingerprint;
@@ -127,12 +179,21 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
     public Task<FileOperationType> HardlinkOrCopyAsync(
         string fromPath,
         string toPath,
+        Func<long, bool>? hasRoomForCopy = null,
+        bool mustBeNew = false,
         CancellationToken cancellationToken = default)
     {
+        BeforeLink?.Invoke(toPath);
+
         // Like the real adapter: a different file already there is never replaced.
-        if (_files.TryGetValue(toPath, out var existing) && _files.TryGetValue(fromPath, out var incoming) && existing != incoming)
+        if (_files.TryGetValue(toPath, out var existing) && _files.TryGetValue(fromPath, out var incoming) && (mustBeNew || existing != incoming))
         {
             throw new IOException("The library path is already taken by a different file.");
+        }
+
+        if (FallsBackToCopy && hasRoomForCopy?.Invoke(GetSize(fromPath)) == false)
+        {
+            throw new LibraryFullException();
         }
 
         Linked.Add((fromPath, toPath));
@@ -141,8 +202,10 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
             _files[toPath] = _files.TryGetValue(fromPath, out var size) ? size : 0;
             // A hardlink is the same file and a copy the same bytes: either way, the same content.
             _fingerprints[toPath] = Fingerprint(fromPath);
+            _writtenAt[toPath] = WrittenAt(fromPath);
         }
 
+        AfterLink?.Invoke(toPath);
         if (LandingCannotBeIdentified)
         {
             return Task.FromResult(FileOperationType.Unknown);
@@ -151,12 +214,32 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
         return Task.FromResult(FallsBackToCopy ? FileOperationType.Copy : FileOperationType.Hardlink);
     }
 
+    /// <summary>Paths that cannot be deleted, the way a file on a read-only disk cannot.</summary>
+    public HashSet<string> Undeletable { get; } = [];
+
     public Task DeleteAsync(string path, CancellationToken cancellationToken = default)
     {
+        if (Undeletable.Contains(path))
+        {
+            throw new IOException("The disk is read-only.");
+        }
+
         Deleted.Add(path);
         _files.TryRemove(path, out _);
         return Task.CompletedTask;
     }
+
+    /// <summary>Runs right before a file lands: the last moment for somebody else to put one there.</summary>
+    public Action<string>? BeforeLink { get; set; }
+
+    /// <summary>Runs once a file has landed, before anybody can write that down.</summary>
+    public Action<string>? AfterLink { get; set; }
+
+    /// <summary>Runs right before a file is moved. What it throws is what goes wrong with the disk, or the process.</summary>
+    public Action? BeforeMove { get; set; }
+
+    /// <summary>Runs once a file has been moved, before anybody can write that down.</summary>
+    public Action? AfterMove { get; set; }
 
     /// <summary>Every file set aside to make room for a replacement, as (from, to).</summary>
     public List<(string From, string To)> Moved { get; } = [];
@@ -169,6 +252,8 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
             return Task.CompletedTask;
         }
 
+        BeforeMove?.Invoke();
+
         // Like the real adapter: never over a file that is already there.
         if (_files.ContainsKey(toPath))
         {
@@ -178,7 +263,9 @@ internal sealed class FakeImportFileSystem : IImportFileSystem
         _files.TryRemove(fromPath, out var size);
         _files[toPath] = size;
         _fingerprints[toPath] = Fingerprint(fromPath);
+        _writtenAt[toPath] = WrittenAt(fromPath);
         Moved.Add((fromPath, toPath));
+        AfterMove?.Invoke();
         return Task.CompletedTask;
     }
 }

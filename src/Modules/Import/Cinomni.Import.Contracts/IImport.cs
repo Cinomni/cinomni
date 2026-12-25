@@ -35,4 +35,11 @@ public interface IImportQuery
     Task<IReadOnlyList<ImportJobSummary>> ListAsync(CancellationToken cancellationToken = default);
 
     Task<ImportJobDetail?> GetAsync(ImportJobId jobId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// What became of the import of each of these downloads. A download with no import job is simply
+    /// absent. Read by Acquisition, to tell a goal that is waiting from one nobody is working on.
+    /// </summary>
+    Task<IReadOnlyList<DownloadImport>> FindByDownloadsAsync(
+        IReadOnlyCollection<Guid> downloadTaskIds, CancellationToken cancellationToken = default);
 }

@@ -2,6 +2,8 @@ using System.Text.Json;
 using Cinomni.Decision.Application;
 using Cinomni.Decision.Contracts;
 using Cinomni.Decision.Persistence;
+using Cinomni.Discovery.Contracts;
+using Cinomni.Discovery.Persistence;
 using Cinomni.Kernel.Identifiers;
 using Cinomni.Library.Contracts;
 using Cinomni.Operations.Persistence;
@@ -79,16 +81,105 @@ public sealed class UpgradeAssessmentTests : IAsyncLifetime
         Assert.Equal([WorkId], assessed.UnitsSatisfied);
     }
 
+    [Fact]
+    public async Task Wants_nothing_for_a_file_somebody_already_had()
+    {
+        // Pointing Cinomni at a folder must not send it looking for a better copy of everything there,
+        // and a title that was waiting for one stops waiting.
+        await SeedProfileAsync(cutoffRank: BlurayRank, upgradesAllowed: true);
+        _library.Holding(WorkId, new ReleaseQuality("WebDl", "R720p", null, 1));
+
+        var assessed = await AssessAsync(adopted: true);
+
+        Assert.Empty(assessed.UnitsWantingUpgrade);
+        Assert.Equal([WorkId], assessed.UnitsSatisfied);
+    }
+
+    [Fact]
+    public async Task A_search_for_better_that_finds_the_file_good_enough_says_so()
+    {
+        // What a file counts as can change without a new import, when it is measured better than before. The wish
+        // for a better one was written with the import, and nothing else would ever take it back.
+        await SeedProfileAsync(cutoffRank: BlurayRank, upgradesAllowed: true);
+        _library.Holding(WorkId, new ReleaseQuality("Bluray", "1080p", null, 1));
+
+        var assessed = await SearchAsync();
+
+        Assert.NotNull(assessed);
+        Assert.Equal(WorkId, assessed.WorkId);
+        Assert.Empty(assessed.UnitsWantingUpgrade);
+        Assert.Equal([WorkId], assessed.UnitsSatisfied);
+    }
+
+    [Theory]
+    [InlineData("WebDl")]
+    [InlineData(null)]
+    public async Task A_search_says_nothing_of_a_file_that_can_be_bettered_or_is_not_there(string? held)
+    {
+        await SeedProfileAsync(cutoffRank: BlurayRank, upgradesAllowed: true);
+        if (held is not null)
+        {
+            _library.Holding(WorkId, new ReleaseQuality(held, "720p", null, 1));
+        }
+
+        Assert.Null(await SearchAsync());
+    }
+
+    /// <summary>Decides a search for this film and returns what it said about the file already here, if anything.</summary>
+    private async Task<UpgradeAssessed?> SearchAsync()
+    {
+        var searchId = Uuid7.New();
+        await using var scope = _provider.CreateAsyncScope();
+        var discovery = scope.ServiceProvider.GetRequiredService<DiscoveryDbContext>();
+        var now = DateTimeOffset.UtcNow;
+        discovery.SearchExecutions.Add(new SearchExecution
+        {
+            Id = searchId,
+            Term = "The Matrix",
+            Year = 1999,
+            ContentKind = "Movie",
+            WorkId = WorkId,
+            RequestedUnitIds = [WorkId],
+            StartedAt = now,
+            CompletedAt = now,
+            ResultCount = 1,
+        });
+        discovery.SearchResults.Add(new SearchResult
+        {
+            Id = Uuid7.New(),
+            ExecutionId = searchId,
+            FoundAt = now,
+            ReleaseGuid = "g-1080",
+            Title = "The.Matrix.1999.1080p.BluRay.x264-GRP",
+            DownloadUrl = "https://indexer.test/dl/g-1080",
+            Protocol = ReleaseProtocol.Torrent,
+            SizeBytes = 8_000_000_000,
+            IndexerName = "Idx",
+        });
+        await discovery.SaveChangesAsync();
+
+        await scope.ServiceProvider.GetRequiredService<DecisionEngine>().EvaluateSearchAsync(searchId, targetId: Uuid7.New());
+
+        return await LastAssessedAsync();
+    }
+
     /// <summary>Runs the assessment and returns the single event it wrote to the outbox.</summary>
-    private async Task<UpgradeAssessed> AssessAsync()
+    private async Task<UpgradeAssessed> AssessAsync(bool adopted = false)
     {
         var assetId = Uuid7.New();
         await using (var scope = _provider.CreateAsyncScope())
         {
             await scope.ServiceProvider.GetRequiredService<UpgradeAssessment>()
-                .AssessAsync(assetId, WorkId, [WorkId]);
+                .AssessAsync(assetId, WorkId, [WorkId], adopted);
         }
 
+        var assessed = await LastAssessedAsync();
+        Assert.NotNull(assessed);
+        return assessed;
+    }
+
+    private async Task<UpgradeAssessed?> LastAssessedAsync()
+    {
         await using var read = _provider.CreateAsyncScope();
         var outbox = read.ServiceProvider.GetRequiredService<OperationsDbContext>();
         var message = await outbox.Outbox
@@ -96,12 +187,11 @@ public sealed class UpgradeAssessmentTests : IAsyncLifetime
             .OrderByDescending(m => m.OccurredAt)
             .FirstOrDefaultAsync();
 
-        Assert.NotNull(message);
         // The outbox serializes with the platform's own casing; read it back on the same terms.
-        var assessed = JsonSerializer.Deserialize<UpgradeAssessed>(
-            message!.Payload, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-        Assert.NotNull(assessed);
-        return assessed!;
+        return message is null
+            ? null
+            : JsonSerializer.Deserialize<UpgradeAssessed>(
+                message.Payload, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
     }
 
     /// <summary>

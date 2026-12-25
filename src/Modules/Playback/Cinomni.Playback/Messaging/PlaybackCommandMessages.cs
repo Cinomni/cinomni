@@ -7,6 +7,7 @@ public static class PlaybackCommandNames
 {
     public const string PurgeSessions = "playback.purge-sessions";
     public const string RequestPictureArea = "playback.request-picture-area";
+    public const string EndAccountSessions = "playback.end-account-sessions";
 }
 
 /// <summary>
@@ -21,3 +22,10 @@ public sealed record PurgePlaybackSessionsCommand : ICommand;
 /// request; Playback's own worker does the FFmpeg work, off the shared command worker.
 /// </summary>
 public sealed record RequestPictureAreaCommand(Guid AssetId, Guid VersionId) : ICommand;
+
+/// <summary>
+/// Ends every playback session an account has open, with the reason <c>AccessRevoked</c> (⇠ Identity's
+/// <c>AccountAccessRevoked</c>): the account was disabled, recovered by somebody else or signed out
+/// everywhere, and what it was watching stops now rather than when the next segment is asked for.
+/// </summary>
+public sealed record EndAccountSessionsCommand(Guid UserId) : ICommand;

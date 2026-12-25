@@ -59,6 +59,11 @@ public sealed class OpaqueTokenAuthenticationHandler : AuthenticationHandler<Aut
             new Claim(AuthorizationClaims.RequestsAutoApproved, Flag(user.Permissions.RequestsAutoApproved)),
         };
 
+        if (user.MustChangePassword)
+        {
+            claims = [.. claims, new Claim(AuthorizationClaims.MustChangePassword, "true")];
+        }
+
         // Only when the account actually names one: an absent claim is what "use the installation
         // default" looks like on the wire, and inventing a number here would freeze today's default
         // into every live session.

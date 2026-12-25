@@ -116,6 +116,20 @@ internal static class TitleAnalyzer
     }
 
     /// <summary>
+    /// The title part as a person would write it. A name with no spaces uses dots or underscores for them;
+    /// one that already has spaces keeps its dots, which are then part of the title (<c>S.W.A.T.</c>).
+    /// What the cut left hanging at either end, an opening bracket or a dash, goes.
+    /// </summary>
+    public static string DisplayTitle(string titlePart)
+    {
+        var spaced = titlePart.Contains(' ')
+            ? titlePart.Replace('_', ' ')
+            : titlePart.Replace('.', ' ').Replace('_', ' ');
+        var words = string.Join(' ', spaced.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        return words.Trim().TrimEnd('(', '[', '{', '-', ' ', ',').TrimStart(')', ']', '}', '-', ' ');
+    }
+
+    /// <summary>
     /// Deterministic content identity: title + year + numbering + quality + edition. Release group
     /// and revision (proper/repack) are excluded so the same content collapses across indexers and
     /// repacks; edition is included so a Director's Cut is not confused with the Theatrical cut.

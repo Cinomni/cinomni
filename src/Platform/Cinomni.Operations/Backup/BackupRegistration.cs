@@ -65,6 +65,8 @@ public static class BackupRegistration
         services.AddScoped<SchemaInventory>();
         services.AddScoped<BackupJournal>();
         services.AddScoped<BackupService>();
+        services.AddScoped<BackupAdministration>();
+        services.AddSingleton<ManualBackupRunner>();
 
         services.AddSingleton<IDatabaseDumpRunner>(provider => new PgToolDumpRunner(
             connectionString,

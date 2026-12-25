@@ -37,8 +37,9 @@ This is the requirement people most often get wrong.
   download into the library, so the file exists once on disk and can keep seeding. Across two
   filesystems a hardlink is impossible and every import becomes a full copy: double the space for as
   long as the download is kept.
-- **Plan for the whole library plus the downloads still seeding**, and keep at least 5 GB free:
-  below that, the health check reports the storage as degraded.
+- **Plan for the whole library plus the downloads still seeding**, and keep at least 5 GiB free:
+  below the free-space floor (5 GiB by default) Cinomni reports the storage as low, pauses downloads
+  and imports, and refuses backups and new conversions.
 - **A NAS or external disk must be mounted before Cinomni starts.** Otherwise Cinomni sees an empty
   directory and starts a new, empty library on the wrong disk.
 
@@ -47,7 +48,8 @@ The default layout keeps everything under one host directory:
 ```text
 data/
 ├── library/     your organised movies and series (back this up yourself)
-└── downloads/   torrents while they download and seed
+├── downloads/   torrents while they download and seed
+└── prepared/    copies converted ahead of time for videos this machine cannot convert live
 ```
 
 Transcoding scratch space and database backups live in separate Docker volumes.

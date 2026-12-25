@@ -20,6 +20,9 @@ public sealed class RequestsDbContext(DbContextOptions<RequestsDbContext> option
         var request = modelBuilder.Entity<MediaRequestRecord>();
         request.ToTable("media_requests");
         request.HasKey(x => x.Id);
+        // The row's own version: a decision saved over one somebody else just saved is refused, so a
+        // request cannot be approved and rejected at once. xmin is PostgreSQL's, so it needs no column.
+        request.Property<uint>("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();
         request.Property(x => x.Title).HasMaxLength(500);
         request.Property(x => x.Provider).HasMaxLength(50);
         request.Property(x => x.ExternalId).HasMaxLength(100);

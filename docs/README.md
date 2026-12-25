@@ -34,15 +34,19 @@ For the person who runs the installation.
 
 | Guide | Covers |
 |---|---|
+| [Storage and cleanup](administration/storage-and-cleanup.md) | Free space, the floor, what Cinomni holds, the recycle folder |
+| [Diagnostics and the activity log](administration/diagnostics.md) | The report for a request for help, and who changed what |
 | [The console](administration/console.md) | A map of **Administration** and what each page is for |
 | [Indexers](administration/indexers.md) | Where releases are searched for |
 | [Profiles and decisions](administration/profiles-and-decisions.md) | Quality, cutoff, upgrades, interactive search |
 | [Downloads](administration/downloads.md) | The torrent client, the Activity page, egress and the VPN |
 | [Import and storage](administration/import-and-storage.md) | Hardlinks, naming, the recycle folder, path repair |
+| [Adopt an existing library](administration/adopt-an-existing-library.md) | Use films and series you already have, where they are |
 | [Users and access](administration/users-and-access.md) | Roles, request permissions, collections, content ceiling |
 | [Notifications](administration/notifications.md) | Discord and webhook channels |
 | [Settings reference](administration/settings.md) | Every page under **Console → Settings** |
 | [Transcoding and hardware](administration/transcoding.md) | Direct Play, remux, transcode, GPUs |
+| [Performance and limits](administration/performance.md) | What one machine was measured to do, and how many people can watch |
 | [Networking and reverse proxies](administration/networking.md) | Reaching Cinomni from outside the machine |
 | [Backup and restore](administration/backup-and-restore.md) | What is backed up, and how to restore |
 | [Upgrading](administration/upgrading.md) | Moving to a newer build |

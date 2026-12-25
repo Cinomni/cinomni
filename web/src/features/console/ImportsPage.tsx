@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { importsApi } from '@/api/endpoints'
 import type { ImportJobSummary } from '@/api/types'
 import { errorMessage } from '@/lib/api'
+import { formatDue, failureClassLabel, failureClassTone } from '@/lib/recovery'
 import { useFallbackRefetchInterval } from '@/realtime/useRealtimeStatus'
 import { Badge } from '@/ui/Badge'
 import { Card } from '@/ui/Card'
@@ -21,9 +22,9 @@ const JOB_COLUMNS: Column<ImportJobSummary>[] = [
   {
     key: 'sourcePath',
     header: 'Source path',
-    width: '24rem',
+    width: '12rem',
     render: (job) => (
-      <span className="block truncate font-mono text-xs" title={job.sourcePath}>
+      <span className="block max-w-[min(12rem,45vw)] truncate font-mono text-xs" title={job.sourcePath}>
         {job.sourcePath}
       </span>
     ),
@@ -31,14 +32,38 @@ const JOB_COLUMNS: Column<ImportJobSummary>[] = [
   {
     key: 'state',
     header: 'State',
-    render: (job) => <Badge tone={IMPORT_JOB_STATE_TONE[job.state]}>{job.state}</Badge>,
+    render: (job) => (
+      <span className="inline-flex items-center gap-1.5">
+        <Badge tone={IMPORT_JOB_STATE_TONE[job.state]}>{job.state}</Badge>
+        {job.failureClass && job.reason && (
+          <Badge tone={failureClassTone[job.failureClass]}>{failureClassLabel[job.failureClass]}</Badge>
+        )}
+      </span>
+    ),
   },
   { key: 'fileCount', header: 'Files', align: 'end', width: '5rem', render: (job) => job.fileCount },
   {
     key: 'reason',
     header: 'Reason',
-    width: '16rem',
-    render: (job) => (job.reason ? <span className="text-fg">{job.reason}</span> : <span className="text-faint">—</span>),
+    width: '12rem',
+    render: (job) => (job.reason ? (
+        <span className="block max-w-[12rem] truncate text-fg" title={job.reason}>
+          {job.reason}
+        </span>
+      ) : <span className="text-faint">—</span>),
+  },
+  {
+    key: 'next',
+    header: 'What happens next',
+    width: '12rem',
+    render: (job) =>
+      job.nextAttemptAt ? (
+        <span className="text-muted">Tries again {formatDue(job.nextAttemptAt)}</span>
+      ) : job.actions.length > 0 ? (
+        <span className="text-warning">Waiting for you</span>
+      ) : (
+        <span className="text-faint">—</span>
+      ),
   },
 ]
 
@@ -62,7 +87,7 @@ export function ImportsPage() {
         <div>
           <h2 className="font-medium text-fg">Import jobs</h2>
           <p className="mt-1 text-sm text-muted">
-            A season pack still lands as one job; open a row to see every file it matched.
+            A season pack still lands as one job; open a row to see every file it matched. A job waiting for a disk or a mount tries again by itself; one that needs you says so in the last column.
           </p>
         </div>
 

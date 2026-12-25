@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router'
 import { catalogApi } from '@/api/endpoints'
@@ -14,7 +14,9 @@ import { ErrorState } from '@/ui/ErrorState'
 import { FilmIcon, FilterIcon, GridCompactIcon, GridLargeIcon, PlusIcon, SearchIcon, TvIcon } from '@/ui/icons'
 import { Segmented, type SegmentedOption } from '@/ui/Segmented'
 import { SkeletonPoster } from '@/ui/Skeleton'
+import { useWatchStates } from '@/features/viewing/useWatchStates'
 import { SEARCH_DEBOUNCE_MS, useDebouncedValue, useLibraryFacets, useLibraryPages } from './useLibraryPages'
+import { useScrollRestoration } from './useScrollRestoration'
 
 type KindFilter = 'All' | WorkKind
 const KIND_FILTER_VALUES: readonly string[] = ['All', 'Movie', 'Series']
@@ -29,7 +31,7 @@ function isSortKey(value: string | null): value is SortKey {
 }
 
 type AvailabilityFilter = 'all' | Availability
-const AVAILABILITY_VALUES: readonly string[] = ['all', 'complete', 'partial', 'none']
+const AVAILABILITY_VALUES: readonly string[] = ['all', 'complete', 'partial', 'missing', 'none']
 function isAvailabilityFilter(value: string): value is AvailabilityFilter {
   return AVAILABILITY_VALUES.includes(value)
 }
@@ -39,6 +41,7 @@ const SORT_ON_WIRE: Record<SortKey, WorkSortKey> = { title: 'Title', year: 'Year
 const AVAILABILITY_ON_WIRE: Record<Availability, WorkAvailabilityFilter> = {
   complete: 'Complete',
   partial: 'Partial',
+  missing: 'Missing',
   none: 'None',
 }
 
@@ -73,6 +76,9 @@ const PAGE_COPY: Record<KindFilter, { title: string; noun: string; plural: strin
   Series: { title: 'Series', noun: 'series', plural: 'series' },
 }
 
+/** What the address carries: the shelf's own choices, in the names a person reading the URL would use. */
+const PARAM = { q: 'q', kind: 'kind', availability: 'availability', genre: 'genre', sort: 'sort', collection: 'collection' } as const
+
 /**
  * The library, as this account may see it — all of it, or one kind when reached as Movies or Series.
  * The collection, kind, availability, genre and text filters are a convenience, not a boundary: the API
@@ -82,23 +88,57 @@ const PAGE_COPY: Record<KindFilter, { title: string; noun: string; plural: strin
  */
 export function LibraryPage({ kind: lockedKind }: { kind?: WorkKind }) {
   const { user } = useAuth()
-  const [searchParams] = useSearchParams()
+  // The filters, the search and the sort live in the address, so Back from a title, a reload and a shared
+  // link all land on the same view. A change replaces the entry rather than adding one: Back leaves the
+  // library for where the viewer came from, not through every filter they tried.
+  const [searchParams, setSearchParams] = useSearchParams()
   const filtersId = useId()
-  const [collectionId, setCollectionId] = useState<string | null>(null)
-  const [filter, setFilter] = useState('')
-  const [kindChoice, setKindChoice] = useState<KindFilter>('All')
-  const [availability, setAvailability] = useState<AvailabilityFilter>('all')
-  const [genre, setGenre] = useState<string | null>(null)
-  const [sort, setSort] = useState<SortKey>(() => {
-    const requested = searchParams.get('sort')
-    return isSortKey(requested) ? requested : 'title'
-  })
+  const update = useCallback(
+    (patch: Partial<Record<keyof typeof PARAM, string | null>>) =>
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current)
+          for (const [key, value] of Object.entries(patch)) {
+            if (value) next.set(key, value)
+            else next.delete(key)
+          }
+          return next
+        },
+        { replace: true },
+      ),
+    [setSearchParams],
+  )
+  const collectionId = searchParams.get(PARAM.collection) || null
+  const kindParam = searchParams.get(PARAM.kind)
+  const kindChoice: KindFilter = kindParam && isKindFilter(kindParam) ? kindParam : 'All'
+  const availabilityParam = searchParams.get(PARAM.availability)
+  const availability: AvailabilityFilter =
+    availabilityParam && isAvailabilityFilter(availabilityParam) ? availabilityParam : 'all'
+  const genre = searchParams.get(PARAM.genre) || null
+  const sortParam = searchParams.get(PARAM.sort)
+  const sort: SortKey = isSortKey(sortParam) ? sortParam : 'title'
+  const urlTerm = (searchParams.get(PARAM.q) ?? '').trim()
+  // What is typed is shown at once; the address (and so the query) follows once typing pauses.
+  const [filter, setFilter] = useState(urlTerm)
+  const lastWritten = useRef(urlTerm)
+  const typed = useDebouncedValue(filter.trim(), SEARCH_DEBOUNCE_MS)
+  useEffect(() => {
+    if (typed === lastWritten.current) return
+    lastWritten.current = typed
+    update({ q: typed || null })
+  }, [typed, update])
+  // The address changed under the field (Back, Forward): the field shows what the address says.
+  useEffect(() => {
+    if (urlTerm === lastWritten.current) return
+    lastWritten.current = urlTerm
+    setFilter(urlTerm)
+  }, [urlTerm])
   const [density, setDensity] = useState<Density>(readDensity)
   const [filtersOpen, setFiltersOpen] = useState(false)
 
   const kind: KindFilter = lockedKind ?? kindChoice
   const copy = PAGE_COPY[lockedKind ?? 'All']
-  const term = useDebouncedValue(filter.trim(), SEARCH_DEBOUNCE_MS)
+  const term = urlTerm
 
   const query: WorkPageQuery = {
     collectionId: collectionId ?? undefined,
@@ -112,6 +152,14 @@ export function LibraryPage({ kind: lockedKind }: { kind?: WorkKind }) {
   const { data: collections } = useQuery({ queryKey: ['collections'], queryFn: catalogApi.collections })
   const facets = useLibraryFacets(collectionId, lockedKind)
   const { pages, works, total } = useLibraryPages(query)
+  const watchStates = useWatchStates(works)
+  useScrollRestoration({
+    ready: works.length > 0,
+    loadedPages: pages.data?.pages.length ?? 0,
+    hasMore: pages.hasNextPage,
+    loading: pages.isFetchingNextPage,
+    loadMore: () => void pages.fetchNextPage(),
+  })
 
   const movies = facets.data?.movies ?? 0
   const series = facets.data?.series ?? 0
@@ -218,7 +266,7 @@ export function LibraryPage({ kind: lockedKind }: { kind?: WorkKind }) {
                 options={kindOptions}
                 value={kind}
                 onChange={(value) => {
-                  if (isKindFilter(value)) setKindChoice(value)
+                  if (isKindFilter(value)) update({ kind: value === 'All' ? null : value })
                 }}
               />
             )}
@@ -232,7 +280,7 @@ export function LibraryPage({ kind: lockedKind }: { kind?: WorkKind }) {
                 value={sort}
                 onChange={(event) => {
                   const { value } = event.target
-                  if (isSortKey(value)) setSort(value)
+                  if (isSortKey(value)) update({ sort: value === 'title' ? null : value })
                 }}
                 className="h-10 rounded-control bg-transparent px-2 text-card text-muted transition-colors hover:bg-hover hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
@@ -293,11 +341,12 @@ export function LibraryPage({ kind: lockedKind }: { kind?: WorkKind }) {
                   { value: 'all', label: 'Any' },
                   { value: 'complete', label: 'In library' },
                   { value: 'partial', label: 'Partly in library' },
+                  { value: 'missing', label: 'File missing' },
                   { value: 'none', label: 'Not in library' },
                 ]}
                 value={availability}
                 onChange={(value) => {
-                  if (isAvailabilityFilter(value)) setAvailability(value)
+                  if (isAvailabilityFilter(value)) update({ availability: value === 'all' ? null : value })
                 }}
               />
             </FilterRow>
@@ -309,7 +358,7 @@ export function LibraryPage({ kind: lockedKind }: { kind?: WorkKind }) {
                 <select
                   id={`${filtersId}-genre`}
                   value={genre ?? ''}
-                  onChange={(event) => setGenre(event.target.value || null)}
+                  onChange={(event) => update({ genre: event.target.value || null })}
                   className="h-10 min-w-40 rounded-control bg-surface px-3 text-card text-fg ring-1 ring-inset ring-line-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   <option value="">Any genre</option>
@@ -334,7 +383,7 @@ export function LibraryPage({ kind: lockedKind }: { kind?: WorkKind }) {
                     })),
                   ]}
                   value={collectionId ?? ''}
-                  onChange={(value) => setCollectionId(value || null)}
+                  onChange={(value) => update({ collection: value || null })}
                 />
               </FilterRow>
             )}
@@ -367,7 +416,11 @@ export function LibraryPage({ kind: lockedKind }: { kind?: WorkKind }) {
             >
               {works.map((work) => (
                 <li key={work.id} className="defer-render">
-                  <MediaPoster work={work} />
+                  <MediaPoster
+                    work={work}
+                    progress={watchStates.get(work.id)?.fraction}
+                    watched={watchStates.get(work.id)?.played}
+                  />
                 </li>
               ))}
             </ul>

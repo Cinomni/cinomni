@@ -36,6 +36,7 @@ public sealed class ApiAuthorizationTests
         // administrator can read does not do that job. It carries a version, a commit and a build
         // date, and nothing an operator surface would call infrastructure.
         "GET /api/system/info",
+        "GET /api/system/acquisition",
 
         // Identity: your own session.
         "GET /api/identity/setup-required",
@@ -55,6 +56,11 @@ public sealed class ApiAuthorizationTests
         "POST /api/identity/password",
         "GET /api/identity/me",
         "POST /api/identity/logout",
+        // Your own sign-ins: where, since when, and a way to end the ones you do not recognise. An id of
+        // somebody else's session answers like one that is gone.
+        "GET /api/identity/sessions",
+        "DELETE /api/identity/sessions/{id}",
+        "POST /api/identity/sessions/revoke-others",
 
         // Catalog: the library is for everyone; adding to it is not. Which works you actually get back is
         // decided by the collections you may browse — a filter this test cannot see, which is why the
@@ -62,6 +68,10 @@ public sealed class ApiAuthorizationTests
         "GET /api/catalog/works",
         // The paged twin of the list, answered through the same collection filter.
         "GET /api/catalog/works/page",
+        // The newest of them, and the ones a page already has the ids of: both through the same filter, and an id
+        // the caller may not see is left out like one that does not exist.
+        "GET /api/catalog/works/recent",
+        "GET /api/catalog/works/by-ids",
         // ...and the counts its filter controls show, over the same visible set.
         "GET /api/catalog/works/facets",
         // Collections: which shelves you may browse. Creating them and granting them is operator-only.
@@ -84,6 +94,8 @@ public sealed class ApiAuthorizationTests
         // filter, which is why the Monitoring integration tests pin it.
         "GET /api/monitoring/targets",
         "GET /api/monitoring/targets/missing",
+        // The same narrowing for targets asked for by id: one of a hidden work is left out.
+        "GET /api/monitoring/targets/by-ids",
         // Reading whether a title is watched, given its own id, is scoped the same way: a work in a
         // collection the caller was never granted answers 404, indistinguishable from a work that does
         // not exist. This test cannot see that either — it is what the Monitoring integration tests pin.
@@ -102,10 +114,16 @@ public sealed class ApiAuthorizationTests
         "POST /api/playback/sessions",
         "POST /api/playback/sessions/{id}/progress",
         "POST /api/playback/sessions/{id}/stop",
+        // Your own streams that hold a slot, and ending one of them: both resolve the caller from the principal,
+        // so another account's stream is neither listed nor touched.
+        "GET /api/playback/streams",
+        "DELETE /api/playback/streams/{sessionId}",
         "GET /api/playback/sessions/{id}",
         "GET /api/playback/sessions/{id}/stream",
         "GET /api/playback/sessions/{id}/hls/{file}",
         "GET /api/playback/sessions/{id}/subtitles/{index}",
+        // The picture area of your own session's file, once it has been looked at: the player crops to it.
+        "GET /api/playback/sessions/{id}/picture-area",
         "PUT /api/playback/sessions/{id}/subtitle",
         "GET /api/playback/progress/{assetId}",
         // Both resolve the caller from the principal, so they can only ever return your own progress:
@@ -114,6 +132,17 @@ public sealed class ApiAuthorizationTests
         "GET /api/playback/next-up/{workId}",
         // "Continue watching": your own unfinished rows, narrowed to the titles you may still see.
         "GET /api/playback/in-progress",
+        "GET /api/playback/continue",
+        "GET /api/playback/next-after/{assetId}",
+        "GET /api/playback/previous-before/{assetId}",
+        "GET /api/playback/watch-states",
+        "PUT /api/playback/progress/{assetId}/watched",
+        "POST /api/playback/progress/watched",
+        "GET /api/playback/history",
+        "DELETE /api/playback/history/{assetId}",
+        "POST /api/playback/history/remove",
+        "GET /api/playback/settings",
+        "PUT /api/playback/settings",
 
         // Requests: submit one and follow your own.
         "GET /api/requests/",
@@ -171,6 +200,70 @@ public sealed class ApiAuthorizationTests
     }
 
     [Fact]
+    public void The_prepared_copies_and_their_removal_are_mapped_and_operator_only()
+    {
+        // The list names every file a copy was made of and the disk it takes; removing one costs hours of
+        // CPU to make again. Viewers only ever meet a copy as the stream they are given.
+        var routes = Surface().ToDictionary(route => route.Key, StringComparer.Ordinal);
+
+        foreach (var key in new[] { "GET /api/playback/prepared-copies/", "DELETE /api/playback/prepared-copies/{id}" })
+        {
+            Assert.True(routes.TryGetValue(key, out var route), $"{key} is not mapped");
+            Assert.True(route.RequiresAdministrator, $"{key} is open to any authenticated account");
+            Assert.DoesNotContain(key, UserFacing);
+        }
+    }
+
+    [Fact]
+    public void The_check_for_new_releases_is_mapped_and_operator_only()
+    {
+        // It names the version that runs here beside the one that fixes it, and starting one makes the
+        // server talk to the internet: neither is something a household member reaches.
+        string[] expected = ["GET /api/operations/updates", "POST /api/operations/updates/check"];
+
+        var routes = Surface().Where(route => route.Key.Contains("/api/operations/updates", StringComparison.Ordinal)).ToList();
+
+        Assert.Equal(expected, routes.Select(route => route.Key));
+        Assert.All(routes, route => Assert.True(route.RequiresAdministrator, $"{route.Key} is open to any authenticated account"));
+        Assert.All(routes, route => Assert.DoesNotContain(route.Key, UserFacing));
+    }
+
+    [Fact]
+    public void The_library_folders_are_mapped_and_operator_only()
+    {
+        // They show paths of the server and what lies in them, and decide what enters the library.
+        string[] expected =
+        [
+            "DELETE /api/imports/library/roots/{id}",
+            "GET /api/imports/library/files",
+            "GET /api/imports/library/roots",
+            "GET /api/imports/library/roots/{id}",
+            "GET /api/imports/library/roots/{id}/scans",
+            "GET /api/imports/library/scans/{id}",
+            "GET /api/imports/library/scans/{id}/skipped",
+            "GET /api/imports/library/suggestions",
+            "PATCH /api/imports/library/roots/{id}",
+            "POST /api/imports/library/confirm",
+            "POST /api/imports/library/files/adopt",
+            "POST /api/imports/library/files/assign",
+            "POST /api/imports/library/files/ignore",
+            "POST /api/imports/library/files/match-again",
+            "POST /api/imports/library/files/restore",
+            "POST /api/imports/library/files/{id}/use-copy",
+            "POST /api/imports/library/roots",
+            "POST /api/imports/library/roots/{id}/scans",
+            "POST /api/imports/library/scans/{id}/cancel",
+            "POST /api/imports/library/scans/{id}/confirm-missing",
+        ];
+
+        var routes = Surface().Where(route => route.Key.Contains("/api/imports/library/", StringComparison.Ordinal)).ToList();
+
+        Assert.Equal(expected, routes.Select(route => route.Key.TrimEnd('/')).Order(StringComparer.Ordinal));
+        Assert.All(routes, route => Assert.True(route.RequiresAdministrator, $"{route.Key} is open to any authenticated account"));
+        Assert.All(routes, route => Assert.DoesNotContain(route.Key, UserFacing));
+    }
+
+    [Fact]
     public void Subtitle_resync_and_revert_are_mapped_and_operator_only()
     {
         // Both change which file every viewer of the title is served, and a re-sync spends minutes of
@@ -183,6 +276,19 @@ public sealed class ApiAuthorizationTests
             Assert.True(route.RequiresAdministrator, $"{key} is open to any authenticated account");
             Assert.DoesNotContain(key, UserFacing);
         }
+    }
+
+    [Fact]
+    public void No_route_lets_the_request_say_who_is_asking()
+    {
+        // A Viewer among a handler's parameters is read from the request body, so the caller would choose
+        // the account it acts for. It is always built from the principal.
+        var offenders = Surface()
+            .Where(route => route.Handler?.GetParameters().Any(parameter =>
+                (Nullable.GetUnderlyingType(parameter.ParameterType) ?? parameter.ParameterType) == typeof(Viewer)) == true)
+            .Select(route => route.Key);
+
+        Assert.Empty(offenders);
     }
 
     [Fact]

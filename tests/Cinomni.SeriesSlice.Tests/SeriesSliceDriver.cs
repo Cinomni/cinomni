@@ -118,6 +118,14 @@ internal sealed class SeriesSliceDriver(ServiceProvider host)
         await DrainAsync();
     }
 
+    /// <summary>Lets the time pass that a title waits before something better is looked for again.</summary>
+    public async Task ForgetSearchesAsync()
+    {
+        await using var scope = host.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<MonitoringDbContext>().Database.ExecuteSqlAsync(
+            $"UPDATE monitoring.monitored_targets SET last_search_requested_at = NULL");
+    }
+
     /// <summary>Feeds the status the sidecar's stream would have carried, then settles the spine.</summary>
     public async Task ApplyStatusAsync(TorrentSnapshot snapshot)
     {
@@ -172,6 +180,13 @@ internal sealed class SeriesSliceDriver(ServiceProvider host)
     {
         await using var scope = host.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<IAcquisitionQuery>().ListAsync();
+    }
+
+    /// <summary>One goal with every attempt it made.</summary>
+    public async Task<AcquisitionIntentDetail> GoalAsync(Guid intentId)
+    {
+        await using var scope = host.CreateAsyncScope();
+        return (await scope.ServiceProvider.GetRequiredService<IAcquisitionQuery>().GetAsync(intentId))!;
     }
 
     /// <summary>Every persisted evaluation with its explainable reasons — the decision audit trail.</summary>

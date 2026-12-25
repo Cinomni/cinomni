@@ -25,6 +25,8 @@
     <ProjectReference Include="..\..\src\Modules\Acquisition\Cinomni.Acquisition.Contracts\Cinomni.Acquisition.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Modules\Monitoring\Cinomni.Monitoring.Contracts\Cinomni.Monitoring.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Modules\Decision\Cinomni.Decision.Contracts\Cinomni.Decision.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Downloads\Cinomni.Downloads.Contracts\Cinomni.Downloads.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Import\Cinomni.Import.Contracts\Cinomni.Import.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Platform\Cinomni.Kernel\Cinomni.Kernel.csproj" />
     <ProjectReference Include="..\..\src\Platform\Cinomni.Operations\Cinomni.Operations.csproj" />
   </ItemGroup>

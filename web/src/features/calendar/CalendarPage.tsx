@@ -1,8 +1,7 @@
-import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
-import { catalogApi, monitoringApi } from '@/api/endpoints'
-import type { CalendarEntry, Work } from '@/api/types'
+import { monitoringApi } from '@/api/endpoints'
+import type { CalendarEntry, WorkKind } from '@/api/types'
 import { PageHeader } from '@/components/PageHeader'
 import { MediaStatus } from '@/components/media/MediaStatus'
 import { PosterArt } from '@/components/media/MediaPoster'
@@ -55,9 +54,6 @@ export function CalendarPage() {
     queryKey: ['monitoring', 'calendar'],
     queryFn: () => monitoringApi.calendar(),
   })
-  // Only for the artwork beside each airing; without it the agenda still reads fine.
-  const works = useQuery({ queryKey: ['works', null], queryFn: () => catalogApi.list() })
-  const workById = useMemo(() => new Map((works.data ?? []).map((work) => [work.id, work])), [works.data])
 
   const groups = new Map<string, CalendarEntry[]>()
   for (const entry of calendar.data ?? []) {
@@ -115,7 +111,7 @@ export function CalendarPage() {
                 </header>
                 <ul className="divide-y divide-line-soft">
                   {rows.map((entry) => (
-                    <AiringRow key={entry.id} entry={entry} work={workById.get(entry.workId)} />
+                    <AiringRow key={entry.id} entry={entry} />
                   ))}
                 </ul>
               </section>
@@ -127,15 +123,16 @@ export function CalendarPage() {
   )
 }
 
-function AiringRow({ entry, work }: { entry: CalendarEntry; work: Work | undefined }) {
+function AiringRow({ entry }: { entry: CalendarEntry }) {
+  const kind: WorkKind = entry.kind === 'Movie' ? 'Movie' : 'Series'
   return (
     <li>
       <Link
-        to={workPath({ id: entry.workId, kind: entry.kind === 'Movie' ? 'Movie' : 'Series' })}
+        to={workPath({ id: entry.workId, kind })}
         className="group -mx-3 flex items-center gap-4 rounded-control px-3 py-3 transition-colors hover:bg-surface"
       >
         <span className="h-14 w-10 shrink-0 overflow-hidden rounded-media bg-elevated">
-          {work && <PosterArt work={work} />}
+          <PosterArt work={{ kind, title: entry.workTitle, posterSmallUrl: entry.posterSmallUrl }} />
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-card font-semibold text-fg group-hover:text-accent-strong">

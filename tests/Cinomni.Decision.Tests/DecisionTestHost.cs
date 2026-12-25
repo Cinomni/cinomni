@@ -1,3 +1,4 @@
+using Cinomni.Acquisition.Contracts;
 using Cinomni.Catalog;
 using Cinomni.Catalog.Persistence;
 using Cinomni.Decision;
@@ -41,6 +42,7 @@ internal static class DecisionTestHost
         // Deciding now asks the library what is already on disk. Nothing is, unless a test says
         // otherwise by registering its own — which is what an upgrade test does.
         services.AddSingleton<ILibraryQuery>(new FakeLibraryQuality());
+        services.AddSingleton<IAcquisitionQuery>(new FakeAcquisition());
         configure?.Invoke(services);
 
         var provider = services.BuildServiceProvider();

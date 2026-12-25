@@ -1,6 +1,6 @@
 import type { Work } from '@/api/types'
 import { formatRuntime } from '@/lib/format'
-import { availabilityLabel, availabilityOf, mediaStateFromAvailability } from '@/lib/status'
+import { availabilityOf, availabilityWords, mediaStateFromAvailability } from '@/lib/status'
 import { MediaMetadata } from './MediaMetadata'
 import { MediaStatus } from './MediaStatus'
 
@@ -29,15 +29,11 @@ export function WorkEyebrow({ work }: { work: Work }) {
 
 /** Where the title stands in this library, in words: "In library", "Partly in library · 8 of 10 episodes". */
 export function WorkAvailability({ work, className }: { work: Work; className?: string }) {
-  const availability = availabilityOf(work)
-  const detail =
-    work.kind === 'Series' && work.episodeCount > 0
-      ? ` · ${work.availableEpisodeCount} of ${work.episodeCount} episodes`
-      : ''
+  const { label, detail } = availabilityWords(work)
   return (
     <MediaStatus
-      state={mediaStateFromAvailability[availability]}
-      label={`${availabilityLabel[availability]}${detail}`}
+      state={mediaStateFromAvailability[availabilityOf(work)]}
+      label={detail ? `${label} · ${detail}` : label}
       className={className}
     />
   )

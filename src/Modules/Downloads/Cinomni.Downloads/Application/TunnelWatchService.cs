@@ -6,7 +6,6 @@ using Cinomni.Kernel.Messaging;
 using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Transactions;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Cinomni.Downloads.Application;
@@ -30,7 +29,7 @@ public sealed class TunnelWatchService(
     IUnitOfWork unitOfWork,
     IEventBus eventBus,
     ITorrentEngine engine,
-    IServiceScopeFactory scopes,
+    DownloadHolds holds,
     TunnelOptions options,
     ILogger<TunnelWatchService> logger)
 {
@@ -248,19 +247,19 @@ public sealed class TunnelWatchService(
         }
 
         // Untracked on purpose: the aggregate decides the transition and writes its own history line,
-        // and the row itself is then updated under a predicate (see WriteAsync) rather than from this
+        // and the row itself is then updated under a predicate (see DownloadHolds.WriteAsync) rather than from this
         // snapshot. The snapshot is minutes old by database standards — an observation with a deadline
         // was taken before it — and another writer owns the same rows.
         var candidates = await dbContext.Tasks
             .AsNoTracking()
             .Include(t => t.History)
-            .Where(t => InFlightStates.Contains(t.State) && t.NetworkHoldSince == null)
+            .Where(t => DownloadHolds.InFlightStates.Contains(t.State) && t.NetworkHoldSince == null)
             .ToListAsync(cancellationToken);
 
-        var pending = new List<PendingWrite>();
+        var pending = new List<PendingHoldChange>();
         foreach (var task in candidates)
         {
-            var read = PendingWrite.Read(task);
+            var read = PendingHoldChange.Read(task);
             if (!task.HoldForNetwork(observation.Reason, now))
             {
                 continue;
@@ -269,7 +268,7 @@ public sealed class TunnelWatchService(
             pending.Add(read);
         }
 
-        var stopped = await WriteAsync(pending, cancellationToken, async (token, count) =>
+        var moved = await holds.WriteAsync(pending, cancellationToken, async (token, count) =>
         {
             logger.LogWarning(
                 "Torrent egress is not verified ({Reason}); holding {HeldCount} download(s) under the {Policy} policy.",
@@ -285,7 +284,7 @@ public sealed class TunnelWatchService(
                 token);
         });
 
-        await StopAtTheEngineAsync(stopped, cancellationToken);
+        await holds.StopAtTheEngineAsync(DownloadHolds.StateChanged(moved), cancellationToken);
     }
 
     private async Task ReleaseAsync(TunnelStateRecord state, DateTimeOffset now, CancellationToken cancellationToken)
@@ -303,10 +302,10 @@ public sealed class TunnelWatchService(
             .Where(t => t.NetworkHoldSince != null)
             .ToListAsync(cancellationToken);
 
-        var pending = new List<PendingWrite>();
+        var pending = new List<PendingHoldChange>();
         foreach (var task in candidates)
         {
-            var read = PendingWrite.Read(task);
+            var read = PendingHoldChange.Read(task);
             if (!task.ReleaseNetworkHold(now))
             {
                 continue;
@@ -315,7 +314,7 @@ public sealed class TunnelWatchService(
             pending.Add(read);
         }
 
-        var resumed = await WriteAsync(pending, cancellationToken, async (token, count) =>
+        var moved = await holds.WriteAsync(pending, cancellationToken, async (token, count) =>
         {
             logger.LogInformation(
                 "Torrent egress is verified again; released {ReleasedCount} held download(s).",
@@ -324,191 +323,7 @@ public sealed class TunnelWatchService(
             await eventBus.PublishAsync(new TunnelEgressRestored(declared, count), token);
         });
 
-        await StartAtTheEngineAsync(resumed, cancellationToken);
-    }
-
-    /// <summary>
-    /// One decided move: the task, the row as it was read, and the history the aggregate produced.
-    /// The "as read" halves are what the write predicate re-asserts, so a row that changed underneath
-    /// is recognised instead of overwritten.
-    /// </summary>
-    private sealed record PendingWrite(
-        DownloadTask Task,
-        DownloadState WasIn,
-        bool WasHeld,
-        int HistoryBefore)
-    {
-        /// <summary>
-        /// Captures the row before the aggregate is asked to decide anything. Taken first because
-        /// everything below compares the decision against the row as it was read, and the aggregate
-        /// has overwritten that by the time it answers.
-        /// </summary>
-        public static PendingWrite Read(DownloadTask task) =>
-            new(task, task.State, task.NetworkHoldSince is not null, task.History.Count);
-
-        /// <summary>The history lines this decision added.</summary>
-        public IEnumerable<DownloadHistoryRecord> NewHistory => Task.History.Skip(HistoryBefore);
-
-        /// <summary>Whether the decision moved the task's state, which is what the engine must hear about.</summary>
-        public bool StateChanged => Task.State != WasIn;
-    }
-
-    /// <summary>
-    /// Commits the decided moves and publishes the transition, in one unit of work, and answers with
-    /// the tasks the engine now has to be told about.
-    /// <para>
-    /// Each row is updated under a predicate that repeats what the snapshot assumed — the state it was
-    /// read in, and whether it was already held. The watch is a second writer over rows the status
-    /// pump owns, and a plain tracked update would carry a snapshot taken before a fifteen-second call
-    /// timeout: a download that completed in that window would be silently reverted to <c>Paused</c>,
-    /// its terminal state lost and its completion event re-emitted on release. A row that moved under
-    /// us simply does not match, and is left to the next cycle.
-    /// </para>
-    /// </summary>
-    private async Task<IReadOnlyList<DownloadTask>> WriteAsync(
-        IReadOnlyList<PendingWrite> pending,
-        CancellationToken cancellationToken,
-        Func<CancellationToken, int, Task> announce)
-    {
-        var toldToTheEngine = new List<DownloadTask>();
-        var moved = 0;
-
-        await unitOfWork.ExecuteAsync(async token =>
-        {
-            // The state row's own change goes first, so the statements below run against a context
-            // with nothing pending: a set-based update does not see the change tracker.
-            await dbContext.SaveChangesAsync(token);
-
-            foreach (var entry in pending)
-            {
-                var task = entry.Task;
-                var rows = dbContext.Tasks.Where(t => t.Id == task.Id && t.State == entry.WasIn);
-                rows = entry.WasHeld
-                    ? rows.Where(t => t.NetworkHoldSince != null)
-                    : rows.Where(t => t.NetworkHoldSince == null);
-
-                var updated = await rows.ExecuteUpdateAsync(
-                    setters => setters
-                        .SetProperty(t => t.State, task.State)
-                        .SetProperty(t => t.NetworkHoldSince, task.NetworkHoldSince)
-                        .SetProperty(t => t.NetworkHoldReason, task.NetworkHoldReason)
-                        .SetProperty(t => t.LastProgressAt, task.LastProgressAt)
-                        .SetProperty(t => t.UpdatedAt, task.UpdatedAt),
-                    token);
-
-                if (updated == 0)
-                {
-                    continue; // the row moved while the observation was being taken; not ours to write
-                }
-
-                moved += 1;
-                dbContext.History.AddRange(entry.NewHistory);
-                if (entry.StateChanged && task.InfoHash is { Length: > 0 })
-                {
-                    toldToTheEngine.Add(task);
-                }
-            }
-
-            await dbContext.SaveChangesAsync(token);
-            await announce(token, moved);
-        }, cancellationToken);
-
-        return toldToTheEngine;
-    }
-
-    /// <summary>
-    /// Tells the engine to stop the transfers this cycle held. Best effort, and deliberately outside
-    /// the unit of work: the durable decision is already committed and an engine that cannot be
-    /// reached must not roll it back.
-    /// <para>
-    /// It matters because the sidecar's own session-wide pause is absent in precisely the cases where
-    /// this backend is the only guard left — a sidecar too old to answer the question, a control
-    /// credential that does not match, a tunnel device the sidecar was never given. Without this call
-    /// the notification, the history line and the whole interface would say "held" while libtorrent
-    /// kept transferring, which is worse than having no kill-switch at all.
-    /// </para>
-    /// </summary>
-    private async Task StopAtTheEngineAsync(IReadOnlyList<DownloadTask> tasks, CancellationToken cancellationToken)
-    {
-        var failed = 0;
-        Exception? last = null;
-        foreach (var task in tasks)
-        {
-            try
-            {
-                await engine.PauseAsync(task.InfoHash!, cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                failed += 1;
-                last = ex;
-            }
-        }
-
-        if (failed > 0)
-        {
-            // Counts only: an info-hash names what a household is transferring and does not belong in
-            // a log an operator pastes into an issue.
-            logger.LogWarning(
-                last,
-                "Could not stop {FailedCount} of {TotalCount} held transfer(s) at the engine; they are "
-                + "recorded as held and may still be running.",
-                failed,
-                tasks.Count);
-        }
-    }
-
-    /// <summary>
-    /// The counterpart: the transfers this cycle released have to start again.
-    /// <para>
-    /// They are <b>re-established from their checkpoints</b>, not resumed. The commonest cause of a
-    /// hold is <c>sidecar-unreachable</c>, and the commonest cause of that is the sidecar process
-    /// restarting — which clears every torrent it held. A resume aimed at an info-hash nobody holds
-    /// succeeds, transfers nothing, and leaves the row saying <c>Downloading</c> with progress and a
-    /// valid checkpoint for ever: no timeout, no failure, and an interface telling the household the
-    /// download is running. Re-adding is idempotent at the engine, so it is right either way.
-    /// </para>
-    /// <para>
-    /// Outside the unit of work and best effort, like the stop: the durable release is already
-    /// committed, and an engine that cannot be reached must not roll it back. What is left behind then
-    /// is an unheld task the next start re-establishes, which is the ordinary recovery path.
-    /// </para>
-    /// </summary>
-    private async Task StartAtTheEngineAsync(IReadOnlyList<DownloadTask> tasks, CancellationToken cancellationToken)
-    {
-        if (tasks.Count == 0)
-        {
-            return;
-        }
-
-        try
-        {
-            // Its own scope, and not merely for tidiness: this cycle's context is still tracking the
-            // aggregate graph the release just committed, and the re-establish loads the same rows
-            // again to write its own history against them. Two live graphs of one task in one context
-            // is an identity conflict, and the price of getting it wrong is the transfer silently not
-            // coming back — which is the very failure this call exists to remove.
-            await using var scope = scopes.CreateAsyncScope();
-            var reEstablished = await scope.ServiceProvider
-                .GetRequiredService<DownloadService>()
-                .ReEstablishAsync([.. tasks.Select(task => task.Id)], cancellationToken);
-            if (reEstablished < tasks.Count)
-            {
-                logger.LogWarning(
-                    "Could not re-establish {FailedCount} of {TotalCount} released transfer(s) at the engine; "
-                    + "they are recorded as running and are re-established on the next start.",
-                    tasks.Count - reEstablished,
-                    tasks.Count);
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogWarning(
-                ex,
-                "Could not re-establish {TotalCount} released transfer(s) at the engine; they are recorded "
-                + "as running and are re-established on the next start.",
-                tasks.Count);
-        }
+        await holds.StartAtTheEngineAsync(DownloadHolds.StateChanged(moved), cancellationToken);
     }
 
     /// <summary>
@@ -563,11 +378,4 @@ public sealed class TunnelWatchService(
     /// </summary>
     private string DeviceOf(TunnelObservation observation) =>
         observation.TunnelDevice.Length > 0 ? observation.TunnelDevice : options.Device;
-
-    /// <summary>The states a hold applies to: everything the sidecar is still working on.</summary>
-    private static readonly DownloadState[] InFlightStates =
-    [
-        DownloadState.Queued, DownloadState.ResolvingMetadata,
-        DownloadState.Checking, DownloadState.Downloading, DownloadState.Paused,
-    ];
 }

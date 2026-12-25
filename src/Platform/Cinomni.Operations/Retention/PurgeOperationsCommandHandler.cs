@@ -70,10 +70,26 @@ public sealed class PurgeOperationsCommandHandler(
             options.BatchSize,
             cancellationToken);
 
+        // The activity log and the setting history age out together: both answer "who changed this".
+        var auditCutoff = now - options.AuditRetention;
+        var audit = await RetentionPurge.DeleteInBatchesAsync(
+            dbContext.AdminAudit,
+            a => a.At < auditCutoff,
+            a => a.Id,
+            options.BatchSize,
+            cancellationToken);
+        var settingAudit = await RetentionPurge.DeleteInBatchesAsync(
+            dbContext.SettingAudits,
+            a => a.ChangedAt < auditCutoff,
+            a => a.Id,
+            options.BatchSize,
+            cancellationToken);
+
         logger.LogInformation(
             "Retention purge (operations): removed {Outbox} published and {DeadLetters} dead-lettered outbox "
-            + "messages, {Completed} completed and {Failed} failed commands.",
-            outbox, deadLetters, completed, failed);
+            + "messages, {Completed} completed and {Failed} failed commands, {Audit} activity-log and "
+            + "{SettingAudit} setting-history rows.",
+            outbox, deadLetters, completed, failed, audit, settingAudit);
 
         return Result.Success();
     }

@@ -38,6 +38,44 @@ public sealed class ImportJobFsmTests
     }
 
     [Fact]
+    public void A_history_loaded_out_of_order_still_numbers_the_next_line_after_the_highest()
+    {
+        // EF Core loads an Include'd collection in no particular order.
+        var job = NewJob();
+        job.BeginMatching(Now);
+        job.RecordMatch("/data/staging/Movie.2024/movie.mkv", 1000, "hash-1", Now);
+        job.History.Reverse();
+
+        job.Approve(Now);
+
+        var seqs = job.History.Select(h => h.Seq).ToList();
+        Assert.Equal(seqs.Count, seqs.Distinct().Count());
+        Assert.Equal(seqs.Count - 1, seqs.Max());
+    }
+
+    [Fact]
+    public void Each_file_keeps_the_moment_it_landed_however_long_the_rest_takes()
+    {
+        ImportFileCandidate[] download = [new("/data/staging/one.mkv", 1000, "hash-1"), new("/data/staging/two.mkv", 1000, "hash-2")];
+        var job = NewJob();
+        job.BeginMatching(Now);
+        var files = job.RecordMatches(download, Now);
+        job.Approve(Now);
+        files[0].MarkOperated("/data/library/one.mkv");
+        job.MarkOperated(Now);
+        job.MarkPartiallyRegistered("The second file could not be linked.", Now);
+        Assert.Equal([Now, null], files.Select(file => file.LandedAt));
+
+        job.BeginMatching(Now.AddDays(2));
+        job.RecordMatches(download, Now.AddDays(2));
+        job.Approve(Now.AddDays(2));
+        files[1].MarkOperated("/data/library/two.mkv");
+        job.MarkOperated(Now.AddDays(2));
+
+        Assert.Equal([Now, Now.AddDays(2)], files.Select(file => file.LandedAt));
+    }
+
+    [Fact]
     public void Happy_path_reaches_registered_with_asset_and_media_info()
     {
         var job = NewJob();

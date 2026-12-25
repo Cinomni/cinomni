@@ -4,6 +4,7 @@ using Cinomni.Downloads.Persistence;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Results;
 using Cinomni.Operations.Retention;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace Cinomni.Downloads.Messaging;
@@ -11,7 +12,8 @@ namespace Cinomni.Downloads.Messaging;
 /// <summary>
 /// Releases the libtorrent resume blob of a finished download the engine stopped reporting longer ago
 /// than the window. The task, its files, its units and its history all stay: they are the acquisition
-/// audit trail and nothing here deletes a row.
+/// audit trail and nothing here deletes a row of it. Only the list of releases waiting to start is
+/// cleared of what nobody is trying any more.
 /// <para>
 /// The window is measured from <c>UpdatedAt</c>, and a completed task the sidecar still holds keeps
 /// refreshing it on every checkpoint tick — so the clock starts when the engine stops returning a
@@ -52,6 +54,12 @@ public sealed class TrimCheckpointsCommandHandler(
             setters => setters.SetProperty(task => task.ResumeData, (byte[]?)null),
             platformOptions.BatchSize,
             cancellationToken);
+
+        // What a goal that was given up, or a command that is gone, left behind in the waiting list. The
+        // rows in use are touched every few minutes, so nothing that is still waiting is this old.
+        await dbContext.Waiting
+            .Where(waiting => waiting.LastTriedAt < cutoff && (waiting.AbandonedAt == null || waiting.AbandonedAt < cutoff))
+            .ExecuteDeleteAsync(cancellationToken);
 
         logger.LogInformation(
             "Retention trim (downloads): released the resume checkpoint of {Trimmed} finished downloads.",

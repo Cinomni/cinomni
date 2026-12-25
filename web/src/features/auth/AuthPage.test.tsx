@@ -14,6 +14,7 @@ function anonymousAuth(overrides: Partial<AuthContextValue> = {}): AuthContextVa
   const value: AuthContextValue = {
     status: 'anon',
     user: null,
+    sessionEnded: false,
     login: vi.fn(),
     completeTwoFactor: vi.fn(),
     setup: vi.fn(),
@@ -47,6 +48,20 @@ beforeEach(() => {
 })
 
 describe('AuthPage', () => {
+  it('AuthPage_says_when_the_session_was_ended_for_the_person', () => {
+    anonymousAuth({ sessionEnded: true })
+    renderWithProviders(<AuthPage mode="login" />)
+
+    expect(screen.getByText(/You were signed out\. If an administrator reset your password/)).toBeInTheDocument()
+  })
+
+  it('AuthPage_says_nothing_of_it_on_a_plain_visit', () => {
+    anonymousAuth()
+    renderWithProviders(<AuthPage mode="login" />)
+
+    expect(screen.queryByText(/You were signed out/)).not.toBeInTheDocument()
+  })
+
   it('AuthPage_signs_in_directly_when_the_account_keeps_no_second_factor', async () => {
     // Arrange
     const user = userEvent.setup()

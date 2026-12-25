@@ -1,5 +1,5 @@
-import { useId, useMemo, useState, type KeyboardEvent } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { keepPreviousData, queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
 import { catalogApi } from '@/api/endpoints'
 import type { Work } from '@/api/types'
@@ -7,14 +7,18 @@ import { useAuth } from '@/auth/useAuth'
 import { StatusGlyph } from '@/components/media/MediaStatus'
 import { PosterArt } from '@/components/media/MediaPoster'
 import { CONSOLE_SECTIONS } from '@/features/console/ConsoleLayout'
+import { SEARCH_DEBOUNCE_MS, useDebouncedValue } from '@/features/library/useLibraryPages'
+import { useRecentWorks } from '@/features/library/useWorks'
 import { cn } from '@/lib/cn'
 import { workPath } from '@/lib/routes'
-import { availabilityLabel, availabilityOf, mediaStateFromAvailability } from '@/lib/status'
+import { availabilityOf, availabilityWords, mediaStateFromAvailability } from '@/lib/status'
 import { ArrowRightIcon, PlusIcon, SearchIcon } from '@/ui/icons'
 import { Modal } from '@/ui/Modal'
 
 /** How many library titles a query shows before the provider actions; more is a job for the library page. */
 const MAX_LIBRARY_RESULTS = 8
+/** How many of the newest titles an empty field suggests. */
+const MAX_RECENT_RESULTS = 5
 
 type ResultGroup = 'library' | 'add' | 'pages'
 
@@ -45,6 +49,7 @@ const PAGES: readonly Page[] = [
   { label: 'Series', href: '/series' },
   { label: 'Upcoming', href: '/calendar' },
   { label: 'Requests', href: '/requests' },
+  { label: 'Watch history', href: '/history' },
   { label: 'Your account', href: '/account' },
   { label: 'Activity', href: '/activity', adminOnly: true },
   // Kept as a search alias: someone typing "downloads" is looking for the transfers, which Activity shows.
@@ -56,16 +61,65 @@ const PAGES: readonly Page[] = [
   })),
 ]
 
-/** Library matches: titles that start with the term first, then any that contain it. */
-function matchLibrary(works: readonly Work[], term: string): Work[] {
-  const starts: Work[] = []
-  const contains: Work[] = []
-  for (const work of works) {
-    const title = work.title.toLowerCase()
-    if (title.startsWith(term)) starts.push(work)
-    else if (title.includes(term)) contains.push(work)
+/** Library matches, as the server orders them: titles that begin with the term, then any that hold it. */
+function librarySearch(term: string) {
+  return queryOptions({
+    queryKey: ['works', 'search', term.toLowerCase()],
+    queryFn: ({ signal }) => catalogApi.page({ q: term, sort: 'Relevance' }, 0, MAX_LIBRARY_RESULTS, signal),
+  })
+}
+
+/** Everything on offer for a term, in order: library titles, then a provider search, then pages. */
+function resultsFor(term: string, library: readonly Work[], isAdmin: boolean, canRequest: boolean): Result[] {
+  const needle = term.toLowerCase()
+  const libraryResults: Result[] = library.map((work) => ({
+    id: `work-${work.id}`,
+    group: 'library',
+    label: work.title,
+    hint: [work.year, work.kind === 'Series' ? 'Series' : 'Movie'].filter(Boolean).join(' · '),
+    href: workPath(work),
+    work,
+  }))
+
+  const verb = isAdmin ? 'Add' : 'Request'
+  const query = encodeURIComponent(term)
+  const addResults: Result[] =
+    needle && canRequest
+      ? [
+          { id: 'add-movie', group: 'add', label: `${verb} a movie called “${term}”`, href: `/add?q=${query}` },
+          { id: 'add-series', group: 'add', label: `${verb} a series called “${term}”`, href: `/add/series?q=${query}` },
+        ]
+      : []
+
+  const pageResults: Result[] = PAGES.filter((page) => isAdmin || !page.adminOnly)
+    .filter((page) => !needle || page.label.toLowerCase().includes(needle))
+    .slice(0, needle ? 5 : 6)
+    .map((page) => ({ id: `page-${page.href}`, group: 'pages', label: page.label, href: page.href }))
+
+  return [...libraryResults, ...addResults, ...pageResults]
+}
+
+/**
+ * The library's part of the results. The server is asked once typing pauses; until it answers, what it said
+ * last still stands for the titles that also match what is typed now.
+ */
+function useLibraryResults(term: string) {
+  const settled = useDebouncedValue(term, SEARCH_DEBOUNCE_MS)
+  const recent = useRecentWorks()
+  const found = useQuery({ ...librarySearch(settled), enabled: settled !== '', placeholderData: keepPreviousData })
+
+  const isCurrent = settled === term && !found.isPlaceholderData
+  const works = useMemo(() => {
+    if (term === '') return (recent.data?.items ?? []).slice(0, MAX_RECENT_RESULTS)
+    const items = found.data?.items ?? []
+    return isCurrent ? items : items.filter((work) => work.title.toLowerCase().includes(term.toLowerCase()))
+  }, [term, isCurrent, recent.data, found.data])
+
+  return {
+    works,
+    isError: term === '' ? recent.isError : settled === term && found.isError,
+    isSearching: term !== '' && (settled !== term || found.isPending || found.isPlaceholderData),
   }
-  return [...starts, ...contains].slice(0, MAX_LIBRARY_RESULTS)
 }
 
 /**
@@ -86,49 +140,23 @@ export function SearchOverlay({ open, onClose }: { open: boolean; onClose: () =>
 
 function SearchPanel({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const { user } = useAuth()
   const isAdmin = user?.isAdministrator ?? false
   const canRequest = isAdmin || (user?.permissions?.canRequest ?? false)
   const listboxId = useId()
-  const [term, setTerm] = useState('')
+  const [input, setInput] = useState('')
+  const term = input.trim()
   const [activeIndex, setActiveIndex] = useState(0)
+  // Set while Enter waits for the answer; anything the viewer does next takes its place.
+  const waitingEnter = useRef<symbol | null>(null)
+  useEffect(() => () => void (waitingEnter.current = null), [])
 
-  // The same entry the activity page reads: the whole visible catalog.
-  const works = useQuery({ queryKey: ['works', null], queryFn: () => catalogApi.list() })
-
-  const results = useMemo<Result[]>(() => {
-    const needle = term.trim().toLowerCase()
-    const all = works.data ?? []
-    const library = needle
-      ? matchLibrary(all, needle)
-      : [...all].sort((a, b) => b.id.localeCompare(a.id)).slice(0, 5)
-
-    const libraryResults: Result[] = library.map((work) => ({
-      id: `work-${work.id}`,
-      group: 'library',
-      label: work.title,
-      hint: [work.year, work.kind === 'Series' ? 'Series' : 'Movie'].filter(Boolean).join(' · '),
-      href: workPath(work),
-      work,
-    }))
-
-    const verb = isAdmin ? 'Add' : 'Request'
-    const query = encodeURIComponent(term.trim())
-    const addResults: Result[] =
-      needle && canRequest
-        ? [
-            { id: 'add-movie', group: 'add', label: `${verb} a movie called “${term.trim()}”`, href: `/add?q=${query}` },
-            { id: 'add-series', group: 'add', label: `${verb} a series called “${term.trim()}”`, href: `/add/series?q=${query}` },
-          ]
-        : []
-
-    const pageResults: Result[] = PAGES.filter((page) => isAdmin || !page.adminOnly)
-      .filter((page) => !needle || page.label.toLowerCase().includes(needle))
-      .slice(0, needle ? 5 : 6)
-      .map((page) => ({ id: `page-${page.href}`, group: 'pages', label: page.label, href: page.href }))
-
-    return [...libraryResults, ...addResults, ...pageResults]
-  }, [works.data, term, isAdmin, canRequest])
+  const library = useLibraryResults(term)
+  const results = useMemo(
+    () => resultsFor(term, library.works, isAdmin, canRequest),
+    [term, library.works, isAdmin, canRequest],
+  )
 
   const active = results[Math.min(activeIndex, results.length - 1)]
 
@@ -137,14 +165,37 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
     navigate(result.href)
   }
 
+  function moveTo(index: number) {
+    waitingEnter.current = null
+    setActiveIndex(index)
+  }
+
+  /** Enter before the answer is in means the best match, not whatever happens to be first meanwhile. */
+  async function openBestMatch() {
+    const enter = Symbol('enter')
+    waitingEnter.current = enter
+    try {
+      const page = await queryClient.fetchQuery(librarySearch(term))
+      const best = resultsFor(term, page.items, isAdmin, canRequest)[0]
+      if (waitingEnter.current === enter && best) open(best)
+    } catch {
+      // The panel says that the library could not be searched; the choice stays with the viewer.
+    }
+  }
+
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Enter' && library.isSearching && activeIndex === 0) {
+      event.preventDefault()
+      void openBestMatch()
+      return
+    }
     if (results.length === 0) return
     if (event.key === 'ArrowDown') {
       event.preventDefault()
-      setActiveIndex((index) => (index + 1) % results.length)
+      moveTo((activeIndex + 1) % results.length)
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
-      setActiveIndex((index) => (index - 1 + results.length) % results.length)
+      moveTo((activeIndex - 1 + results.length) % results.length)
     } else if (event.key === 'Enter' && active) {
       event.preventDefault()
       open(active)
@@ -167,10 +218,10 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
           aria-controls={listboxId}
           aria-activedescendant={active ? `${listboxId}-${active.id}` : undefined}
           aria-autocomplete="list"
-          value={term}
+          value={input}
           onChange={(event) => {
-            setTerm(event.target.value)
-            setActiveIndex(0)
+            setInput(event.target.value)
+            moveTo(0)
           }}
           onKeyDown={onKeyDown}
           placeholder="Search your library, find a title, jump to a page"
@@ -180,21 +231,27 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
       </div>
 
       <div className="overflow-y-auto p-2">
-        {works.isError && (
+        {library.isError && (
           <p role="status" className="px-3 py-2 text-meta text-muted">
             Your library could not be searched right now; pages are still available.
           </p>
         )}
-        {results.length === 0 ? (
-          <p className="px-3 py-8 text-center text-meta text-muted">
-            Nothing matches “{term.trim()}”.
+        {library.isSearching && library.works.length === 0 && (
+          // Or the request action below would read as "it is not here".
+          <p role="status" className="px-3 py-2 text-meta text-muted">
+            Searching your library…
           </p>
+        )}
+        {results.length === 0 ? (
+          !library.isSearching && (
+            <p className="px-3 py-8 text-center text-meta text-muted">Nothing matches “{term}”.</p>
+          )
         ) : (
           <ul id={listboxId} role="listbox" aria-label="Results">
             {groups.map(({ group, items }) => (
               <li key={group} role="presentation" className="pb-2">
                 <p id={`${listboxId}-${group}`} className="px-3 pb-1 pt-2 text-label uppercase text-faint">
-                  {group === 'library' && !term.trim() ? 'Recently added' : GROUP_LABEL[group]}
+                  {group === 'library' && !term ? 'Recently added' : GROUP_LABEL[group]}
                 </p>
                 <ul role="group" aria-labelledby={`${listboxId}-${group}`}>
                   {items.map((result) => (
@@ -231,7 +288,6 @@ function ResultOption({
   onChoose: () => void
 }) {
   const work = result.work
-  const availability = work ? availabilityOf(work) : null
   return (
     <li
       id={id}
@@ -258,10 +314,10 @@ function ResultOption({
         <span className={cn('block truncate text-card', active ? 'text-fg' : 'text-fg/90')}>{result.label}</span>
         {result.hint && <span className="block truncate text-meta text-faint">{result.hint}</span>}
       </span>
-      {availability && (
+      {work && (
         <span className="inline-flex shrink-0 items-center gap-1.5 text-meta text-faint">
-          <StatusGlyph state={mediaStateFromAvailability[availability]} />
-          <span className="sr-only sm:not-sr-only">{availabilityLabel[availability]}</span>
+          <StatusGlyph state={mediaStateFromAvailability[availabilityOf(work)]} />
+          <span className="sr-only sm:not-sr-only">{availabilityWords(work).label}</span>
         </span>
       )}
     </li>

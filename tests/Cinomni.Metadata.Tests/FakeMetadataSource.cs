@@ -123,8 +123,13 @@ internal sealed class FakeMetadataSource : IMetadataSource
     public Task<IReadOnlyList<ProviderMetadataCandidate>> SearchAsync(MetadataProviderQuery query, CancellationToken cancellationToken = default)
     {
         Searches.Add(query);
-        return Task.FromResult<IReadOnlyList<ProviderMetadataCandidate>>(Candidates);
+        return SearchException is { } failure
+            ? Task.FromException<IReadOnlyList<ProviderMetadataCandidate>>(failure)
+            : Task.FromResult<IReadOnlyList<ProviderMetadataCandidate>>(Candidates);
     }
+
+    /// <summary>Thrown by <see cref="SearchAsync"/> when set: a provider that is down when it is asked.</summary>
+    public Exception? SearchException { get; set; }
 
     /// <summary>Thrown by <see cref="FetchAsync"/> when set: a provider that fails rather than answering.</summary>
     public Exception? FetchException { get; set; }

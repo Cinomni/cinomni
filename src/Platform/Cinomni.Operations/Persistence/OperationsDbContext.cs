@@ -24,6 +24,14 @@ public sealed class OperationsDbContext(DbContextOptions<OperationsDbContext> op
 
     public DbSet<SettingAudit> SettingAudits => Set<SettingAudit>();
 
+    public DbSet<AdminAuditRecord> AdminAudit => Set<AdminAuditRecord>();
+
+    public DbSet<BackupVerification> BackupVerifications => Set<BackupVerification>();
+
+    public DbSet<SetupDecision> SetupDecisions => Set<SetupDecision>();
+
+    public DbSet<ReleaseCheckRecord> ReleaseChecks => Set<ReleaseCheckRecord>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema(SchemaName);
@@ -131,5 +139,42 @@ public sealed class OperationsDbContext(DbContextOptions<OperationsDbContext> op
         settingAudit.HasIndex(x => new { x.Key, x.ChangedAt })
             .IsDescending(false, true)
             .HasDatabaseName("ix_setting_audit_key_changed_at");
+
+        var adminAudit = modelBuilder.Entity<AdminAuditRecord>();
+        adminAudit.ToTable("admin_audit", t => t.HasCheckConstraint(
+            "ck_admin_audit_outcome", "outcome IN ('Succeeded','Failed')"));
+        adminAudit.HasKey(x => x.Id);
+        adminAudit.Property(x => x.Action).HasMaxLength(80);
+        adminAudit.Property(x => x.SubjectType).HasMaxLength(40);
+        adminAudit.Property(x => x.SubjectId).HasMaxLength(200);
+        adminAudit.Property(x => x.SubjectLabel).HasMaxLength(200);
+        adminAudit.Property(x => x.Outcome).HasMaxLength(20);
+        adminAudit.Property(x => x.Detail).HasMaxLength(300);
+        // The log is read newest first and aged out by time, so one index serves both.
+        adminAudit.HasIndex(x => x.At)
+            .IsDescending()
+            .HasDatabaseName("ix_admin_audit_at");
+
+        var backupVerification = modelBuilder.Entity<BackupVerification>();
+        backupVerification.ToTable("backup_verification", t => t.HasCheckConstraint(
+            "ck_backup_verification_outcome", "outcome IN ('Verified','Failed')"));
+        backupVerification.HasKey(x => x.Stamp);
+        backupVerification.Property(x => x.Stamp).HasMaxLength(40);
+        backupVerification.Property(x => x.Outcome).HasMaxLength(20);
+        backupVerification.Property(x => x.Reason).HasMaxLength(80);
+
+        var setupDecision = modelBuilder.Entity<SetupDecision>();
+        setupDecision.ToTable("setup_decision");
+        setupDecision.HasKey(x => x.Step);
+        setupDecision.Property(x => x.Step).HasMaxLength(60);
+
+        var releaseCheck = modelBuilder.Entity<ReleaseCheckRecord>();
+        releaseCheck.ToTable("release_check", t => t.HasCheckConstraint("ck_release_check_single", "id = 1"));
+        releaseCheck.HasKey(x => x.Id);
+        releaseCheck.Property(x => x.Id).ValueGeneratedNever();
+        releaseCheck.Property(x => x.FailureReason).HasMaxLength(40);
+        releaseCheck.Property(x => x.ConsecutiveFailures).HasDefaultValue(0);
+        releaseCheck.Property(x => x.ETag).HasColumnName("etag").HasMaxLength(200);
+        releaseCheck.Property(x => x.Releases).HasColumnType("jsonb");
     }
 }

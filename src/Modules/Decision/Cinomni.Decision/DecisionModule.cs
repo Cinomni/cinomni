@@ -12,6 +12,7 @@ using Cinomni.Operations;
 using Cinomni.Operations.Settings;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Cinomni.Decision;
 
@@ -73,6 +74,9 @@ public static class DecisionModule
         services.AddScoped<IReleaseEvaluationQuery, ReleaseEvaluationQuery>();
         services.AddScoped<IInteractiveSearch, InteractiveSearchService>();
         services.AddScoped<IReleaseBlocklist, ReleaseBlocklist>();
+        services.AddScoped<ITargetExclusions, TargetExclusions>();
+        // Without an Acquisition module there is no goal to clear the way on: every choice may go ahead.
+        services.TryAddScoped<IGoalChoice, NoGoalChoice>();
 
         services.AddScoped<ICommandHandler<EvaluateReleasesCommand>, EvaluateReleasesCommandHandler>();
         services.AddScoped<ICommandHandler<AssessUpgradeCommand>, AssessUpgradeCommandHandler>();

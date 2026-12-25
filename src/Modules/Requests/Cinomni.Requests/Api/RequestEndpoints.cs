@@ -91,10 +91,18 @@ public static class RequestEndpoints
                 Kind: kind,
                 Requester: Viewer.From(principal));
 
-            var result = await commands.SubmitAsync(submission, cancellationToken);
-            return result.IsSuccess
-                ? Results.Created($"/api/requests/{result.Value}", new { requestId = result.Value.ToString() })
-                : FailureResult(result.Error);
+            var result = await commands.SubmitWithOutcomeAsync(submission, cancellationToken);
+            if (result.IsFailure)
+            {
+                return FailureResult(result.Error);
+            }
+
+            // Asking again for a title this account already asked for answers with that request, not an
+            // error: a double click and a retry after a lost reply are the same request.
+            var body = new { requestId = result.Value.Id.ToString(), alreadyRequested = result.Value.AlreadyRequested };
+            return result.Value.AlreadyRequested
+                ? Results.Ok(body)
+                : Results.Created($"/api/requests/{result.Value.Id}", body);
         })
             .RequireAuthorization(AuthorizationPolicies.CanRequest);
 

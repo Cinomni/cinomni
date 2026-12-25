@@ -6,12 +6,14 @@ using Cinomni.Discovery.Indexers.Definition;
 using Cinomni.Discovery.Messaging;
 using Cinomni.Discovery.Persistence;
 using Cinomni.Kernel.Diagnostics;
+using Cinomni.Kernel.Audit;
 using Cinomni.Kernel.Messaging;
 using Cinomni.Kernel.Net;
 using Cinomni.Operations;
 using Cinomni.Search.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -40,6 +42,8 @@ public static class DiscoveryModule
         Action<SearchRetentionOptions>? configureRetention = null)
     {
         services.AddModuleDbContext<DiscoveryDbContext>();
+        // Where the operations module is composed it replaces this with the real writer.
+        services.TryAddScoped<IAdminAudit, NullAdminAudit>();
 
         services.AddIntegrationEvent<SearchCompleted>(DiscoveryEventNames.SearchCompleted);
         services.AddCommand<ExecuteSearchCommand>(DiscoveryCommandNames.ExecuteSearch);

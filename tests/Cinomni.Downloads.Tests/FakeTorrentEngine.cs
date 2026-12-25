@@ -78,6 +78,9 @@ internal sealed class FakeTorrentEngine : ITorrentEngine
     /// <summary>When true every add fails, as an engine that is unreachable does.</summary>
     public bool FailAdds { get; set; }
 
+    /// <summary>What the next adds fail with, for a test about whose fault it was. Null for none.</summary>
+    public Exception? AddFailure { get; set; }
+
     public Task OverrideTunnelHoldAsync(CancellationToken cancellationToken = default)
     {
         HoldOverrides++;
@@ -86,6 +89,11 @@ internal sealed class FakeTorrentEngine : ITorrentEngine
 
     public Task<TorrentAdded> AddAsync(TorrentAddRequest request, CancellationToken cancellationToken = default)
     {
+        if (AddFailure is { } failure)
+        {
+            return Task.FromException<TorrentAdded>(failure);
+        }
+
         if (FailAdds)
         {
             return Task.FromException<TorrentAdded>(new InvalidOperationException("The engine is unreachable."));

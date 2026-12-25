@@ -198,7 +198,22 @@ public interface ICatalogBrowse
         WorkKind? kind,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// The newest works the viewer may see, newest first, with the one a landing page opens on.
+    /// <paramref name="limit"/> is kept within 1 and <see cref="CatalogPaging.MaxRecent"/>.
+    /// </summary>
+    Task<RecentWorks> RecentAsync(Viewer viewer, int limit, CancellationToken cancellationToken = default);
+
     Task<WorkSummary?> GetByIdAsync(Viewer viewer, WorkId id, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Several works in one read, for a page that lists something else and has to name them. One the viewer may not
+    /// see is absent, exactly like one that does not exist. In title order.
+    /// </summary>
+    Task<IReadOnlyList<WorkSummary>> GetByIdsAsync(
+        Viewer viewer,
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default);
 
     Task<WorkSummary?> FindByExternalIdAsync(
         Viewer viewer,

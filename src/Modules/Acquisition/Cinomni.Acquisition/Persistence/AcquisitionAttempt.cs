@@ -1,11 +1,13 @@
 using Cinomni.Acquisition.Contracts;
+using Cinomni.Kernel.Failures;
 
 namespace Cinomni.Acquisition.Persistence;
 
 /// <summary>
 /// One immutable attempt within an intent (append-only): the release that was tried and
-/// how it ended. A failure closes the attempt in its terminal state — it is never mutated back —
-/// while the parent intent opens a fresh attempt (case #6).
+/// how it ended. A failure closes the attempt in its terminal state while the parent intent opens a fresh
+/// attempt (case #6). One thing still changes a closed attempt: its files landing after all, because what is
+/// in the library outweighs what was given up on (<see cref="RecordLanding"/>).
 /// </summary>
 public sealed class AcquisitionAttempt
 {
@@ -48,6 +50,19 @@ public sealed class AcquisitionAttempt
 
     public string? FailureReason { get; internal set; }
 
+    /// <summary>Whose fault it was. Null while it has not failed, and on one that failed before this was recorded.</summary>
+    public FailureClass? FailureClass { get; internal set; }
+
+    public string? FailureCode { get; internal set; }
+
+    public const int FailureCodeMaxLength = 100;
+
+    /// <summary>
+    /// The library asset its import registered, or the first of several. Null while nothing of it landed, and on
+    /// one that landed before this was recorded: what its file turned out to be is then not known.
+    /// </summary>
+    public Guid? LandedAssetId { get; private set; }
+
     /// <summary>The catalog units this attempt claims (one for a movie or episode, N for a pack).</summary>
     public List<AcquisitionAttemptUnit> Units { get; } = [];
 
@@ -61,10 +76,36 @@ public sealed class AcquisitionAttempt
 
     internal void MarkDownloading() => State = AttemptState.Downloading;
 
-    internal void Close(AttemptState terminal, string? reason, DateTimeOffset now)
+    /// <summary>True until the attempt ends: only an open one can still be reported on.</summary>
+    internal bool IsOpen => State is AttemptState.Started or AttemptState.Downloading;
+
+    /// <summary>
+    /// An import that names this attempt has put its files in the library, whatever was made of the attempt
+    /// before. Idempotent: an import can report twice, and the first asset stands.
+    /// </summary>
+    /// <returns>False when that was already on record.</returns>
+    internal bool RecordLanding(Guid? assetId, DateTimeOffset now)
+    {
+        if (State == AttemptState.Imported && (LandedAssetId is not null || assetId is null))
+        {
+            return false;
+        }
+
+        if (State != AttemptState.Imported)
+        {
+            Close(AttemptState.Imported, null, now);
+        }
+
+        LandedAssetId = assetId;
+        return true;
+    }
+
+    internal void Close(AttemptState terminal, Failure? failure, DateTimeOffset now)
     {
         State = terminal;
-        FailureReason = Text.Truncate(reason, 500);
+        FailureReason = Text.Truncate(failure?.Reason, 500);
+        FailureClass = failure?.Class;
+        FailureCode = Text.Truncate(failure?.Code, FailureCodeMaxLength);
         ClosedAt = now;
     }
 }

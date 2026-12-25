@@ -22,10 +22,15 @@ public sealed class UpgradeAssessment(
     IEventBus eventBus,
     CurrentQualityResolver currentQuality)
 {
+    /// <param name="adopted">
+    /// The file is one somebody already had. Showing Cinomni a folder is not asking it to look for better
+    /// copies of everything in it, so every unit counts as satisfied whatever the profile says.
+    /// </param>
     public async Task AssessAsync(
         Guid assetId,
         Guid workId,
         IReadOnlyList<Guid> unitIds,
+        bool adopted = false,
         CancellationToken cancellationToken = default)
     {
         if (unitIds.Count == 0)
@@ -33,7 +38,7 @@ public sealed class UpgradeAssessment(
             return;
         }
 
-        var profile = await LoadProfileAsync(ScopeOf(workId, unitIds), cancellationToken);
+        var profile = adopted ? null : await LoadProfileAsync(ScopeOf(workId, unitIds), cancellationToken);
 
         var wanting = new List<Guid>();
         var satisfied = new List<Guid>();

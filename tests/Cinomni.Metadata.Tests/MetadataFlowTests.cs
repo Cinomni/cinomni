@@ -223,6 +223,35 @@ public sealed class MetadataFlowTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_search_that_finds_nothing_because_a_provider_did_not_answer_says_so_and_names_it()
+    {
+        _source.SearchException = new HttpRequestException("down");
+
+        await using var scope = _host.CreateAsyncScope();
+        var result = await scope.ServiceProvider.GetRequiredService<IMetadataSearch>().SearchAsync("matrix", year: null);
+
+        // Not an empty list: an empty list says the title does not exist, and nobody could say that.
+        Assert.False(result.IsSuccess);
+        Assert.Equal(MetadataErrors.ProviderUnanswered, result.Error.Code);
+        Assert.Contains("TMDB", result.Error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_provider_that_stays_quiet_does_not_turn_an_answer_from_another_into_a_failure()
+    {
+        var quiet = new FakeMetadataSource("tvdb", MetadataMediaKind.Movie) { SearchException = new HttpRequestException("down") };
+        var answering = new FakeMetadataSource("tmdb", MetadataMediaKind.Movie) { Candidates = [new("1", "From TMDB", 1999, null)] };
+        await using var host = await MetadataTestHost.CreateAsync("cinomni_test_metadata_partial", [quiet, answering]);
+
+        await using var scope = host.CreateAsyncScope();
+        var result = await scope.ServiceProvider.GetRequiredService<IMetadataSearch>()
+            .SearchAsync("matrix", year: null, MetadataMediaKind.Movie);
+
+        Assert.True(result.IsSuccess, result.Error.Message);
+        Assert.Equal("tmdb", Assert.Single(result.Value).Provider);
+    }
+
+    [Fact]
     public async Task Search_orders_by_priority_and_filters_by_kind()
     {
         var tmdb = new FakeMetadataSource("tmdb", MetadataMediaKind.Movie)

@@ -22,7 +22,8 @@ public sealed class RegisterMediaAssetCommandHandler(ILibraryCommands commands)
                 command.UnitIds,
                 command.Quality,
                 command.DurationSeconds,
-                command.Bitrate),
+                command.Bitrate,
+                command.LandedAt),
             cancellationToken);
         return Result.Success();
     }

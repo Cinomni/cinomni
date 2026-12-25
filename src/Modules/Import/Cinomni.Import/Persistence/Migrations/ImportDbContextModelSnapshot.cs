@@ -18,7 +18,7 @@ namespace Cinomni.Import.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("import")
-                .HasAnnotation("ProductVersion", "10.0.10")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -33,11 +33,24 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("seq");
 
+                    b.Property<DateTimeOffset?>("ContentWrittenAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("content_written_at");
+
+                    b.Property<string>("Fingerprint")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("fingerprint");
+
                     b.Property<string>("FromPath")
                         .IsRequired()
                         .HasMaxLength(2048)
                         .HasColumnType("character varying(2048)")
                         .HasColumnName("from_path");
+
+                    b.Property<DateTimeOffset?>("RecycledAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recycled_at");
 
                     b.Property<string>("State")
                         .IsRequired()
@@ -81,6 +94,10 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("asset_id");
 
+                    b.Property<Guid?>("DuplicateOfAssetId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("duplicate_of_asset_id");
+
                     b.PrimitiveCollection<int[]>("EpisodeNumbers")
                         .IsRequired()
                         .HasColumnType("integer[]")
@@ -90,6 +107,14 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)")
                         .HasColumnName("hash");
+
+                    b.Property<DateTimeOffset?>("LandedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("landed_at");
+
+                    b.Property<DateTimeOffset?>("LandedContentWrittenAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("landed_content_written_at");
 
                     b.Property<string>("MediaInfoJson")
                         .HasColumnType("jsonb")
@@ -103,6 +128,11 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
                         .HasColumnName("reason");
+
+                    b.Property<string>("ReasonCode")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("reason_code");
 
                     b.Property<int?>("SeasonNumber")
                         .HasColumnType("integer")
@@ -134,12 +164,19 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasColumnType("uuid[]")
                         .HasColumnName("unit_ids");
 
+                    b.Property<bool>("UnitsChosenByHand")
+                        .HasColumnType("boolean")
+                        .HasColumnName("units_chosen_by_hand");
+
                     b.HasKey("ImportJobId", "Seq")
                         .HasName("pk_import_file_matches");
 
                     b.HasIndex("AssetId")
                         .IsUnique()
                         .HasDatabaseName("ux_import_file_matches_asset_id");
+
+                    b.HasIndex("Hash")
+                        .HasDatabaseName("ix_import_file_matches_hash");
 
                     b.ToTable("import_file_matches", "import");
                 });
@@ -206,9 +243,26 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<int>("Deferrals")
+                        .HasColumnType("integer")
+                        .HasColumnName("deferrals");
+
                     b.Property<Guid>("DownloadTaskId")
                         .HasColumnType("uuid")
                         .HasColumnName("download_task_id");
+
+                    b.Property<bool>("DrivenByHand")
+                        .HasColumnType("boolean")
+                        .HasColumnName("driven_by_hand");
+
+                    b.Property<string>("FailureClass")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("failure_class");
+
+                    b.Property<bool>("FilesDiscarded")
+                        .HasColumnType("boolean")
+                        .HasColumnName("files_discarded");
 
                     b.Property<Guid>("IntentId")
                         .HasColumnType("uuid")
@@ -232,10 +286,19 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasColumnType("jsonb")
                         .HasColumnName("media_info_json");
 
+                    b.Property<DateTimeOffset?>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at");
+
                     b.Property<string>("Reason")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
                         .HasColumnName("reason");
+
+                    b.Property<string>("ReasonCode")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("reason_code");
 
                     b.Property<int>("RecoveryAttempts")
                         .HasColumnType("integer")
@@ -270,6 +333,10 @@ namespace Cinomni.Import.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
 
+                    b.Property<DateTimeOffset?>("WaitingSince")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("waiting_since");
+
                     b.Property<Guid>("WorkId")
                         .HasColumnType("uuid")
                         .HasColumnName("work_id");
@@ -284,10 +351,661 @@ namespace Cinomni.Import.Persistence.Migrations
                     b.HasIndex("IntentId")
                         .HasDatabaseName("ix_import_jobs_intent_id");
 
+                    b.HasIndex("NextAttemptAt")
+                        .HasDatabaseName("ix_import_jobs_pending")
+                        .HasFilter("state = 'Pending'");
+
                     b.HasIndex("State")
                         .HasDatabaseName("ix_import_jobs_state");
 
                     b.ToTable("import_jobs", "import");
+                });
+
+            modelBuilder.Entity("Cinomni.Import.Persistence.LibraryFile", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.PrimitiveCollection<int[]>("AbsoluteNumbers")
+                        .IsRequired()
+                        .HasColumnType("integer[]")
+                        .HasColumnName("absolute_numbers");
+
+                    b.Property<DateOnly?>("AirDate")
+                        .HasColumnType("date")
+                        .HasColumnName("air_date");
+
+                    b.Property<Guid>("AssetId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("asset_id");
+
+                    b.Property<int>("AssetRevision")
+                        .HasColumnType("integer")
+                        .HasColumnName("asset_revision");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<string>("CandidatesJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("candidates_json");
+
+                    b.Property<string>("Confidence")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("confidence");
+
+                    b.Property<string>("Detail")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("detail");
+
+                    b.Property<string>("DuplicateKind")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("duplicate_kind");
+
+                    b.Property<Guid?>("DuplicateOfId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("duplicate_of_id");
+
+                    b.Property<string>("Edition")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("edition");
+
+                    b.PrimitiveCollection<int[]>("EpisodeNumbers")
+                        .IsRequired()
+                        .HasColumnType("integer[]")
+                        .HasColumnName("episode_numbers");
+
+                    b.Property<string>("Fingerprint")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("fingerprint");
+
+                    b.Property<DateTimeOffset>("FirstSeenAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("first_seen_at");
+
+                    b.Property<string>("Identity")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("identity");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("kind");
+
+                    b.Property<DateTimeOffset>("LastSeenAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_seen_at");
+
+                    b.Property<Guid?>("LetGoByWorkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("let_go_by_work_id");
+
+                    b.Property<string>("MatchExternalId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("match_external_id");
+
+                    b.Property<bool>("MatchLocked")
+                        .HasColumnType("boolean")
+                        .HasColumnName("match_locked");
+
+                    b.Property<string>("MatchProvider")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("match_provider");
+
+                    b.Property<string>("MatchSource")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("match_source");
+
+                    b.Property<string>("MatchTitle")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("match_title");
+
+                    b.Property<int?>("MatchYear")
+                        .HasColumnType("integer")
+                        .HasColumnName("match_year");
+
+                    b.Property<string>("MediaInfoJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("media_info_json");
+
+                    b.Property<DateTimeOffset?>("MissingSince")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("missing_since");
+
+                    b.Property<DateTimeOffset>("ModifiedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("modified_at");
+
+                    b.Property<DateTimeOffset?>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at");
+
+                    b.Property<string>("Origin")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("origin");
+
+                    b.Property<string>("ParsedTitle")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("parsed_title");
+
+                    b.Property<int?>("ParsedYear")
+                        .HasColumnType("integer")
+                        .HasColumnName("parsed_year");
+
+                    b.Property<string>("PathKey")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("path_key");
+
+                    b.Property<string>("QualityJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("quality_json");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("RelativePath")
+                        .IsRequired()
+                        .HasMaxLength(4096)
+                        .HasColumnType("character varying(4096)")
+                        .HasColumnName("relative_path");
+
+                    b.Property<string>("ReturnsTo")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("returns_to");
+
+                    b.Property<Guid>("RootId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("root_id");
+
+                    b.Property<int?>("SeasonNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("season_number");
+
+                    b.Property<long>("Size")
+                        .HasColumnType("bigint")
+                        .HasColumnName("size");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("state");
+
+                    b.Property<bool>("TakesOver")
+                        .HasColumnType("boolean")
+                        .HasColumnName("takes_over");
+
+                    b.Property<string>("TitleKey")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("title_key");
+
+                    b.PrimitiveCollection<Guid[]>("UnitIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]")
+                        .HasColumnName("unit_ids");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.Property<Guid?>("WorkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("work_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_library_files");
+
+                    b.HasIndex("AssetId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_library_files_registered_asset")
+                        .HasFilter("state = 'Registered'");
+
+                    b.HasIndex("Fingerprint")
+                        .HasDatabaseName("ix_library_files_fingerprint");
+
+                    b.HasIndex("Identity")
+                        .HasDatabaseName("ix_library_files_identity");
+
+                    b.HasIndex("NextAttemptAt")
+                        .HasDatabaseName("ix_library_files_adopting")
+                        .HasFilter("state = 'Adopting'");
+
+                    b.HasIndex("WorkId")
+                        .HasDatabaseName("ix_library_files_work_id");
+
+                    b.HasIndex("MatchProvider", "MatchExternalId")
+                        .HasDatabaseName("ix_library_files_match");
+
+                    b.HasIndex("RootId", "PathKey")
+                        .IsUnique()
+                        .HasDatabaseName("ux_library_files_root_path");
+
+                    b.HasIndex("RootId", "State")
+                        .HasDatabaseName("ix_library_files_root_state");
+
+                    b.ToTable("library_files", "import");
+                });
+
+            modelBuilder.Entity("Cinomni.Import.Persistence.LibraryRoot", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("AutoAdopt")
+                        .HasColumnType("boolean")
+                        .HasColumnName("auto_adopt");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("enabled");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("kind");
+
+                    b.Property<Guid?>("MarkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("mark_id");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("Path")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)")
+                        .HasColumnName("path");
+
+                    b.Property<DateTimeOffset?>("RemovalRequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("removal_requested_at");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Id")
+                        .HasName("pk_library_roots");
+
+                    b.HasIndex("Kind")
+                        .IsUnique()
+                        .HasDatabaseName("ux_library_roots_managed")
+                        .HasFilter("kind = 'Managed'");
+
+                    b.HasIndex("Path")
+                        .IsUnique()
+                        .HasDatabaseName("ux_library_roots_path");
+
+                    b.ToTable("library_roots", "import");
+                });
+
+            modelBuilder.Entity("Cinomni.Import.Persistence.LibraryScan", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("Adopted")
+                        .HasColumnType("integer")
+                        .HasColumnName("adopted");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<bool>("CancelRequested")
+                        .HasColumnType("boolean")
+                        .HasColumnName("cancel_requested");
+
+                    b.Property<int>("Changed")
+                        .HasColumnType("integer")
+                        .HasColumnName("changed");
+
+                    b.Property<DateTimeOffset?>("ClaimedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("claimed_at");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Cursor")
+                        .HasMaxLength(4096)
+                        .HasColumnType("character varying(4096)")
+                        .HasColumnName("cursor");
+
+                    b.Property<string>("Detail")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("detail");
+
+                    b.Property<int>("Duplicates")
+                        .HasColumnType("integer")
+                        .HasColumnName("duplicates");
+
+                    b.Property<int?>("Expected")
+                        .HasColumnType("integer")
+                        .HasColumnName("expected");
+
+                    b.Property<int>("Failed")
+                        .HasColumnType("integer")
+                        .HasColumnName("failed");
+
+                    b.Property<DateTimeOffset?>("FinishedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("finished_at");
+
+                    b.Property<int>("Links")
+                        .HasColumnType("integer")
+                        .HasColumnName("links");
+
+                    b.Property<int>("Matched")
+                        .HasColumnType("integer")
+                        .HasColumnName("matched");
+
+                    b.Property<int>("Missing")
+                        .HasColumnType("integer")
+                        .HasColumnName("missing");
+
+                    b.Property<bool>("MissingConfirmed")
+                        .HasColumnType("boolean")
+                        .HasColumnName("missing_confirmed");
+
+                    b.Property<int>("MissingUnconfirmed")
+                        .HasColumnType("integer")
+                        .HasColumnName("missing_unconfirmed");
+
+                    b.Property<int>("Moved")
+                        .HasColumnType("integer")
+                        .HasColumnName("moved");
+
+                    b.Property<int>("NeedsReview")
+                        .HasColumnType("integer")
+                        .HasColumnName("needs_review");
+
+                    b.Property<int>("New")
+                        .HasColumnType("integer")
+                        .HasColumnName("new");
+
+                    b.Property<string>("Phase")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("phase");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("reason");
+
+                    b.Property<Guid?>("RequestedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("requested_by");
+
+                    b.Property<Guid>("RootId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("root_id");
+
+                    b.Property<int>("Seen")
+                        .HasColumnType("integer")
+                        .HasColumnName("seen");
+
+                    b.Property<int>("Skipped")
+                        .HasColumnType("integer")
+                        .HasColumnName("skipped");
+
+                    b.Property<DateTimeOffset?>("StartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("started_at");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("state");
+
+                    b.Property<string>("Trigger")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("trigger");
+
+                    b.Property<int>("Unchanged")
+                        .HasColumnType("integer")
+                        .HasColumnName("unchanged");
+
+                    b.HasKey("Id")
+                        .HasName("pk_library_scans");
+
+                    b.HasIndex("RootId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_library_scans_active")
+                        .HasFilter("state IN ('Queued', 'Running')");
+
+                    b.HasIndex("RootId", "CreatedAt")
+                        .HasDatabaseName("ix_library_scans_root_created");
+
+                    b.ToTable("library_scans", "import");
+                });
+
+            modelBuilder.Entity("Cinomni.Import.Persistence.LibraryScanSkip", b =>
+                {
+                    b.Property<Guid>("ScanId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("scan_id");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("reason");
+
+                    b.PrimitiveCollection<string[]>("Paths")
+                        .IsRequired()
+                        .HasColumnType("text[]")
+                        .HasColumnName("paths");
+
+                    b.Property<int>("Total")
+                        .HasColumnType("integer")
+                        .HasColumnName("total");
+
+                    b.HasKey("ScanId", "Reason")
+                        .HasName("pk_library_scan_skips");
+
+                    b.ToTable("library_scan_skips", "import");
+                });
+
+            modelBuilder.Entity("Cinomni.Import.Persistence.LibraryWork", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Enrichment")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("enrichment");
+
+                    b.Property<string>("ExternalId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("external_id");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(700)
+                        .HasColumnType("character varying(700)")
+                        .HasColumnName("key");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("kind");
+
+                    b.Property<DateTimeOffset?>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at");
+
+                    b.Property<string>("Provider")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("provider");
+
+                    b.Property<DateTimeOffset?>("RefreshedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("refreshed_at");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("title");
+
+                    b.Property<Guid>("WorkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("work_id");
+
+                    b.Property<int?>("Year")
+                        .HasColumnType("integer")
+                        .HasColumnName("year");
+
+                    b.HasKey("Id")
+                        .HasName("pk_library_works");
+
+                    b.HasIndex("Key")
+                        .IsUnique()
+                        .HasDatabaseName("ux_library_works_key");
+
+                    b.HasIndex("NextAttemptAt")
+                        .HasDatabaseName("ix_library_works_pending")
+                        .HasFilter("enrichment = 'Pending'");
+
+                    b.HasIndex("WorkId")
+                        .HasDatabaseName("ix_library_works_work_id");
+
+                    b.ToTable("library_works", "import");
+                });
+
+            modelBuilder.Entity("Cinomni.Import.Persistence.OperationUnderWay", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("ContentWrittenAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("content_written_at");
+
+                    b.Property<string>("Fingerprint")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("fingerprint");
+
+                    b.Property<string>("FromPath")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)")
+                        .HasColumnName("from_path");
+
+                    b.Property<Guid>("ImportJobId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("import_job_id");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("started_at");
+
+                    b.Property<string>("ToPath")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)")
+                        .HasColumnName("to_path");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("type");
+
+                    b.HasKey("Id")
+                        .HasName("pk_operations_under_way");
+
+                    b.HasIndex("ImportJobId")
+                        .HasDatabaseName("ix_operations_under_way_import_job_id");
+
+                    b.ToTable("operations_under_way", "import");
+                });
+
+            modelBuilder.Entity("Cinomni.Import.Persistence.StoodDownAttempt", b =>
+                {
+                    b.Property<Guid>("AttemptId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("attempt_id");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("at");
+
+                    b.Property<Guid>("IntentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("intent_id");
+
+                    b.HasKey("AttemptId")
+                        .HasName("pk_stood_down_attempts");
+
+                    b.HasIndex("IntentId")
+                        .HasDatabaseName("ix_stood_down_attempts_intent_id");
+
+                    b.ToTable("stood_down_attempts", "import");
                 });
 
             modelBuilder.Entity("Cinomni.Import.Persistence.FileOperation", b =>
@@ -318,6 +1036,46 @@ namespace Cinomni.Import.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_import_history_import_jobs_import_job_id");
+                });
+
+            modelBuilder.Entity("Cinomni.Import.Persistence.LibraryFile", b =>
+                {
+                    b.HasOne("Cinomni.Import.Persistence.LibraryRoot", null)
+                        .WithMany()
+                        .HasForeignKey("RootId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_library_files_library_roots_root_id");
+                });
+
+            modelBuilder.Entity("Cinomni.Import.Persistence.LibraryScan", b =>
+                {
+                    b.HasOne("Cinomni.Import.Persistence.LibraryRoot", null)
+                        .WithMany()
+                        .HasForeignKey("RootId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_library_scans_library_roots_root_id");
+                });
+
+            modelBuilder.Entity("Cinomni.Import.Persistence.LibraryScanSkip", b =>
+                {
+                    b.HasOne("Cinomni.Import.Persistence.LibraryScan", null)
+                        .WithMany()
+                        .HasForeignKey("ScanId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_library_scan_skips_library_scans_scan_id");
+                });
+
+            modelBuilder.Entity("Cinomni.Import.Persistence.OperationUnderWay", b =>
+                {
+                    b.HasOne("Cinomni.Import.Persistence.ImportJob", null)
+                        .WithMany()
+                        .HasForeignKey("ImportJobId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_operations_under_way_import_jobs_import_job_id");
                 });
 
             modelBuilder.Entity("Cinomni.Import.Persistence.ImportJob", b =>

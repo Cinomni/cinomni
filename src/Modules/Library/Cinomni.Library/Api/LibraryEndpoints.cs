@@ -69,14 +69,18 @@ public static class LibraryEndpoints
         asset = ToSummaryDto(detail.Asset),
         targetIds = detail.TargetIds.Select(t => t.ToString()),
         unitIds = (detail.UnitIds ?? []).Select(u => u.ToString()),
-        versions = detail.Versions.Select(v => new
+        // A file the asset had before is history, except for an asset whose every file is.
+        versions = detail.Versions.Where(v => !v.Retired || detail.Versions.All(other => other.Retired)).Select(v => new
         {
             id = v.Id.ToString(),
-            relativePath = v.RelativePath,
-            // Where the file lives on the server says nothing to a viewer and everything to an attacker.
+            // Where the file lives on the server says nothing to a viewer and everything to an attacker,
+            // and the path inside the library names the file as it is stored: both are the operator's.
+            relativePath = isAdministrator ? v.RelativePath : null,
             fullPath = isAdministrator ? v.FullPath : null,
             size = v.Size,
             releaseGroup = v.ReleaseGroup,
+            origin = v.Origin.ToString(),
+            edition = v.Edition,
             streams = v.Streams.Select(s => new
             {
                 streamIndex = s.StreamIndex,

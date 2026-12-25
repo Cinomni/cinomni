@@ -134,6 +134,19 @@ public sealed class ImportFileMatchTests
     }
 
     [Fact]
+    public void What_landed_keeps_the_fingerprint_it_landed_with()
+    {
+        // The download is another name of the file in the library, and somebody wrote over that one.
+        var match = NewMatch();
+        var (size, hash) = (match.Size, match.Hash);
+        match.MarkOperated("/lib/x.mkv");
+
+        match.RefreshFingerprint(size: 2000, hash: "hash-2");
+
+        Assert.Equal((size, hash), (match.Size, match.Hash));
+    }
+
+    [Fact]
     public void A_probe_failure_still_leaves_the_file_registrable()
     {
         var match = NewMatch();

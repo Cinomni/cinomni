@@ -1,5 +1,6 @@
 using Cinomni.Import.Contracts;
 using Cinomni.Import.Persistence;
+using Cinomni.Kernel.Failures;
 using Microsoft.EntityFrameworkCore;
 
 namespace Cinomni.Import.Application;
@@ -14,9 +15,14 @@ public sealed class ImportJobQuery(ImportDbContext dbContext) : IImportQuery
         var jobs = await dbContext.Jobs
             .AsNoTracking()
             .OrderByDescending(j => j.CreatedAt)
-            .Select(j => new { Job = j, FileCount = j.Matches.Count })
+            .Select(j => new
+            {
+                Job = j,
+                FileCount = j.Matches.Count,
+                OpenFiles = j.Matches.Count(m => !ImportFileMatch.SettledStates.Contains(m.State)),
+            })
             .ToListAsync(cancellationToken);
-        return jobs.Select(j => ToSummary(j.Job, j.FileCount)).ToList();
+        return jobs.Select(j => ToSummary(j.Job, j.FileCount, j.OpenFiles)).ToList();
     }
 
     public async Task<ImportJobDetail?> GetAsync(ImportJobId jobId, CancellationToken cancellationToken = default)
@@ -44,7 +50,9 @@ public sealed class ImportJobQuery(ImportDbContext dbContext) : IImportQuery
                 m.SeasonNumber,
                 m.EpisodeNumbers,
                 m.State,
-                m.Reason))
+                m.Reason,
+                m.ReasonCode,
+                m.DuplicateOfAssetId))
             .ToList();
 
         var operations = job.Operations
@@ -57,10 +65,42 @@ public sealed class ImportJobQuery(ImportDbContext dbContext) : IImportQuery
             .Select(h => new ImportHistoryEntry(h.Seq, h.FromState, h.ToState, h.Trigger, h.OccurredAt, h.Note))
             .ToList();
 
-        return new ImportJobDetail(ToSummary(job, matches.Count), job.MediaInfo, operations, history, matches);
+        var summary = ToSummary(job, matches.Count, job.Matches.Count(m => !m.IsSettled));
+        return new ImportJobDetail(summary, job.MediaInfo, operations, history, matches);
     }
 
-    private static ImportJobSummary ToSummary(ImportJob job, int fileCount) => new(
+    public async Task<IReadOnlyList<DownloadImport>> FindByDownloadsAsync(
+        IReadOnlyCollection<Guid> downloadTaskIds, CancellationToken cancellationToken = default)
+    {
+        if (downloadTaskIds.Count == 0)
+        {
+            return [];
+        }
+
+        var jobs = await dbContext.Jobs
+            .AsNoTracking()
+            .Where(j => downloadTaskIds.Contains(j.DownloadTaskId))
+            .Select(j => new { j.Id, j.DownloadTaskId, j.State, j.AssetId, j.Reason, j.ReasonCode, j.FailureClass })
+            .ToListAsync(cancellationToken);
+
+        return jobs
+            .Select(j => j.State switch
+            {
+                ImportJobState.Registered =>
+                    new DownloadImport(j.DownloadTaskId, j.Id, DownloadImportStatus.Completed, j.AssetId),
+                ImportJobState.Rejected or ImportJobState.Unmatched =>
+                    new DownloadImport(
+                        j.DownloadTaskId, j.Id, DownloadImportStatus.Failed, null,
+                        new Failure(
+                            j.Reason ?? "The import ended without landing anything.",
+                            j.FailureClass ?? FailureClass.Release,
+                            j.ReasonCode)),
+                _ => new DownloadImport(j.DownloadTaskId, j.Id, DownloadImportStatus.Working, null),
+            })
+            .ToList();
+    }
+
+    private static ImportJobSummary ToSummary(ImportJob job, int fileCount, int openFiles) => new(
         new ImportJobId(job.Id),
         job.DownloadTaskId,
         job.IntentId,
@@ -69,5 +109,35 @@ public sealed class ImportJobQuery(ImportDbContext dbContext) : IImportQuery
         job.TargetPath,
         job.AssetId,
         job.Reason,
-        fileCount);
+        fileCount,
+        job.LastFailure,
+        job.WaitingSince,
+        job.IsWaiting ? job.NextAttemptAt : null,
+        job.Deferrals,
+        job.AttemptId,
+        job.WorkId,
+        job.CreatedAt,
+        job.UpdatedAt,
+        ActionsFor(job, openFiles));
+
+    private static IReadOnlyList<ImportAction> ActionsFor(ImportJob job, int openFiles)
+    {
+        var actions = new List<ImportAction>(3);
+        if (job.CanRetry)
+        {
+            actions.Add(ImportAction.Retry);
+        }
+
+        if (openFiles > 0 && job.TakesRematch)
+        {
+            actions.Add(ImportAction.Rematch);
+        }
+
+        if (job.CanDiscard)
+        {
+            actions.Add(ImportAction.Discard);
+        }
+
+        return actions;
+    }
 }

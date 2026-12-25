@@ -21,7 +21,7 @@ public sealed class DownloadStartedHandler(ICommandQueue commandQueue) : IEventH
 {
     public async Task HandleAsync(DownloadStarted domainEvent, CancellationToken cancellationToken = default) =>
         await commandQueue.EnqueueAsync(
-            new MarkDownloadStartedCommand(domainEvent.IntentId),
+            new MarkDownloadStartedCommand(domainEvent.IntentId, domainEvent.AttemptId),
             idempotencyKey: $"mark-download-started:{domainEvent.DownloadTaskId}:{domainEvent.IntentId}",
             cancellationToken);
 }
@@ -31,7 +31,7 @@ public sealed class DownloadCompletedHandler(ICommandQueue commandQueue) : IEven
 {
     public async Task HandleAsync(DownloadCompleted domainEvent, CancellationToken cancellationToken = default) =>
         await commandQueue.EnqueueAsync(
-            new MarkDownloadCompletedCommand(domainEvent.IntentId),
+            new MarkDownloadCompletedCommand(domainEvent.IntentId, domainEvent.AttemptId),
             idempotencyKey: $"mark-download-completed:{domainEvent.DownloadTaskId}:{domainEvent.IntentId}",
             cancellationToken);
 }
@@ -44,7 +44,8 @@ public sealed class DownloadNotStartedHandler(ICommandQueue commandQueue) : IEve
 {
     public async Task HandleAsync(DownloadNotStarted domainEvent, CancellationToken cancellationToken = default) =>
         await commandQueue.EnqueueAsync(
-            new MarkDownloadNotStartedCommand(domainEvent.IntentId, domainEvent.AttemptId, domainEvent.Reason),
+            new MarkDownloadNotStartedCommand(
+                domainEvent.IntentId, domainEvent.AttemptId, domainEvent.Reason, domainEvent.FailureClass, domainEvent.Code),
             idempotencyKey: $"mark-download-not-started:{domainEvent.AttemptId}",
             cancellationToken);
 }
@@ -54,7 +55,8 @@ public sealed class DownloadFailedHandler(ICommandQueue commandQueue) : IEventHa
 {
     public async Task HandleAsync(DownloadFailed domainEvent, CancellationToken cancellationToken = default) =>
         await commandQueue.EnqueueAsync(
-            new MarkDownloadFailedCommand(domainEvent.IntentId, domainEvent.Reason),
+            new MarkDownloadFailedCommand(
+                domainEvent.IntentId, domainEvent.Reason, domainEvent.FailureClass, domainEvent.Code, domainEvent.AttemptId),
             idempotencyKey: $"mark-download-failed:{domainEvent.DownloadTaskId}:{domainEvent.IntentId}",
             cancellationToken);
 }

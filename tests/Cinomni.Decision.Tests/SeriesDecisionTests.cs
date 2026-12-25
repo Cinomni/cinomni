@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Cinomni.Acquisition.Contracts;
 using Cinomni.Catalog.Contracts;
 using Cinomni.Decision.Application;
 using Cinomni.Decision.Contracts;
@@ -7,6 +8,7 @@ using Cinomni.Discovery.Contracts;
 using Cinomni.Discovery.Persistence;
 using Cinomni.Kernel.Identifiers;
 using Cinomni.Kernel.Messaging;
+using Cinomni.Library.Contracts;
 using Cinomni.Operations.Messaging;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,7 +24,11 @@ public sealed class SeriesDecisionTests : IAsyncLifetime
 {
     private const string SeriesTitle = "The Wire";
 
+    private const string PackTitle = "The.Wire.S02.1080p.WEB-DL.x264-GRP";
+
     private readonly EventSink _sink = new();
+    private readonly FakeLibraryQuality _library = new();
+    private readonly FakeAcquisition _acquisition = new();
     private ServiceProvider _provider = null!;
     private WorkId _workId;
     private IReadOnlyList<EpisodeSummary> _season2 = [];
@@ -32,6 +38,8 @@ public sealed class SeriesDecisionTests : IAsyncLifetime
         _provider = await DecisionTestHost.CreateAsync("cinomni_test_decision_series", services =>
         {
             services.AddSingleton(_sink);
+            services.AddSingleton<ILibraryQuery>(_library);
+            services.AddSingleton<IAcquisitionQuery>(_acquisition);
             services.AddScoped<IEventHandler<ReleaseSelected>, ReleaseSelectedSink>();
         });
 
@@ -242,7 +250,65 @@ public sealed class SeriesDecisionTests : IAsyncLifetime
         Assert.Equal(ReasonOutcome.Pass, identity.Outcome);
     }
 
+    [Fact]
+    public async Task A_pack_imported_for_one_episode_is_still_an_upgrade_for_the_others()
+    {
+        HoldingEpisodes(1..6, "Hdtv");
+        ImportedThePackFor(1..1, "WebDl");
+
+        var searchId = Uuid7.New();
+        await SeedSeriesSearchAsync(searchId, "Season", season: 2, episode: null, unitIds: UnitsOf(1..6),
+            results: [("pack", PackTitle)]);
+        await EvaluateAsync(searchId, Uuid7.New());
+        await DrainOutboxAsync();
+
+        Assert.Equal("pack", Assert.Single(_sink.Selected).ReleaseGuid);
+    }
+
+    [Fact]
+    public async Task A_pack_imported_for_every_episode_that_would_take_it_is_passed_over()
+    {
+        // Two episodes came from the pack and turned out to be 720p; the rest are already as good as its name.
+        HoldingEpisodes(3..6, "WebDl", "1080p");
+        ImportedThePackFor(1..2, "WebDl");
+
+        var searchId = Uuid7.New();
+        await SeedSeriesSearchAsync(searchId, "Season", season: 2, episode: null, unitIds: UnitsOf(1..6),
+            results: [("pack", PackTitle)]);
+        await EvaluateAsync(searchId, Uuid7.New());
+        await DrainOutboxAsync();
+
+        Assert.Empty(_sink.Selected);
+        await using var scope = _provider.CreateAsyncScope();
+        var evaluation = await scope.ServiceProvider.GetRequiredService<DecisionDbContext>()
+            .ReleaseEvaluations.Include(e => e.Reasons).SingleAsync(e => e.SearchId == searchId);
+        Assert.Equal(Verdict.RejectedPermanent, evaluation.Verdict);
+        Assert.Contains(evaluation.Reasons, r => r.Rule == DecisionEngine.NotImportedBeforeRule);
+    }
+
     // -- helpers ---------------------------------------------------------------------------------
+
+    private IReadOnlyList<Guid> UnitsOf(Range episodes) =>
+        [.. Enumerable.Range(episodes.Start.Value, episodes.End.Value - episodes.Start.Value + 1).Select(UnitOf)];
+
+    private void HoldingEpisodes(Range episodes, string source, string resolution = "720p")
+    {
+        foreach (var unit in UnitsOf(episodes))
+        {
+            _library.Holding(unit, new ReleaseQuality(source, resolution, null, 1));
+        }
+    }
+
+    /// <summary>The pack left these episodes a file that has fewer lines than its name says.</summary>
+    private void ImportedThePackFor(Range episodes, string source)
+    {
+        foreach (var unit in UnitsOf(episodes))
+        {
+            var (asset, quality) = (Uuid7.New(), new ReleaseQuality(source, "720p", null, 1));
+            _library.Registered(asset, unit, quality).Holding(unit, quality);
+            _acquisition.Imported(unit, "pack", PackTitle, asset);
+        }
+    }
 
     private Guid UnitOf(int episodeNumber) => _season2.Single(e => e.Number == episodeNumber).Id.Value;
 

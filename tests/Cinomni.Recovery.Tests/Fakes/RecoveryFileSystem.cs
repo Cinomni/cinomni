@@ -21,6 +21,13 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
     private readonly ConcurrentDictionary<string, List<ImportFileEntry>> _contents = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, bool> _failingTargets = new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly ConcurrentDictionary<string, bool> _unmounted = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Guid> _marks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _fingerprints = new(StringComparer.Ordinal);
+
+    /// <summary>When every file here was written. Landing one and moving it keep that time.</summary>
+    private static readonly DateTimeOffset WrittenAt = new(2020, 5, 17, 12, 0, 0, TimeSpan.Zero);
+
     private int _links;
     private int _crashOnLink;
 
@@ -43,8 +50,36 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
     /// </summary>
     public void ThrowOnLinkNumber(int ordinal) => _crashOnLink = ordinal;
 
+    /// <summary>
+    /// Makes the next hardlink land and then die: the file is in the library, and the process that put it
+    /// there is gone before it could write that down. It happens once.
+    /// </summary>
+    public bool DieAfterNextLink { get; set; }
+
     /// <summary>Stops crashing, modelling whatever caused it having been fixed.</summary>
     public void StopCrashing() => _crashOnLink = 0;
+
+    /// <summary>
+    /// Takes a disk away: its folder cannot be reached and nothing on it can be seen, but it all comes
+    /// back with <see cref="Mount"/>.
+    /// </summary>
+    public void Unmount(string root) => _unmounted[root] = true;
+
+    public void Mount(string root) => _unmounted.TryRemove(root, out _);
+
+    private bool IsAway(string path) =>
+        _unmounted.Keys.Any(root => path == root || path.StartsWith(root + "/", StringComparison.Ordinal));
+
+    /// <summary>Deletes what a download wrote, behind everybody's back.</summary>
+    public void LoseContent(string contentPath)
+    {
+        foreach (var entry in ContentOf(contentPath) ?? [])
+        {
+            _files.TryRemove(entry.Path, out _);
+        }
+
+        _contents.TryRemove(contentPath, out _);
+    }
 
     /// <summary>Makes the hardlink of one destination file name land nothing, so verify fails.</summary>
     public void FailVerifyFor(string targetFileName) => _failingTargets[targetFileName] = true;
@@ -78,17 +113,23 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
         return [.. _files.Keys.Where(path => path.StartsWith(canonical, comparison)).Order()];
     }
 
-    public bool DirectoryExists(string path) => ContentOf(path) is not null;
+    public bool DirectoryExists(string path) => !IsAway(path) && ContentOf(path) is not null;
 
-    public bool FileExists(string path) => _files.ContainsKey(path);
+    public bool FileExists(string path) => !IsAway(path) && _files.ContainsKey(path);
 
     /// <summary>Two files are the same content here when both exist with the same size.</summary>
     public Task<bool> HasSameContentAsync(string first, string second, CancellationToken cancellationToken = default) =>
         Task.FromResult(_files.TryGetValue(first, out var a) && _files.TryGetValue(second, out var b) && a == b);
 
-    public bool RootAccessible(string root) => RootIsAccessible;
+    public bool RootAccessible(string root) => RootIsAccessible && !IsAway(root);
 
-    public long GetSize(string path) => _files.TryGetValue(path, out var size) ? size : 0;
+    public Guid? ReadLibraryMark(string root) => _marks.TryGetValue(root, out var mark) ? mark : null;
+
+    public bool WriteLibraryMark(string root, Guid mark) => _marks.TryAdd(root, mark);
+
+    public FileGlance? Glance(string path) => FileExists(path) ? new FileGlance(GetSize(path), WrittenAt, Identity: null) : null;
+
+    public long GetSize(string path) => !IsAway(path) && _files.TryGetValue(path, out var size) ? size : 0;
 
     /// <summary>The folders the engine fake was told to save into; content only ever lands in one of them.</summary>
     public Func<IEnumerable<string>>? SaveFolders { get; set; }
@@ -142,6 +183,11 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
 
     public IReadOnlyList<ImportFileEntry> EnumerateFiles(string contentPath)
     {
+        if (IsAway(contentPath))
+        {
+            return [];
+        }
+
         if (ContentOf(contentPath) is { } entries)
         {
             return entries;
@@ -156,16 +202,31 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
     /// "matched by content, not by name" a fact this fake can falsify.
     /// </summary>
     public Task<string> ComputeFingerprintAsync(string path, CancellationToken cancellationToken = default) =>
-        Task.FromResult($"fp-{GetSize(path)}-{Path.GetFileName(path).Length}");
+        Task.FromResult(Fingerprint(path));
+
+    /// <summary>What landed is the same content under another name.</summary>
+    private string Fingerprint(string path) =>
+        _fingerprints.TryGetValue(path, out var landed) ? landed : $"fp-{GetSize(path)}-{Path.GetFileName(path).Length}";
 
     public Task EnsureDirectoryAsync(string directory, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 
+    /// <summary>Whether a file can only reach the library by being copied, which takes room a link does not.</summary>
+    public bool LinksFallBackToCopy { get; set; }
+
     public Task<FileOperationType> HardlinkOrCopyAsync(
         string fromPath,
         string toPath,
+        Func<long, bool>? hasRoomForCopy = null,
+        bool mustBeNew = false,
         CancellationToken cancellationToken = default)
     {
+        // A library on another filesystem than the staging folder: only a copy can land there, and it needs room.
+        if (LinksFallBackToCopy && hasRoomForCopy?.Invoke(_files.TryGetValue(fromPath, out var needed) ? needed : 0) == false)
+        {
+            throw new LibraryFullException();
+        }
+
         var ordinal = Interlocked.Increment(ref _links);
         Linked.Enqueue((fromPath, toPath));
 
@@ -180,6 +241,13 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
         if (!_failingTargets.ContainsKey(Path.GetFileName(toPath)))
         {
             _files[toPath] = _files.TryGetValue(fromPath, out var size) ? size : 0;
+            _fingerprints[toPath] = Fingerprint(fromPath);
+        }
+
+        if (DieAfterNextLink)
+        {
+            DieAfterNextLink = false;
+            throw new InvalidOperationException($"The process died right after hardlink {ordinal}.");
         }
 
         // The recovery scenarios run on a working storage contract; the interrupted-drive cases above
@@ -202,6 +270,7 @@ internal sealed class RecoveryFileSystem : IImportFileSystem
         }
 
         _files[toPath] = size;
+        _fingerprints[toPath] = _fingerprints.TryRemove(fromPath, out var landed) ? landed : $"fp-{size}-{Path.GetFileName(fromPath).Length}";
         Moved.Enqueue((fromPath, toPath));
         return Task.CompletedTask;
     }

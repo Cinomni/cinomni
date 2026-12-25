@@ -186,12 +186,14 @@ public sealed class SeasonPackImportTests : IAsyncLifetime
         var lost = Assert.Single(job.Matches, m => m.SourcePath.Contains("S01E04"));
         Assert.Equal(ImportFileMatchState.Failed, lost.State);
 
-        // The batch is incomplete, so the job is recoverable rather than terminal — and the goal is
-        // told, because process-completed-download:{downloadTaskId} is consumed forever and nothing
-        // else can ever re-drive this job.
+        // The batch is incomplete, so the job is recoverable rather than terminal. It tries again by
+        // itself, so the goal is told nothing: a failure would send it after another release while this
+        // one is still being imported.
         Assert.Equal(ImportJobState.Pending, job.State);
         Assert.False(job.IsTerminal);
-        Assert.Single(_sink.Failed);
+        Assert.True(job.IsWaiting);
+        Assert.NotNull(job.NextAttemptAt);
+        Assert.Empty(_sink.Failed);
         Assert.Empty(_sink.Completed);
     }
 
@@ -314,7 +316,7 @@ public sealed class SeasonPackImportTests : IAsyncLifetime
     {
         SeedPack(1, 2);
         _mediaProbe.ScriptForFile(
-            "The Wire - S01E02 - Episode 2.mkv",
+            "The.Wire.S01E02.1080p.BluRay.x264.mkv",
             new MediaInfo("matroska", 1400, 3_000_000,
                 [new MediaStreamInfo(0, MediaStreamKind.Video, "hevc", null, 3840, 2160, null, true, false)]));
 

@@ -85,6 +85,8 @@ internal static class MetadataCandidateMerge
         TvdbId = survivor.TvdbId ?? duplicate.TvdbId,
         ImdbId = survivor.ImdbId ?? duplicate.ImdbId,
         TmdbId = survivor.TmdbId ?? duplicate.TmdbId,
+        OriginalTitle = survivor.OriginalTitle ?? duplicate.OriginalTitle,
+        PosterUrl = survivor.PosterUrl ?? duplicate.PosterUrl,
     };
 
     private static IReadOnlyList<string> KeysOf(MetadataCandidate candidate, bool mergeByTitleAndYear)

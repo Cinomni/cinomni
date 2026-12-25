@@ -3,6 +3,7 @@ using Cinomni.Kernel.Identifiers;
 using Cinomni.Library.Contracts;
 using Cinomni.Library.Persistence;
 using Cinomni.Operations;
+using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -92,6 +93,36 @@ public sealed class ReplacedVersionTests : IAsyncLifetime
     }
 
     /// <summary>
+    /// A file of two episodes whose first is replaced leaves the second with nothing to play. Whoever counts
+    /// what is available hears it from the same transaction, or not at all when that fails.
+    /// </summary>
+    [Fact]
+    public async Task What_a_replaced_file_also_served_is_announced_with_its_replacement()
+    {
+        var workId = Uuid7.New();
+        var (first, second, third) = (Uuid7.New(), Uuid7.New(), Uuid7.New());
+        var both = await RegisterAsync(workId, "/data/library/Show/S01E01-E02.mkv", size: 1_000, [first, second]);
+        await RegisterAsync(Uuid7.New(), "/data/library/Taken.mkv", size: 1_000);
+        await Assert.ThrowsAsync<DbUpdateException>(() =>
+            RegisterAsync(workId, "/data/library/Taken.mkv", size: 2_000, [first]));
+        Assert.Empty(await LostAsync());
+
+        var better = await RegisterAsync(workId, "/data/library/Show/S01E01.mkv", size: 2_000, [first]);
+
+        var lost = Assert.Single(await LostAsync());
+        Assert.Equal((both, workId, false, better), (lost.AssetId, lost.WorkId, lost.Available, lost.ReplacedBy!.Value));
+        Assert.Equal([second], lost.UnitIds);
+        var holdings = await HoldingsAsync();
+        Assert.Contains(new UnitHolding(first, IsPlayed: true, IsExpected: false), holdings);
+        Assert.Contains(new UnitHolding(second, IsPlayed: false, IsExpected: false), holdings);
+
+        // A replacement that serves all its file did has nothing to say, and neither has a file for something new.
+        await RegisterAsync(workId, "/data/library/Show/S01E01.mkv", size: 3_000, [first]);
+        await RegisterAsync(workId, "/data/library/Show/S01E03.mkv", size: 3_000, [third]);
+        Assert.Single(await LostAsync());
+    }
+
+    /// <summary>
     /// Installations upgraded before the column existed have replaced versions that were never marked:
     /// the migration retires them, or they would keep blocking the replacement that lands on their path.
     /// </summary>
@@ -138,6 +169,23 @@ public sealed class ReplacedVersionTests : IAsyncLifetime
             Assert.NotNull(versions["old.mkv"]);
             Assert.Null(versions["new.mkv"]);
         }
+    }
+
+    private async Task<List<MediaAssetAvailabilityChanged>> LostAsync()
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        var serializer = scope.ServiceProvider.GetRequiredService<IMessageSerializer>();
+        var payloads = await scope.ServiceProvider.GetRequiredService<OperationsDbContext>().Outbox.AsNoTracking()
+            .Where(message => message.EventType == LibraryEventNames.MediaAssetAvailabilityChanged)
+            .Select(message => message.Payload)
+            .ToListAsync();
+        return [.. payloads.Select(payload => (MediaAssetAvailabilityChanged)serializer.Deserialize(payload, typeof(MediaAssetAvailabilityChanged)))];
+    }
+
+    private async Task<IReadOnlyCollection<UnitHolding>> HoldingsAsync()
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<ILibraryQuery>().ListUnitHoldingsAsync();
     }
 
     private async Task<Guid> RegisterAsync(Guid workId, string path, long size, Guid[]? unitIds = null)

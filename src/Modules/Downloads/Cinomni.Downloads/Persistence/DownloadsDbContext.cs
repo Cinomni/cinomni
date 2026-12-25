@@ -25,6 +25,9 @@ public sealed class DownloadsDbContext(DbContextOptions<DownloadsDbContext> opti
 
     public DbSet<DownloadHistoryRecord> History => Set<DownloadHistoryRecord>();
 
+    /// <summary>Releases handed over that have not become a download yet, and why.</summary>
+    public DbSet<WaitingDownload> Waiting => Set<WaitingDownload>();
+
     /// <summary>The single row describing where torrent traffic is currently observed to be going.</summary>
     public DbSet<TunnelStateRecord> TunnelState => Set<TunnelStateRecord>();
 
@@ -47,6 +50,10 @@ public sealed class DownloadsDbContext(DbContextOptions<DownloadsDbContext> opti
         task.Property(x => x.SeedingPolicyJson).HasColumnType("jsonb");
         task.Property(x => x.ResumeData).HasColumnType("bytea");
         task.Property(x => x.NetworkHoldReason).HasMaxLength(500);
+        task.Property(x => x.LastFailureClass).HasMaxLength(20);
+        task.Property(x => x.LastFailureCode).HasMaxLength(100);
+        task.Property(x => x.StorageHoldReason).HasMaxLength(100);
+        task.Property(x => x.DeletesFilesAfterSeeding).HasDefaultValue(false);
         task.Ignore(x => x.IsNetworkHeld);
         // Finding what to release when the tunnel comes back, and counting what is held for the
         // operator's view. Partial on the hold itself: outside an outage the index holds no rows at
@@ -54,6 +61,11 @@ public sealed class DownloadsDbContext(DbContextOptions<DownloadsDbContext> opti
         task.HasIndex(x => x.NetworkHoldSince)
             .HasDatabaseName("ix_download_tasks_network_hold")
             .HasFilter("network_hold_since IS NOT NULL");
+        // What the storage watch releases, looked up every few seconds for as long as the disk is fine —
+        // which is why it is partial for the same reason: it holds no rows then.
+        task.HasIndex(x => x.StorageHoldSince)
+            .HasDatabaseName("ix_download_tasks_storage_hold")
+            .HasFilter("storage_hold_since IS NOT NULL");
         // One download per acquisition attempt (idempotency of DownloadQueued: get-or-create keys here).
         task.HasIndex(x => x.AttemptId).IsUnique().HasDatabaseName("ix_download_tasks_attempt_id");
         task.HasIndex(x => x.IntentId).HasDatabaseName("ix_download_tasks_intent_id");
@@ -92,6 +104,15 @@ public sealed class DownloadsDbContext(DbContextOptions<DownloadsDbContext> opti
         file.HasKey(x => new { x.DownloadTaskId, x.Index });
         file.Property(x => x.Path).HasMaxLength(2048);
         file.Property(x => x.Priority).HasConversion<string>().HasMaxLength(20);
+
+        var waiting = modelBuilder.Entity<WaitingDownload>();
+        waiting.ToTable("waiting_downloads");
+        waiting.HasKey(x => x.AttemptId);
+        waiting.Property(x => x.Code).HasMaxLength(100);
+        waiting.Property(x => x.FailureClass).HasMaxLength(20);
+        waiting.Property(x => x.Reason).HasMaxLength(500);
+        waiting.Ignore(x => x.Why);
+        waiting.HasIndex(x => x.IntentId).HasDatabaseName("ix_waiting_downloads_intent_id");
 
         var tunnel = modelBuilder.Entity<TunnelStateRecord>();
         tunnel.ToTable("tunnel_state");

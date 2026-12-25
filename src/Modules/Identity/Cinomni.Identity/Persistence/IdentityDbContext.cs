@@ -35,6 +35,7 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
         user.Property(x => x.TotpSecretKeyId).HasMaxLength(32);
         user.Property(x => x.ContentCeiling).HasMaxLength(20);
         user.Property(x => x.ContentCeilingRegion).HasMaxLength(2);
+        user.Property(x => x.RecoveryNotice).HasMaxLength(20);
         // A cipher without the nonce or the key id that produced it can never be read back, and a
         // ceiling without the region it was chosen in cannot be compared. The database refuses both
         // rather than storing a row only the entity keeps coherent.
@@ -72,6 +73,7 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
         session.ToTable("sessions");
         session.HasKey(x => x.Id);
         session.Property(x => x.TokenHash).HasMaxLength(100);
+        session.Property(x => x.Label).HasMaxLength(SessionLabels.MaximumLength);
         session.HasIndex(x => x.TokenHash).IsUnique().HasDatabaseName("ux_sessions_token_hash");
         session.HasIndex(x => x.UserId).HasDatabaseName("ix_sessions_user");
         // Drives the retention sweep over sessions that can no longer authenticate.

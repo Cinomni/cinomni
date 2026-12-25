@@ -136,6 +136,13 @@ internal sealed class MonitoringDriver(ServiceProvider host)
         Assert.True(result.IsSuccess);
     }
 
+    public async Task SetMonitoredAsync(Guid targetId, bool monitored)
+    {
+        await using var scope = host.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IMonitoringCommands>()
+            .SetTargetMonitoredAsync(new MonitoredTargetId(targetId), monitored);
+    }
+
     /// <summary>
     /// The half of the manual season-search endpoint that touches this module: forget the season's
     /// "last searched at" stamps. The endpoint then enqueues the sweep, which the caller drives itself.

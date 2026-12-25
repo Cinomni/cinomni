@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { decisionApi } from '@/api/endpoints'
-import type { EvaluatedCandidate, InteractiveSearchResult, ReleaseEvaluation } from '@/api/types'
+import type { EvaluatedCandidate, InteractiveSearchResult, ReleaseEvaluation, SearchIndexerNote } from '@/api/types'
 import { errorMessage } from '@/lib/api'
+import { formatDateTime } from '@/lib/format'
+import { codeText } from '@/lib/recovery'
 import { verdictLabel, verdictTone } from '@/lib/status'
 import { Alert } from '@/ui/Alert'
 import { Badge } from '@/ui/Badge'
@@ -87,6 +89,7 @@ export function InteractiveSearchDialog({
       // The live stream will say the same thing; asking now is what makes the click feel answered.
       void queryClient.invalidateQueries({ queryKey: ['intents'] })
       void queryClient.invalidateQueries({ queryKey: ['downloads'] })
+      void queryClient.invalidateQueries({ queryKey: ['attention'] })
     },
   })
 
@@ -139,6 +142,8 @@ export function InteractiveSearchDialog({
         </Alert>
       )}
 
+      {result && <IndexerNotes notes={result.indexers} found={result.candidates.length} />}
+
       <div className="mt-4">
         {search.isPending ? (
           <div className="grid place-items-center py-12">
@@ -168,6 +173,42 @@ export function InteractiveSearchDialog({
       </div>
     </Modal>
   )
+}
+
+/**
+ * How each indexer took part in this search, only when one did not answer. "Nothing found" and "nobody
+ * could look" are different news: the second is worth waiting out, and the dialog says which it is.
+ * The note carries a failure code and never an indexer's address.
+ */
+function IndexerNotes({ notes, found }: { notes: SearchIndexerNote[] | null | undefined; found: number }) {
+  const unanswered = (notes ?? []).filter((note) => note.status !== 'Answered')
+  if (!notes || notes.length === 0 || unanswered.length === 0) return null
+  const nobodyAnswered = unanswered.length === notes.length
+  return (
+    <Alert tone="warning" className="mt-3">
+      <p>
+        {nobodyAnswered
+          ? 'No indexer could be asked, so "nothing found" below means nothing was looked for. Try again later.'
+          : `${unanswered.length} of ${notes.length} indexers did not take part${found === 0 ? ', so the empty result may be incomplete' : ''}.`}
+      </p>
+      <ul className="mt-1 space-y-0.5">
+        {unanswered.map((note) => (
+          <li key={note.name}>
+            <span className="font-medium">{note.name}</span>: {INDEXER_STATUS_TEXT[note.status]}
+            {note.code ? ` (${codeText(note.code) ?? note.code})` : ''}
+            {note.nextAttemptAt ? `, left out until ${formatDateTime(note.nextAttemptAt)}` : ''}
+          </li>
+        ))}
+      </ul>
+    </Alert>
+  )
+}
+
+const INDEXER_STATUS_TEXT: Record<SearchIndexerNote['status'], string> = {
+  Answered: 'answered',
+  Failed: 'did not answer',
+  BackingOff: 'was left out because it has been failing',
+  QuotaExhausted: 'has used up its quota',
 }
 
 function Results({

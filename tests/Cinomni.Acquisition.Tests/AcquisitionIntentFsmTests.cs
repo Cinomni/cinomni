@@ -1,5 +1,6 @@
 using Cinomni.Acquisition.Contracts;
 using Cinomni.Acquisition.Persistence;
+using Cinomni.Kernel.Failures;
 
 namespace Cinomni.Acquisition.Tests;
 
@@ -32,6 +33,22 @@ public sealed class AcquisitionIntentFsmTests
         // Genesis (Requested) + Requested→Planned + Planned→Searching.
         Assert.Equal(3, intent.History.Count);
         Assert.Equal(IntentState.Searching, intent.History[^1].ToState);
+    }
+
+    [Fact]
+    public void A_history_loaded_out_of_order_still_numbers_the_next_line_after_the_highest()
+    {
+        // Arrange — EF Core loads an Include'd collection in no particular order.
+        var intent = Searching();
+        intent.History.Reverse();
+
+        // Act
+        intent.SelectCandidate(Guid.NewGuid(), "g1", "magnet:?xt=urn:btih:g1", T0);
+
+        // Assert — the new line follows the highest seq, never one that already exists.
+        var seqs = intent.History.Select(h => h.Seq).ToList();
+        Assert.Equal(seqs.Count, seqs.Distinct().Count());
+        Assert.Equal(seqs.Count - 1, seqs.Max());
     }
 
     [Fact]
@@ -211,19 +228,24 @@ public sealed class AcquisitionIntentFsmTests
     }
 
     [Fact]
-    public void Satisfying_a_goal_with_its_own_download_in_flight_is_a_no_op()
+    public void Satisfying_a_goal_with_its_own_download_in_flight_stops_that_attempt_and_gives_it_back()
     {
-        // Arrange — this goal is downloading its own release; the pack landing elsewhere must not
-        // yank it out from under an attempt that is still open.
+        // Arrange — this goal is downloading its own release when the content lands some other way.
         var intent = Searching();
         intent.SelectCandidate(Guid.NewGuid(), "g1", "magnet:g1", T0);
 
         // Act
         var satisfied = intent.MarkSatisfiedExternally(Guid.NewGuid(), T0);
 
-        // Assert
-        Assert.False(satisfied);
-        Assert.Equal(IntentState.Downloading, intent.State);
+        // Assert — met, with the attempt on record as stopped and not held against the release.
+        Assert.True(satisfied);
+        Assert.Equal(IntentState.Available, intent.State);
+        Assert.Equal(0, intent.AttemptCount);
+        var attempt = Assert.Single(intent.Attempts);
+        Assert.Equal(AttemptState.FailedDownload, attempt.State);
+        Assert.Equal(FailureClass.Manual, attempt.FailureClass);
+        Assert.Equal(AcquisitionFailureCodes.SatisfiedElsewhere, attempt.FailureCode);
+        Assert.Null(intent.SelectedReleaseGuid);
     }
 
     [Fact]

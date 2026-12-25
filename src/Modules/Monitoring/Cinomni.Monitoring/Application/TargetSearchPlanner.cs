@@ -46,7 +46,9 @@ public sealed class TargetSearchPlanner(MonitoringDbContext dbContext, ICatalogQ
             target.Kind,
             TargetCriterion.For(work, target),
             await ResolveUnitsAsync(target, cancellationToken),
-            TargetCriterion.LabelOf(target));
+            TargetCriterion.LabelOf(target),
+            target.Monitored || await dbContext.MonitoredTargets.AsNoTracking()
+                .AnyAsync(child => child.ParentTargetId == target.Id && child.Monitored, cancellationToken));
     }
 
     /// <summary>

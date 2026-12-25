@@ -6,7 +6,9 @@ using Cinomni.Downloads.Diagnostics;
 using Cinomni.Downloads.Engine;
 using Cinomni.Downloads.Persistence;
 using Cinomni.Kernel.Diagnostics;
+using Cinomni.Kernel.Failures;
 using Cinomni.Kernel.Messaging;
+using Cinomni.Kernel.Storage;
 using Cinomni.Operations.Messaging;
 using Cinomni.Operations.Transactions;
 using Microsoft.EntityFrameworkCore;
@@ -30,6 +32,8 @@ public sealed class UsenetDownloadService(
     IUnitOfWork unitOfWork,
     IEventBus eventBus,
     UsenetOptions options,
+    SidecarOptions staging,
+    IStorageGuard storage,
     IHttpClientFactory httpClientFactory,
     ILogger<UsenetDownloadService> logger,
     IReleaseFileSource? releaseFiles = null)
@@ -53,6 +57,13 @@ public sealed class UsenetDownloadService(
 
     public async Task AdvanceAsync(CancellationToken cancellationToken)
     {
+        // Asked here as well as by the watch: this process is the writer, so between two looks of the
+        // watch nobody else would stop it.
+        if (!storage.Check(StorageArea.Staging).Allowed)
+        {
+            return;
+        }
+
         if (!await Gate.WaitAsync(0, cancellationToken))
         {
             return;
@@ -100,7 +111,15 @@ public sealed class UsenetDownloadService(
         // without a server nothing fetched here could be used.
         if (!options.IsConfigured)
         {
-            await FailAsync(task, historyBefore, NoServer, cancellationToken);
+            await FailAsync(
+                task, historyBefore, new Failure(NoServer, FailureClass.Environment, DownloadFailureCodes.UsenetNotConfigured), cancellationToken);
+            return;
+        }
+
+        if (!Directory.Exists(staging.StagingPath))
+        {
+            // The mount is gone. Creating the folder would write the release into the disk underneath it,
+            // where the mount hides it once it is back.
             return;
         }
 
@@ -110,16 +129,32 @@ public sealed class UsenetDownloadService(
         {
             document = NzbDocumentParser.Parse(await ReadNzbAsync(task, cancellationToken));
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (IsAboutTheDisk(ex))
+        {
+            await StopForTheDiskAsync(task, historyBefore, [], ex, cancellationToken);
+            return;
+        }
+        catch (HandOffException ex) when (ex.Failure.Class == FailureClass.Provider)
+        {
+            logger.LogWarning(ex, "The indexer did not serve an NZB.");
+            await FailAsync(task, historyBefore, ex.Failure, cancellationToken);
+            return;
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             logger.LogWarning(ex, "A Usenet release could not be read.");
-            await FailAsync(task, historyBefore, "The NZB could not be read.", cancellationToken);
+            await FailAsync(
+                task,
+                historyBefore,
+                new Failure("The NZB could not be read.", FailureClass.Release, DownloadFailureCodes.NzbUnreadable),
+                cancellationToken);
             return;
         }
 
         if (NzbPolicy.Refusal(document) is { } refusal)
         {
-            await FailAsync(task, historyBefore, refusal, cancellationToken);
+            await FailAsync(
+                task, historyBefore, new Failure(refusal, FailureClass.Release, DownloadFailureCodes.NzbRefused), cancellationToken);
             return;
         }
 
@@ -146,7 +181,7 @@ public sealed class UsenetDownloadService(
         NntpUnavailableException? outage = null;
         try
         {
-            await using var client = await NntpClient.ConnectAsync(options, cancellationToken);
+            await using var client = await ConnectAsync(cancellationToken);
             var deadline = DateTimeOffset.UtcNow + TickBudget;
             foreach (var (file, segment) in pending)
             {
@@ -169,10 +204,26 @@ public sealed class UsenetDownloadService(
             // the parts on disk.
             outage = ex;
         }
+        catch (Exception ex) when (IsAboutTheDisk(ex))
+        {
+            await StopForTheDiskAsync(task, historyBefore, events, ex, cancellationToken);
+            return;
+        }
+        catch (HandOffException ex)
+        {
+            logger.LogWarning(ex, "The Usenet server refused the session.");
+            await FailAsync(task, historyBefore, ex.Failure, cancellationToken);
+            return;
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogWarning(ex, "A Usenet article could not be fetched.");
-            await FailAsync(task, historyBefore, "The Usenet server could not supply an article.", cancellationToken);
+            await FailAsync(
+                task,
+                historyBefore,
+                new Failure(
+                    "The Usenet server could not supply an article.", FailureClass.Release, DownloadFailureCodes.UsenetIncomplete),
+                cancellationToken);
             return;
         }
 
@@ -186,7 +237,14 @@ public sealed class UsenetDownloadService(
             if (stored == 0 && OutageOutlastedGrace(task.SavePath, DateTimeOffset.UtcNow))
             {
                 logger.LogWarning(outage, "The Usenet server has not answered for {Grace}.", OutageGrace);
-                await FailAsync(task, historyBefore, "The Usenet server did not answer for too long.", cancellationToken);
+                await FailAsync(
+                    task,
+                    historyBefore,
+                    new Failure(
+                        "The Usenet server did not answer for too long.",
+                        FailureClass.Environment,
+                        DownloadFailureCodes.UsenetUnavailable),
+                    cancellationToken);
                 return;
             }
 
@@ -202,6 +260,27 @@ public sealed class UsenetDownloadService(
         await PersistAsync(task, historyBefore, events, cancellationToken);
     }
 
+    /// <summary>
+    /// Opens the session. A server that refuses it — a wrong password, a certificate that does not fit —
+    /// has said nothing about this release, so it is told apart from one that lacks an article.
+    /// </summary>
+    private async Task<NntpClient> ConnectAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await NntpClient.ConnectAsync(options, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not (NntpUnavailableException or OperationCanceledException))
+        {
+            throw new HandOffException(
+                new Failure(
+                    "The Usenet server refused the connection or the sign-in.",
+                    FailureClass.Environment,
+                    DownloadFailureCodes.UsenetUnavailable),
+                ex);
+        }
+    }
+
     private async Task<string> ReadNzbAsync(DownloadTask task, CancellationToken cancellationToken)
     {
         var path = Path.Combine(task.SavePath, "release.nzb");
@@ -213,7 +292,7 @@ public sealed class UsenetDownloadService(
         byte[] bytes;
         if (releaseFiles is not null)
         {
-            var fetched = await releaseFiles.FetchAsync(task.DownloadUrl, cancellationToken);
+            var fetched = await FetchSignedInAsync(releaseFiles, task.DownloadUrl, cancellationToken);
             if (fetched.Outcome == ReleaseFileOutcome.TorrentFile && fetched.TorrentFile is { Length: > 0 } file)
             {
                 bytes = file;
@@ -232,31 +311,38 @@ public sealed class UsenetDownloadService(
         return System.Text.Encoding.UTF8.GetString(bytes);
     }
 
+    private static async Task<ReleaseFile> FetchSignedInAsync(
+        IReleaseFileSource source, string url, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await source.FetchAsync(url, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new HandOffException(HandOffFailures.OfSignedInIndexer(ex), ex);
+        }
+    }
+
     private async Task<byte[]> FetchAnonymousAsync(string url, CancellationToken cancellationToken)
     {
         var http = httpClientFactory.CreateClient(ClientName);
-        var fetched = await TorrentLinkFetch.FetchAsync(http, url, logger, cancellationToken);
+        var fetched = await TorrentLinkFetch.FetchForAddAsync(http, url, logger, cancellationToken);
         return fetched.File ?? throw new InvalidOperationException("The NZB link did not return a file.");
     }
 
     private async Task CompleteAsync(DownloadTask task, NzbDocument document, int historyBefore, CancellationToken cancellationToken)
     {
-        var index = 0;
-        var layout = new List<(int Index, string Path, long Size, FilePriorityLevel Priority)>();
-        foreach (var file in document.Files.Where(file => NzbPolicy.IsVideo(file.Name)))
+        List<(int Index, string Path, long Size, FilePriorityLevel Priority)> layout;
+        try
         {
-            var target = Path.Combine(task.SavePath, file.Name);
-            await using (var output = File.Create(target))
-            {
-                foreach (var segment in file.Segments)
-                {
-                    await using var part = File.OpenRead(PartPath(task.SavePath, file.Name, segment.Number));
-                    await part.CopyToAsync(output, cancellationToken);
-                }
-            }
-
-            layout.Add((index, file.Name, new FileInfo(target).Length, FilePriorityLevel.Normal));
-            index++;
+            layout = await AssembleAsync(task.SavePath, document, cancellationToken);
+        }
+        catch (Exception ex) when (IsAboutTheDisk(ex))
+        {
+            // The parts stay, so nothing is fetched again once there is room for the whole file.
+            await StopForTheDiskAsync(task, historyBefore, [], ex, cancellationToken);
+            return;
         }
 
         task.SetFiles(layout);
@@ -286,16 +372,76 @@ public sealed class UsenetDownloadService(
         }
     }
 
-    private async Task FailAsync(DownloadTask task, int historyBefore, string reason, CancellationToken cancellationToken)
+    private static async Task<List<(int Index, string Path, long Size, FilePriorityLevel Priority)>> AssembleAsync(
+        string savePath, NzbDocument document, CancellationToken cancellationToken)
+    {
+        var index = 0;
+        var layout = new List<(int Index, string Path, long Size, FilePriorityLevel Priority)>();
+        foreach (var file in document.Files.Where(file => NzbPolicy.IsVideo(file.Name)))
+        {
+            var target = Path.Combine(savePath, file.Name);
+            await using (var output = File.Create(target))
+            {
+                foreach (var segment in file.Segments)
+                {
+                    await using var part = File.OpenRead(PartPath(savePath, file.Name, segment.Number));
+                    await part.CopyToAsync(output, cancellationToken);
+                }
+            }
+
+            layout.Add((index, file.Name, new FileInfo(target).Length, FilePriorityLevel.Normal));
+            index++;
+        }
+
+        return layout;
+    }
+
+    /// <summary>
+    /// Whether a failure came from writing or reading this download's own files. A dropped connection is
+    /// not one: the client reports it as <see cref="NntpUnavailableException"/>.
+    /// </summary>
+    private static bool IsAboutTheDisk(Exception exception) => exception is IOException or UnauthorizedAccessException;
+
+    /// <summary>
+    /// The disk would not take a write. Held with what it has when the guard agrees that the disk is the
+    /// trouble, to go on by itself; failed as this installation's doing, never the release's, when it does
+    /// not — a folder without permission does not get better by waiting.
+    /// </summary>
+    private async Task StopForTheDiskAsync(
+        DownloadTask task,
+        int historyBefore,
+        IReadOnlyList<IDomainEvent> events,
+        Exception exception,
+        CancellationToken cancellationToken)
+    {
+        logger.LogWarning(exception, "A Usenet download could not be written to the staging folder.");
+        if (storage.Check(StorageArea.Staging) is { Allowed: false } refusal
+            && task.HoldForStorage(refusal.Reason, DateTimeOffset.UtcNow))
+        {
+            await PersistAsync(task, historyBefore, events, cancellationToken);
+            return;
+        }
+
+        await FailAsync(
+            task,
+            historyBefore,
+            new Failure(
+                "The download could not be written to the staging folder.",
+                FailureClass.Environment,
+                DownloadFailureCodes.StorageError),
+            cancellationToken);
+    }
+
+    private async Task FailAsync(DownloadTask task, int historyBefore, Failure failure, CancellationToken cancellationToken)
     {
         var now = DateTimeOffset.UtcNow;
-        if (!task.Fail(reason, now))
+        if (!task.Fail(failure.Reason, now, failure.Class, failure.Code))
         {
             return;
         }
 
         DownloadsMetrics.RecordFinished(string.Empty, CinomniTelemetry.Outcomes.Failed);
-        await PersistAsync(task, historyBefore, Claims(task, c => new DownloadFailed(task.Id, c.IntentId, c.AttemptId, reason)).ToList(), cancellationToken);
+        await PersistAsync(task, historyBefore, DownloadService.FailedForEveryClaim(task, failure).ToList(), cancellationToken);
         // An Error task is never advanced again, and its folder is its own, so what was fetched is not
         // coming back and is as large as the release.
         DiscardScratch(task.SavePath);

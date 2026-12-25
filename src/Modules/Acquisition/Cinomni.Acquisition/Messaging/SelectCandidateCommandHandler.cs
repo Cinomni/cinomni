@@ -20,6 +20,7 @@ public sealed class SelectCandidateCommandHandler(IAcquisitionCommands commands)
             command.UnitIds,
             command.Release,
             command.Protocol,
+            command.ChosenByHand,
             cancellationToken);
         return Result.Success();
     }

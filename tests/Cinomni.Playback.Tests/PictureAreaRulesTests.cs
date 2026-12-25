@@ -1,4 +1,5 @@
 using Cinomni.Playback.Application;
+using Cinomni.Playback.Contracts;
 using Cinomni.Playback.Encoding;
 using Cinomni.Playback.Persistence;
 
@@ -143,5 +144,58 @@ public sealed class PictureAreaRulesTests
         Assert.Null(PictureAreaRules.ForTicket(null, Width, Height, burnedInSubtitle: null));
         Assert.Null(PictureAreaRules.ForTicket(
             PictureArea.Request(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow), Width, Height, burnedInSubtitle: null));
+    }
+
+    [Fact]
+    public void A_conversion_may_crop_only_to_a_picture_found_in_a_frame_of_this_size()
+    {
+        var row = Detected(Scope);
+
+        Assert.Equal(Scope, PictureAreaRules.Usable(row, Width, Height));
+        Assert.Null(PictureAreaRules.Usable(row, 1920, 1080));
+        Assert.Null(PictureAreaRules.Usable(Detected(new PixelRect(0, 0, Width, Height)), Width, Height));
+        Assert.Null(PictureAreaRules.Usable(null, Width, Height));
+    }
+
+    [Fact]
+    public void A_session_is_told_where_the_bars_are_taken_away()
+    {
+        var row = Detected(Scope);
+        var pending = PictureArea.Request(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow);
+
+        var player = PictureAreaRules.Present(row, Width, Height, burnedInSubtitle: null, croppedInStream: false, reencodes: false);
+
+        Assert.Equal(PictureCrop.Player, player.Crop);
+        Assert.Equal(PictureAreaRules.ForTicket(row, Width, Height, burnedInSubtitle: null), player.Area);
+        // Already cropped in the stream: never cropped twice.
+        Assert.Equal(new PictureCropView(PictureCrop.Stream, null), PictureAreaRules.Present(row, Width, Height, null, croppedInStream: true, reencodes: true));
+        // Not looked at yet, whether asked for already or not.
+        Assert.Equal(new PictureCropView(PictureCrop.Pending, null), PictureAreaRules.Present(pending, Width, Height, null, false, false));
+        Assert.Equal(new PictureCropView(PictureCrop.Pending, null), PictureAreaRules.Present(null, Width, Height, null, false, false));
+        // A burned-in subtitle, a frame of another size, or a film with no bars: nothing to crop.
+        Assert.Equal(new PictureCropView(PictureCrop.None, null), PictureAreaRules.Present(row, Width, Height, 3, false, false));
+        Assert.Equal(new PictureCropView(PictureCrop.None, null), PictureAreaRules.Present(row, 1920, 1080, null, false, false));
+        Assert.Equal(
+            new PictureCropView(PictureCrop.None, null),
+            PictureAreaRules.Present(Detected(new PixelRect(0, 0, Width, Height)), Width, Height, null, false, false));
+    }
+
+    [Fact]
+    public void A_session_that_converts_a_file_not_looked_at_yet_is_not_told_to_wait_for_its_bars()
+    {
+        // Its own conversion keeps the detector waiting until it ends: asking again would find nothing.
+        var pending = PictureArea.Request(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow);
+
+        Assert.Equal(new PictureCropView(PictureCrop.None, null), PictureAreaRules.Present(pending, Width, Height, null, false, reencodes: true));
+        Assert.Equal(new PictureCropView(PictureCrop.None, null), PictureAreaRules.Present(null, Width, Height, null, false, reencodes: true));
+        // A file already looked at is still cropped by the player when the conversion could not crop it.
+        Assert.Equal(PictureCrop.Player, PictureAreaRules.Present(Detected(Scope), Width, Height, null, false, reencodes: true).Crop);
+    }
+
+    private static PictureArea Detected(PixelRect sample)
+    {
+        var row = PictureArea.Request(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow);
+        row.Decide(Width, Height, PictureAreaRules.Decide(Width, Height, [sample, sample, sample, sample]), DateTimeOffset.UtcNow);
+        return row;
     }
 }

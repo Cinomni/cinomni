@@ -26,7 +26,7 @@ flowchart LR
 ```
 
 **The MVP is done.** Milestones M0–M4 are complete and confirmed on linux/amd64, and a good deal of
-post-MVP depth has landed on top. The current version is **0.1.0-alpha.5**, the fifth
+post-MVP depth has landed on top. The current version is **0.1.0-alpha.6**, the sixth
 public alpha. See the *Release plan* below for what comes before a stable 1.0.0.
 
 | Milestone | What it delivered | Status |
@@ -50,7 +50,8 @@ criteria are met.
 | **0.1.0-alpha.2** | Alpha | Rule-based collections, pulled forward from *Next* into 0.1.0 | Released |
 | **0.1.0-alpha.3** | Alpha | Password change, subtitles from OpenSubtitles synced to the audio, a clear stop for a conversion the server cannot keep up with | Released |
 | **0.1.0-alpha.4** | Alpha | A policy-routed WireGuard tunnel is accepted, a title can be placed from the console, and Dolby Vision profile 5 is not given the HDR10 curve | Released |
-| **0.1.0-alpha.5** | Alpha | Usenet for a release that is already a video file, Quick Sync on Intel, a film's IMDb id, and a picture that fills the window | Current |
+| **0.1.0-alpha.5** | Alpha | Usenet for a release that is already a video file, Quick Sync on Intel, a film's IMDb id, and a picture that fills the window | Released |
+| **0.1.0-alpha.6** | Alpha | The library you already have, played where it is; an installation that needs no downloads; failures that say why and go on by themselves; next episode and history; a console that says what is wrong | Current |
 | **0.1.0-alpha.N** | Alpha | Fixes and the gaps below; capabilities may still land | Planned |
 | **0.1.0-beta.1** | Beta | Capabilities frozen for 0.1.0; fixes only from here | When the beta criteria are met |
 | **0.1.0-rc.1** | Release candidate | No known blocker | When the beta has run clean |
@@ -64,15 +65,18 @@ criteria are met.
   and a quality change, text and picture subtitles.
 - An account can change its own password. Done in 0.1.0-alpha.3.
 - A 4K source on the default resource limits either plays or fails with a message that says why and
-  what to change. Done in 0.1.0-alpha.3: it fails with that message.
+  what to change. Done in 0.1.0-alpha.3: it fails with that message. Since then it also plays: the
+  stream that falls behind has a copy prepared in the background, and the file plays from it.
 - One upgrade from an alpha to the next alpha has been done on a real installation, with a backup
   taken first.
 
 **1.0.0 is stable when:**
 
-- The accepted risks are retired: the VPN drop drill has run on a real tunnel, and at least one real
-  GPU has passed the hardware test. The GPU half is done: an Intel Arc A380 and an NVIDIA RTX 2070
-  passed it (DEPLOYMENT.md §9).
+- The accepted risks are retired: the VPN drop drill has passed on a real tunnel, and at least one
+  real GPU has passed the hardware test. The GPU half is done: an Intel Arc A380 and an NVIDIA RTX 2070
+  passed it (DEPLOYMENT.md §9). The drill half is done on a WireGuard tunnel to a peer hosted on the
+  same machine: its first run found a release that never happened, and after the fix the second run
+  passed all six steps (DEPLOYMENT.md §8). A run on a commercial provider is still the operator's.
 - CI gates merges instead of advising. Done: a ruleset on `main` requires the four checks, on a
   branch that is up to date.
 - Several `0.x` upgrades have run unattended on real installations.
@@ -82,22 +86,23 @@ criteria are met.
 
 | Area | You can… |
 |---|---|
+| **Your own files** | Adopt the films and series you already have, where they are and without anything being moved or renamed, and play them without setting up a single download |
 | **Library** | Browse movies and series with artwork, genres and a regional age rating; group titles into collections, by hand from the console or by rules you preview first; limit what an account sees |
 | **Finding releases** | Use Torznab/Newznab indexers or declarative definitions, from catalog sources you subscribe to or written by hand, including private trackers that sign in and sit behind a challenge; a definition can send the title's year |
 | **Decisions** | See why every release was taken or refused; take a film only when the release is that film; set quality profiles and a cutoff; search by hand and override deliberately |
-| **Downloads** | Download with the built-in libtorrent sidecar, optionally only through a VPN that fails closed; resume after any restart; download a Usenet release that is already a video file over NNTP |
+| **Downloads** | Download with the built-in libtorrent sidecar, optionally only through a VPN that fails closed; resume after any restart; download a Usenet release that is already a video file over NNTP; wait out a full disk or a restarting engine and go on by itself |
 | **Import** | Hardlink or copy, rename, land season packs, upgrade and recycle the old file, repair names already on disk |
 | **Subtitles** | Fetch wanted languages from two providers, check each download against the audio and re-time it, and show them in the player, or burn picture subtitles in |
-| **Playback** | Play in the browser with Direct Play, remux or HLS, in a picture that fills the window even when the file carries its own black bars; choose audio, subtitles, quality and speed; resume where you left off |
+| **Playback** | Play in the browser with Direct Play, remux or HLS, in a picture that fills the window even when the file carries its own black bars; choose audio, subtitles, quality and speed; resume where you left off; go on to the next episode, mark things as watched and look back at what you watched |
 | **Transcoding** | Use VAAPI, Quick Sync, NVENC or AMF once they pass a real test; tone-map HDR and Dolby Vision profiles 7 and 8; tune everything live |
 | **Household** | Invite accounts, approve requests, cap open requests per account, enable two-factor sign-in |
-| **Operation** | A console for health, jobs, imports and settings; backups; OpenTelemetry; security headers and a sign-in throttle |
+| **Operation** | A console that says what is wrong and what to do: a first-run checklist, storage, backups that are taken and checked from the page, an activity log, a diagnosis without secrets, and an optional check for new releases; OpenTelemetry; security headers and a sign-in throttle |
 
 ## Now, next and later
 
 | Next (likely candidates) | Later (deliberately deferred) | Out of scope for now |
 |---|---|---|
-| **The VPN drop drill** on a real tunnel | Python subtitle worker (many providers, mods) | Music, books, comics, images |
+| **The VPN drop drill** on a commercial provider and a production Linux host | Python subtitle worker (many providers, sync, mods) | Music, books, comics, images |
 | | WebSocket / remote control across sessions | Jellyfin-compatible client API |
 | | High availability, multi-server | Native mobile and TV apps |
 | | Usenet repair and unpacking (par2, rar) | Kubernetes, plugins, federation |
@@ -114,7 +119,7 @@ reads the project as proving more than it does.
 
 | Risk | Why it is accepted |
 |---|---|
-| **The VPN drop drill has never run on a real provider** | The kill-switch is covered by tests; a synthetic tunnel was measured and cannot stand in. The manual procedure waits in DEPLOYMENT.md §8 |
+| **The VPN drop drill has not run on a commercial provider** | It has passed on a real WireGuard tunnel to a peer hosted on the same machine, after its first run found a release that never happened (DEPLOYMENT.md §8). What is specific to a provider, and a production Linux host, is still the operator's to check |
 
 The other one, that no real GPU had passed the hardware test, is retired: see *Accepted risks in
 detail*.
@@ -151,9 +156,10 @@ CI green (required to merge).
 ## How to help
 
 The MVP is done, so the useful work is depth: tests, documentation, and anything under **Next**. The
-VPN drop drill needs a real tunnel this repository does not have, and is written up as a procedure in
-[DEPLOYMENT.md](./DEPLOYMENT.md) waiting for its first run. A GPU this project has not tried yet is
-worth a row in DEPLOYMENT.md §9. See [CONTRIBUTING.md](./CONTRIBUTING.md) to build, run and test.
+VPN drop drill now runs on a WireGuard peer you host yourself (`scripts/vpn-drill/`) and has passed
+there; a run against a real provider is still worth a row in [DEPLOYMENT.md](./DEPLOYMENT.md) §8. A
+GPU this project has not tried yet is worth a row in DEPLOYMENT.md §9. See
+[CONTRIBUTING.md](./CONTRIBUTING.md) to build, run and test.
 
 ---
 
@@ -217,7 +223,9 @@ says why (alpha.3). A policy-routed WireGuard tunnel is accepted, a film is down
 release is that film, and Dolby Vision profile 5 is no longer given the HDR10 curve (alpha.4). A
 Usenet release that is already a video file downloads over NNTP, real GPUs passed the hardware test,
 a film carries its IMDb id, a definition can send the year, and the picture fills the window,
-cropping the black bars a file carries inside it (alpha.5). Each has a section of its own below.
+cropping the black bars a file carries inside it (alpha.5). A library that already exists is adopted
+where it is and played without any download set up, and a failure says whose fault it was, what comes
+next and what a person can do (alpha.6). Each has a section of its own below.
 
 </details>
 
@@ -394,14 +402,24 @@ season-pack download satisfy N episode goals without any module growing a second
   engine still holds the torrent. Silence is never health: an unreachable or unparseable sidecar, an
   observation too old to stand for the present, a sidecar enforcing a weaker policy or watching another
   interface are all *unverified*, not *fine*. The sidecar's gRPC control port carries a credential, and
-  its guard thread cannot die quietly. **The drop drill against a real provider has never been run**;
-  DEPLOYMENT.md carries it as a documented manual procedure with an empty log. Standing a synthetic
-  tunnel in for a provider was tried and measured, and it does not work: a dummy device reproduces
-  the interface going down and the route being deleted, but not the tunnel *container* going away,
-  because the network namespace is held alive by whoever joined it; the sidecar kept reporting
-  egress as verified for twenty seconds after the tunnel was stopped. A rig like that would go green
-  while asserting something false about the failure mode the drill exists for, so the drill stays
-  manual and honestly unrun rather than becoming automated and wrong.
+  its guard thread cannot die quietly. **The drop drill has run twice: it failed once and found a
+  defect, then passed whole.** Standing a
+  synthetic tunnel in for a provider was tried first and measured, and it does not work: a dummy
+  device reproduces the interface going down and the route being deleted, but not the tunnel
+  *container* going away, because the network namespace is held alive by whoever joined it; the
+  sidecar kept reporting egress as verified for twenty seconds after the tunnel was stopped. A rig like
+  that would go green while asserting something false about the failure mode the drill exists for.
+  What ran on 2026-12-10 is not that: `scripts/vpn-drill/` gives the pinned tunnel image a real
+  WireGuard peer hosted on the same machine, a household router that really carries a leak, and a
+  local swarm, and the drill is still run by hand, step by step. In the first run the interface drop
+  held both downloads within seconds and every step-3 assertion stood; then the tunnel came back and
+  the downloads were never released, because the release wrote a history line numbered from rows that
+  had not been loaded in order, hit a duplicate key, and failed the same way on every check after.
+  Downloads, acquisitions and imports now number history from the highest line. The second run went
+  through all six steps with the interface, the route and the container dropped in turn: every drop
+  held, every restore released, the negative control let go of what `block` had held, the way out
+  freed the downloads with no repair by hand, and a router that carries a leak counted nothing reaching
+  the swarm over the household's address.
 - **Observability**: one `ActivitySource` and one `Meter` with a closed tag vocabulary, W3C trace
   context persisted across the outbox and command-queue hops so **one acquisition is one trace** even
   though every hop crosses a database and possibly a restart, spine metrics (outbox backlog and relay
@@ -540,7 +558,7 @@ the indexer is described by an uploaded document instead of by a standard API.
 
 - **The format is Cinomni's own JSON, deliberately not the Cardigann YAML dialect.** Reading the
   community's `.yml` files would mean depending on data whose provenance and attribution are unclear
-  inside a GPL repository, so that door is closed: an operator writes a definition for the site they
+  inside an AGPL repository, so that door is closed: an operator writes a definition for the site they
   use, and nothing imports somebody else's. The cost is real and was accepted knowingly: no shared
   catalogue to draw from.
 - **A definition is data, not code.** The transform vocabulary is a closed enum the parser validates
@@ -907,9 +925,17 @@ host.
   curve, audio channels and bitrate, burn-in. Each is explained on the plan when it changes a decision.
 - **HDR to SDR.** Import reads the dynamic range (HDR10, HLG, Dolby Vision); a transcoded HDR source is
   tone-mapped, scaled first because that measured twice as fast on a 4K source.
+- **Dolby Vision colour from the file's own metadata.** With libplacebo 7.360 or newer (the image's, on
+  Ubuntu 26.04 with FFmpeg 8.0.1) and a Vulkan device the hardware test proved, a Dolby Vision source of
+  any profile, profile 5 included, is read from its metadata and brought to SDR in one pass, on a GPU
+  before the CPU, and the plan names the device.
+- **A file the CPU cannot convert as fast as it plays gets a prepared copy.** The stream that falls
+  behind asks for it; it is converted in the background at the lowest priority, in pieces a restart
+  does not lose, into an MP4 every browser plays as it is, within a disk budget. The viewer is told when
+  it should be ready, and from then on the file is direct play of the copy.
 - **What it was first run on** was Docker Desktop on Windows, where no GPU reaches the container, so
   only the software path and the negative detection were verified there. Real GPUs have since passed
-  the hardware test (see *Hardware transcoding* above). Dolby Vision profile 5 is no longer tone-mapped with the HDR10 curve, which was the green or purple cast; this image's FFmpeg still cannot interpret that colour, so a conversion does not claim to correct it.
+  the hardware test (see *Hardware transcoding* above). Dolby Vision profile 5 converts with its real colour since the image moved to Ubuntu 26.04: Ubuntu 24.04's libplacebo (6.338) drew it with blocks and stripes that changed from run to run, 26.04's (7.360) draws it clean and the same every time. On a GPU the conversion keeps up easily; a CPU-only host converts it well below real time (about 0.13× for a 4K source on 4 CPUs). The GPU results above were measured on the 24.04 image and have not been repeated on 26.04.
 
 </details>
 
@@ -1037,9 +1063,11 @@ ever failed.
   took the length converted so far as the film's length, so catching up with a slow conversion marked
   the title watched a minute in. The runtime comes only from the server, or from the browser when it
   plays the file directly; without one, the position is recorded and nothing is marked.
-- **What it does not claim.** A 4K HDR source converted on the CPU still does not play at the default
-  limits: it stops after a minute and says which setting to change. A real 4K Dolby Vision file ran at
-  0.80× even with its output capped, which is what the decode explanation is for.
+- **What it did not claim, and what came after.** A 4K HDR source converted on the CPU still did not
+  play at the default limits: it stopped after a minute and said which setting to change. A real 4K
+  Dolby Vision file ran at 0.80× even with its output capped, which is what the decode explanation is
+  for. Since then such a file also plays: the stream that falls behind asks for a prepared copy, made in
+  the background, and the file plays from it once it is ready (see *Transcoding*).
 
 </details>
 
@@ -1058,8 +1086,10 @@ ever failed.
 - **A peer you bring yourself.** `VPN_SERVICE_PROVIDER=custom` forwards `WIREGUARD_PUBLIC_KEY`,
   `WIREGUARD_ENDPOINT_IP` and `WIREGUARD_ENDPOINT_PORT` from `.env`; the endpoint must be an IP. The
   private key stays in `.env` and is not a setting.
-- **What it does not settle.** A tunnel accepted as healthy is not a drop drill. The drill in
-  DEPLOYMENT.md §8 has still not run on a real tunnel, and stays the one accepted risk.
+- **What it did not settle.** A tunnel accepted as healthy is not a drop drill. The drill in
+  DEPLOYMENT.md §8 later ran on a real WireGuard tunnel to a self-hosted peer: its first run found
+  held downloads that were never released, and after that fix the second passed every step. It has not
+  run on a commercial provider or a production Linux host, which stays the accepted risk.
 
 </details>
 
@@ -1163,9 +1193,43 @@ file.
   `playback.picture_areas`.
 - **The file's path stays out of the answer.** FFmpeg logs only errors and the verdict is read from
   the metadata filter's output, so the path never reaches anything that is parsed or stored.
-- **What it does not do.** A stream that burns a picture subtitle in is not cropped, since the
-  subtitle may sit in the bar. Picture-in-picture and iOS Safari's own full screen still show the
-  bars, and a file plays whole until it has been looked at.
+- **What it did not do, and what came after.** A stream that burns a picture subtitle in is not
+  cropped, since the subtitle may sit in the bar. Picture-in-picture and iOS Safari's own full screen
+  still showed the bars, and a file played whole until it had been looked at. Since then a conversion
+  crops the bars out of the stream itself, Chromium's picture-in-picture shows the cropped stage, an
+  iPhone's full screen of a cropped picture is an in-page full window, and a player that does not
+  convert crops part way through once its file has been looked at. On Safari and Firefox the
+  picture-in-picture of a file played as it is still shows its bars.
+
+</details>
+
+<details>
+<summary><b>A library you already have, and an installation that explains itself (post-MVP)</b></summary>
+
+0.1.0-alpha.6. Until then the only way in was a download, and a problem was something to find in the
+log.
+
+- **Adoption reads and never writes.** An administrator names a folder; Cinomni says what it believes
+  each file is and adds what is accepted. Nothing in the folder is moved, renamed, changed or deleted,
+  by an upgrade and a removal included, so it can be mounted read-only. Only a provider id, or an exact
+  title and year, is accepted without a question. A scan carries on where it was interrupted and lists
+  what it skipped, with the reason.
+- **A file that disappears is missing, not wanted.** It is shown as such, comes back by itself with
+  everybody's progress, and starts no download. A folder that cannot be read, or many files gone at
+  once, changes nothing until an administrator says it is true.
+- **Playing needs no downloading.** `docker-compose.playback-only.yml` starts the database and the
+  application and nothing else, and an installation without a download engine is healthy.
+- **A failure has a class**: the release, this installation, the indexer, or a person. Only a bad release
+  is held against the release. A full disk, an unmounted library or an engine that restarts pauses the
+  work, says so, and lets it go on by itself.
+- **The console answers the questions an operator has**: what is left to set up, whether there is a
+  backup and whether it was checked, how much room is left, what needs attention and what to do about it,
+  who changed what, and, if it is asked to look, whether there is a newer release.
+- **For the people who watch**: the next episode, a watched mark, a history, preferences of their own,
+  and a player that says when it is waiting for the server.
+- **What it does not claim.** Everything above was tested with generated media, on one machine and
+  without a physical phone, television or Safari. A pass on real titles and an upgrade of a real
+  installation are still what separates this from the beta: see the [beta register](docs/roadmap/BETA-CHECKLIST.md).
 
 </details>
 
@@ -1177,11 +1241,13 @@ Three things this repository could not settle were **accepted rather than open**
 the milestone, and none is code. They are written down because an accepted risk that nobody records
 is indistinguishable from one nobody noticed.
 
-- **The VPN drop drill has never been run** against a real provider. The kill-switch is verified by
-  its unit and integration tests and by nothing else; DEPLOYMENT.md carries the procedure with an
-  empty log, to be filled in whenever someone runs it on a real tunnel. A synthetic stand-in was
-  built and measured, and it cannot substitute: see the note under *Security in operation* for what
-  it settled and what it would have claimed falsely.
+- **The VPN drop drill has not run on a commercial provider.** It has run twice on a real WireGuard
+  tunnel to a peer hosted on the same machine (DEPLOYMENT.md §8 has the log and what such a peer does
+  and does not prove). The first run found that a held download was never released when the tunnel
+  came back; after the fix, the second passed all six steps. What remains is what only a provider can
+  show: its servers, DNS, port forwarding, IPv6 and a real internet path, on a production Linux host.
+  A synthetic stand-in built earlier cannot substitute for these runs: see the note under *Security in
+  operation* for what it settled and what it would have claimed falsely.
 - **Neither hardware-transcoding overlay had been run against a real GPU.** The detection, the
   selection, the argv construction and the software fallback are covered by unit tests that drive
   them from synthesised FFmpeg output; what no test here can supply is a device that actually encodes

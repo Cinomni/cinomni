@@ -42,6 +42,24 @@ public sealed class TargetSearchPlannerTests : IAsyncLifetime
         Assert.Equal("Movie", plan.Label);
     }
 
+    /// <summary>Whether Acquisition has, or will have, a goal for it: a release chosen for anything else is lost.</summary>
+    [Fact]
+    public async Task A_plan_says_whether_anything_in_it_is_monitored()
+    {
+        var workId = await BuildSeasonAsync(episodes: 2);
+        var season = (await _driver.TargetsAsync(workId)).Single(t => t.Kind == TargetKind.Season);
+        Assert.True((await ResolveAsync(season.Id))!.IsMonitored);
+
+        await _driver.ApplyPolicyAsync(workId, MonitoringMode.None);
+        Assert.False((await ResolveAsync(season.Id))!.IsMonitored);
+
+        // One episode is enough: a pack of the season is what it may be found in.
+        var episode = (await _driver.TargetsAsync(workId)).First(t => t.Kind == TargetKind.Episode);
+        await _driver.SetMonitoredAsync(episode.Id, monitored: true);
+        Assert.True((await ResolveAsync(season.Id))!.IsMonitored);
+        Assert.True((await ResolveAsync(episode.Id))!.IsMonitored);
+    }
+
     [Fact]
     public async Task An_episode_target_plans_its_numbering_and_ids()
     {

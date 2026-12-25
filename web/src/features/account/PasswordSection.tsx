@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { identityApi } from '@/api/endpoints'
 import { ApiError, errorMessage } from '@/lib/api'
 import { Alert } from '@/ui/Alert'
@@ -32,10 +32,13 @@ export function PasswordSection() {
   const [next, setNext] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [mismatch, setMismatch] = useState(false)
+  const queryClient = useQueryClient()
 
   const change = useMutation({
     mutationFn: () => identityApi.changePassword(current, next),
     onSuccess: () => {
+      // Every other session ended with the change: the list of sessions must not keep showing them.
+      void queryClient.invalidateQueries({ queryKey: ['account', 'sessions'] })
       setCurrent('')
       setNext('')
       setConfirmation('')

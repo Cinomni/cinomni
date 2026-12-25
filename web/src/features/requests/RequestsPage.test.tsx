@@ -147,3 +147,26 @@ describe('RequestsPage requester filter', () => {
     expect(screen.queryByText('Arrival')).not.toBeInTheDocument()
   })
 })
+
+describe('RequestsPage outcomes for a member', () => {
+  it('RequestsPage_tells_a_member_why_a_request_was_rejected', async () => {
+    signedInAsMember()
+    vi.mocked(requestsApi.list).mockResolvedValue([
+      aRequest({ status: 'Rejected', decisionNote: 'Already on disc' }),
+    ])
+
+    renderWithProviders(<RequestsPage />)
+
+    expect(await screen.findByText(/Not added\. Reason given: “Already on disc”/)).toBeInTheDocument()
+  })
+
+  it('RequestsPage_shows_an_administrator_who_asked_and_no_member_wording', async () => {
+    signedInAsAdmin()
+    vi.mocked(requestsApi.list).mockResolvedValue([aRequest()])
+
+    renderWithProviders(<RequestsPage />)
+
+    expect(await screen.findByText(/Requested by nadia/)).toBeInTheDocument()
+    expect(screen.queryByText('Waiting for an administrator to decide.')).not.toBeInTheDocument()
+  })
+})

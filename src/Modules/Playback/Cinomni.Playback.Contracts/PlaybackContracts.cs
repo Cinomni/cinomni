@@ -89,7 +89,26 @@ public enum PlaybackEndReason
     /// it ran out of the memory it was given.
     /// </summary>
     ResourceKilled = 10,
+
+    /// <summary>The viewer ended it from another of their devices or tabs, to free the slot it held.</summary>
+    EndedElsewhere = 11,
 }
+
+/// <summary>
+/// The session a player is moving on from when it asks for a new one: another quality or sound, a jump outside
+/// what is prepared, a stream that dropped.
+/// </summary>
+/// <param name="IsAutomatic">
+/// The player is asking by itself, to get a dropped stream back, and not because its viewer chose something.
+/// </param>
+public sealed record PlaybackContinuation(PlaybackSessionId SessionId, bool IsAutomatic = false);
+
+/// <summary>
+/// One of the viewer's own streams that takes up a slot: what it plays, whether it is paused, and how long the
+/// server has heard nothing from its player.
+/// </summary>
+public sealed record HeldStreamView(
+    PlaybackSessionId SessionId, Guid AssetId, bool IsPaused, DateTimeOffset StartedAt, TimeSpan Silent);
 
 /// <summary>The lifecycle of an FFmpeg transcode job (isolated process; a failure never takes down the server).</summary>
 public enum TranscodeState
@@ -157,7 +176,12 @@ public sealed record PlaybackDecision(string Property, string Expected, string A
 /// null where nothing caps the output; always null outside <see cref="PlaybackMethod.Transcode"/>.
 /// So are <see cref="OutputCodec"/>, <see cref="ToneMapped"/> (HDR brought to SDR),
 /// <see cref="BurnInSubtitleIndex"/> (a picture subtitle drawn into the video) and
-/// <see cref="AudioChannels"/> (the channel count the audio was folded to).
+/// <see cref="AudioChannels"/> (the channel count the audio was folded to). <see cref="StreamCrop"/> is the
+/// picture a conversion cropped the frame to, when the file carries black bars inside it.
+/// </para>
+/// <para>
+/// <see cref="PreparedCopy"/> is true when the session plays a copy prepared ahead of time instead of the
+/// library file, because this server cannot convert that file as fast as it plays.
 /// </para>
 public sealed record PlaybackPlanView(
     PlaybackMethod Method,
@@ -172,7 +196,9 @@ public sealed record PlaybackPlanView(
     VideoOutputCodec? OutputCodec = null,
     bool ToneMapped = false,
     int? BurnInSubtitleIndex = null,
-    int? AudioChannels = null);
+    int? AudioChannels = null,
+    StreamCropView? StreamCrop = null,
+    bool PreparedCopy = false);
 
 /// <summary>The audio/subtitle tracks the session will play (by stream index).</summary>
 public sealed record StreamSelectionView(int? AudioStreamIndex, int? SubtitleStreamIndex);
@@ -192,12 +218,21 @@ public sealed record StreamSelectionView(int? AudioStreamIndex, int? SubtitleStr
 /// Where to start instead of the stored resume position — a viewer changing track or quality part way
 /// through keeps their place.
 /// </param>
+/// <param name="KeepAudio">
+/// The audio stream is only what was already playing (a reconnect, a quality change, a seek): it is used,
+/// but not remembered as something the viewer picked.
+/// </param>
+/// <param name="KeepSubtitles">
+/// The same for the subtitle choice, "off" included: carried over for continuity, not remembered.
+/// </param>
 public sealed record PlaybackPreferences(
     int? AudioStreamIndex = null,
     int? SubtitleStreamIndex = null,
     bool SubtitlesOff = false,
     string? Quality = null,
-    long? StartPositionTicks = null);
+    long? StartPositionTicks = null,
+    bool KeepAudio = false,
+    bool KeepSubtitles = false);
 
 /// <summary>One audio stream of the file, as a player offers it.</summary>
 public sealed record AudioTrackView(int StreamIndex, string? Language, string? Codec, int? Channels, bool IsDefault);
@@ -229,6 +264,34 @@ public sealed record QualityOptionView(string Id, int? MaxWidth, int? MaxHeight,
 /// </summary>
 public sealed record PictureAreaView(double Left, double Top, double Width, double Height);
 
+/// <summary>Where black bars a file carries inside its frame are taken away, for one stream. Crosses HTTP as its name.</summary>
+public enum PictureCrop
+{
+    /// <summary>
+    /// Nothing is cropped: the picture fills the frame, nothing in it was plainly a bar, a picture subtitle
+    /// is burned in (it may sit in the bar), or the file's frame is not the size the bars were found in.
+    /// </summary>
+    None = 0,
+
+    /// <summary>The player crops the frame to <see cref="PlaybackMediaView.PictureArea"/>.</summary>
+    Player = 1,
+
+    /// <summary>The stream itself was cropped to the picture as it was converted; the player shows it whole.</summary>
+    Stream = 2,
+
+    /// <summary>The file has not been looked at yet. It is next in line, and the player may ask again during the session.</summary>
+    Pending = 3,
+}
+
+/// <summary>
+/// A file's black bars as one session sees them: where they are taken away and, when the player is the
+/// one to do it, the picture to crop to.
+/// </summary>
+public sealed record PictureCropView(PictureCrop Crop, PictureAreaView? Area);
+
+/// <summary>The rectangle a conversion cropped the frame to, in the source frame's own pixels.</summary>
+public sealed record StreamCropView(int X, int Y, int Width, int Height);
+
 /// <summary>
 /// What a player needs beyond the stream itself: the tracks it can switch between, the qualities on
 /// offer and the one in effect, and the timeline. <see cref="StreamOffsetTicks"/> is where the stream's
@@ -236,6 +299,8 @@ public sealed record PictureAreaView(double Left, double Top, double Width, doub
 /// <see cref="DurationTicks"/> is the whole file's runtime when known. <see cref="BurnedInSubtitle"/>
 /// is the picture subtitle this stream carries in its video, if any. <see cref="PictureArea"/> is the
 /// picture inside bars the file carries, for the player to crop to; null shows the frame whole.
+/// <see cref="PictureCrop"/> says where the bars are taken away: by the player, already in the stream,
+/// nowhere, or not known yet.
 /// </summary>
 public sealed record PlaybackMediaView(
     IReadOnlyList<AudioTrackView> AudioTracks,
@@ -245,7 +310,8 @@ public sealed record PlaybackMediaView(
     long StreamOffsetTicks,
     long? DurationTicks,
     int? BurnedInSubtitle = null,
-    PictureAreaView? PictureArea = null);
+    PictureAreaView? PictureArea = null,
+    PictureCrop PictureCrop = PictureCrop.None);
 
 /// <summary>
 /// The result of requesting playback: the session, the explainable plan, the selected tracks, and the
@@ -304,7 +370,9 @@ public sealed record PlaybackSessionDetail(
 /// null for rows written before the series slice. <see cref="DurationTicks"/> is the runtime the player last
 /// reported (0 when none has), so a client can draw the position as a share of the whole;
 /// <see cref="WorkId"/> and <see cref="UpdatedAt"/> let "continue watching" name and order a row without a
-/// second lookup.
+/// second lookup. <see cref="Resumable"/> is the server's answer to "offer Resume?": a position part way in on a
+/// title not finished. <see cref="Played"/> says the viewer is finished with it now; <see cref="FinishedAt"/>
+/// and <see cref="PlayCount"/> remember that they once were, even while a later watch is under way.
 /// </summary>
 public sealed record PlaybackProgressView(
     Guid AssetId,
@@ -314,11 +382,15 @@ public sealed record PlaybackProgressView(
     Guid? UnitId = null,
     long DurationTicks = 0,
     Guid? WorkId = null,
-    DateTimeOffset? UpdatedAt = null);
+    DateTimeOffset? UpdatedAt = null,
+    bool Resumable = false,
+    DateTimeOffset? FinishedAt = null);
 
 /// <summary>
-/// The episode a user should watch next in a series: the first one in season/episode order that has a
-/// playable asset and is not yet watched, with the position to resume from.
+/// The episode a user should watch next in a series. "Next up" follows the viewer: the episode they were
+/// last in when it is unfinished, else the first one after it that has a playable file and is not finished,
+/// else the first unfinished one. "What comes after this file" is the next playable episode in order,
+/// finished or not. Either way it carries the position to resume from (0: from the beginning).
 /// <para>
 /// Only meaningful for a series — a movie has no "next", so <c>GetNextUpAsync</c> returns null for one.
 /// </para>
@@ -331,3 +403,79 @@ public sealed record NextUpView(
     int EpisodeNumber,
     string? EpisodeTitle,
     long ResumePositionTicks);
+
+/// <summary>How subtitles are used when the viewer has not picked a track for the title. Crosses HTTP as its name.</summary>
+public enum SubtitleMode
+{
+    /// <summary>Never, unless the viewer turns them on.</summary>
+    Off = 0,
+
+    /// <summary>Only forced tracks: the lines of a foreign language spoken in the film.</summary>
+    Forced = 1,
+
+    /// <summary>Always, in <see cref="PlaybackSettingsView.SubtitleLanguage"/> when the file has it.</summary>
+    Always = 2,
+}
+
+/// <summary>
+/// A viewer's playback settings. <see cref="AudioLanguage"/> and <see cref="SubtitleLanguage"/> are language
+/// codes (<c>en</c>, <c>spa</c>, <c>pt-BR</c>), null for "whatever the file plays". <see cref="Saved"/> is
+/// false until the viewer saves once: until then the file's own defaults apply, not <see cref="SubtitleMode.Forced"/>.
+/// </summary>
+public sealed record PlaybackSettingsView(
+    string? AudioLanguage,
+    SubtitleMode SubtitleMode,
+    string? SubtitleLanguage,
+    bool AutoplayNext,
+    bool Saved = true);
+
+/// <summary>
+/// One "continue watching" tile: a title the viewer is part way through, or the next episode of a series
+/// they just finished one of (<see cref="IsNextUp"/>). One per work. <see cref="SeasonNumber"/>,
+/// <see cref="EpisodeNumber"/> and <see cref="EpisodeTitle"/> are set for a series. <see cref="PositionTicks"/>
+/// is where it resumes, 0 for a next-up episode not yet started; <see cref="UpdatedAt"/> is when the viewer
+/// last watched anything of the work. <see cref="Work"/> is what the tile shows, so a client needs no other read.
+/// </summary>
+public sealed record ContinueWatchingView(
+    Guid WorkId,
+    Guid AssetId,
+    Guid UnitId,
+    int? SeasonNumber,
+    int? EpisodeNumber,
+    string? EpisodeTitle,
+    long PositionTicks,
+    long DurationTicks,
+    bool IsNextUp,
+    DateTimeOffset UpdatedAt,
+    ContinueWatchingWork Work);
+
+/// <summary>The title of a "continue watching" tile, with its artwork at the size a tile draws it.</summary>
+/// <param name="Kind"><c>Movie</c> or <c>Series</c>.</param>
+public sealed record ContinueWatchingWork(string Kind, string Title, string? PosterSmallUrl, string? BackdropSmallUrl);
+
+/// <summary>One watched title in a viewer's history, with the episode it was when it is one.</summary>
+public sealed record HistoryEntryView(
+    Guid AssetId,
+    Guid WorkId,
+    Guid? UnitId,
+    int? SeasonNumber,
+    int? EpisodeNumber,
+    string? EpisodeTitle,
+    bool Played,
+    bool Resumable,
+    long PositionTicks,
+    long DurationTicks,
+    int PlayCount,
+    DateTimeOffset WatchedAt);
+
+/// <summary>A page of history, newest first. <see cref="NextCursor"/> is null on the last page.</summary>
+public sealed record HistoryPage(IReadOnlyList<HistoryEntryView> Entries, string? NextCursor);
+
+/// <summary>Where the viewer stands on one work, for a badge on a card: finished, part way (a share), or neither.</summary>
+public sealed record WorkWatchState(
+    Guid WorkId,
+    Guid AssetId,
+    bool Played,
+    bool Resumable,
+    long PositionTicks,
+    long DurationTicks);

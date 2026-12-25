@@ -55,7 +55,7 @@ public sealed class SettingsAdministration(
                 [c.Key],
                 "settings.overridden_by_environment",
                 $"'{c.Key}' is set by the environment or the command line and cannot be changed here. "
-                + "Remove the override there to manage it in the settings store."))
+                + "Remove it there to change it here."))
             .ToList();
         if (pinned.Count > 0)
         {

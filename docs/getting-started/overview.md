@@ -8,6 +8,10 @@ system) with one interface, one database and one configuration.
 Cinomni does not host, provide or index any content. You connect it to the sources you choose and
 you are responsible for using it only with content you have the right to download and store.
 
+It also works without downloading anything: an installation made with `--playback-only` plays the
+films and series you already have, where they are. See [Installation](installation.md#playback-only) and
+[Adopt an existing library](../administration/adopt-an-existing-library.md).
+
 ## The journey of a title
 
 ```mermaid

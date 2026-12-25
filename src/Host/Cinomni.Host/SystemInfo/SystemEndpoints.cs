@@ -1,5 +1,7 @@
-﻿using Microsoft.AspNetCore.Builder;
+﻿using Cinomni.Kernel.Acquisition;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 
 namespace Cinomni.Host.SystemInfo;
@@ -22,6 +24,12 @@ public static class SystemEndpoints
         var group = endpoints.MapGroup("/api/system").RequireAuthorization();
 
         group.MapGet("/info", () => Results.Ok(ToDto(BuildInfo.Current)));
+
+        // Whether this installation can find and download media, and the code that says why not. A
+        // playback-only installation answers false so the interface can say so once, in one place. It is
+        // its own route because /info is a pinned four-field contract the client binds to.
+        group.MapGet("/acquisition", ([FromServices] IAcquisitionAvailability acquisition) =>
+            Results.Ok(new { available = acquisition.IsAvailable, reason = acquisition.Reason }));
 
         return endpoints;
     }

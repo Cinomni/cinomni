@@ -269,6 +269,11 @@ at what scope. `Cinomni.Recovery.Tests.ValidationScenarios` carries the same lis
 suite no longer exists, or when a test class claims a scenario number that is not in the list, so the
 catalogue cannot quietly drift from what the suite proves.
 
+The product journeys of the closed beta (T01 to T25) are a second list, in
+[`tests/BETA-JOURNEYS.md`](./tests/BETA-JOURNEYS.md): per case, the layers that prove it, the tests, and what they do
+not show. The user-action cases are proved by browser journeys (see [The browser journeys](#the-browser-journeys)),
+because a service test cannot prove a browser workflow.
+
 `Cinomni.Recovery.Tests` is where a scenario needs something no other suite can do: a **real restart**.
 `RecoveryHost.CreateAsync(..., reset: false)` and `RestartAsync()` dispose the service provider and
 rebuild it over the *same* database, then run the Host's own recovery sequence. The engine and
@@ -342,15 +347,37 @@ and confirm the test goes red.
 
 ## 11. Continuous integration
 
-Every pull request and every push to `main` runs `.github/workflows/ci.yml` on Linux. Four
+Every pull request and every push to `main` runs `.github/workflows/ci.yml` on Linux. Five
 jobs, all reproducible on your machine. A CI step you cannot run locally is a defect.
 
 | Job | What it proves | Run it locally |
 |-----|----------------|----------------|
 | `web` | The SPA typechecks, lints, passes its unit tests and builds | `cd web && npm ci && npm run typecheck && npm run lint && npm run test && npm run build` |
-| `gates` | Module boundaries, solution completeness, a warnings-as-errors build, and the test projects that need no database (Kernel, RealTime, Host, including the authorization-surface gate) | `bash .github/scripts/check-module-boundaries.sh`, `bash .github/scripts/check-solution-completeness.sh`, `dotnet build src/Cinomni.slnx -c Release -warnaserror` |
-| `backend-integration` | The whole suite against a real PostgreSQL 16 | `docker compose -f docker-compose.dev.yml up -d --wait && dotnet test src/Cinomni.slnx -c Release` |
+| `gates` | Module boundaries, solution completeness, the restore guard, the first-run script, the folders the developer scripts may empty, the recovery drill's own checks, a warnings-as-errors build, and the test projects that need no database (Kernel, RealTime, Host, including the authorization-surface gate) | `bash .github/scripts/check-module-boundaries.sh`, `bash .github/scripts/check-solution-completeness.sh`, `bash tests/scripts/restore-guard-tests.sh`, `bash tests/scripts/init-env-tests.sh`, `bash tests/scripts/disposable-folder-tests.sh`, `python3 tests/scripts/recovery_drill_tests.py`, `dotnet build src/Cinomni.slnx -c Release -warnaserror` |
+| `backend-integration` | The whole suite against a real PostgreSQL 16 and a real FFmpeg | `docker compose -f docker-compose.dev.yml up -d --wait && dotnet test src/Cinomni.slnx -c Release` |
 | `migrations` | Every schema applies to an empty database, applies again as a no-op, applies on top of an existing installation, declares any destructive DDL, has no model drift, owns its schema with no cross-schema foreign key, and the real Host starts twice in a row | see below |
+| `e2e` | The browser journeys: a real browser drives the built web client against a test-only host with real modules, database, FFmpeg and playback (not one of the checks a pull request must pass) | see [The browser journeys](#the-browser-journeys) |
+
+### The browser journeys
+
+`tests/e2e` holds Playwright specs, one per case of the beta matrix (`T03-adopt-and-rescan.spec.ts`), that drive
+the built SPA against `tests/Cinomni.E2E.Host`: the Host's own startup and modules over a real PostgreSQL
+database and filesystem, with FFmpeg-generated media, and a scripted metadata provider, indexer and transfer
+engine in place of the outside world. `tests/BETA-JOURNEYS.md` says for each case which layers prove it and what
+is not covered; `BetaJourneysCoverageTests` fails when that page and the specs drift apart.
+
+```bash
+(cd web && npm ci && npm run build) && dotnet build tests/Cinomni.E2E.Host   # once
+cd tests/e2e && npm ci && npx playwright install chromium                    # once
+bash scripts/e2e-up.sh && npx playwright test; bash scripts/e2e-down.sh
+```
+
+It needs `ffmpeg` with `libx265`, `psql` and PostgreSQL on port 5442 (the compose file above). Set `CHROME` to use a
+Chromium you already have. One worker, about fifteen minutes. A journey that fails leaves a screenshot and, on your own
+machine, a trace and a report. Those two can hold a session token and the run's throwaway passwords, so CI neither
+makes nor uploads them; it keeps the screenshots for a week.
+Adding a journey means adding its row to `tests/BETA-JOURNEYS.md`; upgrading Playwright means updating the
+provenance table in `tests/e2e/README.md` (section 9's rule for a third-party component).
 
 ### The database contract
 
@@ -423,7 +450,8 @@ the package without a version: `<PackageReference Include="AngleSharp" />`.
 Actions are pinned by commit SHA, so Dependabot is what stops those pins going stale. A dependency
 bump still needs its licence and provenance recorded (see *Clean-room implementation* in §9).
 
-> **These checks do not block a merge yet.** The repository is private on a plan without branch
-> protection, so the jobs advise rather than gate until required status checks can be configured.
+> **These checks block a merge.** A ruleset on `main` requires a pull request with `web`, `gates`,
+> `migrations` and `backend-integration` green on a branch that is up to date, keeps history linear and
+> refuses force-pushes and deletion.
 
 Thanks for contributing to Cinomni.

@@ -39,6 +39,8 @@ internal static class NotificationsTestHost
         services.AddIntegrationEvent<AcquisitionFailed>(AcquisitionEventNames.AcquisitionFailed);
         services.AddIntegrationEvent<ProviderDegraded>(MetadataEventNames.ProviderDegraded);
         services.AddIntegrationEvent<MediaRequested>(RequestEventNames.MediaRequested);
+        services.AddIntegrationEvent<MediaRequestApproved>(RequestEventNames.MediaRequestApproved);
+        services.AddIntegrationEvent<MediaRequestRejected>(RequestEventNames.MediaRequestRejected);
         services.AddIntegrationEvent<TunnelEgressLost>(DownloadEventNames.TunnelEgressLost);
         services.AddIntegrationEvent<TunnelEgressRestored>(DownloadEventNames.TunnelEgressRestored);
 

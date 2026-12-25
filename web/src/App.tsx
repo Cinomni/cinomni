@@ -1,12 +1,17 @@
-import { Navigate, Route, Routes } from 'react-router'
+import { useEffect, useRef } from 'react'
+import { Navigate, Route, Routes, useNavigate } from 'react-router'
 import { useAuth } from './auth/useAuth'
 import { RealtimeProvider } from './realtime/RealtimeProvider'
 import { AppLayout } from './components/AppLayout'
+import { ConsoleNotFoundPage, NotFoundPage } from './components/NotFoundPage'
 import { PageFrame } from './components/PageFrame'
+import { RequireAdmin } from './components/RequireAdmin'
 import { ErrorState } from './ui/ErrorState'
 import { ApertureMark } from './ui/Brand'
 import { AuthPage } from './features/auth/AuthPage'
+import { ChooseNewPasswordPage } from './features/auth/ChooseNewPasswordPage'
 import { AccountPage } from './features/account/AccountPage'
+import { HistoryPage } from './features/history/HistoryPage'
 import { CalendarPage } from './features/calendar/CalendarPage'
 import { HomePage } from './features/home/HomePage'
 import { LibraryPage } from './features/library/LibraryPage'
@@ -19,9 +24,11 @@ import { RequestsPage } from './features/requests/RequestsPage'
 import { ConsoleLayout } from './features/console/ConsoleLayout'
 import { SystemPage } from './features/console/SystemPage'
 import { OperationsPage } from './features/console/OperationsPage'
+import { AuditLogPage } from './features/console/AuditLogPage'
 import { SettingsPage } from './features/console/SettingsPage'
 import { ImportListPage } from './features/console/ImportListPage'
 import { ImportsPage } from './features/console/ImportsPage'
+import { LibraryFoldersPage } from './features/console/LibraryFoldersPage'
 import { WantedPage } from './features/console/WantedPage'
 import { IndexersPage } from './features/console/IndexersPage'
 import { ProfilesPage } from './features/console/ProfilesPage'
@@ -32,6 +39,18 @@ import { PlayerPage } from './features/player/PlayerPage'
 
 export function App() {
   const { status, user, retrySession } = useAuth()
+  const navigate = useNavigate()
+
+  // Whoever signs in next on this browser starts from the front page, not from the address the previous
+  // account left open: a watch or title link of theirs would otherwise be asked of the next viewer.
+  const wasSignedIn = useRef(false)
+  useEffect(() => {
+    if (status === 'authed') wasSignedIn.current = true
+    else if ((status === 'anon' || status === 'setup') && wasSignedIn.current) {
+      wasSignedIn.current = false
+      navigate('/', { replace: true })
+    }
+  }, [status, navigate])
 
   if (status === 'loading') {
     return (
@@ -59,8 +78,10 @@ export function App() {
     return <AuthPage mode={status === 'setup' ? 'setup' : 'login'} />
   }
 
-  // The API refuses these to a regular account, so the client does not offer them either.
-  const isAdmin = user?.isAdministrator ?? false
+  // An administrator's recovery is unanswered: the server refuses everything else until it is.
+  if (user?.mustChangePassword) {
+    return <ChooseNewPasswordPage />
+  }
 
   return (
     // Held open for the whole signed-in session: the stream is what keeps downloads, activity and the
@@ -87,19 +108,28 @@ export function App() {
             <Route path="/add/series" element={<AddSeriesPage />} />
             <Route path="/requests" element={<RequestsPage />} />
             <Route path="/account" element={<AccountPage />} />
-            {/* Transfers live under the titles they serve now; an old bookmark lands there. */}
-            {isAdmin && <Route path="/downloads" element={<Navigate to="/activity" replace />} />}
-            {isAdmin && <Route path="/activity" element={<ActivityPage />} />}
+            <Route path="/history" element={<HistoryPage />} />
             {/*
-              The console stays mapped for every account, unlike the two routes above, and refuses from
-              inside through RequireAdmin. Dropping the route entirely would send a member who followed
-              a shared link to the library with no explanation, which reads as a broken link rather than
-              as a surface that was never theirs.
+              Activity and the console stay mapped for every account and refuse from inside through
+              RequireAdmin, whatever the rest of the address says. A member who followed a shared link is
+              told it was never theirs, and is not told which administration pages exist.
             */}
+            <Route
+              path="/activity"
+              element={
+                <RequireAdmin>
+                  <ActivityPage />
+                </RequireAdmin>
+              }
+            />
+            {/* Transfers live under the titles they serve now; an old bookmark lands there. */}
+            <Route path="/downloads" element={<Navigate to="/activity" replace />} />
             <Route path="/console" element={<ConsoleLayout />}>
               <Route index element={<SystemPage />} />
               <Route path="operations" element={<OperationsPage />} />
               <Route path="settings" element={<SettingsPage />} />
+              <Route path="activity" element={<AuditLogPage />} />
+              <Route path="library" element={<LibraryFoldersPage />} />
               <Route path="imports" element={<ImportsPage />} />
               <Route path="import-list" element={<ImportListPage />} />
               <Route path="wanted" element={<WantedPage />} />
@@ -108,11 +138,12 @@ export function App() {
               <Route path="channels" element={<ChannelsPage />} />
               <Route path="collections" element={<CollectionsPage />} />
               <Route path="users" element={<UsersPage />} />
+              <Route path="*" element={<ConsoleNotFoundPage />} />
             </Route>
+            <Route path="*" element={<NotFoundPage />} />
           </Route>
           {/* The two administrative surfaces merged into the console; an old bookmark still lands somewhere sensible. */}
           <Route path="/settings" element={<Navigate to="/console" replace />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
     </RealtimeProvider>

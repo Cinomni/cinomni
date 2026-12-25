@@ -26,8 +26,14 @@ export const SESSION_EXPIRED_EVENT = 'cinomni:session-expired'
  */
 export function errorMessage(error: unknown, fallback = 'The request failed.'): string {
   if (error instanceof ApiError) return error.message
+  if (isUnreachable(error)) return 'Cinomni does not answer. This page reads again by itself once it does.'
   if (error instanceof Error) return error.message
   return fallback
+}
+
+/** A request that got no answer at all: each browser engine has its own words for it, and none are for a person. */
+function isUnreachable(error: unknown): boolean {
+  return error instanceof TypeError && /^(failed to fetch|networkerror when attempting|load failed)/i.test(error.message)
 }
 
 interface ErrorEnvelope {
@@ -125,15 +131,25 @@ function parseBody(text: string): unknown {
 /**
  * A POST that outlives the page: `keepalive` lets it finish after the tab closes, which is what
  * `sendBeacon` was used for — but a beacon cannot carry a header, so its token rode in the URL, and a
- * URL ends up in proxy and access logs. Fire-and-forget: nobody is left to read the answer.
+ * URL ends up in proxy and access logs. Its answer is not read, since there may be nobody left to read
+ * it; the promise says only that it has been dealt with, and never fails.
  */
-export function postOnUnload(path: string): void {
+export function postOnUnload(path: string, body?: unknown): Promise<void> {
   const headers: Record<string, string> = {}
   const token = tokenStore.get()
   if (token) {
     headers.Authorization = `Bearer ${token}`
   }
-  void fetch(path, { method: 'POST', headers, keepalive: true }).catch(() => undefined)
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  return fetch(path, {
+    method: 'POST',
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    keepalive: true,
+  }).then(
+    () => undefined,
+    () => undefined,
+  )
 }
 
 /** Build a media URL that authenticates via the access_token query param (for <video>/HLS requests). */
@@ -157,6 +173,7 @@ export const api = {
     request<T>('GET', path, undefined, signal, tolerated),
   post: <T>(path: string, body?: unknown, signal?: AbortSignal) => request<T>('POST', path, body, signal),
   put: <T>(path: string, body?: unknown, signal?: AbortSignal) => request<T>('PUT', path, body, signal),
+  patch: <T>(path: string, body?: unknown, signal?: AbortSignal) => request<T>('PATCH', path, body, signal),
   del: <T>(path: string, signal?: AbortSignal) => request<T>('DELETE', path, undefined, signal),
   /** A GET whose answer is text rather than JSON — a subtitle track. Authenticated by header, like the rest. */
   text: (path: string, signal?: AbortSignal) => requestText(path, signal),

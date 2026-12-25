@@ -69,6 +69,7 @@ public static class MetadataModule
         services.AddCommand<PurgeSnapshotsCommand>(MetadataCommandNames.PurgeSnapshots);
 
         services.AddScoped<IMetadataSearch, MetadataSearchService>();
+        services.AddScoped<IMetadataIdentification, MetadataSearchService>();
         services.AddScoped<IMetadataQuery, MetadataQuery>();
         services.AddScoped<IMetadataRefresh, MetadataRefreshService>();
         services.AddScoped<IMetadataArtwork, ArtworkSelectionService>();

@@ -52,4 +52,10 @@ public static class AuthorizationClaims
 
     /// <summary>The region <see cref="ContentCeiling"/> was set against. Absent together with the ceiling.</summary>
     public const string ContentCeilingRegion = "content_ceiling_region";
+
+    /// <summary>
+    /// "true" while somebody else set this account's password and the member has not yet chosen their
+    /// own. Present only then; the session is good for the account endpoints that answer it and nothing else.
+    /// </summary>
+    public const string MustChangePassword = "must_change_password";
 }

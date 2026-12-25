@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Cinomni.RealTime.Api;
 
@@ -37,7 +38,11 @@ public static class RealtimeEndpoints
     {
         var group = endpoints.MapGroup("/api/realtime").RequireAuthorization();
 
-        group.MapGet("/stream", async (HttpContext context, RealtimeHub hub, CancellationToken cancellationToken) =>
+        group.MapGet("/stream", async (
+            HttpContext context,
+            RealtimeHub hub,
+            IHostApplicationLifetime lifetime,
+            CancellationToken requestAborted) =>
         {
             if (Viewer.From(context.User) is not { } reader)
             {
@@ -52,7 +57,12 @@ public static class RealtimeEndpoints
                     statusCode: StatusCodes.Status503ServiceUnavailable);
             }
 
-            await StreamAsync(context, connection, reader, cancellationToken);
+            // The host waits for every open request before it exits, and this one never finishes on its
+            // own, so stopping must end it: otherwise each stop with a browser open lasts the whole
+            // shutdown timeout, and a container's shorter grace period turns it into a kill.
+            using var ending = CancellationTokenSource.CreateLinkedTokenSource(
+                requestAborted, lifetime.ApplicationStopping);
+            await StreamAsync(context, connection, reader, ending.Token);
             return Results.Empty;
         });
 

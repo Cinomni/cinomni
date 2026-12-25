@@ -1,10 +1,11 @@
+using Cinomni.Import.Contracts;
 using Cinomni.Kernel.Results;
+using Cinomni.Library.Contracts;
 using Cinomni.Operations.Transactions;
+using Cinomni.Subtitles.Application;
 using Cinomni.Subtitles.Contracts;
-using Cinomni.Subtitles.Files;
 using Cinomni.Subtitles.Persistence;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
 
 namespace Cinomni.Subtitles.Sync;
 
@@ -16,9 +17,10 @@ namespace Cinomni.Subtitles.Sync;
 public sealed class SubtitleSyncCommands(
     SubtitlesDbContext dbContext,
     IUnitOfWork unitOfWork,
-    ISubtitleFileStore fileStore,
-    ILogger<SubtitleSyncCommands> logger,
-    SubtitleSyncOptions? options = null)
+    SyncedCopies copies,
+    ILibraryQuery library,
+    SubtitleSyncOptions? options = null,
+    IAdoptedFiles? adopted = null)
 {
     public static readonly Error NotFound = new("subtitles.subtitle_not_found", "No such subtitle.");
 
@@ -29,10 +31,15 @@ public sealed class SubtitleSyncCommands(
         "subtitles.not_synced", "This subtitle already plays the downloaded file; there is nothing to revert.");
 
     public static readonly Error Disabled = new(
-        "subtitles.sync_disabled", "Subtitle synchronization is turned off (Subtitles:Sync:Enabled).");
+        "subtitles.sync_disabled", "Subtitle synchronization is turned off on this server. Whoever runs it can turn it on in its configuration.");
 
     public static readonly Error NotDownloaded = new(
         "subtitles.not_downloaded", "This subtitle did not finish landing, so it cannot be synchronized yet.");
+
+    public static readonly Error AdoptedFile = new(
+        "subtitles.adopted_file",
+        "This title plays from a folder Cinomni only reads, and a synchronized copy would be written there. "
+        + "The subtitle keeps playing as it is.");
 
     /// <summary>
     /// Queues the subtitle for another pass over its original file. The subtitle keeps playing what it
@@ -43,6 +50,11 @@ public sealed class SubtitleSyncCommands(
         if (options is not { Enabled: true })
         {
             return Result.Failure(Disabled);
+        }
+
+        if (await PlaysAnAdoptedFileAsync(id, cancellationToken))
+        {
+            return Result.Failure(AdoptedFile);
         }
 
         var now = DateTimeOffset.UtcNow;
@@ -91,12 +103,23 @@ public sealed class SubtitleSyncCommands(
         return result;
     }
 
+    private async Task<bool> PlaysAnAdoptedFileAsync(SubtitleAssetId id, CancellationToken cancellationToken)
+    {
+        var assetId = await dbContext.Assets
+            .Where(subtitle => subtitle.Id == id.Value)
+            .Select(subtitle => (Guid?)subtitle.AssetId)
+            .FirstOrDefaultAsync(cancellationToken);
+        var asset = assetId is { } known ? await library.GetAsync(new MediaAssetId(known), cancellationToken) : null;
+        var played = asset?.Versions.FirstOrDefault(version => version.Id == asset.Asset.PrimaryVersionId);
+        return played is not null && await adopted.IsAdoptedAsync(played, cancellationToken);
+    }
+
     /// <summary>Plays the downloaded file again and records that an administrator chose it.</summary>
     public async Task<Result> RevertAsync(SubtitleAssetId id, CancellationToken cancellationToken = default)
     {
         var now = DateTimeOffset.UtcNow;
         var result = Result.Failure(NotFound);
-        (string Path, string Beside)? released = null;
+        (string Path, string Beside, SubtitleFormat Format, SubtitleSyncDecision? Applied)? released = null;
         await unitOfWork.ExecuteAsync(async token =>
         {
             // Checked and changed under the subtitle's lock. Outside it, a re-sync could queue between the
@@ -123,7 +146,7 @@ public sealed class SubtitleSyncCommands(
                 return;
             }
 
-            released = (subtitle.Path, subtitle.OriginalPath);
+            released = (subtitle.Path, subtitle.OriginalPath, subtitle.Format, await copies.LastAppliedAsync(subtitle.Id, token));
             subtitle.UseOriginal();
             dbContext.SyncDecisions.Add(SubtitleSyncDecision.Unmeasured(
                 subtitle.Id, SubtitleSyncOutcome.Reverted, "Reverted to the downloaded file by an administrator.", now));
@@ -133,17 +156,9 @@ public sealed class SubtitleSyncCommands(
 
         if (released is { } copy)
         {
-            try
-            {
-                // Every pass writes under a name of its own, so this is the copy that was being played
-                // and never one a later pass has written since.
-                await fileStore.DeleteSyncedAsync(copy.Path, copy.Beside, CancellationToken.None);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Nothing points at it any more; a leftover copy is untidy, not wrong.
-                logger.LogWarning(ex, "The synchronized copy of subtitle {SubtitleId} could not be removed.", id.Value);
-            }
+            // Every pass writes under a name of its own, so this is the copy that was being played
+            // and never one a later pass has written since.
+            await copies.RemoveAsync(copy.Path, copy.Beside, copy.Format, copy.Applied);
         }
 
         return result;

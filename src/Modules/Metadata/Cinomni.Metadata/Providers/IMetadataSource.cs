@@ -46,14 +46,17 @@ public sealed record ProviderExternalIds(string? TvdbId = null, string? ImdbId =
 /// <summary>
 /// A search hit from a provider, with its opaque external id. <see cref="ExternalIds"/> is trailing and
 /// optional so a provider that publishes no cross-references (and every movie adapter that predates the
-/// series slice) constructs the record exactly as before.
+/// series slice) constructs the record exactly as before. So is <see cref="OriginalTitle"/>, which only a
+/// provider that answers in the installation's language has a reason to give.
 /// </summary>
 public sealed record ProviderMetadataCandidate(
     string ExternalId,
     string Title,
     int? Year,
     string? Overview,
-    ProviderExternalIds? ExternalIds = null);
+    ProviderExternalIds? ExternalIds = null,
+    string? OriginalTitle = null,
+    string? PosterUrl = null);
 
 /// <summary>
 /// One piece of artwork a provider offers for a work, with the attributes the selection policy ranks on.
@@ -214,4 +217,37 @@ public interface IMetadataSource
     Task<IReadOnlyList<ProviderMetadataCandidate>> SearchAsync(MetadataProviderQuery query, CancellationToken cancellationToken = default);
 
     Task<ProviderMetadataResult?> FetchAsync(string externalId, MetadataMediaKind kind, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// <see cref="SearchAsync"/> for a caller that has to know whether the provider answered: null means it
+    /// did not, where <see cref="SearchAsync"/> returns an empty list either way. The default is right for
+    /// an adapter that never hides a failure.
+    /// </summary>
+    async Task<IReadOnlyList<ProviderMetadataCandidate>?> TrySearchAsync(
+        MetadataProviderQuery query,
+        CancellationToken cancellationToken = default) =>
+        await SearchAsync(query, cancellationToken);
+
+    /// <summary>Whether <see cref="LookupAsync"/> understands ids numbered by <paramref name="idProvider"/>.</summary>
+    bool CanLookUp(string idProvider, MetadataMediaKind kind) => false;
+
+    /// <summary>
+    /// The title an external id belongs to. Empty when the provider knows no such id, null when it did not
+    /// answer.
+    /// </summary>
+    Task<IReadOnlyList<ProviderMetadataCandidate>?> LookupAsync(
+        string idProvider,
+        string value,
+        MetadataMediaKind kind,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<ProviderMetadataCandidate>?>([]);
+}
+
+/// <summary>The services that number titles, by the names the rest of the platform uses for them.</summary>
+internal static class IdProviders
+{
+    public const string Tmdb = "tmdb";
+    public const string Tvdb = "tvdb";
+    public const string TvMaze = "tvmaze";
+    public const string Imdb = "imdb";
 }

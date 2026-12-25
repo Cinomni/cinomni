@@ -15,6 +15,9 @@ vi.mock('@/api/endpoints', () => ({
     setUserRole: vi.fn(),
     setUserPermissions: vi.fn(),
     setUserDisabled: vi.fn(),
+    resetUserPassword: vi.fn(),
+    resetUserTwoFactor: vi.fn(),
+    signUserOutEverywhere: vi.fn(),
   },
   catalogApi: {
     contentRatings: vi.fn(),
@@ -32,6 +35,7 @@ function aMember(overrides: Partial<UserAccount> = {}): UserAccount {
     isDisabled: false,
     createdAt: '2026-01-01T00:00:00Z',
     lastLoginAt: null,
+    twoFactorEnabled: false,
     ...overrides,
   }
 }
@@ -344,5 +348,75 @@ describe('UsersPage permission changes', () => {
         contentCeiling: '12',
       }),
     )
+  })
+})
+
+describe('UsersPage recovery', () => {
+  it('UsersPage_resets_a_members_password_after_confirming_and_shows_the_temporary_one', async () => {
+    const user = userEvent.setup()
+    vi.mocked(identityApi.users).mockResolvedValue([aMember()])
+    vi.mocked(identityApi.resetUserPassword).mockResolvedValue({ temporaryPassword: 'abcd-efgh-jkmn-pqrs' })
+
+    renderWithProviders(<UsersPage />)
+    await user.click(await screen.findByRole('button', { name: 'Reset password' }))
+    // Asked first: nothing has been sent yet.
+    expect(identityApi.resetUserPassword).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Reset password' }))
+
+    expect(await screen.findByTestId('temporary-password')).toHaveTextContent('abcd-efgh-jkmn-pqrs')
+    expect(identityApi.resetUserPassword).toHaveBeenCalledWith('user-1')
+  })
+
+  it('UsersPage_offers_no_recovery_on_the_administrators_own_row', async () => {
+    vi.mocked(identityApi.users).mockResolvedValue([
+      aMember({ id: 'admin-1', username: 'root', role: 'Administrator', isAdministrator: true }),
+    ])
+
+    renderWithProviders(<UsersPage />)
+
+    await screen.findByText('root')
+    expect(screen.queryByRole('button', { name: 'Reset password' })).not.toBeInTheDocument()
+  })
+
+  it('UsersPage_does_not_offer_a_second_factor_reset_for_an_account_without_one', async () => {
+    vi.mocked(identityApi.users).mockResolvedValue([aMember()])
+
+    renderWithProviders(<UsersPage />)
+
+    expect(await screen.findByRole('button', { name: 'Reset two-step sign-in' })).toBeDisabled()
+    expect(screen.getByText('nadia does not use two-step sign-in.')).toBeInTheDocument()
+  })
+
+  it('UsersPage_resets_the_second_factor_of_an_account_that_has_one', async () => {
+    const user = userEvent.setup()
+    vi.mocked(identityApi.users).mockResolvedValue([aMember({ twoFactorEnabled: true })])
+    vi.mocked(identityApi.resetUserTwoFactor).mockResolvedValue(undefined as never)
+
+    renderWithProviders(<UsersPage />)
+    await user.click(await screen.findByRole('button', { name: 'Reset two-step sign-in' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Reset two-step sign-in' }))
+
+    expect(identityApi.resetUserTwoFactor).toHaveBeenCalledWith('user-1')
+  })
+
+  it('UsersPage_keeps_the_temporary_password_on_screen_until_Done_and_then_says_it_was_set', async () => {
+    const user = userEvent.setup()
+    vi.mocked(identityApi.users).mockResolvedValue([aMember()])
+    vi.mocked(identityApi.resetUserPassword).mockResolvedValue({ temporaryPassword: 'abcd-efgh-jkmn-pqrs' })
+
+    renderWithProviders(<UsersPage />)
+    await user.click(await screen.findByRole('button', { name: 'Reset password' }))
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Reset password' }))
+    expect(await screen.findByTestId('temporary-password')).toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+    expect(screen.getByTestId('temporary-password')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    expect(screen.queryByTestId('temporary-password')).not.toBeInTheDocument()
+    expect(screen.getByText(/has a temporary password\. If you did not note it, use Reset password again/)).toBeInTheDocument()
   })
 })

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Cinomni.Playback.Application;
 using Cinomni.Playback.Contracts;
 using Microsoft.Extensions.Logging;
 
@@ -117,6 +118,10 @@ public sealed class FfmpegMediaEncoder(
         }
 
         var process = FfmpegProcess.Start(startInfo);
+        if (request.Background)
+        {
+            process.Deprioritize();
+        }
 
         // The client streams segments as FFmpeg writes them (JIT). We only wait for the manifest to
         // appear so the caller can hand back a playable URL; the process keeps running and the caller
@@ -126,6 +131,10 @@ public sealed class FfmpegMediaEncoder(
         try
         {
             appeared = await WaitForManifestAsync(process, manifestPath, cancellationToken);
+            if (appeared && !request.Background)
+            {
+                await WaitForHeadStartAsync(process, manifestPath, request.ViewerAtSeconds, cancellationToken);
+            }
         }
         catch
         {
@@ -179,6 +188,48 @@ public sealed class FfmpegMediaEncoder(
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// How much longer a stream may take to get past the viewer's place. A copied one is written many times faster
+    /// than it plays, so this is a fraction of a second unless the disk is very slow. The next segment of a
+    /// conversion takes a second or two where there is a processor or a graphics chip to spare; where there is
+    /// not, the viewer gets what there is once this has passed.
+    /// </summary>
+    private static readonly TimeSpan HeadStartWait = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Waits for the stream to reach past the viewer's place. Handed over with its first segment alone, the film
+    /// played to the segment's end and stood still until the player had read the playlist again: up to ten
+    /// seconds in a copied picture, which starts at the keyframe before the place, and otherwise for as long as
+    /// that one answer took.
+    /// </summary>
+    private static async Task WaitForHeadStartAsync(
+        FfmpegProcess process, string manifestPath, double viewerAt, CancellationToken cancellationToken)
+    {
+        var polls = (int)(HeadStartWait / ManifestPoll);
+        for (var i = 0; i < polls && !process.HasExited; i++)
+        {
+            if (await ReadManifestAsync(manifestPath, cancellationToken) is { } playlist && HlsPlaylist.ReachesPast(playlist, viewerAt))
+            {
+                return;
+            }
+
+            await Task.Delay(ManifestPoll, cancellationToken);
+        }
+    }
+
+    /// <summary>The playlist as it is now, or null at the moment FFmpeg is replacing it.</summary>
+    private static async Task<string?> ReadManifestAsync(string manifestPath, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await File.ReadAllTextAsync(manifestPath, cancellationToken);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
     }
 
     private static string Whitelisted(string codec, IReadOnlySet<string> allowed, string kind)
