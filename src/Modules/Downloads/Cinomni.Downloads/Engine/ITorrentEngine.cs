@@ -4,9 +4,9 @@ namespace Cinomni.Downloads.Engine;
 
 /// <summary>
 /// What to add to the engine: an indexer reference (magnet or .torrent link) or a resume blob.
-/// <see cref="SavePath"/> is the task's own folder; <see cref="StagingRoot"/>, when given, is the area
-/// every task folder lives in, which is what an engine that finds the torrent already present checks it
-/// against before treating it as Cinomni's. <see cref="TorrentFile"/>, when given, is the .torrent already
+/// <see cref="SavePath"/> is the task's own folder; <see cref="RecordedFolders"/>, when given, answers which
+/// folders live tasks on record have for an info-hash. An engine the household uses too treats a torrent it
+/// already holds as Cinomni's only when it saves into exactly one of these. <see cref="TorrentFile"/>, when given, is the .torrent already
 /// fetched on the member's behalf (a private tracker's link cannot be fetched anonymously); the engine
 /// adds it as it is instead of fetching <see cref="DownloadUrl"/>. <see cref="SeedOnly"/> adds a finished
 /// torrent back only to seed what is on disk: the engine never requests a piece of it, so a file deleted
@@ -16,7 +16,7 @@ public sealed record TorrentAddRequest(
     string DownloadUrl,
     string SavePath,
     byte[]? ResumeData,
-    string? StagingRoot = null,
+    Func<string, CancellationToken, Task<IReadOnlyList<string>>>? RecordedFolders = null,
     byte[]? TorrentFile = null,
     bool SeedOnly = false);
 
@@ -24,9 +24,10 @@ public sealed record TorrentAddRequest(
 /// The engine's answer to an add: the assigned info-hash, name, and whether it resumed from checkpoint.
 /// Here and on <see cref="TorrentSnapshot"/>, <c>Name</c> is empty until the torrent's metadata is
 /// known: before that the only name a magnet has is its <c>dn=</c>, which the swarm need not honour
-/// and which is not the folder the torrent writes to.
+/// and which is not the folder the torrent writes to. <see cref="SavePath"/> is the folder the torrent
+/// writes into, spelled as Cinomni knows it, or null when the engine does not say.
 /// </summary>
-public sealed record TorrentAdded(string InfoHash, string Name, bool Resumed);
+public sealed record TorrentAdded(string InfoHash, string Name, bool Resumed, string? SavePath = null);
 
 /// <summary>
 /// A point-in-time view of a torrent from the engine — the .NET analogue of libtorrent's
@@ -85,6 +86,15 @@ public interface ITorrentEngine
     Task<byte[]?> SaveResumeDataAsync(string infoHash, CancellationToken cancellationToken = default);
 
     Task RemoveAsync(string infoHash, bool deleteFiles, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Where a client the household uses too saves this torrent now, for the caller to compare with the
+    /// task's folder before it removes anything: the info-hash alone does not say whose torrent it is.
+    /// Empty when the client holds it and does not say where. Null when it does not hold it, and always
+    /// for an engine only Cinomni adds torrents to.
+    /// </summary>
+    Task<string?> FindSharedSavePathAsync(string infoHash, CancellationToken cancellationToken = default) =>
+        Task.FromResult<string?>(null);
 
     /// <summary>
     /// Asks the engine where its traffic is actually going. Never throws for an engine that is down,

@@ -159,8 +159,22 @@ these in the `cinomni` service's `environment`:
 | `Downloads__Qbittorrent__Username` / `__Password` | Its Web UI credentials (the username defaults to `admin`). |
 
 qBittorrent must save into the same downloads folder, **at the same path**, that Cinomni imports from
-(`/data/downloads` in the packaged layout), or finished downloads cannot be imported. Cinomni only
-takes over torrents that save into that folder, never the ones you added to the client yourself.
+(`/data/downloads` in the packaged layout), or finished downloads cannot be imported.
+
+You can go on using the client for torrents of your own, in the same folder too:
+
+- Every download of Cinomni's saves into a folder of its own inside the downloads folder, and that
+  folder is how Cinomni knows its torrents. One you added yourself is never taken over, wherever it saves.
+- When Cinomni picks a release whose torrent you already have in the client, it leaves yours alone and
+  the title tries another release. To let Cinomni download that release, remove the torrent from the
+  client first.
+- When a download is removed with its files, or its seeding ends, Cinomni first asks the client where the
+  torrent saves. If that is not the download's own folder, the torrent and its files stay, and the
+  download's history says so. Moving a torrent of Cinomni's to another folder in the client therefore
+  makes it yours.
+- After a download has failed or been removed, a torrent you add for the same release is yours.
+- Early versions saved straight into the downloads folder. The files of such a download are never
+  deleted through the client; delete them by hand.
 
 qBittorrent is somebody else's process: Cinomni cannot see or enforce where its traffic goes. With a
 VPN tunnel configured, the egress check therefore fails closed and downloads stay held; the

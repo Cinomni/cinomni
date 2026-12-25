@@ -153,8 +153,13 @@ traversal**, **command/argument injection** into external processes, **XXE** in 
   bounded: a magnet is never passed as it arrived but rebuilt from its info-hash, a separator-free
   display name and announce URLs that pass the sidecar's tracker rule (plus no `@`, `#` or `\`,
   where .NET and the torrent engine parse a URL differently); a fetched `.torrent` is capped at
-  8 MiB; the save path is pinned (`autoTMM=false`); and a torrent the household added to the client
-  itself is never adopted, only one that already saves into the staging area.
+  8 MiB; and the save path is pinned (`autoTMM=false`) to a folder named after the attempt. The household
+  may use the client too, so an info-hash never says whose torrent it is: one already in the client is
+  adopted only when it saves into that exact folder, or into the folder on record of a live download with
+  the same hash. Being inside the staging area is no proof. Before a torrent is removed the client is asked
+  where it saves: anywhere but the download's own folder, torrent and files are left alone and the
+  history says so. A download that failed or was removed never asks any engine to delete files by hash; only
+  its own leftovers, strictly inside its folder in staging, are deleted.
 
 ### Filesystem
 - Confine every path to its allowed root with `PathGuard` (`Confine` / `SanitizeName`): reject

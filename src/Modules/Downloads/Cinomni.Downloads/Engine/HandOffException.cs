@@ -41,7 +41,8 @@ public static class HandOffFailures
         "The indexer did not serve the release file.", FailureClass.Provider, DownloadFailureCodes.IndexerUnavailable);
 
     public static readonly Failure HeldElsewhere = new(
-        "The download client already has this torrent, saving somewhere Cinomni does not manage; it is left alone.",
+        "The download client already has this torrent and Cinomni did not add it, so it is left alone. "
+        + "To let Cinomni download this release, remove the torrent from the client first.",
         FailureClass.Release,
         DownloadFailureCodes.HeldElsewhere);
 

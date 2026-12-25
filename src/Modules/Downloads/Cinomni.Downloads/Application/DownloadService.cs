@@ -136,7 +136,11 @@ public sealed class DownloadService(
         // job, and it is the only place the persisted checkpoint is meaningful — inside a running
         // process the engine already holds the torrent and would ignore it.
         var added = await engine.AddAsync(
-            await AddRequestForAsync(downloadUrl, savePath, resumeData: null, cancellationToken), cancellationToken);
+            await AddRequestForAsync(downloadUrl, savePath, resumeData: null, cancellationToken) with
+            {
+                RecordedFolders = FoldersOfLiveTasksAsync,
+            },
+            cancellationToken);
 
         var inFlight = await FindInFlightByInfoHashAsync(added.InfoHash, cancellationToken);
         if (inFlight is not null)
@@ -147,8 +151,13 @@ public sealed class DownloadService(
 
         // The engine may still hold this torrent for an earlier task that finished and is seeding: adding
         // it again returned that torrent, which keeps writing where it always did. The new task follows
-        // it there — its own fresh folder would stay empty and the import would find nothing.
-        if ((await LoadByInfoHashAsync(added.InfoHash, cancellationToken))
+        // it there — its own fresh folder would stay empty and the import would find nothing. An engine that
+        // says where the torrent writes is believed over the rows, which can be about an older copy of it.
+        if (added.SavePath is { } reported)
+        {
+            savePath = reported;
+        }
+        else if ((await LoadByInfoHashAsync(added.InfoHash, cancellationToken))
                 .FirstOrDefault(t => EngineOwnedStates.Contains(t.State)) is { } held)
         {
             savePath = held.SavePath;
@@ -417,6 +426,18 @@ public sealed class DownloadService(
         return candidates.FirstOrDefault(t => t.IsInFlight);
     }
 
+    /// <summary>
+    /// Where the tasks that own this torrent at the engine have it saving. One that failed or was removed
+    /// let go of it, so a torrent found later in its folder is not Cinomni's on that account.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> FoldersOfLiveTasksAsync(string infoHash, CancellationToken cancellationToken) =>
+        await dbContext.Tasks
+            .AsNoTracking()
+            .Where(t => t.InfoHash == infoHash && EngineOwnedStates.Contains(t.State))
+            .Select(t => t.SavePath)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
     private async Task<List<DownloadTask>> LoadByInfoHashAsync(string infoHash, CancellationToken cancellationToken) =>
         await dbContext.Tasks
             .Include(t => t.Files)
@@ -434,10 +455,13 @@ public sealed class DownloadService(
     /// </summary>
     public async Task ApplyStatusAsync(string infoHash, TorrentSnapshot snapshot, CancellationToken cancellationToken = default)
     {
-        // Newest first, preferring one still in flight: the index is not unique, so a hash re-added
-        // after an earlier task for it finished would otherwise resolve arbitrarily.
+        // Newest first, preferring one still in flight and then one that still seeds: the index is not
+        // unique, so a hash re-added after an earlier task for it finished would otherwise resolve
+        // arbitrarily, and one of two that shared it would never hear of it again once the other ended.
         var candidates = await LoadByInfoHashAsync(infoHash, cancellationToken);
-        var task = candidates.FirstOrDefault(t => t.IsInFlight) ?? candidates.FirstOrDefault();
+        var task = candidates.FirstOrDefault(t => t.IsInFlight)
+            ?? candidates.FirstOrDefault(t => EngineOwnedStates.Contains(t.State))
+            ?? candidates.FirstOrDefault();
         if (task is null)
         {
             return;
@@ -523,7 +547,7 @@ public sealed class DownloadService(
             // A failed task no longer owns its torrent: nothing streams, checkpoints, holds or stops
             // an Error row. Left in the engine, a stalled one kept announcing and could later download
             // and seed with no owner, invisible and outside the tunnel guard.
-            await DiscardForeignAsync(infoHash, cancellationToken);
+            await DiscardForeignAsync(infoHash, task.SavePath, cancellationToken);
         }
 
         if (task.ShouldStopSeeding())
@@ -662,6 +686,10 @@ public sealed class DownloadService(
         await unitOfWork.ExecuteAsync(dbContext.SaveChangesAsync, cancellationToken);
     }
 
+    /// <summary>
+    /// Ends a task and, with <paramref name="deleteFiles"/>, deletes what it downloaded. The torrent and its
+    /// files go only when they are still this task's own; what stays instead is said on its history.
+    /// </summary>
     public async Task<bool> RemoveAsync(DownloadTaskId id, bool deleteFiles, CancellationToken cancellationToken = default)
     {
         var task = await dbContext.Tasks
@@ -675,11 +703,19 @@ public sealed class DownloadService(
         }
 
         var infoHash = task.InfoHash;
+        string? leftInPlace = null;
         if (DownloadProtocols.IsUsenet(task.Protocol))
         {
             if (deleteFiles && Directory.Exists(task.SavePath))
             {
-                Directory.Delete(task.SavePath, recursive: true);
+                if (IsInsideStaging(task.SavePath))
+                {
+                    Directory.Delete(task.SavePath, recursive: true);
+                }
+                else
+                {
+                    leftInPlace = NotItsOwnFolder;
+                }
             }
         }
         else if (infoHash is null)
@@ -688,7 +724,15 @@ public sealed class DownloadService(
         }
         else
         {
-            await engine.RemoveAsync(infoHash, deleteFiles, cancellationToken);
+            leftInPlace = EngineOwnedStates.Contains(task.State)
+                ? await LetGoOfTorrentAsync(task, infoHash, deleteFiles, cancellationToken)
+                // The engine let go of it before: a torrent with this hash there now is somebody else's.
+                : deleteFiles ? await DeleteLeftoversAsync(task, cancellationToken) : null;
+        }
+
+        if (leftInPlace is not null)
+        {
+            logger.LogWarning("Download task {TaskId} was removed and something of it stays: {Reason}.", task.Id, leftInPlace);
         }
 
         if (infoHash is not null)
@@ -710,7 +754,7 @@ public sealed class DownloadService(
                 task, new Failure(RemovedBeforeFinishing, FailureClass.Manual, DownloadFailureCodes.Removed)).ToList();
 
         var historyBefore = task.History.Count;
-        task.Remove(clock.GetUtcNow());
+        task.Remove(clock.GetUtcNow(), leftInPlace);
         var newHistory = task.History.Skip(historyBefore).ToList();
         await unitOfWork.ExecuteAsync(async token =>
         {
@@ -741,7 +785,11 @@ public sealed class DownloadService(
         if (task.State is DownloadState.Removed or DownloadState.Error)
         {
             // The engine let go of it before: whatever is left on disk is nobody else's to delete.
-            await DeleteLeftoversAsync(task, cancellationToken);
+            if (await DeleteLeftoversAsync(task, cancellationToken) is { } reason)
+            {
+                logger.LogWarning("The files of download task {TaskId} were not deleted: {Reason}.", task.Id, reason);
+            }
+
             return;
         }
 
@@ -768,17 +816,63 @@ public sealed class DownloadService(
                     || (t.InfoHash != null && t.InfoHash == task.InfoHash)),
             cancellationToken);
 
+    /// <summary>Whether a task other than <paramref name="task"/> still owns the same torrent at the engine.</summary>
+    private Task<bool> AnotherTaskHoldsItsTorrentAsync(DownloadTask task, CancellationToken cancellationToken) =>
+        dbContext.Tasks.AnyAsync(
+            t => t.Id != task.Id && EngineOwnedStates.Contains(t.State) && t.InfoHash != null && t.InfoHash == task.InfoHash,
+            cancellationToken);
+
+    /// <summary>
+    /// Takes a live task's torrent out of the engine, with its files when asked and when they are this
+    /// task's alone. The engine deletes by info-hash, which does not say whose torrent it is: another task
+    /// may share it, and in a client the household uses too it may be theirs by now.
+    /// </summary>
+    /// <returns>What stays and why, for the task's history, or null when everything asked for went.</returns>
+    private async Task<string?> LetGoOfTorrentAsync(
+        DownloadTask task, string infoHash, bool deleteFiles, CancellationToken cancellationToken)
+    {
+        if (await AnotherTaskHoldsItsTorrentAsync(task, cancellationToken))
+        {
+            return UsedByAnotherDownload;
+        }
+
+        var savesTo = await engine.FindSharedSavePathAsync(infoHash, cancellationToken);
+        if (savesTo is not null && !QbittorrentWebEngine.IsSameFolder(savesTo, task.SavePath))
+        {
+            return SavesIntoAnotherFolder;
+        }
+
+        var kept = !deleteFiles ? null
+            : await AnotherTaskUsesItsFilesAsync(task, cancellationToken) ? UsedByAnotherDownload
+            // An early version saved straight into the downloads folder, and recorded a torrent it found
+            // there the same way, so nothing says which of the two this one is.
+            : savesTo is not null && !IsInsideStaging(task.SavePath) ? NotItsOwnFolder
+            : null;
+        await engine.RemoveAsync(infoHash, deleteFiles && kept is null, cancellationToken);
+        return kept;
+    }
+
     /// <summary>
     /// Deletes what a download left in the staging folder, once the engine no longer holds it. Only ever a
-    /// path strictly inside that folder: the name came from the torrent itself, and the row can have been
-    /// edited or restored. A link is removed, never followed.
+    /// path strictly inside the folder the download had to itself: the name came from the torrent, and the
+    /// row can have been edited or restored. A link is removed, never followed.
     /// </summary>
+    /// <returns>Why the files stay, or null when nothing of the download is left.</returns>
     /// <exception cref="IOException">The files could not be deleted now; the command tries again.</exception>
-    private async Task DeleteLeftoversAsync(DownloadTask task, CancellationToken cancellationToken)
+    private async Task<string?> DeleteLeftoversAsync(DownloadTask task, CancellationToken cancellationToken)
     {
-        if (task.ContentPath is not { Length: > 0 } content || await AnotherTaskUsesItsFilesAsync(task, cancellationToken))
+        // One that failed part-way never got a content path; its files are where that would have pointed.
+        var content = task.ContentPath is { Length: > 0 } finished ? finished
+            : task.Name.Length > 0 ? ContentPathOf(task)
+            : null;
+        if (content is null)
         {
-            return;
+            return null;
+        }
+
+        if (await AnotherTaskUsesItsFilesAsync(task, cancellationToken))
+        {
+            return UsedByAnotherDownload;
         }
 
         if (!Directory.Exists(options.StagingPath))
@@ -786,10 +880,17 @@ public sealed class DownloadService(
             throw new IOException("The staging folder cannot be reached, so the discarded files are still there.");
         }
 
-        if (!IsInsideStaging(content))
+        if (!IsInsideStaging(task.SavePath) || !IsInside(content, task.SavePath))
         {
-            logger.LogWarning("The files of download task {TaskId} were not deleted: they are not in a folder inside the staging area.", task.Id);
-            return;
+            return NotItsOwnFolder;
+        }
+
+        // Somebody can have put the torrent back into the client, over what this download left.
+        if (task.InfoHash is { } infoHash
+            && await engine.FindSharedSavePathAsync(infoHash, cancellationToken) is { } savesTo
+            && (savesTo.Length == 0 || QbittorrentWebEngine.IsSameFolder(savesTo, task.SavePath) || IsInside(savesTo, task.SavePath)))
+        {
+            return UsedByTheClient;
         }
 
         if (File.Exists(content))
@@ -802,20 +903,34 @@ public sealed class DownloadService(
         }
 
         // The folder the download had to itself, unless something else is in it.
-        if (IsInsideStaging(task.SavePath)
-            && Directory.Exists(task.SavePath)
-            && !Directory.EnumerateFileSystemEntries(task.SavePath).Any())
+        if (Directory.Exists(task.SavePath) && !Directory.EnumerateFileSystemEntries(task.SavePath).Any())
         {
             Directory.Delete(task.SavePath);
         }
+
+        return null;
     }
 
-    private bool IsInsideStaging(string path)
+    private bool IsInsideStaging(string path) => IsInside(path, options.StagingPath);
+
+    /// <summary>Whether a path is strictly inside a folder, never the folder itself.</summary>
+    private static bool IsInside(string path, string folder)
     {
-        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.StagingPath)) + Path.DirectorySeparatorChar;
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar;
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         return full.Length > root.Length && full.StartsWith(root, StringComparison.Ordinal);
     }
+
+    private const string UsedByAnotherDownload = "another download uses the same torrent or files, so they were left to it";
+
+    private const string SavesIntoAnotherFolder =
+        "the download client saves this torrent into another folder than this download's, so the torrent and its files were left alone";
+
+    private const string NotItsOwnFolder =
+        "the files are not in a folder of this download's own inside the downloads folder, so they were left on disk";
+
+    private const string UsedByTheClient =
+        "the download client has this torrent again, saving into this download's folder, so the files were left on disk";
 
     internal const string RemovedBeforeFinishing = "The download was removed from the download client before it finished.";
 
@@ -1101,7 +1216,7 @@ public sealed class DownloadService(
                 "Download recovery refused to re-bind task {TaskId}: the engine answered with a different "
                 + "torrent than the one the task is bound to. The task was left untouched.",
                 task.Id);
-            await DiscardForeignAsync(added.InfoHash, cancellationToken);
+            await DiscardForeignAsync(added.InfoHash, task.SavePath, cancellationToken);
             return false;
         }
 
@@ -1167,7 +1282,7 @@ public sealed class DownloadService(
             // Whether or not the record above committed. A pause, hold or removal that landed while this
             // ran also wrote a history line, and this commit can lose that race on the line's sequence —
             // which is exactly the case where the engine most needs to be brought back in line.
-            await EnforceRecordedStateAsync(task.Id, added.InfoHash, CancellationToken.None);
+            await EnforceRecordedStateAsync(task.Id, added.InfoHash, task.SavePath, CancellationToken.None);
         }
 
         await ReconcileAsync(added.InfoHash, cancellationToken);
@@ -1182,7 +1297,7 @@ public sealed class DownloadService(
     /// a removed one re-added with nothing left to ever stop it. Reading after acting closes every
     /// such interleaving, because whatever committed first is what is read here.
     /// </summary>
-    private async Task EnforceRecordedStateAsync(Guid id, string infoHash, CancellationToken cancellationToken)
+    private async Task EnforceRecordedStateAsync(Guid id, string infoHash, string savePath, CancellationToken cancellationToken)
     {
         var current = await dbContext.Tasks
             .AsNoTracking()
@@ -1192,7 +1307,7 @@ public sealed class DownloadService(
 
         if (current is null || current.State is DownloadState.Removed)
         {
-            await DiscardForeignAsync(infoHash, cancellationToken);
+            await DiscardForeignAsync(infoHash, savePath, cancellationToken);
         }
         else if (current.State is DownloadState.Paused
             || current.NetworkHoldSince is not null || current.StorageHoldSince is not null)
@@ -1205,9 +1320,10 @@ public sealed class DownloadService(
     /// Takes a torrent this call just put into the engine back out, unless a live task owns it. Best
     /// effort, and never deleting files: what is on disk may be somebody else's, and a torrent left
     /// running with no task behind it is the thing being prevented — nothing would ever stream,
-    /// checkpoint or stop it.
+    /// checkpoint or stop it. One that saves anywhere but <paramref name="savePath"/> is not the torrent the
+    /// caller put there, and stays.
     /// </summary>
-    private async Task DiscardForeignAsync(string infoHash, CancellationToken cancellationToken)
+    private async Task DiscardForeignAsync(string infoHash, string savePath, CancellationToken cancellationToken)
     {
         if (infoHash.Length == 0)
         {
@@ -1229,6 +1345,13 @@ public sealed class DownloadService(
 
         try
         {
+            if (await engine.FindSharedSavePathAsync(infoHash, cancellationToken) is { } savesTo
+                && !QbittorrentWebEngine.IsSameFolder(savesTo, savePath))
+            {
+                logger.LogWarning("A torrent no task owns any more was left in the download client: {Reason}.", SavesIntoAnotherFolder);
+                return;
+            }
+
             await engine.RemoveAsync(infoHash, deleteFiles: false, cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1409,10 +1532,9 @@ public sealed class DownloadService(
             return;
         }
 
-        var deleteFiles = task.DeletesFilesAfterSeeding && !await AnotherTaskUsesItsFilesAsync(task, cancellationToken);
-        await engine.RemoveAsync(infoHash, deleteFiles, cancellationToken);
+        var leftInPlace = await LetGoOfTorrentAsync(task, infoHash, task.DeletesFilesAfterSeeding, cancellationToken);
         var historyBefore = task.History.Count;
-        task.EndSeeding(clock.GetUtcNow());
+        task.EndSeeding(clock.GetUtcNow(), leftInPlace);
         await PersistHistory(task, historyBefore, cancellationToken);
     }
 
@@ -1466,7 +1588,7 @@ public sealed class DownloadService(
         try
         {
             added = await engine.AddAsync(
-                new TorrentAddRequest(task.DownloadUrl, task.SavePath, task.ResumeData, options.StagingPath, SeedOnly: true),
+                new TorrentAddRequest(task.DownloadUrl, task.SavePath, task.ResumeData, SeedOnly: true),
                 cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1482,7 +1604,7 @@ public sealed class DownloadService(
             logger.LogWarning(
                 "Refused to seed task {TaskId} again: the engine answered with a different torrent than the one it is bound to.",
                 task.Id);
-            await DiscardForeignAsync(added.InfoHash, cancellationToken);
+            await DiscardForeignAsync(added.InfoHash, task.SavePath, cancellationToken);
             await EndLostSeedingAsync(id, "its checkpoint no longer names the torrent it finished", cancellationToken);
             return;
         }
@@ -1496,7 +1618,7 @@ public sealed class DownloadService(
         finally
         {
             // A removal or hold that committed while this ran is what the engine must agree with.
-            await EnforceRecordedStateAsync(task.Id, added.InfoHash, CancellationToken.None);
+            await EnforceRecordedStateAsync(task.Id, added.InfoHash, task.SavePath, CancellationToken.None);
         }
 
         logger.LogInformation("A finished download went back to seeding after the engine restarted.");
@@ -1514,8 +1636,11 @@ public sealed class DownloadService(
     private async Task EndUnfinishableSeedingAsync(DownloadTaskId id, string infoHash, CancellationToken cancellationToken)
     {
         // Files kept: they are what the library was made from.
-        await engine.RemoveAsync(infoHash, deleteFiles: false, cancellationToken);
-        await EndLostSeedingAsync(id, "the files on disk no longer complete the torrent it finished", cancellationToken);
+        var leftInPlace = await LoadWithHistory(id, cancellationToken) is { } task
+            ? await LetGoOfTorrentAsync(task, infoHash, deleteFiles: false, cancellationToken)
+            : null;
+        const string reason = "the files on disk no longer complete the torrent it finished";
+        await EndLostSeedingAsync(id, leftInPlace is null ? reason : $"{reason}; {leftInPlace}", cancellationToken);
     }
 
     /// <summary>
@@ -1596,9 +1721,12 @@ public sealed class DownloadService(
                 // Nothing is seeded from them any more, and somebody already decided they go.
                 try
                 {
-                    await DeleteLeftoversAsync(task, cancellationToken);
+                    if (await DeleteLeftoversAsync(task, cancellationToken) is { } kept)
+                    {
+                        logger.LogWarning("The files of download task {TaskId} were not deleted: {Reason}.", task.Id, kept);
+                    }
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     logger.LogWarning(ex, "The discarded files of download task {TaskId} could not be deleted.", task.Id);
                 }
@@ -1649,7 +1777,7 @@ public sealed class DownloadService(
     private async Task<TorrentAddRequest> AddRequestForAsync(
         string downloadUrl, string savePath, byte[]? resumeData, CancellationToken cancellationToken)
     {
-        var plain = new TorrentAddRequest(downloadUrl, savePath, resumeData, options.StagingPath);
+        var plain = new TorrentAddRequest(downloadUrl, savePath, resumeData);
         if (resumeData is { Length: > 0 } || releaseFiles is null
             || !downloadUrl.StartsWith("https:", StringComparison.OrdinalIgnoreCase))
         {

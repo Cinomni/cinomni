@@ -658,15 +658,15 @@ public sealed class DownloadTask
     [NotMapped]
     public bool IsHeld => IsNetworkHeld || IsStorageHeld;
 
-    /// <summary>Removes the task from the engine (terminal). Idempotent.</summary>
-    public void Remove(DateTimeOffset now)
+    /// <summary>Removes the task (terminal). Idempotent. <paramref name="note"/> says what was left in place, and why.</summary>
+    public void Remove(DateTimeOffset now, string? note = null)
     {
         if (State is DownloadState.Removed)
         {
             return;
         }
 
-        RecordTransition(DownloadState.Removed, "Remove", now, null);
+        RecordTransition(DownloadState.Removed, "Remove", now, note);
     }
 
     /// <summary>True while the engine holds this finished task's torrent and its rule still asks for seeding.</summary>
@@ -696,15 +696,16 @@ public sealed class DownloadTask
     /// <summary>
     /// Ends a seeding task whose seeding rule is met. The torrent leaves the engine as on a removal,
     /// but the history says why, so a rule doing its job is not mistaken for an operator's decision.
+    /// <paramref name="note"/> adds what was left in place, and why.
     /// </summary>
-    public void EndSeeding(DateTimeOffset now)
+    public void EndSeeding(DateTimeOffset now, string? note = null)
     {
         if (State is not DownloadState.Seeding)
         {
             return;
         }
 
-        RecordTransition(DownloadState.Removed, "SeedingDone", now, "the seeding rule was met");
+        RecordTransition(DownloadState.Removed, "SeedingDone", now, note is null ? "the seeding rule was met" : $"the seeding rule was met; {note}");
     }
 
     /// <summary>

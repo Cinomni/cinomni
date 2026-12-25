@@ -53,7 +53,7 @@ public sealed class QbittorrentEngineTests
     [InlineData("/data/./downloads/")]
     [InlineData("/data/other/../downloads")]
     [InlineData("\\data\\downloads")]
-    public async Task The_staging_area_is_recognised_however_the_client_spells_it(string reported)
+    public async Task The_folder_of_an_attempt_is_recognised_however_the_client_spells_it(string reported)
     {
         var api = new ScriptedApi { Existing = ("Film", reported) };
 
@@ -75,7 +75,7 @@ public sealed class QbittorrentEngineTests
     }
 
     [Fact]
-    public async Task A_torrent_already_saving_into_the_staging_area_is_picked_up_again()
+    public async Task A_torrent_already_saving_into_the_exact_folder_of_the_attempt_is_picked_up_again()
     {
         var api = new ScriptedApi { Existing = ("Film", Staging + "/") };
         var engine = Engine(api);
@@ -159,22 +159,28 @@ public sealed class QbittorrentEngineTests
     }
 
     [Theory]
-    [InlineData(Staging + "/0199aaaa-0000-7000-8000-000000000001", true)]
+    [InlineData(Staging + "/0199bbbb-0000-7000-8000-000000000002", true)]
     [InlineData(Staging + "/0199aaaa-0000-7000-8000-000000000001/", true)]
-    [InlineData(Staging, true)]
-    [InlineData(Staging + "-elsewhere/0199aaaa", false)]
+    [InlineData(Staging + "/0199cccc-0000-7000-8000-000000000003", false)]
+    [InlineData(Staging + "/0199bbbb-0000-7000-8000-000000000002/films", false)]
+    [InlineData(Staging + "/films", false)]
+    [InlineData(Staging, false)]
     [InlineData("/home/someone/Downloads", false)]
-    public async Task A_torrent_already_in_a_task_folder_inside_staging_is_adopted(string savedTo, bool adopted)
+    public async Task A_torrent_is_adopted_only_from_the_folder_of_the_attempt_or_of_a_task_on_record(string savedTo, bool adopted)
     {
-        // Each task downloads into a folder of its own, so a torrent Cinomni added saves inside the
-        // staging area rather than into it; a lookalike sibling of the area is still someone else's.
+        // The household's client may save its own torrents into the downloads folder too, so being
+        // somewhere inside it proves nothing.
         var api = new ScriptedApi { Existing = ("Film", savedTo) };
         var request = new TorrentAddRequest(
-            $"magnet:?xt=urn:btih:{Hash}", Staging + "/0199bbbb-0000-7000-8000-000000000002", null, Staging);
+            $"magnet:?xt=urn:btih:{Hash}", Staging + "/0199bbbb-0000-7000-8000-000000000002", null,
+            (hash, _) => Task.FromResult<IReadOnlyList<string>>(
+                hash == Hash ? [Staging + "/0199aaaa-0000-7000-8000-000000000001"] : []));
 
         if (adopted)
         {
-            Assert.True((await Engine(api).AddAsync(request)).Resumed);
+            var added = await Engine(api).AddAsync(request);
+            Assert.True(added.Resumed);
+            Assert.Equal(savedTo.TrimEnd('/'), added.SavePath);
         }
         else
         {
@@ -183,11 +189,12 @@ public sealed class QbittorrentEngineTests
     }
 
     [Fact]
-    public async Task A_staging_root_of_slash_adopts_nothing()
+    public async Task A_folder_of_slash_adopts_nothing()
     {
-        // "/" contains every path; adopting on that would hand Cinomni every torrent the household has.
-        var api = new ScriptedApi { Existing = ("Their Film", "/home/someone/Downloads") };
-        var request = new TorrentAddRequest($"magnet:?xt=urn:btih:{Hash}", "/0199bbbb", null, "/");
+        // The root of a disk is nobody's own folder, whatever a row says.
+        var api = new ScriptedApi { Existing = ("Their Film", "/") };
+        var request = new TorrentAddRequest(
+            $"magnet:?xt=urn:btih:{Hash}", "/", null, (_, _) => Task.FromResult<IReadOnlyList<string>>(["/"]));
 
         await Assert.ThrowsAsync<HandOffException>(() => Engine(api).AddAsync(request));
     }

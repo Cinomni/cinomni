@@ -48,7 +48,7 @@ public static class DownloadFailureCodes
     /// <summary>Downloads wait because the staging folder is not there, which is what a missing mount looks like.</summary>
     public const string StorageUnavailable = "downloads.storage_unavailable";
 
-    /// <summary>The download client already has this torrent, saving somewhere this installation does not manage.</summary>
+    /// <summary>The download client already has this torrent, and nothing proves that this installation added it.</summary>
     public const string HeldElsewhere = "downloads.held_elsewhere";
 
     /// <summary>No Usenet server is configured.</summary>

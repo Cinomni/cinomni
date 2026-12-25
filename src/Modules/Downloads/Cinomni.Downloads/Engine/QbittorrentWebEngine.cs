@@ -65,19 +65,16 @@ public sealed class QbittorrentWebEngine(
         var existing = await GetStatusAsync(hash, cancellationToken);
         if (existing is not null)
         {
-            // Adopted only when it saves where Cinomni puts its downloads. A torrent the household added
-            // to the client itself is theirs: taking it over would let Cinomni pause, move or delete it.
-            if (!await SavesToAsync(hash, request.StagingRoot ?? request.SavePath, cancellationToken))
-            {
-                throw new HandOffException(HandOffFailures.HeldElsewhere);
-            }
-
-            return new TorrentAdded(hash, existing.Name, Resumed: true);
+            // A torrent the household added to the client itself is theirs: taking it over would let
+            // Cinomni pause, move or delete it.
+            var folder = await FindOwnFolderAsync(request, hash, cancellationToken)
+                ?? throw new HandOffException(HandOffFailures.HeldElsewhere);
+            return new TorrentAdded(hash, existing.Name, Resumed: true, folder);
         }
 
         await AddNewAsync(request, reference, torrent, cancellationToken);
         var added = await GetStatusAsync(hash, cancellationToken);
-        return new TorrentAdded(hash, added?.Name ?? string.Empty, Resumed: false);
+        return new TorrentAdded(hash, added?.Name ?? string.Empty, Resumed: false, request.SavePath);
     }
 
     public async IAsyncEnumerable<TorrentSnapshot> StreamStatusAsync(
@@ -117,6 +114,24 @@ public sealed class QbittorrentWebEngine(
         foreach (var item in document.RootElement.EnumerateArray())
         {
             return MapSnapshot(item, infoHash);
+        }
+
+        return null;
+    }
+
+    public async Task<string?> FindSharedSavePathAsync(string infoHash, CancellationToken cancellationToken = default)
+    {
+        using var document = await GetJsonAsync($"torrents/info?hashes={Uri.EscapeDataString(infoHash)}", cancellationToken);
+        if (document is null || document.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        foreach (var item in document.RootElement.EnumerateArray())
+        {
+            return item.TryGetProperty("save_path", out var saved) && saved.ValueKind is JsonValueKind.String
+                ? saved.GetString()
+                : string.Empty;
         }
 
         return null;
@@ -196,7 +211,7 @@ public sealed class QbittorrentWebEngine(
         using var content = new MultipartFormDataContent();
         content.Add(new StringContent(request.SavePath), "savepath");
         // Automatic torrent management would let the client pick its own directory and ignore the save
-        // path — the staging area Import reads from, and the one Cinomni recognises its torrents by.
+        // path — the folder Import reads from, and the one Cinomni recognises its torrents by.
         content.Add(new StringContent("false"), "autoTMM");
         if (torrent is null)
         {
@@ -216,41 +231,32 @@ public sealed class QbittorrentWebEngine(
         await SendAsync(HttpMethod.Post, "torrents/add", content, cancellationToken);
     }
 
-    /// <summary>Whether the client's torrent with this hash saves into <paramref name="savePath"/> or a folder inside it.</summary>
-    private async Task<bool> SavesToAsync(string infoHash, string savePath, CancellationToken cancellationToken)
-    {
-        using var document = await GetJsonAsync($"torrents/info?hashes={Uri.EscapeDataString(infoHash)}", cancellationToken);
-        if (document is null || document.RootElement.ValueKind != JsonValueKind.Array)
-        {
-            return false;
-        }
-
-        foreach (var item in document.RootElement.EnumerateArray())
-        {
-            return item.TryGetProperty("save_path", out var saved) && saved.GetString() is { } path
-                && IsSameOrInside(NormalizedPath(path), NormalizedPath(savePath));
-        }
-
-        return false;
-    }
-
     /// <summary>
-    /// The staging area itself, or a task's folder inside it: each task now downloads into a folder of
-    /// its own, so a torrent Cinomni added saves into a subfolder of the root, not into the root. A root
-    /// of <c>/</c> contains everything, so it adopts nothing: every torrent in the household's client
-    /// would otherwise be Cinomni's to pause, move or delete.
+    /// The folder of Cinomni's own that the client's torrent saves into, or null when there is no proof that
+    /// Cinomni added it. Being inside the downloads folder proves nothing: the household's client may save
+    /// its own torrents there too. The exact folder of this attempt does, and finds the torrent of an add
+    /// that was cut off before it was recorded; so does the folder of a live task that holds this hash.
     /// </summary>
-    private static bool IsSameOrInside(string path, string root)
+    private async Task<string?> FindOwnFolderAsync(TorrentAddRequest request, string infoHash, CancellationToken cancellationToken)
     {
-        var trimmed = root.TrimEnd('/');
-        if (trimmed.Length == 0)
+        if (await FindSharedSavePathAsync(infoHash, cancellationToken) is not { Length: > 0 } saved)
         {
-            return false;
+            return null;
         }
 
-        return string.Equals(path, trimmed, StringComparison.Ordinal)
-            || path.StartsWith(trimmed + "/", StringComparison.Ordinal);
+        if (IsSameFolder(saved, request.SavePath))
+        {
+            return request.SavePath;
+        }
+
+        var recorded = request.RecordedFolders is { } ask ? await ask(infoHash, cancellationToken) : [];
+        return recorded.FirstOrDefault(folder => IsSameFolder(saved, folder));
     }
+
+    /// <summary>Whether two spellings name one folder. An empty one, or the root, is nobody's own.</summary>
+    internal static bool IsSameFolder(string left, string right) =>
+        NormalizedPath(left) is { Length: > 1 } path
+        && string.Equals(path, NormalizedPath(right), StringComparison.Ordinal);
 
     /// <summary>
     /// A path as text, spelled one way: forward slashes, no empty or "." segments, ".." applied, no
