@@ -107,18 +107,19 @@ public sealed class AcquisitionIntentQuery(AcquisitionDbContext dbContext) : IAc
         return new AcquisitionIntentDetail(ToSummary(intent), attempts, history);
     }
 
-    public async Task<IReadOnlySet<string>> ListImportedReleasesAsync(
+    public async Task<IReadOnlyList<ImportedRelease>> ListImportedReleasesAsync(
         IReadOnlyCollection<Guid> unitIds,
-        CancellationToken cancellationToken = default)
-    {
-        var guids = await dbContext.Attempts
+        CancellationToken cancellationToken = default) =>
+        await dbContext.Attempts
             .AsNoTracking()
-            .Where(a => a.State == AttemptState.Imported && a.Units.Any(u => unitIds.Contains(u.UnitId)))
-            .Select(a => a.ReleaseGuid)
-            .Distinct()
+            .Where(a => a.State == AttemptState.Imported)
+            .SelectMany(
+                a => a.Units.Where(u => unitIds.Contains(u.UnitId)),
+                (a, u) => new { u.UnitId, a.ReleaseGuid, a.ReleaseTitle, a.LandedAssetId, a.ClosedAt, a.Id })
+            .OrderByDescending(x => x.ClosedAt)
+            .ThenByDescending(x => x.Id)
+            .Select(x => new ImportedRelease(x.UnitId, x.ReleaseGuid, x.ReleaseTitle, x.LandedAssetId))
             .ToListAsync(cancellationToken);
-        return guids.ToHashSet(StringComparer.Ordinal);
-    }
 
     internal static AcquisitionIntentSummary ToSummary(AcquisitionIntent intent) => new(
         new AcquisitionIntentId(intent.Id),

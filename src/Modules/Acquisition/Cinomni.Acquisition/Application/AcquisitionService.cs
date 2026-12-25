@@ -330,7 +330,7 @@ public sealed class AcquisitionService(
         foreach (var intent in intents)
         {
             var historyBefore = intent.History.Count;
-            if (!Satisfy(intent, assetId, now))
+            if (!intent.MarkSatisfiedExternally(assetId, now))
             {
                 continue;
             }
@@ -341,7 +341,7 @@ public sealed class AcquisitionService(
 
         if (met.Count == 0)
         {
-            return; // every matching goal was already met, or has its own download still in flight
+            return; // every matching goal was already met or cancelled
         }
 
         await unitOfWork.ExecuteAsync(async token =>
@@ -353,24 +353,6 @@ public sealed class AcquisitionService(
                 await eventBus.PublishAsync(new AcquisitionSucceeded(intent.Id, intent.WorkId, intent.LatestAttempt?.Id), token);
             }
         }, cancellationToken);
-    }
-
-    /// <summary>
-    /// Closes one goal whose unit has landed. A goal that never opened an attempt is satisfied
-    /// externally (no attempt consumed); a goal already awaiting <em>this</em> import is closed the
-    /// ordinary way, so its attempt is recorded as Imported rather than left open forever.
-    /// </summary>
-    private static bool Satisfy(AcquisitionIntent intent, Guid assetId, DateTimeOffset now)
-    {
-        // Importing is only reachable through an attempt, but this closes a whole batch of goals in
-        // one unit of work: an unexpectedly attempt-less goal must not throw and roll the rest back.
-        if (intent.State == IntentState.Importing && intent.Attempts.Count > 0)
-        {
-            intent.MarkImported(now);
-            return true;
-        }
-
-        return intent.MarkSatisfiedExternally(assetId, now);
     }
 
     /// <summary>
@@ -481,14 +463,23 @@ public sealed class AcquisitionService(
             return;
         }
 
+        var now = clock.GetUtcNow();
         var historyBefore = intent.History.Count;
-        if (!MeetByImport(intent, attemptId, assetId, clock.GetUtcNow()))
+        var isMet = MeetByImport(intent, attemptId, assetId, now);
+
+        // Only the attempt the report names has landed, and it has whatever state it was in: its goal may have
+        // given it up, or been met by something else first.
+        var isLanding = intent.Attempts.FirstOrDefault(a => a.Id == attemptId)?.RecordLanding(assetId, now) ?? false;
+        if (!isMet && !isLanding)
         {
             return; // out-of-order or already advanced — nothing to meet
         }
 
         await SaveAsync(
-            intent, historyBefore, [new AcquisitionSucceeded(intent.Id, intent.WorkId, intent.LatestAttempt?.Id)], cancellationToken);
+            intent,
+            historyBefore,
+            isMet ? [new AcquisitionSucceeded(intent.Id, intent.WorkId, intent.LatestAttempt?.Id)] : [],
+            cancellationToken);
     }
 
     /// <summary>
@@ -503,16 +494,16 @@ public sealed class AcquisitionService(
             intent.MarkDownloadCompleted(now);
         }
 
-        if (intent.State == IntentState.Importing)
+        if (intent.State == IntentState.Importing && IsLatest(intent, attemptId))
         {
-            // Whichever attempt it came from: the content is there, which is all the goal wanted.
             intent.MarkImported(now);
             return true;
         }
 
-        return assetId is { } asset
-            && intent.Attempts.Any(a => a.Id == attemptId)
-            && intent.MarkSatisfiedExternally(asset, now);
+        // Another attempt's content is there, which is all an importing goal wanted. The attempt in progress
+        // did not land, and is closed as what it is.
+        return (intent.State == IntentState.Importing || intent.Attempts.Any(a => a.Id == attemptId))
+            && intent.MarkSatisfiedExternally(assetId, now);
     }
 
     public async Task MarkImportFailedAsync(

@@ -68,6 +68,10 @@ namespace Cinomni.Acquisition.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("intent_id");
 
+                    b.Property<Guid?>("LandedAssetId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("landed_asset_id");
+
                     b.Property<int?>("Leechers")
                         .HasColumnType("integer")
                         .HasColumnName("leechers");

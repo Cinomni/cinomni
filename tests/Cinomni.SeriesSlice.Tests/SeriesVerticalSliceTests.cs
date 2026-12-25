@@ -330,6 +330,47 @@ public sealed class SeriesVerticalSliceTests : IAsyncLifetime
         Assert.Equal(IntentState.Available, Assert.Single(await _driver.IntentsAsync()).State);
     }
 
+    [Fact]
+    public async Task A_film_that_is_less_than_its_release_said_is_not_downloaded_again_from_the_same_release()
+    {
+        const string releaseName = "The.Matrix.1999.1080p.BluRay.x264-GRP";
+        _probe.Picture = (1280, 720);
+        await _driver.AddMovieAsync(FakeSeriesMetadataSource.MovieTitle, FakeSeriesMetadataSource.MovieYear);
+        await _driver.DrainAsync();
+        await _driver.AddTvIndexerAsync();
+        Offer("movie-1", releaseName);
+        _engine.ScriptRelease(UrlOf("movie-1"), releaseName);
+        _fileSystem.SeedContent(
+            StagedPath(releaseName),
+            new ImportFileEntry($"{StagedPath(releaseName)}/{releaseName}.mkv", FileBytes));
+        await _driver.SweepAsync();
+        await _driver.CompleteDownloadAsync(_engine, UrlOf("movie-1"));
+
+        // The file is below the cutoff, so something better is looked for: the same release is offered, then the
+        // same release by another indexer, and by its name it is better than the file every time.
+        foreach (var guid in (string[])["movie-1", "movie-1-elsewhere"])
+        {
+            Offer(guid, releaseName);
+            await _driver.ForgetSearchesAsync();
+            await _driver.SweepAsync();
+
+            var searches = _indexers.Queries.Count;
+            var evaluation = (await _driver.EvaluationsAsync()).MaxBy(e => e.CreatedAt)!;
+            Assert.Equal(guid == "movie-1" ? 2 : 3, searches);
+            Assert.Equal(guid, evaluation.ReleaseGuid);
+            Assert.Contains(evaluation.Reasons, r => r.Rule == "BetterThanCurrent" && r.Outcome == ReasonOutcome.Pass);
+            Assert.Contains(evaluation.Reasons, r => r.Rule == "NotImportedBefore" && r.Outcome == ReasonOutcome.Fail);
+        }
+
+        var goal = await _driver.GoalAsync(Assert.Single(await _driver.IntentsAsync()).Id.Value);
+        Assert.Equal(AttemptState.Imported, Assert.Single(goal.Attempts).State);
+        Assert.Single(await _driver.DownloadTasksAsync());
+
+        void Offer(string guid, string title) => _indexers.Set(
+            SeriesSliceDriver.IndexerName,
+            FakeIndexerCatalog.Release(guid, title, PackBytes, SeriesSliceDriver.IndexerName));
+    }
+
     // -- fixtures --------------------------------------------------------------------------------
 
     private static string UrlOf(string releaseGuid) => $"magnet:?xt=urn:btih:{releaseGuid}";

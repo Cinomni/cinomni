@@ -137,9 +137,10 @@ public interface IAcquisitionCommands
     /// emitting <c>AcquisitionSucceeded</c>. No-op unless the goal is still Importing (idempotent,
     /// tolerant of out-of-order delivery). When the attempt is named the content is known to be this
     /// goal's, so a report that overtook the end of the download, or arrived after the goal had given the
-    /// attempt up, still meets it.
+    /// attempt up, still meets it. That attempt, and no other, is recorded as imported, whatever state it
+    /// and the goal were in.
     /// </summary>
-    /// <param name="assetId">What was registered, for the history; optional.</param>
+    /// <param name="assetId">What was registered, kept with the attempt; optional.</param>
     Task MarkImportedAsync(
         Guid intentId, Guid? attemptId = null, Guid? assetId = null, CancellationToken cancellationToken = default);
 
@@ -160,8 +161,9 @@ public interface IAcquisitionCommands
     /// Meets every goal whose unit is in <paramref name="unitIds"/> (⇠ Import's <c>ImportCompleted</c>),
     /// emitting one <c>AcquisitionSucceeded</c> per goal met. This is how one season-pack attempt
     /// closes the N episode goals it satisfied — goals that never opened an attempt of their own and
-    /// otherwise had no legal way to reach <c>Available</c>. A goal still downloading its own release is met
-    /// too, its attempt stopped and given back, and the transfer is let go of once nothing else needs it.
+    /// otherwise had no legal way to reach <c>Available</c>. A goal still downloading or importing its own
+    /// release is met too, its attempt stopped and given back, and the transfer is let go of once nothing else
+    /// needs it.
     /// Re-running is a no-op (the import feedback is at-least-once).
     /// </summary>
     Task MarkUnitsSatisfiedAsync(
@@ -196,13 +198,22 @@ public interface IAcquisitionQuery
     Task<AcquisitionIntentDetail?> GetAsync(Guid intentId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// The guids of the releases that were downloaded and imported for any of these units, whichever goal they
-    /// were for. A release that is offered again as something better is still the same file.
+    /// The releases that were imported for any of these units, whichever goal they were for: one line per unit
+    /// and import, the latest import first. A release that is offered again as something better is still the
+    /// same file.
     /// </summary>
-    Task<IReadOnlySet<string>> ListImportedReleasesAsync(
+    Task<IReadOnlyList<ImportedRelease>> ListImportedReleasesAsync(
         IReadOnlyCollection<Guid> unitIds,
         CancellationToken cancellationToken = default);
 }
+
+/// <summary>A release that was imported for a unit.</summary>
+/// <param name="ReleaseTitle">Its name; null on one chosen before that was recorded.</param>
+/// <param name="AssetId">
+/// The library asset the import registered, the first when there were several. Null on an import from before that
+/// was recorded, some of which say imported and never landed: another release had met their goal.
+/// </param>
+public sealed record ImportedRelease(Guid UnitId, string ReleaseGuid, string? ReleaseTitle, Guid? AssetId);
 
 /// <summary>
 /// What a release chosen by hand needs from the goal it is for before it is handed over: a goal that is busy

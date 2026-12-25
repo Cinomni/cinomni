@@ -8,15 +8,15 @@ namespace Cinomni.Decision.Tests;
 /// </summary>
 internal sealed class FakeAcquisition : IAcquisitionQuery
 {
-    private readonly List<(Guid UnitId, string ReleaseGuid)> _imported = [];
+    private readonly List<ImportedRelease> _imported = [];
 
-    public void Imported(Guid unitId, string releaseGuid) => _imported.Add((unitId, releaseGuid));
+    public void Imported(Guid unitId, string releaseGuid, string? releaseTitle = null, Guid? assetId = null) =>
+        _imported.Insert(0, new ImportedRelease(unitId, releaseGuid, releaseTitle, assetId));
 
-    public Task<IReadOnlySet<string>> ListImportedReleasesAsync(
+    public Task<IReadOnlyList<ImportedRelease>> ListImportedReleasesAsync(
         IReadOnlyCollection<Guid> unitIds,
         CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlySet<string>>(
-            _imported.Where(i => unitIds.Contains(i.UnitId)).Select(i => i.ReleaseGuid).ToHashSet(StringComparer.Ordinal));
+        Task.FromResult<IReadOnlyList<ImportedRelease>>([.. _imported.Where(i => unitIds.Contains(i.UnitId))]);
 
     public Task<IReadOnlyList<AcquisitionIntentSummary>> ListAsync(CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();

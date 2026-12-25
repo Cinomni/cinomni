@@ -36,28 +36,54 @@ public sealed class CurrentQualityResolver(ILibraryQuery library)
         IReadOnlyList<Guid> unitIds,
         CancellationToken cancellationToken = default)
     {
-        if (unitIds.Count == 0)
-        {
-            return null;
-        }
+        var held = await ResolveUnitsAsync(profile, unitIds, cancellationToken);
+        return WeakestOf(held);
+    }
 
-        CurrentRelease? weakest = null;
+    /// <summary>The same baseline, unit by unit. Empty in both cases in which there is none.</summary>
+    public async Task<IReadOnlyDictionary<Guid, CurrentRelease>> ResolveUnitsAsync(
+        AcquisitionProfile profile,
+        IReadOnlyList<Guid> unitIds,
+        CancellationToken cancellationToken = default)
+    {
+        var held = new Dictionary<Guid, CurrentRelease>();
         foreach (var unitId in unitIds)
         {
             var quality = await library.GetCurrentQualityAsync(unitId, cancellationToken);
             if (quality is null)
             {
-                return null;
+                return new Dictionary<Guid, CurrentRelease>();
             }
 
-            var current = Rank(profile, quality);
-            if (weakest is null || current.Rank < weakest.Rank)
-            {
-                weakest = current;
-            }
+            held[unitId] = Rank(profile, quality);
         }
 
-        return weakest;
+        return held;
+    }
+
+    /// <summary>The one that sets the bar for all of them, or null when there is none.</summary>
+    public static CurrentRelease? WeakestOf(IReadOnlyDictionary<Guid, CurrentRelease> held) =>
+        held.Values.MinBy(current => current.Rank);
+
+    /// <summary>
+    /// What the file each asset was registered with is worth for each unit the asset serves. One whose quality
+    /// cannot be read is absent.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<(Guid AssetId, Guid UnitId), CurrentRelease>> ResolveRegisteredAsync(
+        AcquisitionProfile profile,
+        IReadOnlyCollection<Guid> assetIds,
+        CancellationToken cancellationToken = default)
+    {
+        if (assetIds.Count == 0)
+        {
+            return new Dictionary<(Guid, Guid), CurrentRelease>();
+        }
+
+        var registered = await library.GetRegisteredQualitiesAsync(assetIds, cancellationToken);
+        return registered
+            .Where(file => file.Quality is not null)
+            .SelectMany(file => file.UnitIds, (file, unitId) => (Key: (file.AssetId, unitId), Worth: Rank(profile, file.Quality!)))
+            .ToDictionary(file => file.Key, file => file.Worth);
     }
 
     /// <summary>

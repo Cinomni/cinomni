@@ -254,7 +254,7 @@ public sealed class AcquisitionIntent
         RetryOrExhaust(failure, now);
     }
 
-    /// <summary>⇠ ImportCompleted: Importing → Available. The goal is met.</summary>
+    /// <summary>⇠ ImportCompleted: Importing → Available. The goal is met by the attempt in progress.</summary>
     public void MarkImported(DateTimeOffset now)
     {
         RequireState(IntentState.Importing, "ImportCompleted");
@@ -336,37 +336,38 @@ public sealed class AcquisitionIntent
         Transition(IntentState.Available, IntentState.Searching, "UpgradeDesired", now);
 
     /// <summary>
-    /// Searching|CandidateSelected|Downloading|Exhausted → Available: the goal's content landed through
+    /// Searching|CandidateSelected|Downloading|Importing|Exhausted → Available: the goal's content landed through
     /// <em>somebody else's</em> attempt (one season pack meets the season goal and every episode goal
     /// inside it), or through an import an administrator took care of after the goal had given up.
     /// <b>No attempt is consumed</b> — the goal never tried anything, so charging it a retry would
     /// walk ten untouched episode goals towards <see cref="IntentState.Exhausted"/>. A goal still
-    /// downloading closes that attempt as stopped, gives it back, and is met: the transfer it had in
-    /// flight is of no use to anybody now, and is let go of by whoever holds it once nothing else needs it.
+    /// downloading or importing closes that attempt as stopped, gives it back, and is met: the transfer it
+    /// had in flight is of no use to anybody now, and is let go of by whoever holds it once nothing else
+    /// needs it. That attempt never counts as imported, because its release did not land.
     /// </summary>
     /// <returns>
-    /// True when the goal moved. False — never an exception — when it is already met, is importing (which
-    /// finishes through its own import), or was cancelled: the import fan-out is at-least-once and
-    /// arrives at goals in every state.
+    /// True when the goal moved. False — never an exception — when it is already met or was cancelled: the
+    /// import fan-out is at-least-once and arrives at goals in every state.
     /// </returns>
-    public bool MarkSatisfiedExternally(Guid assetId, DateTimeOffset now)
+    public bool MarkSatisfiedExternally(Guid? assetId, DateTimeOffset now)
     {
-        if (State is not (IntentState.Searching or IntentState.CandidateSelected or IntentState.Downloading or IntentState.Exhausted))
+        if (State is not (IntentState.Searching or IntentState.CandidateSelected or IntentState.Downloading
+            or IntentState.Importing or IntentState.Exhausted))
         {
             return false;
         }
 
-        if (State == IntentState.Downloading && LatestAttempt is { IsOpen: true } open)
+        if (State is (IntentState.Downloading or IntentState.Importing) && LatestAttempt is { IsOpen: true } open)
         {
             open.Close(
-                AttemptState.FailedDownload,
+                State == IntentState.Importing ? AttemptState.FailedImport : AttemptState.FailedDownload,
                 new Failure("Its content arrived another way.", FailureClass.Manual, AcquisitionFailureCodes.SatisfiedElsewhere),
                 now);
             AttemptCount = Math.Max(0, AttemptCount - 1);
         }
 
         OutsideFailures = 0;
-        RecordTransition(IntentState.Available, "SatisfiedExternally", now, $"asset {assetId}");
+        RecordTransition(IntentState.Available, "SatisfiedExternally", now, assetId is { } asset ? $"asset {asset}" : null);
         SelectedReleaseGuid = null;
         return true;
     }

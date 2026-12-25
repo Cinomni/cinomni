@@ -106,6 +106,10 @@ public sealed record MediaVersionPath(
     string FullPath,
     MediaFileOrigin Origin = MediaFileOrigin.Imported);
 
+/// <summary>The quality of the file an asset was registered with, and the units it serves.</summary>
+/// <param name="Quality">Null when it is not known, as for what a unit holds now.</param>
+public sealed record RegisteredQuality(Guid AssetId, IReadOnlyList<Guid> UnitIds, ReleaseQuality? Quality);
+
 /// <summary>What the library has for a catalog unit it has, or once had, a file for.</summary>
 /// <param name="IsPlayed">Something in the library plays it.</param>
 /// <param name="IsExpected">Nothing plays it, and the library waits for the file that did, which is missing.</param>

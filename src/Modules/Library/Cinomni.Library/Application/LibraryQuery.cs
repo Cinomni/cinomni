@@ -95,12 +95,55 @@ public sealed class LibraryQuery(LibraryDbContext dbContext) : ILibraryQuery
             })
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (held is null)
+        return held is null ? null : QualityOf(held.QualityJson, held.Picture?.Width, held.Picture?.Height);
+    }
+
+    public async Task<IReadOnlyList<RegisteredQuality>> GetRegisteredQualitiesAsync(
+        IReadOnlyCollection<Guid> assetIds,
+        CancellationToken cancellationToken = default)
+    {
+        if (assetIds.Count == 0)
         {
-            return null;
+            return [];
         }
 
-        var stored = MediaQuality.FromJson(held.QualityJson);
+        // The first version, whose ids go up with time: a later one is another file that took its place on the disk.
+        var rows = await dbContext.Assets
+            .AsNoTracking()
+            .Where(a => assetIds.Contains(a.Id))
+            .Select(a => new
+            {
+                a.Id,
+                Units = a.UnitLinks.Select(l => l.UnitId).ToList(),
+                Version = a.Versions
+                    .OrderBy(v => v.Id)
+                    .Select(v => new
+                    {
+                        v.QualityJson,
+                        Picture = v.Streams
+                            .Where(s => s.Type == MediaStreamType.Video && s.Height > 0)
+                            .OrderBy(s => s.StreamIndex)
+                            .Select(s => new { s.Width, s.Height })
+                            .FirstOrDefault(),
+                    })
+                    .FirstOrDefault(),
+            })
+            .ToListAsync(cancellationToken);
+
+        return
+        [
+            .. rows.Select(row => new RegisteredQuality(
+                row.Id,
+                row.Units,
+                row.Version is { } version
+                    ? QualityOf(version.QualityJson, version.Picture?.Width, version.Picture?.Height)
+                    : null)),
+        ];
+    }
+
+    private static ReleaseQuality? QualityOf(string qualityJson, int? width, int? height)
+    {
+        var stored = MediaQuality.FromJson(qualityJson);
 
         // A version with no source was imported before the release name was carried through, or from a
         // name that never said. Answering with a half-known quality would let a caller read "unknown"
@@ -111,7 +154,7 @@ public sealed class LibraryQuery(LibraryDbContext dbContext) : ILibraryQuery
             ? null
             : new ReleaseQuality(
                 stored.Source,
-                MediaQuality.FromPicture(held.Picture?.Width, held.Picture?.Height).Resolution ?? stored.Resolution,
+                MediaQuality.FromPicture(width, height).Resolution ?? stored.Resolution,
                 stored.Modifier,
                 stored.Revision);
     }

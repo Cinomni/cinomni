@@ -194,6 +194,15 @@ public interface ILibraryQuery
     Task<ReleaseQuality?> GetCurrentQualityAsync(Guid unitId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// What the file each of these assets was registered with turned out to be, whatever became of it since. An
+    /// asset the library does not know is absent. The default knows none.
+    /// </summary>
+    Task<IReadOnlyList<RegisteredQuality>> GetRegisteredQualitiesAsync(
+        IReadOnlyCollection<Guid> assetIds,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<RegisteredQuality>>([]);
+
+    /// <summary>
     /// Every path the library currently believes a playable file sits at. Active assets only: an
     /// upgraded-away version names a file that was moved to the recycle folder when its replacement
     /// landed, so repairing that path would chase a file nobody can play.

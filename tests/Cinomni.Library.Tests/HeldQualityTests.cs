@@ -59,6 +59,23 @@ public sealed class HeldQualityTests : IAsyncLifetime
         Assert.Equal("R1080p", (await HeldAsync(workId))!.Resolution);
     }
 
+    [Fact]
+    public async Task What_an_asset_was_registered_with_is_known_after_another_has_replaced_it()
+    {
+        var workId = Uuid7.New();
+        var first = await RegisterAsync(workId, 1920, 800);
+        await RegisterAsync(workId, 1280, 536);
+
+        await using var scope = _provider.CreateAsyncScope();
+        var registered = await scope.ServiceProvider.GetRequiredService<ILibraryQuery>()
+            .GetRegisteredQualitiesAsync([first, Uuid7.New()]);
+
+        var file = Assert.Single(registered);
+        Assert.Equal((first, new ReleaseQuality("Bluray", "1080p", "None", 1)), (file.AssetId, file.Quality));
+        Assert.Equal([workId], file.UnitIds);
+        Assert.Equal("720p", (await HeldAsync(workId))!.Resolution);
+    }
+
     private async Task<ReleaseQuality?> HeldAsync(Guid workId)
     {
         await using var scope = _provider.CreateAsyncScope();

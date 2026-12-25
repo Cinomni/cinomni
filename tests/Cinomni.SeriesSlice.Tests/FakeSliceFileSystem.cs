@@ -165,6 +165,9 @@ internal sealed class FakeSliceMediaProbe : IMediaProbe
     /// <summary>Every path handed to the probe, in order.</summary>
     public List<string> Probed { get; } = [];
 
+    /// <summary>The picture of every file, whatever its release says it is.</summary>
+    public (int Width, int Height) Picture { get; set; } = (1920, 1080);
+
     public Task<MediaInfo> ProbeAsync(string filePath, CancellationToken cancellationToken = default)
     {
         Probed.Add(filePath);
@@ -174,7 +177,7 @@ internal sealed class FakeSliceMediaProbe : IMediaProbe
             Bitrate: 4_000_000,
             Streams:
             [
-                new MediaStreamInfo(0, MediaStreamKind.Video, "h264", null, 1920, 1080, null, IsDefault: true, IsForced: false),
+                new MediaStreamInfo(0, MediaStreamKind.Video, "h264", null, Picture.Width, Picture.Height, null, IsDefault: true, IsForced: false),
                 new MediaStreamInfo(1, MediaStreamKind.Audio, "aac", "eng", null, null, 6, IsDefault: true, IsForced: false),
             ]));
     }
