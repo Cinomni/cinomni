@@ -80,6 +80,7 @@ CINOMNI_SIDECAR_CONTROL_TOKEN=$(openssl rand -hex 32)
 CINOMNI_TORRENT_EGRESS=vpn
 CINOMNI_HTTP_PORT=${DRILL_HTTP_PORT:-18980}
 CINOMNI_DATA_DIR=$data
+DRILL_FOUND_DATA_DIR_EMPTY=1
 CINOMNI_TUNNEL_DEVICE=$DEVICE
 CINOMNI_TUNNEL_LOSS_POLICY=block
 VPN_SERVICE_PROVIDER=custom
@@ -208,8 +209,12 @@ cmd_down() {
     dc_vpn down --volumes --remove-orphans --rmi local || true
     docker image rm cinomni-drill-net:local cinomni-drill-swarm:local cinomni-drill-app:local \
         cinomni-drill-sidecar:local 2>/dev/null || true
-    # Only the two folders init made. The data folder itself goes when nothing else is in it.
-    rm -rf "${CINOMNI_DATA_DIR:?}/downloads" "${CINOMNI_DATA_DIR:?}/library" "$ENV_FILE" "$HERE/.drill-token"
+    # Only the two folders init made. The data folder itself goes when nothing else is in it. An init of before
+    # it refused a folder with files in it did not say so, and what is there may be somebody's.
+    if grep -qx 'DRILL_FOUND_DATA_DIR_EMPTY=1' "$ENV_FILE"; then
+        rm -rf "${CINOMNI_DATA_DIR:?}/downloads" "${CINOMNI_DATA_DIR:?}/library"
+    fi
+    rm -f "$ENV_FILE" "$HERE/.drill-token"
     if [ -d "$CINOMNI_DATA_DIR" ] && ! rmdir "$CINOMNI_DATA_DIR" 2>/dev/null; then
         echo "drill: left $CINOMNI_DATA_DIR, which holds files the drill did not make"
     fi

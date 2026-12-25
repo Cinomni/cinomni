@@ -72,6 +72,12 @@ var landings = new StallSwitch();
 // A fresh installation holds no torrents: what an earlier run left in the engine's state file is forgotten
 // before the engine reads it, or it would answer "already have it" for a download that has no file here.
 var resetting = Environment.GetEnvironmentVariable("CINOMNI_E2E_RESET") != "0";
+var database = new Npgsql.NpgsqlConnectionStringBuilder(connectionString).Database;
+if (resetting && database?.Contains("e2e", StringComparison.OrdinalIgnoreCase) != true)
+{
+    throw new InvalidOperationException($"The test host drops its database at boot, and '{database}' does not have e2e in its name.");
+}
+
 if (resetting && File.Exists(stateFile))
 {
     File.Delete(stateFile);

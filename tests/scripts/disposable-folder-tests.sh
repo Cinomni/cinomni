@@ -77,6 +77,14 @@ echo film >"$fresh/library/film.mkv"
 run_drill "$fresh" down
 check "down removes the folder it made, with what the drill put in it" absent "$fresh"
 
+run_drill "$fresh" init
+grep -v DRILL_FOUND_DATA_DIR_EMPTY "$drill/.drill.env" >"$work/earlier.env"
+cp "$work/earlier.env" "$drill/.drill.env"
+echo film >"$fresh/library/film.mkv"
+run_drill "$fresh" down
+check "down leaves a folder that an earlier init did not say it had found empty" contents "$fresh/library/film.mkv" film
+check "and still removes the secrets" absent "$drill/.drill.env"
+
 mkdir -p "$work/empty"
 run_drill "$work/empty" init
 check "the drill takes an empty folder" passed
