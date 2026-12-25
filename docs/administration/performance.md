@@ -7,25 +7,25 @@ on one day, not a promise.
 
 - **Library:** 1,000 films, 100 series with 5,000 episodes, 5,377 titles with a file, three accounts with
   progress, collections with restricted access.
-- **Machine:** four processor threads of an Intel i9-9900KF, a local disk, PostgreSQL 16 on the same machine with
-  its durability settings on, FFmpeg 6.1. The application was limited to those four threads.
+- **Machine:** four processor threads of an AMD Ryzen 9 9900X, a local disk, PostgreSQL 16 on the same machine with
+  its durability settings on, FFmpeg 8.0. The application was limited to those four threads. How fast it converts was
+  measured on four threads of an older processor, an Intel i9-9900KF, with FFmpeg 6.1.
 - **Method:** `tests/Cinomni.Perf` starts the application on a copy of that library, warms up, and asks for
-  each page 30 times. The figures are the two last complete runs; where they differ, both are given. Other
-  work was going on in the same computer, on other threads, so the slowest answers are worse than on a machine
-  left alone.
+  each page 30 times. The figures are two complete runs; where they differ, both are given. Other work was going on
+  in the same computer, on other threads, so the slowest answers are worse than on a machine left alone.
 
 ## Pages
 
 | Page | Time to answer, median | 95 of 100 are under |
 |---|---|---|
-| Home, everything it asks for | 45 to 50 ms | 142 to 212 ms |
-| Library, first page and a page far down | 4 to 8 ms | 13 to 27 ms |
-| Search while typing | 3 to 4 ms | 4 to 24 ms |
-| A film | 5 ms | 9 to 35 ms |
-| A series with its episodes | 10 to 13 ms | 19 to 62 ms |
-| Upcoming | 21 to 35 ms | 67 to 84 ms |
-| Activity | 22 to 38 ms | 76 to 88 ms |
-| **Needs attention** and its count | 5 to 7 ms | 7 to 8 ms |
+| Home, everything it asks for | 8 to 11 ms | 12 to 14 ms |
+| Library, first page and a page far down | 5 to 7 ms | 6 to 11 ms |
+| Search while typing | 4 ms | 5 to 6 ms |
+| A film | 6 ms | 10 to 12 ms |
+| A series with its episodes | 9 to 11 ms | 13 to 16 ms |
+| Upcoming | 4 to 5 ms | 5 to 6 ms |
+| Activity | 8 to 10 ms | 12 to 13 ms |
+| **Needs attention**, with a long list | 49 to 63 ms | 62 to 70 ms |
 
 Each page asks only for what it shows, so what is sent hardly depends on the size of the library. Before
 0.1.0-alpha.6 most of them read the whole catalogue. The first number of each pair is from before, the second from
@@ -39,6 +39,9 @@ now, and the size in brackets is what travels, because answers are compressed:
 | Activity | 2,675 kB (523) → 171 kB (37) | 11,661 kB (2,603) → 212 kB (44) |
 | The notifications list | 866 kB (115) → 13 kB (4) | 4,197 kB (545) → 13 kB (4) |
 
+It also takes less of the processor. On the same machine, a visit to Home went from some 65 ms of processor time to
+14 ms, Upcoming from 27 to 4 ms, and the notifications list from 31 to 5 ms.
+
 Upcoming grows with what airs in the month on screen. Searching used to happen in the browser, over the
 catalogue it had read. Now the server is asked at each pause in the typing, and sends 6 kB.
 
@@ -46,9 +49,12 @@ catalogue it had read. Now the server is asked at each pause in the typing, and 
 
 | How it is delivered | Until the first piece of video, median |
 |---|---|
-| Direct Play | 10 to 16 ms |
-| Remux, with or without converting the sound | 0.13 s |
-| Transcode, HEVC 1080p to H.264 on the processor | 1.5 to 1.9 s |
+| Direct Play | 9 to 13 ms |
+| Remux, with or without converting the sound | 0.12 s |
+| Transcode, HEVC 1080p to H.264 on the processor | 1.5 to 2.1 s |
+
+A conversion is handed over once there are some seconds of video in hand, or after two seconds at most, so that it
+does not stop right after it starts. It used to be handed over in 0.8 to 1.0 s on this machine.
 
 Three people watching at once, two of them on Direct Play, added nothing measurable to these pages. Nor did a
 scan of 1,000 files going on beside three people: no request failed.
@@ -72,11 +78,11 @@ When a conversion falls behind, Cinomni says so and prepares a copy in the backg
 
 | | Measured |
 |---|---|
-| Start, from nothing to ready | 7 to 9 s |
-| Memory with this library | 260 MB idle, 380 MB at most under load, and level after three rounds |
-| Scan of a new folder | 40 files a second, reading each with ffprobe |
-| Backlog after an outage | 10,000 events and 2,000 tasks caught up in 9 to 11 s |
-| Looking for black bars in a library that has just been added | About an hour for 5,377 files, one at a time in the background |
+| Start, from nothing to ready | 6 to 7 s |
+| Memory with this library | 290 MB idle, 360 MB at most under load |
+| Scan of a new folder | 48 to 65 files a second, reading each with ffprobe |
+| Backlog after an outage | 10,000 events and 2,000 tasks caught up in 9 to 12 s |
+| Looking for black bars in a library that has just been added | About half an hour for 5,377 files, one at a time in the background |
 
 After the load no FFmpeg process, temporary file, open session or unfinished task was left.
 
