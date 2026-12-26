@@ -43,6 +43,15 @@ public static class PlaybackEndpoints
                 return Results.Unauthorized();
             }
 
+            if (body.Capability is not { Containers: not null, VideoCodecs: not null, AudioCodecs: not null })
+            {
+                return Results.BadRequest(new
+                {
+                    error = "playback.invalid_capability",
+                    message = "Say what the player can play: capability needs containers, videoCodecs and audioCodecs.",
+                });
+            }
+
             var result = await commands.RequestPlaybackAsync(
                 viewer, body.AssetId, body.Capability, body.Preferences, cancellationToken,
                 body.Continues is { } earlier ? new PlaybackContinuation(new PlaybackSessionId(earlier.SessionId), earlier.Automatic) : null);
@@ -686,7 +695,7 @@ public static class PlaybackEndpoints
 /// chose (track, quality, where to start) and the caller's session this one takes over from.
 /// </summary>
 public sealed record RequestPlaybackBody(
-    Guid AssetId, ClientCapability Capability, PlaybackPreferences? Preferences = null, ContinuesBody? Continues = null);
+    Guid AssetId, ClientCapability? Capability, PlaybackPreferences? Preferences = null, ContinuesBody? Continues = null);
 
 /// <summary>The session a player is moving on from, and whether it does so by itself or because its viewer chose to.</summary>
 public sealed record ContinuesBody(Guid SessionId, bool Automatic = false);

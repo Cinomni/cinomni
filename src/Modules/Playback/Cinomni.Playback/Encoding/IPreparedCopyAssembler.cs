@@ -203,6 +203,8 @@ public sealed class FfmpegPreparedCopyAssembler(
             {
                 args.AddRange(["-ac", channels.ToString(CultureInfo.InvariantCulture)]);
             }
+
+            args.AddRange(["-af", FfmpegCommand.AacLayoutFilter]);
         }
 
         args.AddRange(["-movflags", "+faststart", "-f", "mp4", assembly.OutputPath]);

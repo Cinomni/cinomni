@@ -10,6 +10,20 @@ under the rules in *Versioning* below.
 
 ## Unreleased
 
+### Fixed
+
+- **A film with 5.1 sound plays in the browser.** Most AC-3 and DTS films have their rear speakers at the sides, and
+  their converted sound named that layout in a way browsers refuse, so the player showed neither picture nor sound.
+  It affected every earlier release that kept surround sound. If you limited the sound to two channels because of
+  it, you can set *Maximum audio channels* back to the original.
+- **The player stops and says so when the browser cannot play a stream.** It tried to recover again after every
+  segment, for ever, over a black picture. Now it opens the stream again a few times and then offers to retry.
+- **A file that was gone before you upgraded is reported as missing.** What a version without library folders had
+  imported stayed available when its file had been deleted before the first scan, and could not be played. The next
+  scan of the library marks it, and a copy you have in an adopted folder takes over. A library folder that is
+  empty still has to be confirmed under *Library folders* first.
+- Starting a playback through the API without saying what the player can play is a 400 with a reason, not a 500.
+
 ## [0.1.0-alpha.6] - 2026-12-25
 
 **Your own library where it is, an installation that explains itself, and failures that mend themselves.** A folder

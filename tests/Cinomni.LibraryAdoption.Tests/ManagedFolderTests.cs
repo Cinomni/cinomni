@@ -78,6 +78,70 @@ public sealed class ManagedFolderTests : IAsyncLifetime
         Assert.Equal(active.Id, registered.AssetId);
     }
 
+    /// <summary>
+    /// What an upgrade from a version without library folders finds: the import is on record in the library, no
+    /// scan ever met its file, and the file has been deleted since.
+    /// </summary>
+    [Fact]
+    public async Task An_import_that_was_gone_before_the_first_scan_is_missing_and_is_itself_when_it_returns()
+    {
+        var asset = Assert.Single(await _lab.AssetsAsync());
+        var path = asset.CurrentVersion!.FullPath;
+        File.Move(path, _lab.PathOf("elsewhere"));
+
+        var scan = await _lab.ScanAsync(_managed);
+
+        Assert.Equal((LibraryScanState.Completed, 0, 1), (scan.State, scan.Seen, scan.Missing));
+        var file = Assert.Single(await _lab.FilesAsync(_managed));
+        Assert.Equal(
+            (LibraryFileState.Missing, LibraryFileOrigin.Imported, asset.Id, _copper),
+            (file.State, file.Origin, file.AssetId, file.WorkId!.Value));
+        Assert.Equal(MediaAssetState.Missing, (await _lab.AssetAsync(asset.Id)).State);
+        await _lab.AssertCatalogueAgreesWithLibraryAsync();
+
+        // Said once: the next scan has nothing to add.
+        Assert.Equal(0, (await _lab.ScanAsync(_managed)).Missing);
+
+        File.Move(_lab.PathOf("elsewhere"), path);
+        _lab.Clock.Advance(TimeSpan.FromMinutes(10));
+        await _lab.ScanAsync(_managed);
+        var back = Assert.Single(await _lab.FilesAsync(_managed));
+        Assert.Equal((file.Id, asset.Id, LibraryFileState.Registered), (back.Id, back.AssetId, back.State));
+        Assert.Equal((MediaAssetState.Active, path, MediaFileOrigin.Imported), await PlayingAsync(asset.Id));
+        await _lab.AssertCatalogueAgreesWithLibraryAsync();
+    }
+
+    [Fact]
+    public async Task A_copy_in_an_adopted_folder_takes_over_from_an_import_no_scan_met()
+    {
+        const string Copy = "Copper Sky (2011)/Copper Sky (2011).mkv";
+        var asset = Assert.Single(await _lab.AssetsAsync());
+        File.Delete(asset.CurrentVersion!.FullPath);
+        _lab.Media.Video(Copy, height: 720);
+        await _lab.ScanAsync(await _lab.AddFolderAsync());
+        Assert.Equal(LibraryFileState.Duplicate, (await _lab.FileAsync(Copy)).State);
+
+        await _lab.ScanAsync(_managed);
+
+        var file = await _lab.FileAsync(Copy);
+        Assert.Equal((LibraryFileState.Registered, asset.Id), (file.State, file.AssetId));
+        Assert.Equal((MediaAssetState.Active, _lab.Media.PathOf(Copy), MediaFileOrigin.Adopted), await PlayingAsync(asset.Id));
+    }
+
+    [Fact]
+    public async Task Imports_no_scan_met_are_not_missing_while_the_library_is_away()
+    {
+        var asset = Assert.Single(await _lab.AssetsAsync());
+        var away = _lab.PathOf("away");
+        Directory.Move(_lab.Managed.Root, away);
+        Directory.CreateDirectory(_lab.Managed.Root);
+
+        Assert.Equal(LibraryScanState.Failed, (await _lab.ScanAsync(_managed)).State);
+
+        Assert.Empty(await _lab.FilesAsync(_managed));
+        Assert.Equal(MediaAssetState.Active, (await _lab.AssetAsync(asset.Id)).State);
+    }
+
     [Fact]
     public async Task A_file_dropped_in_by_hand_is_offered_once_it_is_complete()
     {

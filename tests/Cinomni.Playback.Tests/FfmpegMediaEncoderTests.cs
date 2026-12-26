@@ -265,6 +265,9 @@ public sealed class FfmpegMediaEncoderTests
         Assert.Equal("aac", After(args, "-c:a"));
         Assert.Equal("160k", After(args, "-b:a"));
         Assert.Equal("2", After(args, "-ac"));
+        Assert.Equal(FfmpegCommand.AacLayoutFilter, After(args, "-af"));
+        // A filter and a copy exclude each other: FFmpeg refuses to start.
+        Assert.DoesNotContain("-af", Args(request with { AudioCodec = "copy" }));
     }
 
     [Theory]

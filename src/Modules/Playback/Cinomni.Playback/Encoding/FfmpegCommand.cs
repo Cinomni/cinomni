@@ -672,6 +672,14 @@ public static class FfmpegCommand
         return args;
     }
 
+    /// <summary>
+    /// The layouts AAC has a number for. For any other one, 5.1 with side speakers included, which is how
+    /// AC-3 and DTS films decode, the encoder describes the speakers in the stream itself, and a browser refuses to
+    /// play that at all: no sound and no picture. FFmpeg picks the nearest one of these, which for side
+    /// speakers only renames them.
+    /// </summary>
+    internal const string AacLayoutFilter = "aformat=channel_layouts=mono|stereo|3.0|4.0|5.0|5.1|7.1";
+
     private static void AddAudio(List<string> args, TranscodeRequest request)
     {
         if (request.AudioStreamIndex is { } audioIndex)
@@ -689,6 +697,11 @@ public static class FfmpegCommand
         if (request.AudioChannels is { } channels and > 0)
         {
             args.AddRange(["-ac", channels.ToString(CultureInfo.InvariantCulture)]);
+        }
+
+        if (request.AudioCodec == "aac")
+        {
+            args.AddRange(["-af", AacLayoutFilter]);
         }
     }
 
